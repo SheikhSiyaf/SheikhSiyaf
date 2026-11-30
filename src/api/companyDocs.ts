@@ -1,0 +1,25 @@
+// Company settings for documents: branding, the logo, defaults per document type, bank details (src/books/companyDocsService.ts).
+import type { FastifyInstance } from 'fastify';
+import { uuidParam, type Ctx } from './context.js';
+import { HttpError } from './errors.js';
+import * as D from '../books/companyDocsService.js';
+
+type P = { id: string };
+export function registerCompanyDocsRoutes(app: FastifyInstance, { as }: Ctx) {
+  const ok = { ok: true };
+  const id = (req: { params: P }) => uuidParam(req.params.id);
+  app.get<{ Params: P }>('/api/companies/:id/document-settings', async (req) => as(req, (db) => D.getAll(db, id(req))));
+  app.get<{ Params: P }>('/api/companies/:id/branding', async (req) => as(req, (db) => D.getBrandingChecked(db, id(req))));
+  app.post<{ Params: P; Body: D.BrandingInput }>('/api/companies/:id/branding', async (req) => as(req, async (db) => { await D.saveBranding(db, id(req), req.body ?? {}); return ok; }));
+  app.post<{ Params: P; Body: D.BankInput }>('/api/companies/:id/bank-details', async (req) => as(req, async (db) => { await D.saveBank(db, id(req), req.body ?? {}); return ok; }));
+  app.post<{ Params: P & { type: string }; Body: D.DocSettingInput }>('/api/companies/:id/document-settings/:type', async (req) => as(req, async (db) => { await D.saveDocSetting(db, id(req), String(req.params.type), req.body ?? {}); return ok; }));
+  // the logo: a PNG or JPG sent as base64 (up to 2 MB), kept privately and shown only to the company's own signed-in people
+  app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/companies/:id/logo', { bodyLimit: 3.5 * 1024 * 1024 }, async (req) => as(req, (db) => D.saveLogo(db, id(req), req.body ?? {})));
+  app.post<{ Params: P }>('/api/companies/:id/logo/remove', async (req) => as(req, async (db) => { await D.removeLogo(db, id(req)); return ok; }));
+  app.get<{ Params: P }>('/api/companies/:id/logo', async (req, reply) => {
+    const l = await as(req, (db) => D.getLogo(db, id(req)));
+    if (!l) throw new HttpError(404, 'Not found.', 'err.notFound');
+    return reply.header('content-type', l.contentType).header('x-content-type-options', 'nosniff').header('cache-control', 'private, max-age=0, must-revalidate').header('etag', `"${l.sha256}"`)
+      .header('content-security-policy', "default-src 'none'; sandbox").send(l.data);
+  });
+}

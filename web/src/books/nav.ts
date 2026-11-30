@@ -32,6 +32,7 @@ export const NAV: Module[] = [
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
     h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('vat-summary'), s('vat-return')] },
   { key: 'Review', subs: [s('overview'), s('checks'), s('queries'), s('checklist'), s('sign-off')] },
+  { key: 'Settings', subs: [s('company-settings')] },
 ];
 
 /** Menu sections: what you do today, money in and out, operations, people, and the books. */
@@ -40,7 +41,7 @@ export const GROUPS: [string, string[]][] = [
   ['money', ['Sales', 'Purchases', 'Expenses', 'Bank']],
   ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects']],
   ['people', ['HRM', 'CRM']],
-  ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review']],
+  ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings']],
 ];
 export const groupOf = (key: string) => GROUPS.find(([, ks]) => ks.includes(key))?.[0] ?? 'books';
 /** The pages of a module this job title may open (pages that need a module the title lacks are left out). */

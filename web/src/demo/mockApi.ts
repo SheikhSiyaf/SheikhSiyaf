@@ -2244,6 +2244,12 @@ const routes: [string, RegExp, Handler][] = [
     return { ok: true };
   }],
   ['GET', /^\/api\/admin\/activity$/, () => { admin(); return db.activity.filter((a) => a.firmId === currentFirm()).slice(0, 300).map(({ firmId: _f, ...a }) => a); }],
+  // Settings > Company in the demo: the defaults, read only (nothing is saved in the demo)
+  ['GET', /^\/api\/companies\/[^/]+\/branding$/, () => ({ accentColor: '#0F766E', showMadeWith: true, buildingNumber: null, street: null, district: null, postalCode: null, additionalNumber: null, logo: null, country: 'SA' })],
+  ['GET', /^\/api\/companies\/[^/]+\/document-settings$/, () => ({ canEdit: false,
+    branding: { accentColor: '#0F766E', showMadeWith: true, buildingNumber: null, street: null, district: null, postalCode: null, additionalNumber: null, logo: null, country: 'SA' },
+    documents: { companyTerms: 30, types: ['tax_invoice', 'quotation', 'simplified_invoice', 'credit_note', 'debit_note', 'payment_receipt', 'statement', 'purchase_order'].map((docType) => ({ docType, papers: docType === 'simplified_invoice' ? ['a4', '80mm'] : ['a4'], paymentTermsDays: null, notesEn: null, notesAr: null, paper: 'a4' })) },
+    bank: { bankName: null, accountName: null, iban: null, swift: null, showOnDocuments: true } })],
   ['GET', /^\/api\/admin\/settings$/, () => {
     admin();
     const mine = db.users.filter((u) => u.firmId === currentFirm());

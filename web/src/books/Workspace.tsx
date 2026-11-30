@@ -47,6 +47,7 @@ import { EmailsSent } from '../sales/DocEmail.tsx';
 import { OnlinePayments } from '../sales/OnlinePayments.tsx';
 import { Rentals } from '../rentals/Rentals.tsx';
 import { Rooms } from '../rooms/Rooms.tsx';
+import { Settings } from '../settings/Settings.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
 import { Budgets, RecurringInvoices, Reminders, Statements } from '../sales/Tools.tsx';
@@ -57,6 +58,14 @@ import { CurrencyRates, CurrencyRevaluation } from '../ledger/Currencies.tsx';
 import { GuideButton, SetupGate } from '../setup/Setup.tsx';
 
 export const MODULES = NAV.map((m) => m.key);
+
+/** The company at the top of the app: its logo when it has one (the name is then its alternative text), else its name as text. */
+function CompanyBadge({ books, name }: { books: CompanyBooks; name: string }) {
+  const br = useApi<{ logo: { sha256: string } | null }>(`/api/companies/${books.company.id}/branding`);
+  const logo = br.data?.logo;
+  useEffect(() => { const f = () => br.reload(); window.addEventListener('nb-branding', f); return () => window.removeEventListener('nb-branding', f); }, [br.reload]);   // Settings > Company changed the logo
+  return <span className="badge cs-badge" id="company-badge">{logo ? <img id="company-logo" alt={name} height={22} src={`/api/companies/${books.company.id}/logo?v=${logo.sha256.slice(0, 12)}`} /> : name} · {books.company.currency}</span>;
+}
 
 export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyId: string; path: string; onSignOut: () => void }) {
   const { t } = useI18n();
@@ -132,7 +141,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
             {b && me.user.kind !== 'owner' && <GuideButton guide={mod.key} />}
             {b && me.user.kind !== 'owner' && <ChecklistButton books={b} />}
             {b && <Bell books={b} />}
-            {b && <span className="badge">{local(b.company.name, b.company.nameAr)} · {b.company.currency}</span>}
+            {b && <CompanyBadge books={b} name={local(b.company.name, b.company.nameAr)} />}
           </TopControls>
         </div>
         {subMenu(mod, 'top')}
@@ -147,7 +156,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
         {books.error && <ErrorNote error={books.error} onRetry={books.reload} />}
         {!b ? <Loading /> : (
           <>
-            {!b.canPost && !['Review', 'Portal', 'Calendar', 'Approvals'].includes(mod.key) && <div className="notice warn">{t('viewOnly')}</div>}
+            {!b.canPost && !['Review', 'Portal', 'Calendar', 'Approvals', 'Settings'].includes(mod.key) && <div className="notice warn">{t('viewOnly')}</div>}
             {b.access && (accessTo(b.access.permissions, mod.key) === 'none' || subBlocked) ? (
               <div className="card"><h2>{t('access.noneTitle')}</h2><p className="mut">{t('access.noneText', { role: local(b.access.name, b.access.nameAr ?? null) })}</p>
                 <button className="b p" onClick={() => goModule('Home')}>{t('mod.Home')}</button></div>
@@ -228,6 +237,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       return item ? <AssetPage key={item} books={books} id={item} /> : <AssetRegister books={books} />;
     case 'Rentals': return <Rentals books={books} sub={sub} item={item} />;
     case 'Rooms': return <Rooms books={books} sub={sub} item={item} />;
+    case 'Settings': return <Settings books={books} sub={sub} />;
     case 'Ownership': return <Ownership books={books} sub={sub} />;
     case 'Review': return <Review books={books} sub={sub} item={item} />;
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;

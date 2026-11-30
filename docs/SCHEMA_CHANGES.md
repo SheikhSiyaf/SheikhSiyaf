@@ -785,3 +785,12 @@ Every change below is covered by a test in `test/`.
 | New function `order_intent_set_mode(token_hash, pay_first)`: only an unclaimed, unexpired selection changes; unknown, expired and claimed look the same | The /order page records the choice under the secret token. |
 | `order_intent_peek`, `order_intent_claim` and `my_order_intent` also return `payFirst` | The screens need it. |
 
+## 0097_company_document_settings.sql
+| Change | Why |
+|---|---|
+| New `company_branding` (accent colour, the "Created with Nusuh Books" line on or off, and the address in parts: building number, street, district, postal code, additional number) | A tax invoice shows the seller's address in parts; the accent colour is the company's own. `companies.address` and `city` are unchanged. |
+| New `company_logos` (type, size, width, height, a hash of the bytes, who and when; audited) and `company_logo_files` (the bytes, never audited) | The company logo: PNG or JPEG only, up to 2 MB as sent, resized by the server to at most 600 px wide, kept privately. The audit log records every upload, replace and removal without copying the picture. |
+| New `company_document_settings` (per document type: payment terms in days, notes in English and Arabic, paper size; 80 mm only for the simplified tax invoice, enforced by a check) | Defaults used when each of the eight documents is made. |
+| New `company_bank_details` (bank, account name, IBAN, SWIFT, show on documents) | The company's own bank account for its invoices and statements (not the platform's subscription bank). |
+| All five tables: row-level security (everyone on the company reads; only `app_is_company_admin` writes and deletes), audit triggers on the four detail tables | Only the company administrator changes them; another company and the platform owner read nothing. |
+

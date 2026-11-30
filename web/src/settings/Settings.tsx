@@ -1,0 +1,182 @@
+// Settings > Company: the logo, the accent colour, the address parts and defaults for each document, and the company's own bank details.
+// Only the company administrator changes them (the server and the database both refuse anyone else); everyone on the company sees them.
+import { useRef, useState, type FormEvent } from 'react';
+import { api, useApi, type CompanyBooks } from '../api.ts';
+import { useI18n, type Key } from '../i18n.tsx';
+import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { DEFAULT_ACCENT, LOGO_MAX_BYTES, accentReadable, isHexColour, isValidSaIban, type Paper } from '../../../src/books/companyDocsRules.ts';
+
+interface All {
+  canEdit: boolean;
+  branding: { accentColor: string; showMadeWith: boolean; buildingNumber: string | null; street: string | null; district: string | null; postalCode: string | null; additionalNumber: string | null;
+    logo: { contentType: string; width: number; height: number; size: number; sha256: string } | null; country: string | null };
+  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper }[] };
+  bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null; showOnDocuments: boolean };
+}
+
+function useAction() {
+  const { t, has } = useI18n();
+  const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, ok?: string, after?: () => void) => {
+    setBusy(true); setMsg({});
+    try { await fn(); if (ok) setMsg({ ok }); after?.(); } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
+  };
+  return { run, busy, note: <>{msg.ok && <div className="notice">{msg.ok}</div>}{msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}</> };
+}
+
+export function Settings({ books, sub }: { books: CompanyBooks; sub?: string }) {
+  void sub;
+  const { t } = useI18n();
+  const all = useApi<All>(`/api/companies/${books.company.id}/document-settings`);
+  if (all.error) return <ErrorNote error={all.error} onRetry={all.reload} />;
+  if (!all.data) return <Loading />;
+  const d = all.data;
+  return (
+    <>
+      {!d.canEdit && <div className="notice" id="cs-readonly">{t('cs.adminOnly')}</div>}
+      <LogoCard books={books} d={d} reload={all.reload} />
+      <BrandCard books={books} d={d} reload={all.reload} />
+      <DocsCard books={books} d={d} reload={all.reload} />
+      <BankCard books={books} d={d} reload={all.reload} />
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ the logo
+function LogoCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const file = useRef<HTMLInputElement>(null);
+  const changed = () => { reload(); window.dispatchEvent(new Event('nb-branding')); };   // the logo at the top of the app follows
+  const logo = d.branding.logo;
+  const pick = async (f?: File) => {
+    if (!f) return;
+    if (!/\.(png|jpe?g)$/i.test(f.name) || !['image/png', 'image/jpeg'].includes(f.type)) { void run(async () => { throw new Error('type'); }); return; }
+    if (f.size > LOGO_MAX_BYTES) { void run(async () => { throw new Error('size'); }); return; }
+    const data = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (b) => String.fromCharCode(b)).join(''));
+    void run(() => api(`/api/companies/${books.company.id}/logo`, { body: { fileName: f.name, data } }), logo ? t('cs.logoReplaced') : t('cs.logoSaved'), changed);
+    if (file.current) file.current.value = '';
+  };
+  return (
+    <div className="card" id="cs-logo">
+      <h2>{t('cs.logo')}</h2>
+      <div className="small mut">{t('cs.logoHint')}</div>
+      {note}
+      <div className="cs-logo-box">
+        {logo ? <img id="cs-logo-img" alt={t('cs.logoAlt')} src={`/api/companies/${books.company.id}/logo?v=${logo.sha256.slice(0, 12)}`} width={Math.min(logo.width, 240)} />
+          : <div className="cs-monogram" id="cs-logo-none" aria-label={t('cs.noLogo')}>{initials(books.company.name)}</div>}
+        <div className="small mut">{logo ? t('cs.logoInfo', { w: logo.width, h: logo.height, kb: Math.max(1, Math.round(logo.size / 1024)) }) : t('cs.noLogoText')}</div>
+      </div>
+      {d.canEdit && (
+        <div className="actions">
+          <label className="b p" id="cs-logo-upload-label">{logo ? t('cs.logoReplace') : t('cs.logoUpload')}
+            <input ref={file} id="cs-logo-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} /></label>
+          {logo && <button className="b" id="cs-logo-remove" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/logo/remove`, { body: {} }), t('cs.logoRemoved'), changed)}>{t('cs.logoRemove')}</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => Array.from(w)[0]!.toUpperCase()).join('');
+
+// ------------------------------------------------------------------ accent colour, made-with line and address parts
+function BrandCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const b = d.branding;
+  const [f, setF] = useState({ accentColor: b.accentColor, showMadeWith: b.showMadeWith, buildingNumber: b.buildingNumber ?? '', street: b.street ?? '', district: b.district ?? '', postalCode: b.postalCode ?? '', additionalNumber: b.additionalNumber ?? '' });
+  const set = (k: keyof typeof f, v: string | boolean) => setF({ ...f, [k]: v });
+  const accentOk = isHexColour(f.accentColor) && accentReadable(f.accentColor);
+  const save = (e: FormEvent) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/branding`, { body: f }), t('cs.saved'), reload); };
+  const ro = !d.canEdit;
+  return (
+    <form className="card" id="cs-brand" onSubmit={save}>
+      <h2>{t('cs.brand')}</h2>
+      {note}
+      <div className="row">
+        <label className="f">{t('cs.accent')}
+          <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input type="color" id="cs-accent-picker" aria-label={t('cs.accent')} disabled={ro} value={isHexColour(f.accentColor) ? f.accentColor : DEFAULT_ACCENT} onChange={(e) => set('accentColor', e.target.value.toUpperCase())} />
+            <input id="cs-accent" dir="ltr" disabled={ro} value={f.accentColor} onChange={(e) => set('accentColor', e.target.value)} style={{ maxWidth: 120 }} />
+            <span className="cs-swatch" style={{ background: isHexColour(f.accentColor) ? f.accentColor : DEFAULT_ACCENT }}>{t('cs.accentSample')}</span>
+          </span>
+          {!accentOk && <small className="mut" id="cs-accent-warn">{t('cs.accentLight')}</small>}
+        </label>
+        <label className="check"><input type="checkbox" id="cs-madewith" disabled={ro} checked={f.showMadeWith} onChange={(e) => set('showMadeWith', e.target.checked)} />{t('cs.madeWith')}</label>
+      </div>
+      <h3>{t('cs.address')}</h3>
+      <div className="small mut">{t('cs.addressHint')}</div>
+      <div className="row">
+        <label className="f">{t('cs.building')}<input id="cs-building" dir="ltr" inputMode="numeric" disabled={ro} value={f.buildingNumber} onChange={(e) => set('buildingNumber', e.target.value)} /></label>
+        <label className="f">{t('cs.street')}<input id="cs-street" disabled={ro} value={f.street} onChange={(e) => set('street', e.target.value)} /></label>
+        <label className="f">{t('cs.district')}<input id="cs-district" disabled={ro} value={f.district} onChange={(e) => set('district', e.target.value)} /></label>
+        <label className="f">{t('cs.postal')}<input id="cs-postal" dir="ltr" inputMode="numeric" disabled={ro} value={f.postalCode} onChange={(e) => set('postalCode', e.target.value)} /></label>
+        <label className="f">{t('cs.additional')}<input id="cs-additional" dir="ltr" inputMode="numeric" disabled={ro} value={f.additionalNumber} onChange={(e) => set('additionalNumber', e.target.value)} /></label>
+      </div>
+      {d.canEdit && <div className="actions"><button className="b p" id="cs-brand-save" disabled={busy || !accentOk}>{t('save')}</button></div>}
+    </form>
+  );
+}
+
+// ------------------------------------------------------------------ defaults for each document type
+const TYPE_KEYS: Record<string, Key> = { tax_invoice: 'cs.t.tax_invoice', quotation: 'cs.t.quotation', simplified_invoice: 'cs.t.simplified_invoice', credit_note: 'cs.t.credit_note',
+  debit_note: 'cs.t.debit_note', payment_receipt: 'cs.t.payment_receipt', statement: 'cs.t.statement', purchase_order: 'cs.t.purchase_order' };
+function DocsCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  return (
+    <div className="card" id="cs-docs">
+      <h2>{t('cs.docs')}</h2>
+      <div className="small mut">{t('cs.docsHint', { days: d.documents.companyTerms })}</div>
+      {note}
+      {d.documents.types.map((x) => <DocRow key={x.docType} books={books} x={x} canEdit={d.canEdit} busy={busy} run={run} reload={reload} />)}
+    </div>
+  );
+}
+function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks; x: All['documents']['types'][number]; canEdit: boolean; busy: boolean; run: ReturnType<typeof useAction>['run']; reload: () => void }) {
+  const { t } = useI18n();
+  const [f, setF] = useState({ paymentTermsDays: x.paymentTermsDays === null ? '' : String(x.paymentTermsDays), notesEn: x.notesEn ?? '', notesAr: x.notesAr ?? '', paper: x.paper });
+  const ro = !canEdit;
+  return (
+    <form className="inset cs-doc" id={`cs-doc-${x.docType}`} style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/document-settings/${x.docType}`, { body: f }), t('cs.saved'), reload); }}>
+      <b>{t(TYPE_KEYS[x.docType]!)}</b>
+      <div className="row">
+        <label className="f">{t('cs.terms')}<input inputMode="numeric" dir="ltr" disabled={ro} id={`cs-terms-${x.docType}`} value={f.paymentTermsDays} placeholder={t('cs.termsDefault')} onChange={(e) => setF({ ...f, paymentTermsDays: e.target.value.replace(/\D/g, '') })} /></label>
+        {x.papers.length > 1 && <label className="f">{t('cs.paper')}<select id={`cs-paper-${x.docType}`} disabled={ro} value={f.paper} onChange={(e) => setF({ ...f, paper: e.target.value as Paper })}>
+          <option value="a4">A4</option><option value="80mm">{t('cs.paper80')}</option></select></label>}
+      </div>
+      <div className="row">
+        <label className="f">{t('cs.notesEn')}<textarea rows={2} disabled={ro} id={`cs-notes-en-${x.docType}`} value={f.notesEn} onChange={(e) => setF({ ...f, notesEn: e.target.value })} /></label>
+        <label className="f">{t('cs.notesAr')}<textarea rows={2} dir="rtl" disabled={ro} id={`cs-notes-ar-${x.docType}`} value={f.notesAr} onChange={(e) => setF({ ...f, notesAr: e.target.value })} /></label>
+      </div>
+      {canEdit && <div className="actions"><button className="b small p" id={`cs-doc-save-${x.docType}`} disabled={busy}>{t('save')}</button></div>}
+    </form>
+  );
+}
+
+// ------------------------------------------------------------------ the company's own bank details
+function BankCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const [f, setF] = useState({ bankName: d.bank.bankName ?? '', accountName: d.bank.accountName ?? '', iban: d.bank.iban ?? '', swift: d.bank.swift ?? '', showOnDocuments: d.bank.showOnDocuments });
+  const sa = d.branding.country === 'SA';
+  const ibanBad = sa && f.iban.trim() !== '' && !isValidSaIban(f.iban);
+  const ro = !d.canEdit;
+  return (
+    <form className="card" id="cs-bank" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/bank-details`, { body: f }), t('cs.saved'), reload); }}>
+      <h2>{t('cs.bank')}</h2>
+      <div className="small mut">{t('cs.bankHint')}</div>
+      {note}
+      <div className="row">
+        <label className="f">{t('cs.bankName')}<input id="cs-bank-name" disabled={ro} value={f.bankName} onChange={(e) => setF({ ...f, bankName: e.target.value })} /></label>
+        <label className="f">{t('cs.accountName')}<input id="cs-account-name" disabled={ro} value={f.accountName} onChange={(e) => setF({ ...f, accountName: e.target.value })} /></label>
+        <label className="f">{t('cs.iban')}<input id="cs-iban" dir="ltr" disabled={ro} value={f.iban} onChange={(e) => setF({ ...f, iban: e.target.value })} />
+          {ibanBad && <small className="mut" id="cs-iban-warn">{t('cs.ibanBad')}</small>}</label>
+        <label className="f">{t('cs.swift')}<input id="cs-swift" dir="ltr" disabled={ro} value={f.swift} onChange={(e) => setF({ ...f, swift: e.target.value })} /></label>
+      </div>
+      <label className="check"><input type="checkbox" id="cs-bank-show" disabled={ro} checked={f.showOnDocuments} onChange={(e) => setF({ ...f, showOnDocuments: e.target.checked })} />{t('cs.bankShow')}</label>
+      {d.canEdit && <div className="actions"><button className="b p" id="cs-bank-save" disabled={busy || ibanBad}>{t('save')}</button></div>}
+    </form>
+  );
+}

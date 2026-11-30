@@ -2078,3 +2078,73 @@ describe('Rooms contract options', () => {
     await waitForText(rooms, 'Browser Guest');
   });
 });
+
+// Settings > Company (db/migrations/0097): the logo, on the real screens.
+describe('Settings: the company logo', () => {
+  let solo: { email: string; firm: string; company: string };
+  let viewerEmail: string | undefined;
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    await db.query(`UPDATE client_roles SET can_manage_users = true WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query('DELETE FROM company_logo_files WHERE company_id = $1', [solo.company]);
+    await db.query('DELETE FROM company_logos WHERE company_id = $1', [solo.company]);
+    viewerEmail = (await db.query(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.company_id = $1 AND u.kind = 'client' AND m.role = 'client_viewer' AND u.status = 'active' LIMIT 1`, [company])).rows[0]?.email;
+  });
+
+  it('the administrator uploads a PNG: it is resized, shown in the settings and at the top of the app, then replaced and removed', async () => {
+    const sharp = (await import('sharp')).default;
+    const big = await sharp({ create: { width: 1500, height: 500, channels: 4, background: { r: 15, g: 118, b: 110, alpha: 0.6 } } }).png().toBuffer();
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-logo').waitFor({ timeout: 15000 });
+    expect(await p.locator('#cs-logo-none').count()).toBe(1);                                  // no logo yet: the monogram
+    await p.locator('#cs-logo-file').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: big });
+    await p.locator('#cs-logo-img').waitFor({ timeout: 15000 });
+    expect(await p.locator('#cs-logo').innerText()).toContain('600 × 200');
+    await p.locator('#company-logo').waitFor({ timeout: 15000 });                              // at the top of the app, the name is its alternative text
+    expect(await p.locator('#company-logo').getAttribute('alt')).toBeTruthy();
+    const stored = (await db.query(`SELECT content_type, width, height FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0];
+    expect(stored).toEqual({ content_type: 'image/png', width: 600, height: 200 });
+    // an SVG and a file that is too large are refused with a plain message, and nothing changes
+    await p.locator('#cs-logo-file').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await p.locator('#cs-logo [role=alert]').waitFor({ timeout: 10000 });
+    expect((await db.query(`SELECT width FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0].width).toBe(600);
+    await p.locator('#cs-logo-file').setInputFiles({ name: 'second.png', mimeType: 'image/png', buffer: await sharp({ create: { width: 300, height: 300, channels: 3, background: '#123456' } }).png().toBuffer() });
+    await expect.poll(async () => (await db.query(`SELECT width FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0]?.width, { timeout: 15000 }).toBe(300);   // replaced
+    await p.locator('#cs-logo-remove').click();
+    await p.locator('#cs-logo-none').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0].n).toBe(0);
+    expect((await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'company_logos'`, [solo.company])).rows[0].n).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the accent colour must carry white text, and the settings read right to left in Arabic and fit a phone', async () => {
+    const { page: p } = await newPage(390);
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-accent').fill('#FFFF00');
+    await p.locator('#cs-accent-warn').waitFor();
+    expect(await p.locator('#cs-brand-save').isDisabled()).toBe(true);
+    await p.locator('#cs-accent').fill('#1D4ED8');
+    expect(await p.locator('#cs-brand-save').isDisabled()).toBe(false);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForTimeout(900);
+    expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await p.locator('#cs-logo h2').innerText()).toBe('شعار الشركة');
+  });
+
+  it('a person who is not an administrator sees the settings but cannot change them', async () => {
+    if (!viewerEmail) return;
+    const { page: v } = await newPage();
+    await signIn(v, viewerEmail);
+    await v.goto(`${BASE}/c/${company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await v.locator('#cs-readonly').waitFor({ timeout: 15000 });
+    expect(await v.locator('#cs-logo-file').count()).toBe(0);
+    expect(await v.locator('#cs-brand-save').count()).toBe(0);
+    expect(await v.locator('#cs-accent').isDisabled()).toBe(true);
+  });
+});

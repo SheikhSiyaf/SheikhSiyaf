@@ -1108,3 +1108,10 @@ a.b.big { font-size: 17px; padding: 13px 30px; border-radius: 12px; box-shadow: 
   .zi-lines tr, .zi-bottom, .zi-party, .zi-qr { break-inside: avoid; }
   .zi-lines th, .zi-totals .grand td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Settings > Company */
+.cs-logo-box { display: flex; align-items: center; gap: 14px; margin: 10px 0; flex-wrap: wrap; }
+.cs-logo-box img { max-width: 240px; height: auto; border: 1px solid var(--line, #d6e0e5); border-radius: 8px; padding: 6px; background: #fff; }
+.cs-monogram { width: 56px; height: 56px; border-radius: 14px; background: #0f766e; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.1rem; }
+.cs-swatch { display: inline-block; padding: 4px 10px; border-radius: 8px; color: #fff; font-size: .85rem; }
+.cs-badge img { vertical-align: middle; max-width: 120px; object-fit: contain; }

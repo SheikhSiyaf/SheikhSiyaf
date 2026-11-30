@@ -11,9 +11,15 @@ const bal = async (code: string, co = () => f.a.id) => (await owner.query(`SELEC
   JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = $2`, [co(), code])).rows[0].v as string;
 const acct = async (id: string) => (await owner.query('SELECT code, type, name FROM accounts WHERE id = $1', [id])).rows[0] as { code: string; type: string; name: string };
 const form = (v: string) => owner.query('UPDATE companies SET legal_form = $2 WHERE id = $1', [f.a.id, v]);
-const clean = async () => { for (const t of ['owner_transactions', 'ownership_holdings', 'owners']) await owner.query(`ALTER TABLE ${t} DISABLE TRIGGER USER`); await owner.query('DELETE FROM owner_transactions WHERE company_id = $1', [f.a.id]);
-  await owner.query('DELETE FROM ownership_holdings WHERE company_id = $1', [f.a.id]); await owner.query('DELETE FROM owners WHERE company_id = $1', [f.a.id]);
-  for (const t of ['owner_transactions', 'ownership_holdings', 'owners']) await owner.query(`ALTER TABLE ${t} ENABLE TRIGGER USER`); };
+// Triggers are skipped on ONE connection with session_replication_role (no ALTER TABLE, so no table locks that could deadlock other test files running at the same time).
+const clean = async () => {
+  const c = await owner.connect();
+  try {
+    await c.query("SET session_replication_role = 'replica'");
+    for (const t of ['owner_transactions', 'ownership_holdings', 'owners']) await c.query(`DELETE FROM ${t} WHERE company_id = $1`, [f.a.id]);
+    await c.query("SET session_replication_role = 'origin'");
+  } finally { c.release(); }
+};
 const person = (name: string) => as(f.staff, (db) => O.saveOwner(db, f.a.id, { name, nameAr: `${name} ع` }));
 const hold = (date: string, rows: { ownerId: string; shares?: string; percent?: string }[]) => as(f.staff, (db) => O.setHoldings(db, f.a.id, { effectiveFrom: date, holdings: rows }));
 

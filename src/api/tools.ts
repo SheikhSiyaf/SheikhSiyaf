@@ -8,6 +8,7 @@ import * as Mail from '../books/emailService.js';
 import { issueDocument } from '../books/documentsService.js';
 import * as A from '../books/approvalsService.js';
 import { sendAfterIssue } from './einvoice.js';
+import { statementPdf } from '../books/documentPdf.js';
 
 type P = { id: string };
 type Q = { Params: P; Querystring: Record<string, string | undefined> };
@@ -49,6 +50,12 @@ export function registerToolRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   // statements and reminders
   app.get<Q>('/api/companies/:id/statement', async (req) => inCompany(req, req.params.id, (db, c) =>
     T.statement(db, c, uuidParam(String(req.query.contact ?? '')), dateParam(req.query.from, `${today().slice(0, 4)}-01-01`), dateParam(req.query.to, today()))));
+  // the statement as a PDF made on the server (PDF phase D)
+  app.get<Q>('/api/companies/:id/statement/pdf', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, (db, c) => statementPdf(db, c, uuidParam(String(req.query.contact ?? '')), dateParam(req.query.from, `${today().slice(0, 4)}-01-01`), dateParam(req.query.to, today())));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.post<{ Params: P; Body: { contactId?: string; from?: string; to?: string; email?: string; message?: string } }>('/api/companies/:id/statement/email', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await T.emailStatement(db, c, uuidParam(String(req.body?.contactId ?? '')),
       { from: dateParam(req.body?.from, ''), to: dateParam(req.body?.to, today()), email: req.body?.email, message: req.body?.message }) })));

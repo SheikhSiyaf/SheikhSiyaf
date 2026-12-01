@@ -2418,6 +2418,13 @@ describe('Tax document PDFs (server-made)', () => {
     const a4 = await get(inv.id);
     expect(a4.status).toBe(200); expect(a4.type).toContain('application/pdf'); expect(a4.head).toBe('%PDF-'); expect(a4.size).toBeGreaterThan(5000);
     expect((await get(inv.id, '?paper=80mm')).status).toBe(200);
+    expect((await get(inv.id)).size).toBeGreaterThan(5000);
+    const pay = (await db.query(`SELECT id FROM payments WHERE company_id = $1 AND voided_at IS NULL ORDER BY created_at LIMIT 1`, [solo.company])).rows[0];
+    const cust = (await db.query(`SELECT contact_id FROM documents WHERE id = $1`, [inv.id])).rows[0];
+    const raw = (url: string) => p.evaluate(async (u) => { const r = await fetch(u); const b = new Uint8Array(await r.arrayBuffer()); return { status: r.status, type: r.headers.get('content-type'), head: String.fromCharCode(...b.slice(0, 5)), text: new TextDecoder('latin1').decode(b) }; }, url);
+    if (pay) { const r = await raw(`/api/payments/${pay.id}/pdf`); expect(r.status).toBe(200); expect(r.head).toBe('%PDF-'); expect(r.text).toContain('pdfaid:part>3<'); }
+    const st = await raw(`/api/companies/${solo.company}/statement/pdf?contact=${cust.contact_id}&from=2026-01-01&to=2026-12-31`);
+    expect(st.status).toBe(200); expect(st.type).toContain('application/pdf'); expect(st.head).toBe('%PDF-'); expect(st.text).toContain('pdfaid:conformance>B<');
     if (foreign) expect((await get(foreign.id)).status).toBe(404);
     expect((await get('00000000-0000-4000-8000-000000000000')).status).toBe(404);
   });

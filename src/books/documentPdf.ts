@@ -2,11 +2,16 @@
 // colour, bank details and notes from phase A, the QR the e-invoice carries) and hands it to the renderer (src/pdf/taxDocument.ts).
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { zatcaQrPayload, zatcaTimestamp } from '../einvoice/zatcaQr.js';
+import { zatcaQrPayload, zatcaTimestamp, readZatcaQr } from '../einvoice/zatcaQr.js';
 import { invoiceData, forDocument } from './einvoiceService.js';
 import * as D from './companyDocsService.js';
 import * as R from './companyDocsRules.js';
-import { renderTaxDocument, type TaxKind } from '../pdf/taxDocument.js';
+import { toCents, fromCents } from '../einvoice/invoiceData.js';
+import { renderTaxDocument, TITLES, type TaxKind } from '../pdf/taxDocument.js';
+import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
+import { toPdfA3 } from '../pdf/pdfa.js';
+import { getPayment } from './documentsService.js';
+import { statement } from './toolsService.js';
 
 const bad = (m: string, k?: string): never => { throw new HttpError(400, m, k); };
 
@@ -14,11 +19,13 @@ const bad = (m: string, k?: string): never => { throw new HttpError(400, m, k); 
 export function kindOf(type: string, buyerVatNumber: string | null | undefined): TaxKind | null {
   if (type === 'credit_note') return 'credit_note';
   if (type === 'debit_note') return 'debit_note';
+  if (type === 'quotation') return 'quotation';
+  if (type === 'purchase_order') return 'purchase_order';
   if (type === 'invoice') return buyerVatNumber ? 'tax_invoice' : 'simplified_invoice';
   return null;
 }
 
-export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array }> {
+export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
   const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
   if (!d) throw new HttpError(404, 'Not found.', 'err.notFound');
   if (d.status === 'draft' || !d.number) bad('Issue the document first: the PDF carries its number and QR code.', 'err.pdfDraft');
@@ -27,11 +34,11 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
   if (!kind) bad('This kind of document has no tax PDF.', 'err.pdfType');
   const companyId = d.company_id as string;
   const [branding, settings, bank, logo] = await Promise.all([D.getBranding(db, companyId), D.getDocSettings(db, companyId), D.getBank(db, companyId), D.getLogo(db, companyId)]);
-  const setting = settings.types.find((t) => t.docType === kind)!;
+  const setting = settings.types.find((t) => t.docType === kind)!;   // quotation and purchase_order have their own defaults
   const paper = (R.papersFor(kind as R.DocType) as string[]).includes(String(opts.paper)) ? String(opts.paper) as R.Paper : (setting.paper as R.Paper);
   // the QR: ZATCA's (cleared) code or the stamped one when the e-invoice has one, else the phase 1 code. Only Saudi companies print one.
   let qr: string | null = null, notCleared = false;
-  if (country === 'SA') {
+  if (country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order') {
     const e = (await forDocument(db, documentId))[0];
     notCleared = Boolean(e?.notCleared);
     qr = e?.printQr
@@ -45,5 +52,51 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
     qr, notCleared, idLabel: country === 'AE' ? 'TRN' : 'VAT',
   });
-  return { fileName: `${String(d.number).replace(/[^\w.-]/g, '_')}.pdf`, bytes };
+  const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'
+    ? (await db.query(`SELECT cleared_xml, xml FROM einvoices WHERE document_id = $1 AND scheme = 'zatca' ORDER BY created_at DESC LIMIT 1`, [documentId])).rows[0] : null;
+  const xmlText: string | null = einv?.cleared_xml ?? einv?.xml ?? null;
+  const safe = String(d.number).replace(/[^\w.-]/g, '_');
+  const title = `${TITLES[kind!][0]} ${d.number}`;
+  const archived = await toPdfA3(bytes, { title, author: data.seller.name, subject: TITLES[kind!][0], lang: 'en', created: new Date(),
+    attachment: xmlText ? { fileName: `${safe}.xml`, content: xmlText, description: 'ZATCA e-invoice (UBL 2.1 XML)' } : null });
+  return { fileName: `${safe}.pdf`, bytes: archived, xmlAttached: Boolean(xmlText), qrTags: qr ? Object.keys(readZatcaQr(qr)).length : 0 };
+}
+
+/** What every document of a company shares: the name, tax number, logo, colour and notes. */
+async function brand(db: Db, companyId: string, docType: R.DocType) {
+  const co = (await db.query('SELECT name, name_ar AS "nameAr", vat_number AS "vatNumber", currency FROM companies WHERE id = $1', [companyId])).rows[0];
+  if (!co) throw new HttpError(404, 'Not found.', 'err.notFound');
+  const [branding, settings, logo] = await Promise.all([D.getBranding(db, companyId), D.getDocSettings(db, companyId), D.getLogo(db, companyId)]);
+  const setting = settings.types.find((t) => t.docType === docType)!;
+  const lk = logo ? R.logoKind(logo.data) : null;
+  return { currency: co.currency as string, brand: { sellerName: co.name as string, sellerNameAr: co.nameAr as string | null, vatNumber: co.vatNumber as string | null, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
+    logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: (lk === 'png' ? 'png' : 'jpg') as 'png' | 'jpg' } : null, notesEn: setting.notesEn, notesAr: setting.notesAr } };
+}
+
+/** A payment receipt (money in), payment voucher (money out) or refund voucher. */
+export async function paymentReceiptPdf(db: Db, paymentId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const p = await getPayment(db, paymentId);
+  const { brand: b, currency } = await brand(db, p.companyId, 'payment_receipt');
+  const c = (await db.query('SELECT name_ar AS "nameAr", vat_number AS "vatNumber" FROM contacts WHERE id = $1', [p.contactId])).rows[0] ?? {};
+  const foreign = p.currency && p.currency !== currency;
+  const allocated = (p.allocations as { amount: string; fxAmount: string | null }[]).reduce((t, a) => t + toCents(foreign ? (a.fxAmount ?? a.amount) : a.amount), 0n);
+  const amount = foreign ? (p.fxAmount ?? p.amount) : p.amount;
+  const bytes = await renderReceipt({ ...b, number: p.number, date: p.date, direction: p.direction, isRefund: Boolean(p.isRefund), voided: Boolean(p.voidedAt), amount, currency: foreign ? p.currency : currency,
+    method: p.method, reference: p.reference ?? null, accountName: p.accountName ?? null, party: { name: p.contactName, nameAr: c.nameAr ?? null, vatNumber: c.vatNumber ?? null },
+    allocations: (p.allocations as { number: string; issueDate: string; grossTotal: string; fxGrossTotal: string | null; amount: string; fxAmount: string | null }[])
+      .map((a) => ({ number: a.number, issueDate: a.issueDate, total: foreign ? (a.fxGrossTotal ?? a.grossTotal) : a.grossTotal, applied: foreign ? (a.fxAmount ?? a.amount) : a.amount })),
+    unallocated: fromCents(toCents(amount) - allocated) });
+  const archived = await toPdfA3(bytes, { title: `${p.number}`, author: b.sellerName, subject: 'Payment', lang: 'en', created: new Date() });
+  return { fileName: `${String(p.number).replace(/[^\w.-]/g, '_')}.pdf`, bytes: archived };
+}
+
+/** A customer's statement of account for a period. */
+export async function statementPdf(db: Db, companyId: string, contactId: string, from: string, to: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const s = await statement(db, companyId, contactId, from, to);
+  const { brand: b, currency } = await brand(db, companyId, 'statement');
+  const l = s.ledger as unknown as { opening: string; closing: string; rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[] };
+  const bytes = await renderStatement({ ...b, currency, from, to, printedOn: new Date().toISOString().slice(0, 10), customer: { name: s.customer.name, nameAr: s.customer.nameAr ?? null, vatNumber: s.customer.vatNumber ?? null },
+    opening: l.opening, closing: l.closing, rows: l.rows, open: s.open.map((o) => ({ number: o.number, dueDate: o.dueDate ?? null, amountDue: o.amountDue, daysOverdue: o.daysOverdue })), aging: s.aging as Record<string, string> });
+  const archived = await toPdfA3(bytes, { title: `Statement of account ${to}`, author: b.sellerName, subject: 'Statement of account', lang: 'en', created: new Date() });
+  return { fileName: `statement-${to}.pdf`, bytes: archived };
 }

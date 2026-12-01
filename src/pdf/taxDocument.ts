@@ -6,7 +6,7 @@ import { PdfDoc, pageLabel, type Weight } from './engine.js';
 import { amountInWords } from './words.js';
 import { addMoney, toCents, type EInvoiceData, type ELine, type VatCode } from '../einvoice/invoiceData.js';
 
-export type TaxKind = 'tax_invoice' | 'simplified_invoice' | 'credit_note' | 'debit_note';
+export type TaxKind = 'tax_invoice' | 'simplified_invoice' | 'credit_note' | 'debit_note' | 'quotation' | 'purchase_order';
 export interface TaxDocInput {
   kind: TaxKind; paper: 'a4' | '80mm';
   data: EInvoiceData;
@@ -23,6 +23,7 @@ export interface TaxDocInput {
 export const TITLES: Record<TaxKind, [string, string]> = {
   tax_invoice: ['Tax Invoice', 'فاتورة ضريبية'], simplified_invoice: ['Simplified Tax Invoice', 'فاتورة ضريبية مبسطة'],
   credit_note: ['Credit Note', 'إشعار دائن'], debit_note: ['Debit Note', 'إشعار مدين'],
+  quotation: ['Quotation', 'عرض سعر'], purchase_order: ['Purchase Order', 'أمر شراء'],
 };
 /** Every label printed, English then Arabic. (Listed in docs/PDF_ARABIC_STRINGS.md for a native speaker.) */
 export const L = {
@@ -33,6 +34,7 @@ export const L = {
   totNet: ['Total (excluding VAT)', 'الإجمالي (غير شامل الضريبة)'], totVat: ['Total VAT', 'إجمالي الضريبة'], totGross: ['Total (including VAT)', 'الإجمالي (شامل الضريبة)'],
   prepaid: ['Advance payments deducted', 'الدفعات المقدمة المخصومة'], words: ['Amount in words', 'المبلغ كتابةً'], bank: ['Bank details', 'البيانات البنكية'], iban: ['IBAN', 'رقم الآيبان'],
   notes: ['Notes', 'ملاحظات'], madeWith: ['Created with Nusuh Books', 'أُنشئ بواسطة نصوح بوكس'], qrNote: ['ZATCA QR code', 'رمز هيئة الزكاة والضريبة والجمارك'],
+  validUntil: ['Valid until', 'صالح حتى'], delivery: ['Delivery date', 'تاريخ التسليم'], from: ['From', 'من'], preparedFor: ['Prepared for', 'مقدم إلى'], poBuyer: ['Buyer (ordering)', 'المشتري (الطالب)'], supplier: ['Supplier', 'المورد'],
   notCleared: ['Not yet cleared by ZATCA', 'لم تعتمدها الهيئة بعد'], zero: ['Zero-rated', 'نسبة صفرية'], exempt: ['Exempt', 'معفاة'], oos: ['Outside the scope of VAT', 'خارج نطاق الضريبة'],
 } as const;
 
@@ -95,11 +97,14 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
     doc.hline(X, X + W, doc.y - 4, { color: i.accent, width: 1.5 });
 
     // ---- the document facts: English label, value, Arabic label
-    const facts: [readonly [string, string], string][] = [[L.number, d.number], [L.issue, d.issueDate], [L.time, d.issueTime]];
+    const facts: [readonly [string, string], string][] = [[L.number, d.number], [L.issue, d.issueDate]];
+    if (i.kind !== 'quotation' && i.kind !== 'purchase_order') facts.push([L.time, d.issueTime]);
     if (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice') facts.push([L.supply, d.supplyDate]);
     if (d.dueDate && (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice')) facts.push([L.due, d.dueDate]);
+    if (d.dueDate && i.kind === 'quotation') facts.push([L.validUntil, d.dueDate]);
+    if (d.dueDate && i.kind === 'purchase_order') facts.push([L.delivery, d.dueDate]);
     if (d.original) facts.push([L.original, `${d.original.number} · ${d.original.issueDate}`]);
-    if (i.paymentTermsDays != null && (i.kind === 'tax_invoice')) facts.push([L.terms, `${i.paymentTermsDays} ${L.days[0]}`]);
+    if (i.paymentTermsDays != null && (i.kind === 'tax_invoice' || i.kind === 'quotation' || i.kind === 'purchase_order')) facts.push([L.terms, `${i.paymentTermsDays} ${L.days[0]}`]);
     for (const [lab, val] of facts) {
       if (doc.ensure(16)) doc.y += 0;
       doc.line(lab[0], { x: X, y: doc.y, w: 150, size: 9, color: GREY });
@@ -136,11 +141,12 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
       void h;
       return used + 8;
     };
-    const hS = box(L.seller, d.seller, X, 0, false), hB = box(L.buyer, d.buyer, X + half + 12, 0, false), bh = Math.max(hS, hB);
+    const [labL, labR] = i.kind === 'quotation' ? [L.from, L.preparedFor] : i.kind === 'purchase_order' ? [L.poBuyer, L.supplier] : [L.seller, L.buyer];
+    const hS = box(labL, d.seller, X, 0, false), hB = box(labR, d.buyer, X + half + 12, 0, false), bh = Math.max(hS, hB);
     doc.ensure(bh + 10);
     doc.rect(X, doc.y, half, bh, { stroke: RULE });
     doc.rect(X + half + 12, doc.y, half, bh, { stroke: RULE });
-    box(L.seller, d.seller, X, bh, true); box(L.buyer, d.buyer, X + half + 12, bh, true);
+    box(labL, d.seller, X, bh, true); box(labR, d.buyer, X + half + 12, bh, true);
     doc.y += bh + 12;
 
     // ---- lines

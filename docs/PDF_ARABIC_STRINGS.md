@@ -74,3 +74,70 @@ The tax invoice, simplified tax invoice, credit note and debit note print every 
 | Exempt | معفاة | label (exempt) |
 | Outside the scope of VAT | خارج نطاق الضريبة | label (oos) |
 | Amount due | المبلغ المستحق | totals, after advance payments |
+
+## Quotation, purchase order, receipt and statement (Phase D)
+Please check each Arabic line. The quotation and purchase order use the tax-document labels above plus these.
+
+| English | Arabic | Where |
+|---|---|---|
+| Quotation | عرض سعر | document title |
+| Purchase Order | أمر شراء | document title |
+| Valid until | صالح حتى | label (validUntil) |
+| Delivery date | تاريخ التسليم | label (delivery) |
+| From | من | label (from) |
+| Prepared for | مقدم إلى | label (preparedFor) |
+| Buyer (ordering) | المشتري (الطالب) | label (poBuyer) |
+| Supplier | المورد | label (supplier) |
+| Payment Receipt | سند قبض | label (receipt) |
+| Payment Voucher | سند صرف | label (voucher) |
+| Refund Voucher | سند رد مبلغ | label (refundIn) |
+| Refund Receipt | إيصال استرداد | label (refundOut) |
+| Statement of Account | كشف حساب | label (statement) |
+| Number | الرقم | label (number) |
+| Date | التاريخ | label (date) |
+| Payment method | طريقة الدفع | label (method) |
+| Reference | المرجع | label (ref) |
+| Account | الحساب | label (account) |
+| Received from | استلمنا من | label (receivedFrom) |
+| Paid to | دفعنا إلى | label (paidTo) |
+| Amount | المبلغ | label (amount) |
+| Amount in words | المبلغ كتابةً | label (words) |
+| Applied to | مسدد على | label (applied) |
+| Document no. | رقم المستند | label (docNo) |
+| Date | التاريخ | label (docDate) |
+| Document total | إجمالي المستند | label (docTotal) |
+| Applied | المسدد | label (appliedAmt) |
+| Not applied to a document | غير مسدد على مستند | label (unallocated) |
+| VOIDED | ملغى | label (voided) |
+| Received by | المستلم | label (signed) |
+| Signature | التوقيع | label (signature) |
+| Period | الفترة | label (period) |
+| Customer | العميل | label (customer) |
+| Opening balance | الرصيد الافتتاحي | label (opening) |
+| Balance due | الرصيد المستحق | label (closing) |
+| Total charged | إجمالي المدين | label (debits) |
+| Total received | إجمالي الدائن | label (credits) |
+| Description | البيان | label (desc) |
+| Debit | مدين | label (debit) |
+| Credit | دائن | label (credit) |
+| Balance | الرصيد | label (balance) |
+| Open invoices | الفواتير المفتوحة | label (openInv) |
+| Due date | تاريخ الاستحقاق | label (due) |
+| Amount due | المبلغ المستحق | label (amtDue) |
+| Days overdue | أيام التأخير | label (overdue) |
+| Age of what is due | أعمار الذمم | label (aging) |
+| Not yet due | غير مستحق | label (current) |
+| 1–30 days | 1–30 يوماً | label (d30) |
+| 31–60 days | 31–60 يوماً | label (d60) |
+| 61–90 days | 61–90 يوماً | label (d90) |
+| Over 90 days | أكثر من 90 يوماً | label (d90p) |
+| VAT no. | الرقم الضريبي | label (vat) |
+| Notes | ملاحظات | label (notes) |
+| Created with Nusuh Books | أُنشئ بواسطة نصوح بوكس | label (madeWith) |
+| Nothing is due. | لا يوجد مبلغ مستحق. | label (none) |
+| Bank transfer | تحويل بنكي | payment method |
+| Cash | نقداً | payment method |
+| Card | بطاقة | payment method |
+| Cheque | شيك | payment method |
+| Other | أخرى | payment method |
+

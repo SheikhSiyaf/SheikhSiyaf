@@ -9,6 +9,7 @@ import { vatForLine } from '../../../src/vat/vat.ts';
 import * as Pay from '../../../src/books/payroll.ts';
 import { periodsFor, pct as rpct } from '../../../src/books/reportsService.ts';
 import { CHART_TEMPLATE, SYSTEM_ACCOUNTS } from '../../../src/books/chartTemplate.ts';
+import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import {
@@ -63,6 +64,14 @@ const firms: Firm[] = [];
 let acting: string | null = null;
 const rolesDb: ClientRole[] = [];
 /** The first active role with the same base, for a client user added without one. */
+// A staffing company for the Manpower rental module (demo only; the shared demo data of the server stays as it is).
+const GULF = { key: 'gulfstaff', name: 'Gulf Staffing Services', nameAr: 'الخليج لتوريد العمالة', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010998877', vatNumber: '310555666700003',
+  legalForm: 'LLC', address: 'Second Industrial City, Riyadh', city: 'Riyadh', invoicePrefix: 'GSS-', industry: 'services' as const };
+const ALL_COMPANIES = [...DEMO_COMPANIES, GULF] as typeof DEMO_COMPANIES;
+const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff'] } : u)),
+  { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
+  { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' }] as typeof DEMO_USERS;
+
 const defaultRole = (base: Role, firmId: string) => rolesDb.find((r) => r.firmId === firmId && r.status === 'active' && roleBase(r.permissions) === base) ?? null;
 const roleBase = (p: Record<string, AccessLevel>): Role => (Object.values(p).includes('edit') ? 'client_accountant' : 'client_viewer');
 /** The line of the profit and loss an account sits on (same defaults as db/migrations/0016). */
@@ -195,17 +204,17 @@ function seed() {
   for (const f of firms.filter((x) => x.kind !== 'platform')) addDefaultRoles(f.id);
   for (const r of DEMO_ROLES) rolesDb.push({ id: uid(), firmId: tenantOf('firm'), ...r, canReview: false, canSignOff: false, posMode: Boolean(r.posMode), status: 'active' });
   for (const r of DEMO_SELF_ROLES) rolesDb.push({ id: uid(), firmId: tenantOf('self'), ...r, status: 'active' });
-  for (const u of DEMO_USERS) {
+  for (const u of ALL_USERS) {
     db.users.push({ id: uid(), firmId: tenantOf(u.tenant), name: u.name, email: u.email, kind: u.kind, staffRole: u.kind === 'firm_staff' ? (u.role as Role) : null,
       twoFactor: false, status: 'active', password: DEMO_PASSWORD, inviteToken: null });
   }
   const userByEmail = (e: string) => db.users.find((u) => u.email === e)!;
-  for (const c of DEMO_COMPANIES) {
+  for (const c of ALL_COMPANIES) {
     const id = uid();
     db.companies.push({ id, firmId: tenantOf(c.tenant), name: c.name, nameAr: c.nameAr, country: c.country, currency: c.currency, vatRate: c.vatRate, vatStatus: 'registered',
       vatNumber: c.vatNumber, crNumber: c.crNumber, city: c.city, invoicePrefix: c.invoicePrefix, paymentTermsDays: 30, status: 'active',
-      industry: c.industry, modules: DEFAULT_MODULES[c.industry].filter((m) => m !== 'Rooms'), fields: { legalForm: c.legalForm, address: c.address, fyEnd: '12-31' } });
-    for (const u of DEMO_USERS.filter((x) => x.companies.includes(c.key))) {
+      industry: c.industry, modules: [...DEFAULT_MODULES[c.industry].filter((m) => m !== 'Rooms'), ...(c.key === 'gulfstaff' ? ['Manpower'] : [])], fields: { legalForm: c.legalForm, address: c.address, fyEnd: '12-31' } });
+    for (const u of ALL_USERS.filter((x) => x.companies.includes(c.key))) {
       const firm = tenantOf(c.tenant);
       const cr = u.kind !== 'client' ? null : u.clientRole ? rolesDb.find((r) => r.firmId === firm && r.name === u.clientRole)! : defaultRole(u.role as Role, firm);
       db.memberships.push({ userId: userByEmail(u.email).id, companyId: id, role: cr ? roleBase(cr.permissions) : u.role as Role, clientRoleId: cr?.id ?? null });
@@ -217,7 +226,7 @@ function seed() {
     const cc = (name: string) => db.costCentres.find((x) => x.companyId === id && x.name === name)!.id;
     const net = (n: number) => BigInt(n) * 100n;
     const L = (code: string, debit: bigint, credit: bigint, centre?: string) => ({ accountId: acct(code), debit, credit, costCentreId: centre ? cc(centre) : null });
-    const poster = userByEmail(DEMO_USERS.find((u) => u.companies.includes(c.key) && (u.role === 'client_accountant' || u.role === 'staff_accountant'))!.email).id;
+    const poster = userByEmail(ALL_USERS.find((u) => u.companies.includes(c.key) && (u.role === 'client_accountant' || u.role === 'staff_accountant'))!.email).id;
     const p = (days: number, memo: string, lines: Omit<Line, 'id'>[]) => { const eid = post(poster, id, daysAgo(days), memo, lines); db.entries.at(-1)!.manual = true; return eid; };
     p(120, 'Opening balance', [L('1000', net(50000), 0n), L('3000', 0n, net(50000))]);
     p(60, 'Rent · head office', [L('5100', net(4000), 0n, 'Head office'), L('1000', 0n, net(4000))]);
@@ -1681,7 +1690,7 @@ function applyCompany(co: Company, c: Record<string, string | undefined>) {
 type Body = Record<string, unknown> | undefined;
 type Handler = (m: RegExpMatchArray, body: Body, query: URLSearchParams) => unknown;
 const routes: [string, RegExp, Handler][] = [
-  ['GET', /^\/api\/demo-users$/, () => DEMO_USERS.map(({ name, email, kind, role, company, clientRole }) => ({ name, email, kind, role, company, clientRole }))],
+  ['GET', /^\/api\/demo-users$/, () => ALL_USERS.map(({ name, email, kind, role, company, clientRole }) => ({ name, email, kind, role, company, clientRole }))],
   ['POST', /^\/api\/login$/, (_m, b) => {
     const u = db.users.find((x) => x.email.toLowerCase() === String(b?.email ?? '').trim().toLowerCase());
     if (!u || !u.password || b?.password !== u.password) return fail(401, 'The email or password is not right.', 'err.login');
@@ -4162,7 +4171,7 @@ function seedPortal(companyId: string, poster: string, c: { key: string; name: s
   overdue.slice(0, -1).forEach((i, n) => markDoneM(companyId, i.key, `${i.kind === 'vat_return' ? 'VAT' : 'REF'}-${2600 + n}`));
   saveCustomM(companyId, { title: c.country === 'AE' ? 'Municipality permit renewal' : 'Baladiya licence renewal', titleAr: 'تجديد رخصة البلدية', firstDue: daysAgo(-20), repeat: 'yearly' });
   saveCustomM(companyId, { title: 'Civil defence certificate', titleAr: 'شهادة الدفاع المدني', firstDue: daysAgo(-75), repeat: 'yearly' });
-  const client = DEMO_USERS.find((u) => u.kind === 'client' && u.companies.includes(c.key));
+  const client = ALL_USERS.find((u) => u.kind === 'client' && u.companies.includes(c.key));
   if (c.tenant !== 'self' && client) {
     session = approverOf(companyId);
     createRequestM(companyId, { title: `Bank statement for ${monthName(last)}`, category: 'bank_statement', periodEnd: last, dueDate: daysAgo(-5), details: 'All pages, as a PDF from online banking.' });
@@ -5189,6 +5198,32 @@ seedSupport();
 seedEinvoicing();
 seedApprovals();
 db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.id, at: new Date().toISOString(), actor: null, key: 'act.firmCreated', params: { name: DEMO_FIRM } });
+
+// Manpower rental (src/manpower and web/src/demo/manpowerDemo.ts): the staffing company's workers, customers, contracts, timesheets and advances, and its routes.
+{
+  const gulf = db.companies.find((c) => c.name === GULF.name)!;
+  const mpH: Parameters<typeof seedManpower>[0] = {
+    fail, inCo, canPost: canPostIn, today, uid, userName: () => db.users.find((u) => u.id === session)?.name ?? 'Demo user',
+    addWorker: (companyId, w) => { const id = uid();
+      sdb.contacts.push({ id, companyId, isCustomer: false, isSupplier: false, name: w.name, nameAr: w.nameAr, vatNumber: null, crNumber: null, email: null, phone: null, address: null, city: null, country: null, paymentTermsDays: null, status: 'active',
+        isEmployee: true, employeeNo: w.no, jobTitle: w.jobTitle, defaultCostCentreId: null });
+      hdb.profiles.push({ contactId: id, companyId, nationality: w.nationality, idNumber: `23${w.no.replace(/\D/g, '').padStart(8, '0')}`, passportNo: null, dateOfBirth: '1990-01-01', joinDate: w.joinDate, contractType: 'unlimited', contractEnd: null,
+        basic: w.basic, housing: w.housing, transport: w.transport, other: 0n, iban: w.iban, bankRouting: null, wpsPersonId: null, insuranceNo: null, insuranceRegistered: null, annualLeaveDays: null, openingLeaveDays: '0.00', openingAsOf: null,
+        openingEos: 0n, leavingDate: null, leavingReason: null });
+      return id; },
+    addCustomer: (companyId, c) => { const id = uid();
+      sdb.contacts.push({ id, companyId, isCustomer: true, isSupplier: false, name: c.name, nameAr: c.nameAr, vatNumber: c.vat, crNumber: null, email: null, phone: null, address: null, city: 'Riyadh', country: 'SA', paymentTermsDays: c.terms, status: 'active',
+        isEmployee: false, employeeNo: null, jobTitle: null, defaultCostCentreId: null });
+      return id; },
+    addHrDoc: (companyId, contactId, kind, number, expiry) => { hdb.docs.push({ id: uid(), companyId, contactId, kind, number, issueDate: null, expiryDate: expiry, notes: null }); },
+    contactName: (id) => { const c = sdb.contacts.find((x) => x.id === id); return c ? { name: c.name, nameAr: c.nameAr } : null; },
+    profile: (id) => { const p = hdb.profiles.find((x) => x.contactId === id); return p ? { basic: p.basic, housing: p.housing, transport: p.transport, other: p.other, joinDate: p.joinDate, nationality: p.nationality, registeredOn: p.insuranceRegistered } : null; },
+    hrDocs: (companyId) => hdb.docs.filter((d) => d.companyId === companyId).map((d) => ({ id: d.id, contactId: d.contactId, kind: d.kind, expiryDate: d.expiryDate })),
+    country: (companyId) => db.companies.find((c) => c.id === companyId)!.country,
+  };
+  seedManpower(mpH, gulf.id);
+  routes.push(...manpowerRoutes(mpH));
+}
 
 // Ownership (sample data held in the page, per company). Mirrors src/books/ownershipService.ts without the ledger:
 // owners, their holdings, and the movements between them and the company. Resets when the page reloads.

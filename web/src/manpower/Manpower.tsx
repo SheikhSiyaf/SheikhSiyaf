@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { MpAdvances, MpApprovals, MpCharges, MpOutputs, MpOverview, MpReports, MpTimesheets } from './ManpowerDemoPages.tsx';
 
 interface Pick { workers: { id: string; name: string }[]; customers: { id: string; name: string }[]; costCentres: { id: string; name: string }[] }
 interface Contract { id: string; number: string; customerId: string; customerName: string; startDate: string; endDate: string | null; cutOffDay: number; status: string; activeAssignments?: number;
@@ -26,6 +27,15 @@ function useAction() {
 const val = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? '');
 
 export function Manpower({ books, sub }: { books: CompanyBooks; sub?: string }) {
+  if (import.meta.env.VITE_DEMO === '1') {
+    if (!sub || sub === 'mp-overview') return <MpOverview books={books} />;
+    if (sub === 'mp-timesheets') return <MpTimesheets books={books} />;
+    if (sub === 'mp-approvals') return <MpApprovals books={books} />;
+    if (sub === 'mp-outputs') return <MpOutputs books={books} />;
+    if (sub === 'mp-advances') return <MpAdvances books={books} />;
+    if (sub === 'mp-charges') return <MpCharges books={books} />;
+    if (sub === 'mp-reports') return <MpReports books={books} />;
+  }
   if (sub === 'mp-assignments') return <Assignments books={books} />;
   if (sub === 'mp-reminders') return <Reminders books={books} />;
   if (sub === 'mp-rules') return <Rules books={books} />;

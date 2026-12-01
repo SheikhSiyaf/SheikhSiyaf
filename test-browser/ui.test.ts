@@ -2378,4 +2378,25 @@ describe('Manpower timesheets', () => {
     await bad.locator('#appr-gone').waitFor({ timeout: 15000 });
     expect(await bad.locator('main').innerText()).not.toMatch(/Hassan|Faisal/);
   });
+
+  it('month end, advances, charges and reports open in the live app; the month-end list shows the three entries; the payment file needs a payroll first', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-monthend`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill(MONTH);
+    await p.locator('#mp-accr-unbilled').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-monthend tbody tr').count()).toBe(3);
+    await expect.poll(async () => p.locator('#mp-accr-unbilled').innerText(), { timeout: 15000 }).toContain('8955.00');          // the approved March work is still a draft invoice
+    expect(await p.locator('#mp-accr-labour').innerText()).toContain('Waiting for the payroll');
+    await p.locator('#mp-download').click();
+    await p.locator('#mp-payfile ~ .notice.bad, .notice.bad').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('.notice.bad').first().innerText()).toMatch(/payroll/i);
+    await screenshotTo(p, 'manpower-monthend-live');
+    for (const [sub, sel] of [['mp-advances', '#mp-adv-form'], ['mp-charges', '#mp-charges'], ['mp-reports', '#mp-rep-margin']] as const) {
+      await p.goto(`${BASE}/c/${solo.company}/Manpower/${sub}`, { waitUntil: 'networkidle' });
+      await p.locator(sel).waitFor({ timeout: 15000 });
+      expect(await p.locator('#mp-preview-note').count()).toBe(0);                              // the "demo preview" note is for the demo only
+    }
+    await screenshotTo(p, 'manpower-reports-live');
+  });
 });

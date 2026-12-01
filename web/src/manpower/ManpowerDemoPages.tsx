@@ -385,15 +385,16 @@ export function MpCharges({ books }: { books: CompanyBooks }) {
     <>
       <Preview />
       <div className="card"><h3>{t('mpd.charges')}</h3><p className="muted">{t('mpd.chargesText')}</p>
-        <div className="wrap"><table className="stack" id="mp-charges"><thead><tr><th>{t('mp.contract')}</th><th>{t('mpd.item')}</th><th>{t('mp.worker')}</th><th>{t('mpd.cost')}</th><th>{t('mpd.markup')}</th><th>{t('mpd.billedToCustomer')}</th></tr></thead>
+        <div className="wrap"><table className="stack" id="mp-charges"><thead><tr><th>{t('mp.contract')}</th><th>{t('mpd.item')}</th><th>{t('mp.worker')}</th><th>{t('mpd.cost')}</th><th>{t('mpd.markup')}</th><th>{t('mpd.billedToCustomer')}</th>{!IS_DEMO && <th />}</tr></thead>
           <tbody>{list.data.map((c) => <tr key={c.id}><td>{c.contractNumber}</td><td>{lang === 'ar' && c.typeAr ? c.typeAr : c.type}{c.description ? ` · ${c.description}` : ''}</td><td>{c.worker ?? '—'}</td><td dir="ltr">{c.cost}</td><td dir="ltr">{c.markupPct}%</td>
-            <td dir="ltr">{c.why === 'billed' ? c.billed : t(`mpd.why.${c.why}` as Key)}</td></tr>)}</tbody></table></div></div>
-      <form className="card" onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget; void run(() => api(`${base(books)}/charges`, { body: { contractId: val(e, 'contractId'), typeCode: val(e, 'typeCode'), cost: val(e, 'cost'), description: val(e, 'description') } }), t('mp.saved'), () => { f.reset(); list.reload(); }); }}>
+            <td dir="ltr">{c.why === 'billed' ? c.billed : t(`mpd.why.${c.why}` as Key)}</td>{!IS_DEMO && <td style={{ whiteSpace: 'nowrap' }}>{c.why === 'open' && <><button className="b small p" disabled={busy} onClick={() => void run(() => api(`/api/manpower-charges/${c.id}/bill`, { body: {} }), t('mp.saved'), list.reload)}>{t('mpd.a.bill')}</button> <button className="b small" disabled={busy} onClick={() => void run(() => api(`/api/manpower-charges/${c.id}/cancel`, { body: {} }), t('mp.saved'), list.reload)}>{t('mpd.a.cancelCharge')}</button></>}</td>}</tr>)}</tbody></table></div></div>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget; void run(() => api(`${base(books)}/charges`, { body: { contractId: val(e, 'contractId'), typeCode: val(e, 'typeCode'), cost: val(e, 'cost'), description: val(e, 'description'), date: val(e, 'date') || undefined } }), t('mp.saved'), () => { f.reset(); list.reload(); }); }}>
         <h3>{t('mpd.newCharge')}</h3>
         <div className="grid2">
           <label className="f">{t('mp.contract')}<select name="contractId" required><option value="">—</option>{contracts.data.map((k) => <option key={k.id} value={k.id}>{k.number} · {k.customerName}{k.passThrough ? '' : ` (${t('mpd.notAgreed')})`}</option>)}</select></label>
           <label className="f">{t('mpd.item')}<select name="typeCode" required><option value="">—</option>{types.data.map((x) => <option key={x.code} value={x.code}>{lang === 'ar' && x.nameAr ? x.nameAr : x.name} ({x.billable ? `+${x.markupPct}%` : t('mpd.absorbed')})</option>)}</select></label>
           <label className="f">{t('mpd.cost')}<input name="cost" required dir="ltr" inputMode="decimal" /></label>
+          <label className="f">{t('mpd.chargeDate')}<input name="date" type="date" dir="ltr" /></label>
           <label className="f">{t('mpd.reason')}<input name="description" /></label>
         </div>
         <button className="b p" disabled={busy}>{t('mp.save')}</button>{note}
@@ -496,6 +497,34 @@ export function MpOutputsLive({ books }: { books: CompanyBooks }) {
               <td>{p.status === 'withdrawn' ? t('mpd.o.withdrawn') : p.late ? t('mpd.o.late') : p.runStatus === 'draft' ? t('mpd.o.runDraft') : p.runStatus ? t('mpd.o.runPosted') : t('mpd.o.notInRun')}</td></tr>)}</tbody></table></div>)}
         {d.adjustments.length > 0 && <><h4>{t('mpd.o.adjustments')}</h4><table className="stack"><tbody>{d.adjustments.map((a) => <tr key={a.id}><td>{a.worker}</td><td dir="ltr">{a.amount}</td><td>{a.note}</td><td>{a.applied ? t('mpd.o.applied') : t('mpd.o.waiting')}</td></tr>)}</tbody></table></>}
       </div>
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ month end: accruals and the bank payment file
+interface Accrual { kind: 'leave' | 'unbilled' | 'labour'; posted: boolean; amount: string; reverses: boolean; ready: boolean }
+export function MpMonthEnd({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const [month, setMonth] = useState(prevMonth());
+  const list = useApi<{ month: string; accruals: Accrual[] }>(`${base(books)}/accruals?month=${month}`);
+  const { run, busy, note } = useAction();
+  const download = () => void run(async () => {
+    const f = await api<{ fileName: string; contentType: string; content: string }>(`${base(books)}/payment-file?month=${month}`);
+    const url = URL.createObjectURL(new Blob([f.content], { type: f.contentType }));
+    const a = document.createElement('a'); a.href = url; a.download = f.fileName; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  return (
+    <>
+      <Preview />
+      <MonthPick month={month} set={setMonth} />
+      <div className="card" id="mp-monthend"><h3>{t('mpd.me.title')}</h3><p className="muted">{t('mpd.me.text')}</p>
+        {!list.data ? <Loading /> : <div className="wrap"><table className="stack"><thead><tr><th>{t('mpd.me.title')}</th><th>{t('mpd.amount')}</th><th /></tr></thead>
+          <tbody>{list.data.accruals.map((a) => (<tr key={a.kind} id={`mp-accr-${a.kind}`}><td><b>{t(`mpd.me.${a.kind}` as Key)}</b><div className="muted small">{t(`mpd.me.${a.kind}How` as Key)}</div></td><td dir="ltr">{a.amount}</td>
+            <td>{a.posted ? <span className="muted">✔ {t('mpd.me.posted')}</span> : a.ready ? <button className="b small p" disabled={busy} onClick={() => void run(() => api(`${base(books)}/accruals`, { body: { month, kind: a.kind } }), t('mp.saved'), list.reload)}>{t('mpd.me.post')}</button> : <span className="muted">{t('mpd.me.waitPayroll')}</span>}</td></tr>))}</tbody></table></div>}
+        {note}
+      </div>
+      <div className="card" id="mp-payfile"><h3>{t('mpd.me.file')}</h3><p className="muted">{t('mpd.me.fileText')}</p><button className="b" id="mp-download" disabled={busy} onClick={download}>{t('mpd.me.download')}</button></div>
     </>
   );
 }

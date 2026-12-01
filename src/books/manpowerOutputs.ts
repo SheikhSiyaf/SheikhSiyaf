@@ -62,8 +62,10 @@ async function rebuildDraft(db: Db, companyId: string, customerId: string, from:
   const mine = (await db.query(`SELECT l.id, l.description, l.quantity::text AS q, l.unit_price::text AS p, l.document_id, k.vat_code AS "vatCode", k.cost_centre_id AS "costCentreId", k.number AS contract, k.payment_terms_days AS terms
     FROM manpower_invoice_lines l JOIN manpower_contracts k ON k.id = l.contract_id LEFT JOIN documents d ON d.id = l.document_id
     WHERE l.company_id = $1 AND l.customer_id = $2 AND l.period_from = $3 AND l.status = 'active' AND (l.document_id IS NULL OR d.status = 'draft') ORDER BY k.number, l.seq`, [companyId, customerId, from])).rows;
-  const docId = (await db.query(`SELECT l.document_id FROM manpower_invoice_lines l JOIN documents d ON d.id = l.document_id WHERE l.company_id = $1 AND l.customer_id = $2 AND l.period_from = $3 AND d.status = 'draft' AND l.document_id IS NOT NULL LIMIT 1`,
-    [companyId, customerId, from])).rows[0]?.document_id as string | undefined;
+  const docId = (await db.query(`SELECT document_id FROM (
+      SELECT l.document_id FROM manpower_invoice_lines l JOIN documents d ON d.id = l.document_id WHERE l.company_id = $1 AND l.customer_id = $2 AND l.period_from = $3 AND d.status = 'draft' AND l.document_id IS NOT NULL
+      UNION ALL SELECT x.document_id FROM manpower_charges x JOIN documents d ON d.id = x.document_id WHERE x.company_id = $1 AND x.customer_id = $2 AND x.charge_date BETWEEN $3 AND $4 AND d.status = 'draft' AND x.status = 'billed') q LIMIT 1`,
+    [companyId, customerId, from, to])).rows[0]?.document_id as string | undefined;
   // lines somebody added by hand to the draft stay: only the manpower ones are rebuilt
   let manual: { description: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string | null; vatCode: string }[] = [];
   if (docId) {

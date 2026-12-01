@@ -839,3 +839,13 @@ Manpower rental, step M4: advance salary (separate from the existing employee lo
 | `eos_settlements.advance_recovered` added; the total-due check is replaced (total due = end of service + leave pay - loan - advance) | The final settlement takes back what is still owed. |
 | All three tables: row-level security (read for the company; write for posting roles), audit triggers (not on the file table) | Separation between companies and the audit log. |
 
+## 0102_manpower_accruals_charges.sql
+
+Manpower rental, step M5: month-end accruals and pass-through charges.
+
+| Change | Why |
+|---|---|
+| New `manpower_accruals` (company, month, kind leave/unbilled/labour, amount, the journal entry and, for unbilled revenue, its reversal entry). One row per company, month and kind | Each month-end entry is posted once; the entries themselves are ordinary posted journal entries and are never edited. |
+| New `manpower_charges` (contract, customer, worker, charge type, date, cost, the type's mark-up and billable choice at the time, amount billed, status open/billed/absorbed/cancelled, the draft invoice it sits in). Trigger: only on a contract whose customer agreed to pass-through charges; a billed charge's amounts never change | The customer is charged extra costs only when agreed; the mark-up used is kept even if the type changes later. |
+| Both tables: row-level security (read for the company, write for posting roles), audit triggers | Separation between companies and the audit log. |
+

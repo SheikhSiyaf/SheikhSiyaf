@@ -150,4 +150,12 @@ describe('Reports', () => {
     expect(call('GET', `/api/companies/${CO}/manpower/reports/utilisation`).bench.length).toBeGreaterThanOrEqual(1);
     expect(call('GET', `/api/companies/${CO}/manpower/reports/reconciliation?month=${M}`).mismatches).toBeGreaterThanOrEqual(1);
   });
+  it('month end: the unbilled accrual equals the unbilled report, posts once, and the payment file has a row per worker', () => {
+    const a = call('GET', `/api/companies/${CO}/manpower/accruals?month=${M}`);
+    expect(a.accruals.find((x: { kind: string }) => x.kind === 'unbilled').amount).toBe(call('GET', `/api/companies/${CO}/manpower/reports/unbilled?month=${M}`).total);
+    call('POST', `/api/companies/${CO}/manpower/accruals`, { month: M, kind: 'leave' });
+    expect(() => call('POST', `/api/companies/${CO}/manpower/accruals`, { month: M, kind: 'leave' })).toThrow(/already posted/);
+    const f = call('GET', `/api/companies/${CO}/manpower/payment-file?month=${M}`);
+    expect(f.content.trim().split('\r\n').length).toBe(payrollRows(CO, M).length + 1);
+  });
 });

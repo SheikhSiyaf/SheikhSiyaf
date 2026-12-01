@@ -5,6 +5,9 @@ import * as M from '../books/manpowerService.js';
 import * as T from '../books/manpowerTimesheets.js';
 import * as O from '../books/manpowerOutputs.js';
 import * as A from '../books/manpowerAdvances.js';
+import * as AC from '../books/manpowerAccruals.js';
+import * as CH from '../books/manpowerCharges.js';
+import * as RP from '../books/manpowerReports.js';
 import { HttpError } from './errors.js';
 
 type P = { id: string };
@@ -99,4 +102,19 @@ export function registerManpowerRoutes(app: FastifyInstance, { as, pool }: Ctx) 
   app.post<{ Params: P }>('/api/manpower-advances/:id/cancel', async (req) => as(req, async (db) => { await A.cancel(db, uuidParam(req.params.id)); return ok; }));
   app.post<{ Params: P; Body: { method?: string; bankAccountId?: string; date?: string } }>('/api/manpower-advances/:id/pay', async (req) =>
     as(req, async (db) => ({ entryId: await A.pay(db, uuidParam(req.params.id), req.body ?? {}) })));
+  // ---- accruals, pass-through charges, reports and the payment file (step M5)
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/accruals', async (req) => as(req, (db) => AC.overview(db, uuidParam(req.params.id), month(req.query))));
+  app.post<{ Params: P; Body: { month?: string; kind?: string } }>('/api/companies/:id/manpower/accruals', async (req) =>
+    as(req, (db) => AC.post(db, uuidParam(req.params.id), String(req.body?.month ?? ''), String(req.body?.kind ?? ''))));
+  app.get<{ Params: P }>('/api/companies/:id/manpower/charges', async (req) => as(req, (db) => CH.list(db, uuidParam(req.params.id))));
+  app.post<{ Params: P; Body: CH.ChargeInput }>('/api/companies/:id/manpower/charges', async (req) =>
+    as(req, async (db) => ({ id: await CH.create(db, uuidParam(req.params.id), req.body ?? {}) })));
+  app.post<{ Params: P }>('/api/manpower-charges/:id/bill', async (req) => as(req, async (db) => ({ documentId: await CH.bill(db, uuidParam(req.params.id)) })));
+  app.post<{ Params: P }>('/api/manpower-charges/:id/cancel', async (req) => as(req, async (db) => { await CH.cancel(db, uuidParam(req.params.id)); return ok; }));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/reports/margin', async (req) => as(req, (db) => RP.margin(db, uuidParam(req.params.id), month(req.query))));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/reports/unbilled', async (req) => as(req, (db) => RP.unbilled(db, uuidParam(req.params.id), month(req.query))));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/reports/utilisation', async (req) => as(req, (db) => RP.utilisation(db, uuidParam(req.params.id), today())));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/reports/reconciliation', async (req) => as(req, (db) => RP.reconciliation(db, uuidParam(req.params.id), month(req.query))));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/reports/deductions', async (req) => as(req, (db) => RP.deductions(db, uuidParam(req.params.id), month(req.query))));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/payment-file', async (req) => as(req, (db) => RP.paymentFile(db, uuidParam(req.params.id), month(req.query))));
 }

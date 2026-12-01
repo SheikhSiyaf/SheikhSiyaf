@@ -47,6 +47,7 @@ interface Chg { id: string; companyId: string; contractId: string; typeCode: str
 interface ChgType { id: string; companyId: string; code: string; name: string; nameAr: string | null; markupPct: string; billable: boolean; status: string }
 interface Credit { id: string; number: string; invoiceKey: string; customerName: string; on: string; total: bigint; reason: string }
 
+const accrued = new Set<string>();   // the month-end entries posted in the demo: company + month + kind
 const store = { ctrs: [] as Ctr[], asgs: [] as Asg[], ts: [] as Ts[], advs: [] as Adv[], chgs: [] as Chg[], types: [] as ChgType[], credits: [] as Credit[],
   settings: { rules: {} as Record<string, unknown>, reviews: {} as Record<string, { reviewed: string; status: string }> },
   posted: new Map<string, { number: string; on: string }>(), payrollAdj: [] as { tsId: string; workerId: string; month: string; note: string; amount: bigint }[],
@@ -482,6 +483,15 @@ export function manpowerRoutes(h: H): Route[] {
       return { month: mo, rows, mismatches: rows.filter((r) => r.flag !== 'ok').length, payrollCost: money(pr.reduce((a, r) => a + r.gross, 0n)), invoiced: money(inv.reduce((a, i) => a + i.subtotal, 0n)) }; }],
     ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/reports\/deductions$/, (mm, _b, q) => { const id = co(mm[1]!), mo = q.get('month') || defaultMonth(), pr = payrollRows(id, mo);
       return { month: mo, limit: rules().deductionWarnPct, rows: pr.map((r) => ({ worker: r.worker, gross: money(r.gross), insurance: money(r.insuranceEmployee), absence: money(r.absence), advance: money(r.advance), total: money(r.insuranceEmployee + r.absence + r.advance + r.otherDeductions), pct: r.deductionPct, warn: r.warn })).sort((a, b) => b.pct - a.pct), note: 'review' }; }],
+    // ---- month end
+    ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/accruals$/, (mm, _b, q) => { const id = co(mm[1]!), mo = q.get('month') || defaultMonth(), pr = payrollRows(id, mo), inv = invoices(id, mo);
+      const amt = { leave: pr.reduce((a, r) => a + r.leaveAccrual, 0n), unbilled: inv.filter((i) => i.status === 'draft').reduce((a, i) => a + i.subtotal, 0n), labour: pr.reduce((a, r) => a + r.gross - r.adjustment + r.insuranceEmployer, 0n) };
+      return { month: mo, accruals: (['leave', 'unbilled', 'labour'] as const).map((kind) => ({ kind, posted: accrued.has(`${id}${mo}${kind}`), amount: money(amt[kind]), entryId: null, reversalEntryId: null, reverses: kind === 'unbilled', ready: kind !== 'labour' || pr.length > 0 })) }; }],
+    ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/accruals$/, (mm, b) => { const id = co(mm[1]!); h.canPost(id); const key = `${id}${String(b?.month ?? '')}${String(b?.kind ?? '')}`;
+      if (accrued.has(key)) h.fail(400, 'This accrual is already posted for the month.', 'err.mpAccrualDone'); accrued.add(key); return { entryId: null, amount: '0.00' }; }],
+    ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/payment-file$/, (mm, _b, q) => { const id = co(mm[1]!), mo = q.get('month') || defaultMonth(), pr = payrollRows(id, mo);
+      if (!pr.length) h.fail(400, 'There is no payroll for these workers this month yet.', 'err.mpNoPayroll');
+      return { fileName: `manpower-payment-${mo}.csv`, contentType: 'text/csv; charset=utf-8', content: ['Employee no,Name,IBAN,Amount,Reference', ...pr.map((r, i) => `DEMO-${String(i + 1).padStart(3, '0')},${r.worker},SA0380000000608010167519,${money(r.net)},SAL-${mo}`)].join('\r\n') + '\r\n' }; }],
   ];
   return routes;
 }

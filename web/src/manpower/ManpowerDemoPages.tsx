@@ -19,8 +19,10 @@ function useAction() {
   };
   return { run, busy, note: <>{msg.ok && <div className="notice">{msg.ok}</div>}{msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}</> };
 }
+const IS_DEMO = import.meta.env.VITE_DEMO === '1';
 function Preview({ children }: { children?: ReactNode }) {
   const { t } = useI18n();
+  if (!IS_DEMO) return null;
   return <div className="notice" id="mp-preview-note"><b>{t('mpd.preview')}</b> {t('mpd.previewText')} {children}</div>;
 }
 function MonthPick({ month, set }: { month: string; set: (m: string) => void }) {
@@ -67,7 +69,8 @@ export function MpOverview({ books }: { books: CompanyBooks }) {
 // ------------------------------------------------------------------ timesheets
 interface TsRow { id: string; month: string; contractId?: string; worker: string; customer: string; contract: string; role: string; status: string; regular: number; overtime: number; restDay: number; holiday: number; absent: number; sick: number; warnings: number; cutOff: number }
 interface Grid { month: string; days: string[]; rows: (TsRow & { cells: Record<string, { type: string; hours: number }> })[] }
-interface TsDetail extends Omit<TsRow, 'warnings'> { rows: { date: string; type: string; hours: number }[]; reasons: Record<string, string>; events: { at: string; by: string; text: string }[]; warnings: { date: string; message: string }[];
+interface TsDetail extends Omit<TsRow, 'warnings'> {
+  openWarnings?: number; rows: { date: string; type: string; hours: number }[]; reasons: Record<string, string>; events: { at: string; by: string; text: string; action?: string; note?: string | null }[]; warnings: { date: string; message: string }[];
   customerApproval: { by: string; on: string; stamp: boolean } | null; disputed: { date: string; note: string }[]; billPeriods: { payrollMonth: string; from: string; to: string; days: number }[]; linkDays: number; invoice: { key: string; number: string; status: string; supplyFrom: string; supplyTo: string }[] }
 const CODE: Record<string, string> = { regular: '', overtime: 'OT', rest_day: 'R', holiday: 'H', sick: 'S', paid_leave: 'L', unpaid_leave: 'U', absent: 'A' };
 const TYPES = ['regular', 'overtime', 'rest_day', 'holiday', 'sick', 'paid_leave', 'unpaid_leave', 'absent'];
@@ -83,6 +86,7 @@ export function MpTimesheets({ books }: { books: CompanyBooks }) {
     <>
       <Preview />
       <MonthPick month={month} set={setMonth} />
+      <MonthTools books={books} month={month} onDone={g.reload} />
       <div className="card">
         <h3>{t('mpd.grid')}</h3>
         <p className="muted small">{t('mpd.gridKey')}</p>
@@ -98,12 +102,36 @@ export function MpTimesheets({ books }: { books: CompanyBooks }) {
     </>
   );
 }
-function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onChange: () => void }) {
+function MonthTools({ books, month, onDone }: { books: CompanyBooks; month: string; onDone: () => void }) {
   const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const [csv, setCsv] = useState('');
+  const [errs, setErrs] = useState<{ line: number; message: string }[]>([]);
+  return (
+    <div className="card" id="mp-month-tools">
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button className="b p" id="mp-create-month" disabled={busy} onClick={() => void run(async () => { const r = await api<{ created: number }>(`${base(books)}/timesheets/create-month`, { body: { month } }); setErrs([]); (window as unknown as { __mpCreated?: number }).__mpCreated = r.created; }, t('mpd.monthMade'), onDone)}>{t('mpd.createMonth')}</button>
+        <span className="muted small">{t('mpd.createMonthHelp')}</span>
+      </div>
+      <details style={{ marginTop: 8 }}><summary>{t('mpd.importCsv')}</summary>
+        <p className="muted small">{t('mpd.importHelp')}</p>
+        <textarea id="mp-csv" rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} dir="ltr" style={{ width: '100%' }} placeholder={'W-001,2026-11-02,regular,8\nW-001,2026-11-03,overtime,3,Customer asked'} />
+        <button className="b" id="mp-csv-go" disabled={busy || !csv.trim()} onClick={() => void run(async () => { const r = await api<{ lines: number; errors: { line: number; message: string }[] }>(`${base(books)}/timesheets/import`, { body: { month, text: csv } }); setErrs(r.errors); if (!r.errors.length) { setCsv(''); onDone(); } }, undefined)}>{t('mpd.importGo')}</button>
+        {errs.length > 0 && <ul className="notice bad" id="mp-csv-errors">{errs.map((e) => <li key={e.line}>{t('mpd.importLine', { n: e.line })}: {e.message}</li>)}</ul>}
+      </details>
+      {note}
+    </div>
+  );
+}
+
+function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onChange: () => void }) {
+  const { t, has } = useI18n();
   void books;
   const d = useApi<TsDetail>(`/api/manpower-timesheets/${id}`);
   const { run, busy, note } = useAction();
   const [day, setDay] = useState<{ date: string; type: string; hours: string }>({ date: '', type: 'regular', hours: '8' });
+  const [who, setWho] = useState('');
+  const [why, setWhy] = useState('');
   if (!d.data) return <Loading />;
   const x = d.data, reload = () => { d.reload(); onChange(); };
   const step = (act: string, body: Record<string, unknown> = {}, ok?: string) => void run(() => api(`/api/manpower-timesheets/${id}/${act}`, { body }), ok ?? t('mp.saved'), reload);
@@ -112,19 +140,23 @@ function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onC
     <div className="card" id="mp-ts-panel">
       <h3>{x.worker} · {x.customer} · {x.contract} · {t(ST[x.status] as Key)}</h3>
       <p className="muted small">{x.billPeriods.map((p) => `${p.from} → ${p.to}: ${p.days} ${t('mpd.days')}`).join(' · ')}</p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '6px 0' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '6px 0', alignItems: 'end' }}>
         {['draft', 'disputed'].includes(x.status) && <button className="b p" disabled={busy} id="mp-act-submit" onClick={() => step('submit', {}, t('mpd.done.submit'))}>{t('mpd.a.submit')}</button>}
-        {x.status === 'submitted' && <button className="b" disabled={busy} id="mp-act-customer" onClick={() => step('customer', { decision: 'approve', name: 'Customer representative' }, t('mpd.done.customer'))}>{t('mpd.a.customer')}</button>}
-        {['submitted', 'customer_approved'].includes(x.status) && <button className="b p" disabled={busy} id="mp-act-approve" onClick={() => step('approve', {}, t('mpd.done.approve'))}>{t('mpd.a.approve')}</button>}
+        {x.status === 'submitted' && <>
+          <label className="f" style={{ margin: 0 }}>{t('mpd.signer')}<input value={who} onChange={(e) => setWho(e.target.value)} id="mp-signer" /></label>
+          <button className="b" disabled={busy} id="mp-act-customer" onClick={() => step('customer', { decision: 'approve', name: who }, t('mpd.done.customer'))}>{t('mpd.a.customer')}</button>
+          <button className="b" disabled={busy} id="mp-act-dispute" onClick={() => step('customer', { decision: 'dispute', name: who, note: why }, t('mpd.done.dispute'))}>{t('mpd.a.disputeRecord')}</button></>}
+        {['submitted', 'customer_approved'].includes(x.status) && <button className="b p" disabled={busy} id="mp-act-approve" onClick={() => step('approve', { reason: why }, t(IS_DEMO ? 'mpd.done.approve' : 'mpd.done.approveLive'))}>{t('mpd.a.approve')}</button>}
         {x.status === 'internally_approved' && <button className="b" disabled={busy} onClick={() => step('lock', {}, t('mpd.done.lock'))}>{t('mpd.a.lock')}</button>}
-        {['internally_approved', 'locked'].includes(x.status) && <button className="b" disabled={busy} id="mp-act-reopen" onClick={() => step('reopen', {}, t('mpd.done.reopen'))}>{t('mpd.a.reopen')}</button>}
+        {x.status !== 'draft' && x.status !== 'locked' && <button className="b" disabled={busy} id="mp-act-reopen" onClick={() => step('reopen', { reason: why }, t('mpd.done.reopen'))}>{x.status === 'submitted' ? t('mpd.a.withdraw') : t('mpd.a.reopen')}</button>}
+        {['submitted', 'customer_approved', 'internally_approved'].includes(x.status) && <label className="f" style={{ margin: 0, flex: '1 1 220px' }}>{t('mpd.why')}<input value={why} onChange={(e) => setWhy(e.target.value)} id="mp-why" /></label>}
       </div>
       {note}
       {x.warnings.length > 0 && <div className="notice bad">{t('mpd.legal')}: {x.warnings.map((w) => w.date).join(', ')}</div>}
       <div className="grid2">
         <div><b>{t('mpd.hours')}</b><table className="stack"><tbody>
           {([['regular', x.regular], ['overtime', x.overtime], ['restDay', x.restDay], ['holiday', x.holiday], ['absent', x.absent], ['sick', x.sick]] as [string, number][]).map(([k, v]) => <tr key={k}><td>{t(`mpd.b.${k}` as Key)}</td><td dir="ltr">{(v / 100).toFixed(2)}</td></tr>)}</tbody></table></div>
-        <div><b>{t('mpd.trail')}</b><ul className="small" id="mp-trail">{x.events.map((e, i) => <li key={i}><span dir="ltr">{e.at}</span> · {e.by}: {e.text}</li>)}</ul>
+        <div><b>{t('mpd.trail')}</b><ul className="small" id="mp-trail">{x.events.map((e, i) => <li key={i}><span dir="ltr">{e.at}</span> · {e.by}: {has(`mpd.ev.${e.action}`) ? t(`mpd.ev.${e.action}` as Key) : e.text}{e.note ? ` (${e.note})` : ''}</li>)}</ul>
           {x.customerApproval && <p className="small">{t('mpd.signedBy', { name: x.customerApproval.by, on: x.customerApproval.on })}{x.customerApproval.stamp ? ` · ${t('mpd.stamp')}` : ''}</p>}
           {x.invoice.length > 0 && <p className="small">{t('mpd.invoiceLinked')}: {x.invoice.map((i) => `${i.number} (${i.supplyFrom} → ${i.supplyTo})`).join(', ')}</p>}</div>
       </div>
@@ -137,11 +169,10 @@ function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onC
           <div><button className="b" disabled={busy}>{t('mpd.setDay')}</button></div>
         </form>)}
       {editable && (
-        <form className="grid2" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/manpower-timesheets/${id}/bulk`, { body: { from: val(e, 'from'), to: val(e, 'to'), hours: val(e, 'hours') || 8 } }), t('mp.saved'), reload); }}>
+        <form className="grid2" id="mp-bulk-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/manpower-timesheets/${id}/bulk`, { body: { from: val(e, 'from'), to: val(e, 'to'), hours: val(e, 'hours') || 8 } }), t('mp.saved'), reload); }}>
           <label className="f">{t('mp.from')}<input name="from" type="date" dir="ltr" required /></label><label className="f">{t('mp.to')}<input name="to" type="date" dir="ltr" required /></label>
           <label className="f">{t('mpd.hoursField')}<input name="hours" defaultValue="8" dir="ltr" /></label><div><button className="b" disabled={busy}>{t('mpd.bulk')}</button></div>
         </form>)}
-      <p className="muted small">{t('mpd.importNote')}</p>
     </div>
   );
 }
@@ -167,16 +198,35 @@ export function MpApprovals({ books }: { books: CompanyBooks }) {
         {queue.length === 0 ? <p className="muted">{t('mpd.queueEmpty')}</p> : (
           <div className="wrap"><table className="stack" id="mp-queue"><thead><tr><th>{t('mp.worker')}</th><th>{t('mp.customer')}</th><th>{t('mp.contract')}</th><th>{t('mp.status')}</th><th>{t('mpd.b.regular')}</th><th>{t('mpd.b.overtime')}</th><th /></tr></thead>
             <tbody>{queue.map((r) => (<tr key={r.id}><td>{r.worker}</td><td>{r.customer}</td><td>{r.contract}</td><td>{t(ST[r.status] as Key)}</td><td dir="ltr">{(r.regular / 100).toFixed(2)}</td><td dir="ltr">{(r.overtime / 100).toFixed(2)}</td>
-              <td>{r.status !== 'disputed' && <button className="b small" disabled={busy} onClick={() => void run(() => api(`/api/manpower-timesheets/${r.id}/approve`, { body: {} }), t('mpd.done.approve'), list.reload)}>{t('mpd.a.approve')}</button>}</td></tr>))}</tbody></table></div>)}
+              <td>{r.status === 'customer_approved' && <button className="b small" disabled={busy} onClick={() => void run(() => api(`/api/manpower-timesheets/${r.id}/approve`, { body: {} }), t(IS_DEMO ? 'mpd.done.approve' : 'mpd.done.approveLive'), list.reload)}>{t('mpd.a.approve')}</button>}</td></tr>))}</tbody></table></div>)}
         {note}
       </div>
       <div className="card" id="mp-customer-page">
         <h3>{t('mpd.custPage')}</h3>
         <p className="muted">{t('mpd.custText', { n: 14 })}</p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{contracts.map((c) => <button key={c.contract} className={link === c.contract ? 'b p' : 'b'} onClick={() => setLink(c.contract)}>{c.contract} · {c.customer}</button>)}</div>
-        {link && <CustomerApproval contract={link} rows={forLink} onDone={list.reload} />}
+        <LinkMaker contracts={contracts.map((c) => ({ id: c.contractId ?? '', number: c.contract, customer: c.customer }))} month={month} />
+        {IS_DEMO && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>{contracts.map((c) => <button key={c.contract} className={link === c.contract ? 'b p' : 'b'} onClick={() => setLink(c.contract)}>{c.contract} · {c.customer}</button>)}</div>}
+        {IS_DEMO && link && <CustomerApproval contract={link} rows={forLink} onDone={list.reload} />}
       </div>
     </>
+  );
+}
+function LinkMaker({ contracts, month }: { contracts: { id: string; number: string; customer: string }[]; month: string }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const [made, setMade] = useState<{ number: string; url: string; expiresAt: string } | null>(null);
+  return (
+    <div id="mp-link-maker">
+      <b>{t('mpd.linkTitle')}</b>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '6px 0' }}>
+        {contracts.map((c) => <button key={c.id} className="b" disabled={busy} id={`mp-link-${c.number}`} onClick={() => void run(async () => {
+          const r = await api<{ path: string; expiresAt: string }>(`/api/manpower-contracts/${c.id}/approval-links`, { body: { month } });
+          setMade({ number: c.number, url: `${window.location.origin}${r.path}`, expiresAt: r.expiresAt });
+        })}>{c.number} · {c.customer}</button>)}
+      </div>
+      {made && <div className="notice" id="mp-link-made"><b>{made.number}</b>: <input readOnly value={made.url} dir="ltr" style={{ width: '70%' }} onFocus={(e) => e.currentTarget.select()} id="mp-link-url" /> {t('mpd.linkValid', { on: made.expiresAt.slice(0, 10) })}<div className="muted small">{t('mpd.linkNote')}</div></div>}
+      {note}
+    </div>
   );
 }
 function CustomerApproval({ contract, rows, onDone }: { contract: string; rows: TsRow[]; onDone: () => void }) {

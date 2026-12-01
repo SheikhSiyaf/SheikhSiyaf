@@ -50,11 +50,11 @@ describe('The module and its accounts', () => {
   });
 });
 
-describe('Not for sale yet', () => {
-  it('is a module the platform owner can switch on, but the buy panel and the website order do not offer it', () => {
+describe('For sale', () => {
+  it('is a module the buy panel and the website order offer like the others', () => {
     expect(OPTIONAL_MODULES).toContain('Manpower');
-    expect(SELLABLE_MODULES).not.toContain('Manpower');
-    expect(SELLABLE_MODULES).toContain('HRM');
+    expect(SELLABLE_MODULES).toContain('Manpower');
+    expect(SELLABLE_MODULES).toEqual(OPTIONAL_MODULES);
   });
 });
 

@@ -57,19 +57,8 @@ export const manpowerStore = store;
 function rules(): R.Rules { return { ...R.RULE_DEFAULTS, ...(store.settings.rules as Partial<R.Rules>) }; }
 
 // ------------------------------------------------------------------ calculations (the real rules)
-/** Hours per day split into what is paid and billed: regular above the limits becomes overtime, counted day by day. */
-function dayBuckets(rows: R.DayRow[]): { date: string; b: R.Buckets }[] {
-  const r = rules(), sorted = [...rows].sort((a, c) => a.date.localeCompare(c.date)), out: { date: string; b: R.Buckets }[] = [];
-  let prev: R.Buckets = R.classify([], r).buckets;
-  for (let i = 0; i < sorted.length; i++) {
-    const cur = R.classify(sorted.slice(0, i + 1), r).buckets;
-    out.push({ date: sorted[i]!.date, b: { regular: cur.regular - prev.regular, overtime: cur.overtime - prev.overtime, restDay: cur.restDay - prev.restDay, holiday: cur.holiday - prev.holiday, sick: cur.sick - prev.sick, paidLeave: cur.paidLeave - prev.paidLeave, unpaidLeave: cur.unpaidLeave - prev.unpaidLeave, absent: cur.absent - prev.absent } });
-    prev = cur;
-  }
-  return out;
-}
-const sumB = (list: R.Buckets[]): R.Buckets => list.reduce((a, x) => ({ regular: a.regular + x.regular, overtime: a.overtime + x.overtime, restDay: a.restDay + x.restDay, holiday: a.holiday + x.holiday, sick: a.sick + x.sick,
-  paidLeave: a.paidLeave + x.paidLeave, unpaidLeave: a.unpaidLeave + x.unpaidLeave, absent: a.absent + x.absent }), { regular: 0, overtime: 0, restDay: 0, holiday: 0, sick: 0, paidLeave: 0, unpaidLeave: 0, absent: 0 });
+const dayBuckets = (rows: R.DayRow[]) => R.perDayBuckets(rows, rules());
+const sumB = R.sumBuckets;
 const ctrOf = (id: string) => store.ctrs.find((c) => c.id === id)!;
 const asgOf = (id: string) => store.asgs.find((a) => a.id === id)!;
 const isApproved = (t: Ts) => t.status === 'internally_approved' || t.status === 'locked';
@@ -387,6 +376,19 @@ export function manpowerRoutes(h: H): Route[] {
     ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets$/, (mm, _b, q) => { const id = co(mm[1]!); return companyTs(id, q.get('month') || defaultMonth()).map(tsRow).sort((a, b) => a.contract.localeCompare(b.contract) || a.worker.localeCompare(b.worker)); }],
     ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/timesheet-grid$/, (mm, _b, q) => { const id = co(mm[1]!), mo = q.get('month') || defaultMonth(), days: string[] = []; for (let d = `${mo}-01`; d <= R.monthEnd(`${mo}-01`); d = R.addDays(d, 1)) days.push(d);
       return { month: mo, days, rows: companyTs(id, mo).map((t) => ({ ...tsRow(t), cells: Object.fromEntries(t.rows.map((r) => [r.date, { type: r.type, hours: r.hours }])) })).sort((a, b) => a.contract.localeCompare(b.contract) || a.worker.localeCompare(b.worker)) }; }],
+    ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/create-month$/, (mm) => { co(mm[1]!); return { created: 0 }; }],
+    ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/import$/, (mm, b) => { const id = co(mm[1]!), mo = String(b?.month ?? defaultMonth()), errors: { line: number; message: string }[] = []; let n = 0;
+      String(b?.text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((line, i) => {
+        const c = line.split(',').map((x) => x.trim()); const [who, d, type, hh] = c.length >= 4 ? c : [c[0], c[1], 'regular', c[2]];
+        const t = companyTs(id, mo).find((x) => nameOf(asgOf(x.assignmentId).workerId).toLowerCase() === (who ?? '').toLowerCase() && ['draft', 'disputed'].includes(x.status));
+        if (!t) return void errors.push({ line: i + 1, message: `No open timesheet for "${who}".` });
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') || !d!.startsWith(mo)) return void errors.push({ line: i + 1, message: `The date must be in ${mo}.` });
+        if (!R.DAY_TYPES.includes((type || 'regular') as R.DayType) || !(Number(hh) > 0 && Number(hh) <= 24)) return void errors.push({ line: i + 1, message: 'Check the type and the hours.' });
+        t.rows = t.rows.filter((r) => r.date !== d); t.rows.push({ date: d!, type: (type || 'regular') as R.DayType, hours: Math.round(Number(hh) * 100) }); n++;
+      });
+      return { lines: n, errors }; }],
+    ['POST', /^\/api\/manpower-contracts\/([\w-]+)\/approval-links$/, (mm, b) => { const c = store.ctrs.find((x) => x.id === mm[1]) ?? h.fail(404, 'Not found.', 'err.notFound'); h.canPost(c.companyId);
+      const exp = new Date(); exp.setDate(exp.getDate() + rules().approvalLinkDays); return { token: 'demo', path: `/approve/${c.number.toLowerCase()}-${String(b?.month ?? '').replace('-', '')}-demo-link-not-active`, expiresAt: exp.toISOString(), days: rules().approvalLinkDays }; }],
     ['GET', /^\/api\/manpower-timesheets\/([\w-]+)$/, (mm) => { const t = ts(mm[1]!); co(t.companyId); const a = asgOf(t.assignmentId), c = ctrOf(a.contractId), cl = R.classify(t.rows, rules());
       return { ...tsRow(t), rows: [...t.rows].sort((x, y) => x.date.localeCompare(y.date)), reasons: t.reasons, events: t.events, warnings: cl.warnings, customerApproval: t.customer ?? null, disputed: t.disputed ?? [], billPeriods: R.splitByPeriods(t.rows, c.cutOffDay).map((g) => ({ payrollMonth: g.payrollMonth, from: g.billFrom, to: g.billTo, days: g.rows.length })), linkDays: rules().approvalLinkDays,
         invoice: invoices(t.companyId).filter((i) => i.tsIds.includes(t.id)).map((i) => ({ key: i.key, number: i.number, status: i.status, supplyFrom: i.supplyFrom, supplyTo: i.supplyTo })), assignment: asgRow(a) }; }],

@@ -806,3 +806,13 @@ Every change below is covered by a test in `test/`.
 | New `manpower_assignment_pay` (pay on an assignment, kept apart) | Worker pay is HR data: only the HRM-gated routes read or write it. |
 | New `manpower_charge_types` (pass-through charges: code, name, mark-up, billable or absorbed) | Optional charges the customer may be billed. |
 | All six tables: row-level security (everyone in the company reads; those who may post write), audit triggers | Separation between companies and the audit log. |
+
+## 0099_manpower_timesheets.sql
+| Change | Why |
+|---|---|
+| New `manpower_timesheets` (one per assignment per month; status draft, submitted, customer approved, approved, locked, disputed; who approved and when) and `manpower_timesheet_days` (a row per day: type, hours, and a reason when the day is above the legal maximum) | Monthly timesheets. Trigger: only the allowed status changes (a locked one never changes); days can be changed only while the timesheet is a draft or disputed, only inside its month and the assignment's dates; hours are needed to submit. |
+| New `manpower_timesheet_events` (append only: who, when, which step, note; exact order by a sequence number) | The trail of every status change. Update and delete are refused. |
+| New `manpower_approval_links` (a hash of the secret, contract, month, expiry) | The customer's no-login link. The secret itself is never stored. |
+| New `manpower_customer_decisions` (append only: approved or disputed, the name the customer typed, days disputed, whether staff recorded it or the link did) and `manpower_decision_stamps` (the optional stamp picture, PNG or JPEG up to 200 KB, kept out of the audit log) | What the customer decided, with the name they gave. |
+| New functions `manpower_link_peek(hash)` and `manpower_link_decide(...)` (security definer, no login): work only for a link that exists and has not expired; show or change only that contract's timesheets for that month; show hours only (no pay or rates) | The customer's page. A wrong, unknown or expired link looks the same. |
+| All tables: row-level security (everyone in the company reads; those who may post write) and audit triggers (not on the stamp bytes) | Separation between companies and the audit log. |

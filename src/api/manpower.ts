@@ -2,10 +2,11 @@
 import type { FastifyInstance } from 'fastify';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import * as M from '../books/manpowerService.js';
+import * as T from '../books/manpowerTimesheets.js';
 import { HttpError } from './errors.js';
 
 type P = { id: string };
-export function registerManpowerRoutes(app: FastifyInstance, { as }: Ctx) {
+export function registerManpowerRoutes(app: FastifyInstance, { as, pool }: Ctx) {
   const ok = { ok: true };
   app.get<{ Params: P }>('/api/companies/:id/manpower/rules', async (req) => as(req, (db) => M.rulesView(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: { values?: Record<string, unknown>; reviews?: Record<string, 'confirmed' | 'to_confirm'> } }>('/api/companies/:id/manpower/rules', async (req) =>
@@ -41,6 +42,34 @@ export function registerManpowerRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P }>('/api/manpower-assignments/:id/pay', async (req) => as(req, async (db) => (await M.getAssignmentPay(db, uuidParam(req.params.id))) ?? { payRate: null, payPer: 'hour' }));
   app.post<{ Params: P; Body: { payRate?: string | null; payPer?: string } }>('/api/manpower-assignments/:id/pay', async (req) =>
     as(req, async (db) => { await M.saveAssignmentPay(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+
+  // ---- timesheets (step M2)
+  const month = (q: { month?: string }) => String(q.month ?? new Date().toISOString().slice(0, 7));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/timesheets', async (req) => as(req, (db) => T.list(db, uuidParam(req.params.id), month(req.query))));
+  app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/timesheet-grid', async (req) => as(req, (db) => T.grid(db, uuidParam(req.params.id), month(req.query))));
+  app.post<{ Params: P; Body: { month?: string } }>('/api/companies/:id/manpower/timesheets/create-month', async (req) => as(req, async (db) => ({ created: await T.createMonth(db, uuidParam(req.params.id), String(req.body?.month ?? '')) })));
+  app.post<{ Params: P; Body: { month?: string; text?: string } }>('/api/companies/:id/manpower/timesheets/import', async (req) =>
+    as(req, (db) => T.importCsv(db, uuidParam(req.params.id), String(req.body?.month ?? ''), String(req.body?.text ?? '').slice(0, 400_000))));
+  app.get<{ Params: P }>('/api/manpower-timesheets/:id', async (req) => as(req, (db) => T.get(db, uuidParam(req.params.id))));
+  app.post<{ Params: P; Body: { date?: string; type?: string; hours?: string; reason?: string } }>('/api/manpower-timesheets/:id/day', async (req) => as(req, async (db) => { await T.setDay(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+  app.post<{ Params: P; Body: Record<string, unknown> }>('/api/manpower-timesheets/:id/bulk', async (req) => as(req, (db) => T.bulkFill(db, uuidParam(req.params.id), (req.body ?? {}) as never)));
+  app.post<{ Params: P }>('/api/manpower-timesheets/:id/submit', async (req) => as(req, async (db) => { await T.submit(db, uuidParam(req.params.id)); return ok; }));
+  app.post<{ Params: P; Body: Record<string, unknown> }>('/api/manpower-timesheets/:id/customer', async (req) => as(req, async (db) => { await T.recordCustomer(db, uuidParam(req.params.id), (req.body ?? {}) as never); return ok; }));
+  app.post<{ Params: P; Body: { reason?: string } }>('/api/manpower-timesheets/:id/approve', async (req) => as(req, async (db) => { await T.approve(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+  app.post<{ Params: P }>('/api/manpower-timesheets/:id/lock', async (req) => as(req, async (db) => { await T.lock(db, uuidParam(req.params.id)); return ok; }));
+  app.post<{ Params: P; Body: { reason?: string } }>('/api/manpower-timesheets/:id/reopen', async (req) => as(req, async (db) => { await T.reopen(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+  app.post<{ Params: P; Body: { month?: string } }>('/api/manpower-contracts/:id/approval-links', async (req) => as(req, (db) => T.createApprovalLink(db, uuidParam(req.params.id), String(req.body?.month ?? ''))));
+  // ---- the customer's page: public, no login, the secret in the address (same look for wrong, unknown and expired)
+  app.get<{ Params: { token: string } }>('/api/public/manpower-approval/:token', async (req) => {
+    const r = await T.peekLink(pool, req.params.token);
+    if (!r) throw new HttpError(404, 'This link is not valid any more.', 'err.notFound');
+    return r;
+  });
+  app.post<{ Params: { token: string }; Body: Record<string, unknown> }>('/api/public/manpower-approval/:token', async (req) => {
+    const n = await T.decideLink(pool, req.params.token, (req.body ?? {}) as never);
+    if (n < 0) throw new HttpError(404, 'This link is not valid any more.', 'err.notFound');
+    return { decided: n };
+  });
 
   app.get<{ Params: P }>('/api/companies/:id/manpower/charge-types', async (req) => as(req, (db) => M.listChargeTypes(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: M.ChargeTypeInput }>('/api/companies/:id/manpower/charge-types', async (req) =>

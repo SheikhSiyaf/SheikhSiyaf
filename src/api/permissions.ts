@@ -170,6 +170,8 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/manpower(/.*)?$`), c(['Manpower'])],
   ['*', new RegExp(`^/api/manpower-contracts/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_contracts', m[1]!, ['Manpower'])],
   ['*', new RegExp(`^/api/manpower-rates/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_rates', m[1]!, ['Manpower'])],
+  ['POST', new RegExp(`^/api/manpower-timesheets/${UUID}/(customer|approve|lock|reopen)$`), async (db, m) => { const n = await companyOf(db, 'manpower_timesheets', m[1]!, ['Manpower']); return n && { ...n, approve: true }; }],
+  ['*', new RegExp(`^/api/manpower-timesheets/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_timesheets', m[1]!, ['Manpower'])],
   ['*', new RegExp(`^/api/manpower-assignments/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_assignments', m[1]!, ['Manpower'])],
   ['*', new RegExp(`^/api/manpower-charge-types/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_charge_types', m[1]!, ['Manpower'])],
   // rentals (billing makes a sales invoice, so it needs Sales too)

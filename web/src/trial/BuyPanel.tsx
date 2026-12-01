@@ -9,7 +9,7 @@ import { ErrorNote, errorText } from '../ui.tsx';
 import type { TrialInfo } from './TrialScreens.tsx';
 import { TransferGate } from './TransferPanel.tsx';
 
-export const OPTIONAL = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM'] as const;
+export const OPTIONAL = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower'] as const;
 
 interface Order {
   id: string; modules: string[]; cleanup: boolean; currency: string; lines: { key: string; quantity: number; amount: number }[];

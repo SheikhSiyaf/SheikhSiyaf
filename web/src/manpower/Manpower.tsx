@@ -27,10 +27,10 @@ function useAction() {
 const val = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? '');
 
 export function Manpower({ books, sub }: { books: CompanyBooks; sub?: string }) {
+  if (sub === 'mp-timesheets') return <MpTimesheets books={books} />;
+  if (sub === 'mp-approvals') return <MpApprovals books={books} />;
   if (import.meta.env.VITE_DEMO === '1') {
     if (!sub || sub === 'mp-overview') return <MpOverview books={books} />;
-    if (sub === 'mp-timesheets') return <MpTimesheets books={books} />;
-    if (sub === 'mp-approvals') return <MpApprovals books={books} />;
     if (sub === 'mp-outputs') return <MpOutputs books={books} />;
     if (sub === 'mp-advances') return <MpAdvances books={books} />;
     if (sub === 'mp-charges') return <MpCharges books={books} />;

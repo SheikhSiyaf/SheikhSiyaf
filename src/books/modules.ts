@@ -4,8 +4,8 @@ export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'se
 export type Industry = (typeof INDUSTRIES)[number];
 export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower'] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
-/** Modules not for sale yet: the platform owner can switch them on for a company, but the buy panel and the website's order do not offer them. */
-export const NOT_FOR_SALE: readonly OptionalModule[] = ['Manpower'];
+/** Modules not for sale yet: the platform owner can switch them on for a company, but the buy panel and the website's order do not offer them. (None now: Manpower rental is for sale.) */
+export const NOT_FOR_SALE: readonly OptionalModule[] = [];
 export const SELLABLE_MODULES = OPTIONAL_MODULES.filter((m) => !NOT_FOR_SALE.includes(m));
 
 /** What each industry starts with. A restaurant tracks its materials in Restaurant, so Inventory is off. */

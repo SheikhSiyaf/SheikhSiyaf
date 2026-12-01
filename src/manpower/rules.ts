@@ -119,6 +119,21 @@ export function classify(rows: DayRow[], r: Rules, maxDay = r.maxDayHours, maxWe
   return { buckets: b, warnings };
 }
 
+/** The same split, day by day: what each day adds to regular, overtime and the rest (the weekly limit is counted as the days come). */
+export function perDayBuckets(rows: DayRow[], r: Rules): { date: string; b: Buckets }[] {
+  const sorted = [...rows].sort((a, c) => a.date.localeCompare(c.date)), out: { date: string; b: Buckets }[] = [];
+  let prev = classify([], r).buckets;
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = classify(sorted.slice(0, i + 1), r).buckets;
+    out.push({ date: sorted[i]!.date, b: { regular: cur.regular - prev.regular, overtime: cur.overtime - prev.overtime, restDay: cur.restDay - prev.restDay, holiday: cur.holiday - prev.holiday, sick: cur.sick - prev.sick,
+      paidLeave: cur.paidLeave - prev.paidLeave, unpaidLeave: cur.unpaidLeave - prev.unpaidLeave, absent: cur.absent - prev.absent } });
+    prev = cur;
+  }
+  return out;
+}
+export const sumBuckets = (list: Buckets[]): Buckets => list.reduce((a, x) => ({ regular: a.regular + x.regular, overtime: a.overtime + x.overtime, restDay: a.restDay + x.restDay, holiday: a.holiday + x.holiday, sick: a.sick + x.sick,
+  paidLeave: a.paidLeave + x.paidLeave, unpaidLeave: a.unpaidLeave + x.unpaidLeave, absent: a.absent + x.absent }), { regular: 0, overtime: 0, restDay: 0, holiday: 0, sick: 0, paidLeave: 0, unpaidLeave: 0, absent: 0 });
+
 // ------------------------------------------------------------------ the customer's bill
 export interface BillTerms { billRate: Minor; per: 'hour' | 'day' | 'month'; otMult: number; restDayMult: number; holidayMult: number; minGuaranteedHours: number }   // multipliers in %, minimum in hundredths
 export interface BillLine { key: 'regular' | 'overtime' | 'restDay' | 'holiday' | 'minimum'; hours: number; rate: Minor; amount: Minor }

@@ -2252,3 +2252,121 @@ describe('Manpower rental', () => {
     await screenshotTo(p, 'manpower-contracts-ar');
   });
 });
+
+// Manpower rental, step M2 (db/migrations/0099): monthly timesheets, the steps to approval, and the customer's no-login page, on the real screens.
+describe('Manpower timesheets', () => {
+  let solo: { email: string; firm: string; company: string; uid: string };
+  const MONTH = '2026-03';
+  const ids: Record<string, string> = {};
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company, u.id AS uid FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Manpower":"edit"}'::jsonb, can_approve = true WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = $2 AND company_id = $3`, [solo.firm, solo.uid, solo.company]);
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['Manpower']) m) WHERE id = $1`, [solo.company]);
+    const cust = (await db.query(`SELECT id FROM contacts WHERE company_id = $1 AND is_customer AND status = 'active' ORDER BY name LIMIT 1`, [solo.company])).rows[0].id;
+    const k = (await db.query(`INSERT INTO manpower_contracts (company_id, number, customer_id, start_date, status, created_by) VALUES ($1,'MP-BT-1',$2,'2026-01-01','active',$3) RETURNING id`, [solo.company, cust, solo.uid])).rows[0].id;
+    ids.contract = k;
+    for (const [n, no] of [['Faisal Worker', 'BT-1'], ['Hassan Worker', 'BT-2']]) {
+      const w = (await db.query(`INSERT INTO contacts (company_id, is_employee, name, employee_no) VALUES ($1, true, $2, $3) RETURNING id`, [solo.company, n, no])).rows[0].id;
+      await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic) VALUES ($1,$2,'IN','2025-01-01',2000)`, [w, solo.company]);
+      await db.query(`INSERT INTO manpower_assignments (company_id, contract_id, worker_id, role, start_date, bill_rate, status, created_by) VALUES ($1,$2,$3,'Electrician','2026-01-01',45,'active',$4)`, [solo.company, k, w, solo.uid]);
+    }
+  });
+
+  it('create the month, enter hours, submit, record the customer, approve with the approver\'s right, lock; the trail shows each step', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-timesheets`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill(MONTH);
+    await p.locator('#mp-create-month').click();
+    await p.locator('#mp-grid tbody tr', { hasText: 'Faisal Worker' }).waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-grid tbody tr', { hasText: 'Worker' }).count()).toBe(2);
+    await p.locator('#mp-grid tbody tr', { hasText: 'Faisal Worker' }).click();
+    await p.locator('#mp-ts-panel').waitFor({ timeout: 15000 });
+    await p.locator('#mp-bulk-form [name=from]').fill(`${MONTH}-01`);
+    await p.locator('#mp-bulk-form [name=to]').fill(`${MONTH}-31`);
+    await p.locator('#mp-bulk-form button').click();
+    // 23 days of 8 hours; the first part of March 2026 is Ramadan (6 hours a day, 36 a week), so 30 of the 184 hours are overtime
+    await expect.poll(async () => p.locator('#mp-ts-panel').innerText(), { timeout: 15000 }).toContain('154.00');
+    expect(await p.locator('#mp-ts-panel').innerText()).toContain('30.00');
+    // a day above the legal maximum is refused without a reason
+    await p.locator('#mp-day-form input[type=date]').fill(`${MONTH}-02`);
+    await p.locator('#mp-day-form input').nth(1).fill('15');
+    await p.locator('#mp-day-form button').click();
+    await p.locator('#mp-ts-panel [role=alert]').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-ts-panel [role=alert]').innerText()).toMatch(/legal maximum/i);
+    await p.locator('#mp-act-submit').click();
+    await p.locator('#mp-act-customer').waitFor({ timeout: 15000 });
+    await p.locator('#mp-act-customer').click();                                   // no name: refused
+    await p.locator('#mp-ts-panel [role=alert]').waitFor({ timeout: 15000 });
+    await p.locator('#mp-signer').fill('Site manager');
+    await p.locator('#mp-act-customer').click();
+    await p.locator('#mp-act-approve').waitFor({ timeout: 15000 });
+    await p.locator('#mp-act-approve').click();
+    await expect.poll(async () => (await db.query(`SELECT t.status FROM manpower_timesheets t JOIN manpower_assignments a ON a.id = t.assignment_id JOIN contacts w ON w.id = a.worker_id WHERE w.name = 'Faisal Worker' AND t.month = $1`, [`${MONTH}-01`])).rows[0]?.status, { timeout: 15000 }).toBe('internally_approved');
+    await screenshotTo(p, 'manpower-timesheets-live');
+    const trail = await p.locator('#mp-trail').innerText();
+    expect(trail).toContain('Created'); expect(trail).toContain('Submitted'); expect(trail).toContain('Approved by the customer'); expect(trail).toContain('Approved internally');
+    await p.getByRole('button', { name: 'Lock with payroll' }).click();
+    await expect.poll(async () => p.locator('#mp-ts-panel h3').innerText(), { timeout: 15000 }).toContain('Locked');
+  });
+
+  it('the customer opens the link with no login, sees hours only, disputes then approves with a name and a stamp; in Arabic it reads right to left; a bad link shows nothing', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    // the second worker's timesheet is submitted so the customer has something to decide on
+    await db.query(`UPDATE manpower_timesheets SET status = 'draft' WHERE status <> 'draft' AND false`);
+    const ts = (await db.query(`SELECT t.id FROM manpower_timesheets t JOIN manpower_assignments a ON a.id = t.assignment_id JOIN contacts w ON w.id = a.worker_id WHERE w.name = 'Hassan Worker' AND t.month = $1`, [`${MONTH}-01`])).rows[0].id;
+    await db.query(`INSERT INTO manpower_timesheet_days (timesheet_id, company_id, work_date, day_type, hours) VALUES ($1,$2,$3,'regular',8), ($1,$2,$4,'regular',8)`, [ts, solo.company, `${MONTH}-03`, `${MONTH}-04`]);
+    await db.query(`UPDATE manpower_timesheets SET status = 'submitted' WHERE id = $1`, [ts]);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-approvals`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill(MONTH);
+    await p.locator('#mp-link-MP-BT-1').click();
+    const url = await p.locator('#mp-link-url').inputValue();
+    expect(url).toMatch(/\/approve\/[A-Za-z0-9_-]{43}$/);
+
+    const { page: c } = await newPage();                                            // a fresh browser with no login
+    await c.goto(url, { waitUntil: 'networkidle' });
+    await c.locator('#appr-sheets').waitFor({ timeout: 15000 });
+    const page = await c.locator('#appr-page').innerText();
+    expect(page).toContain('Hassan Worker'); expect(page).not.toMatch(/salary|basic|IBAN|45\.00/i);
+    await c.getByRole('checkbox').first().check();
+    await c.locator('#appr-form [name=name]').fill('Customer Manager');
+    await c.locator('#appr-dispute').click();                                       // no days or note: refused
+    await c.locator('#appr-bad').waitFor({ timeout: 15000 });
+    await c.locator('#appr-form [name=note]').fill('Hours do not match the gate log');
+    await c.locator('#appr-dispute').click();
+    await c.locator('#appr-ok').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT status FROM manpower_timesheets WHERE id = $1`, [ts])).rows[0].status).toBe('disputed');
+    await screenshotTo(c, 'manpower-customer-page');
+    // corrected and sent again, the customer approves with a stamp
+    await db.query(`UPDATE manpower_timesheets SET status = 'submitted' WHERE id = $1`, [ts]);
+    await c.reload({ waitUntil: 'networkidle' });
+    await c.getByRole('checkbox').first().check();
+    const sharp = (await import('sharp')).default;
+    await c.locator('#appr-form input[type=file]').setInputFiles({ name: 'stamp.png', mimeType: 'image/png', buffer: await sharp({ create: { width: 80, height: 80, channels: 3, background: '#123456' } }).png().toBuffer() });
+    await c.locator('#appr-form [name=name]').fill('Customer Manager');
+    await c.locator('#appr-approve').click();
+    await c.locator('#appr-ok').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT status FROM manpower_timesheets WHERE id = $1`, [ts])).rows[0].status).toBe('customer_approved');
+    const dec = (await db.query(`SELECT signer_name, has_stamp, via_link_id IS NOT NULL AS via FROM manpower_customer_decisions WHERE timesheet_id = $1 ORDER BY decided_at DESC LIMIT 1`, [ts])).rows[0];
+    expect(dec).toEqual({ signer_name: 'Customer Manager', has_stamp: true, via: true });
+    // Arabic reads right to left; a phone does not scroll sideways
+    await c.getByRole('button', { name: 'EN | AR' }).click();
+    await c.waitForTimeout(500);
+    expect(await c.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await c.locator('#appr-page').innerText()).toContain('اعتماد الساعات');
+    await screenshotTo(c, 'manpower-customer-page-ar');
+    const { page: ph } = await newPage(390);
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.locator('#appr-page').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    // a wrong address shows nothing, never an error page or someone else's data
+    const { page: bad } = await newPage();
+    await bad.goto(`${BASE}/approve/${'x'.repeat(43)}`, { waitUntil: 'networkidle' });
+    await bad.locator('#appr-gone').waitFor({ timeout: 15000 });
+    expect(await bad.locator('main').innerText()).not.toMatch(/Hassan|Faisal/);
+  });
+});

@@ -2305,12 +2305,21 @@ describe('Manpower timesheets', () => {
     await p.locator('#mp-act-customer').click();
     await p.locator('#mp-act-approve').waitFor({ timeout: 15000 });
     await p.locator('#mp-act-approve').click();
+    await expect.poll(async () => p.locator('#mp-outputs-info').innerText().catch(() => ''), { timeout: 15000 }).toMatch(/draft invoice/);
     await expect.poll(async () => (await db.query(`SELECT t.status FROM manpower_timesheets t JOIN manpower_assignments a ON a.id = t.assignment_id JOIN contacts w ON w.id = a.worker_id WHERE w.name = 'Faisal Worker' AND t.month = $1`, [`${MONTH}-01`])).rows[0]?.status, { timeout: 15000 }).toBe('internally_approved');
     await screenshotTo(p, 'manpower-timesheets-live');
     const trail = await p.locator('#mp-trail').innerText();
     expect(trail).toContain('Created'); expect(trail).toContain('Submitted'); expect(trail).toContain('Approved by the customer'); expect(trail).toContain('Approved internally');
     await p.getByRole('button', { name: 'Lock with payroll' }).click();
     await expect.poll(async () => p.locator('#mp-ts-panel h3').innerText(), { timeout: 15000 }).toContain('Locked');
+    // what approval made: one draft invoice for the customer (154 h x 45.00 + 30 h x 67.50 = 8,955.00; VAT 15% = 1,343.25) and the payroll input
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-outputs`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill(MONTH);
+    await p.locator('#mp-live-invoices tbody tr').first().waitFor({ timeout: 15000 });
+    const inv = await p.locator('#mp-live-invoices').innerText();
+    expect(inv).toContain('Al Faisal Contracting'); expect(inv).toContain('8955.00'); expect(inv).toContain('1343.25'); expect(inv).toContain('10298.25');
+    expect(await p.locator('#mp-live-payroll').innerText()).toContain('Faisal Worker');
+    await screenshotTo(p, 'manpower-outputs-live');
   });
 
   it('the customer opens the link with no login, sees hours only, disputes then approves with a name and a stamp; in Arabic it reads right to left; a bad link shows nothing', async () => {

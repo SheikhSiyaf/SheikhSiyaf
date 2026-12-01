@@ -362,9 +362,14 @@ export async function getRun(db: Db, id: string) {
 }
 
 /** One person's month from their HR details, leave, attendance and loan; kept bonus, other deductions and note. */
-async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Minor; otherDeductions: Minor; note: string | null }) {
+async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Minor; otherDeductions: Minor; note: string | null }, runId: string | null = null) {
   const from = monthStartOf(periodEnd);
   const att = (await db.query(`SELECT absent_days, overtime_hours::text AS ot FROM hr_attendance WHERE contact_id = $1 AND period_end = $2`, [e.id, periodEnd])).rows[0];
+  // Manpower rental (0100): the hours of approved timesheets add to overtime and unpaid days; changes after an earlier payroll was posted come as adjustments
+  const mp = (await db.query(`SELECT coalesce(sum(extra_hours), 0)::text AS ot, coalesce(sum(unpaid_days), 0)::int AS days FROM manpower_payroll_inputs
+    WHERE contact_id = $1 AND month = $2::date AND status = 'active' AND NOT late`, [e.id, from])).rows[0];
+  const adj = toMinor((await db.query(`SELECT coalesce(sum(amount), 0)::text AS a FROM manpower_payroll_adjustments
+    WHERE contact_id = $1 AND applied_run_id IS NULL AND month < $2::date AND (draft_run_id IS NULL OR draft_run_id = $3)`, [e.id, from, runId])).rows[0].a);
   const unpaid = await leaveDaysIn(db, e.id, 'unpaid', from, periodEnd);
   const sickNow = await leaveDaysIn(db, e.id, 'sick', from, periodEnd);
   const yearAgo = addDays(from, -365);
@@ -372,8 +377,8 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   const loan = e.settled ? null : await openLoan(db, e.id);
   const pay = payOf(e);
   const base: P.PayLineInput = { country: e.country, national: e.national, registeredOn: e.insuranceRegistered, pay, periodEnd, joinDate: e.joinDate!, endDate: e.leavingDate,
-    unpaidLeaveDays: unpaid, absentDays: att?.absent_days ?? 0, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow),
-    overtimeHundredths: P.hoursToHundredths(att?.ot ?? '0'), bonus: kept.bonus, otherDeductions: kept.otherDeductions, loanDeduction: 0n };
+    unpaidLeaveDays: unpaid, absentDays: (att?.absent_days ?? 0) + mp.days, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow),
+    overtimeHundredths: P.hoursToHundredths(att?.ot ?? '0') + P.hoursToHundredths(mp.ot), bonus: kept.bonus + (adj > 0n ? adj : 0n), otherDeductions: kept.otherDeductions + (adj < 0n ? -adj : 0n), loanDeduction: 0n };
   const before = P.payLine(base);
   const loanDeduction = loan ? [loan.installment, loan.balance, before.net > 0n ? before.net : 0n].reduce((a, b) => (a < b ? a : b)) : 0n;
   const l = P.payLine({ ...base, loanDeduction });
@@ -387,12 +392,22 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   return { l, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos, ...kept };
 }
 
+/** What the manpower adjustments already counted in this draft added to a person's bonus or took off (so a recalculation never counts them twice). */
+async function countedAdjustment(db: Db, runId: string, contactId: string): Promise<Minor> {
+  return toMinor((await db.query(`SELECT coalesce(sum(amount), 0)::text AS a FROM manpower_payroll_adjustments WHERE draft_run_id = $1 AND contact_id = $2 AND applied_run_id IS NULL`, [runId, contactId])).rows[0].a);
+}
 async function writeLines(db: Db, runId: string, companyId: string, periodEnd: string) {
-  const kept = new Map((await db.query(`SELECT contact_id, bonus::text, other_deductions::text AS od, note FROM payroll_lines WHERE run_id = $1`, [runId])).rows
-    .map((r) => [r.contact_id, { bonus: toMinor(r.bonus), otherDeductions: toMinor(r.od), note: r.note as string | null }]));
+  const kept = new Map<string, { bonus: Minor; otherDeductions: Minor; note: string | null }>();
+  for (const r of (await db.query(`SELECT contact_id, bonus::text, other_deductions::text AS od, note FROM payroll_lines WHERE run_id = $1`, [runId])).rows) {
+    const counted = await countedAdjustment(db, runId, r.contact_id);
+    const bonus = toMinor(r.bonus) - (counted > 0n ? counted : 0n), od = toMinor(r.od) - (counted < 0n ? -counted : 0n);
+    kept.set(r.contact_id, { bonus: bonus > 0n ? bonus : 0n, otherDeductions: od > 0n ? od : 0n, note: r.note as string | null });
+  }
+  await db.query('UPDATE manpower_payroll_adjustments SET draft_run_id = NULL WHERE draft_run_id = $1 AND applied_run_id IS NULL', [runId]);
   await db.query('DELETE FROM payroll_lines WHERE run_id = $1', [runId]);
   for (const e of (await employees(db, companyId)).filter((x) => inMonth(x, periodEnd) && x.status === 'active')) {
-    const c = await computeLine(db, e, periodEnd, kept.get(e.id) ?? { bonus: 0n, otherDeductions: 0n, note: null });
+    const c = await computeLine(db, e, periodEnd, kept.get(e.id) ?? { bonus: 0n, otherDeductions: 0n, note: null }, runId);
+    await db.query(`UPDATE manpower_payroll_adjustments SET draft_run_id = $1 WHERE contact_id = $2 AND applied_run_id IS NULL AND month < $3::date AND (draft_run_id IS NULL OR draft_run_id = $1)`, [runId, e.id, monthStartOf(periodEnd)]);
     const l = c.l;
     await db.query(`INSERT INTO payroll_lines (company_id, run_id, contact_id, cost_centre_id, unpaid_days, absent_days, sick_unpaid, overtime_hours, loan_id, note,
         basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, other_deductions, net, eos_accrual)
@@ -418,7 +433,9 @@ export async function updateLine(db: Db, lineId: string, x: { bonus?: string; ot
   const r = (await db.query(`SELECT l.run_id, l.contact_id, r.period_end::text AS pe, r.status, r.company_id FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id WHERE l.id = $1`, [lineId])).rows[0] ?? notFound();
   if (r.status !== 'draft') bad('Posted payroll never changes. Correct it in a later month.', 'err.payrollPosted');
   const e = await employee(db, r.contact_id);
-  const c = await computeLine(db, e, r.pe, { bonus: money(x.bonus), otherDeductions: money(x.otherDeductions), note: t(x.note) });
+  const counted = await countedAdjustment(db, r.run_id, r.contact_id);      // the screen shows bonus and deductions with the manpower adjustment in them
+  const take = (v: Minor, c: Minor) => (v > c ? v - c : 0n);
+  const c = await computeLine(db, e, r.pe, { bonus: take(money(x.bonus), counted > 0n ? counted : 0n), otherDeductions: take(money(x.otherDeductions), counted < 0n ? -counted : 0n), note: t(x.note) }, r.run_id);
   const l = c.l;
   await db.query(`UPDATE payroll_lines SET unpaid_days=$2, absent_days=$3, sick_unpaid=$4, overtime_hours=$5, loan_id=$6, note=$7, basic=$8, housing=$9, transport=$10,
       other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, other_deductions=$20, net=$21, eos_accrual=$22
@@ -466,6 +483,7 @@ export async function postRun(db: Db, id: string): Promise<string> {
   const entryId = await postEntry(db, { companyId, entryDate: periodEnd, memo: `Payroll ${periodEnd.slice(0, 7)}`, sourceType: 'payroll', sourceId: id, lines });
   await db.query(`UPDATE payroll_runs SET status = 'posted', entry_id = $2, total_gross = $3, total_net = $4, total_employer = $5 WHERE id = $1`,
     [id, entryId, run.totals.gross, run.totals.net, run.totals.insuranceEmployer]);
+  await db.query('UPDATE manpower_payroll_adjustments SET applied_run_id = $1 WHERE draft_run_id = $1 AND applied_run_id IS NULL', [id]);
   return entryId;
 }
 

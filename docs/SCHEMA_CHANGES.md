@@ -816,3 +816,12 @@ Every change below is covered by a test in `test/`.
 | New `manpower_customer_decisions` (append only: approved or disputed, the name the customer typed, days disputed, whether staff recorded it or the link did) and `manpower_decision_stamps` (the optional stamp picture, PNG or JPEG up to 200 KB, kept out of the audit log) | What the customer decided, with the name they gave. |
 | New functions `manpower_link_peek(hash)` and `manpower_link_decide(...)` (security definer, no login): work only for a link that exists and has not expired; show or change only that contract's timesheets for that month; show hours only (no pay or rates) | The customer's page. A wrong, unknown or expired link looks the same. |
 | All tables: row-level security (everyone in the company reads; those who may post write) and audit triggers (not on the stamp bytes) | Separation between companies and the audit log. |
+
+## 0100_manpower_outputs.sql
+| Change | Why |
+|---|---|
+| New `manpower_payroll_inputs` (one per approved timesheet: regular, overtime-type and sick hours, unpaid days; active or withdrawn; flagged late when the month's payroll was already posted) | The existing HRM payroll run adds these hours to its overtime and unpaid days (`computeLine` in `hrmService.ts`). Nothing is paid from here. |
+| New `manpower_payroll_adjustments` (an amount, positive or negative, with the timesheet and month it belongs to; the draft payroll it is counted in; the posted payroll that paid it); trigger: once counted in a posted payroll it never changes or is deleted | A change after a payroll was posted is paid or taken back in the next payroll, never by editing the posted one. |
+| New `manpower_invoice_lines` (which timesheet and billing period each draft-invoice line came from; active, removed or credited; the invoice and credit note it sits in). A unique index allows one live line of each kind per timesheet and period | Approval creates its invoice lines once; re-opening removes them from a draft invoice or credits them if it was posted. |
+| `postRun` also marks the adjustments counted in that payroll as applied; `writeLines` and `updateLine` take already-counted adjustments out of the kept bonus and deductions before recalculating | A recalculated draft payroll never counts an adjustment twice. |
+| All three tables: row-level security, audit triggers | Separation between companies and the audit log. |

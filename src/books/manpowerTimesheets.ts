@@ -7,6 +7,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import * as R from '../manpower/rules.js';
 import { rules } from './manpowerService.js';
+import * as O from './manpowerOutputs.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -194,23 +195,26 @@ export function stampBytes(s: { type?: string; data?: string }): { type: string;
   return { type: png ? 'image/png' : 'image/jpeg', bytes };
 }
 /** The internal approval. Normally after the customer's; without it only with a reason, which goes into the trail. */
-export async function approve(db: Db, id: string, x: { reason?: string } = {}) {
+export async function approve(db: Db, id: string, x: { reason?: string } = {}): Promise<O.Outputs> {
   const d = await get(db, id);
   if (d.status === 'submitted') {
     if (!String(x.reason ?? '').trim()) bad('The customer has not approved yet: give a reason to approve without them.', 'err.mpNoCustomer');
-    return step(db, id, 'internally_approved', 'approved_without_customer', x.reason);
+    await step(db, id, 'internally_approved', 'approved_without_customer', x.reason);
+  } else {
+    if (d.status !== 'customer_approved') bad('Only a timesheet the customer approved is approved here.', 'err.invalid');
+    await step(db, id, 'internally_approved', 'approved');
   }
-  if (d.status !== 'customer_approved') bad('Only a timesheet the customer approved is approved here.', 'err.invalid');
-  await step(db, id, 'internally_approved', 'approved');
+  return O.createOutputs(db, id);     // the pay and the bill, once (step M3)
 }
 export async function lock(db: Db, id: string) { await step(db, id, 'locked', 'locked'); }
 /** Back to draft for correction. A locked timesheet does not reopen (a correction after payroll is a payroll adjustment and a credit note, step M3). */
-export async function reopen(db: Db, id: string, x: { reason?: string } = {}) {
+export async function reopen(db: Db, id: string, x: { reason?: string } = {}): Promise<O.Outputs | null> {
   const d = await get(db, id);
   if (d.status === 'locked') bad('A locked timesheet is corrected through an adjustment, not re-opened.', 'err.mpLocked');
   if (d.status === 'draft') bad('This timesheet is already a draft.', 'err.invalid');
   if (!String(x.reason ?? '').trim() && ['internally_approved', 'customer_approved'].includes(d.status)) bad('Say why it is re-opened.', 'err.mpReopenReason');
   await step(db, id, 'draft', d.status === 'submitted' ? 'withdrawn' : 'reopened', x.reason);
+  return d.status === 'internally_approved' ? O.removeOutputs(db, id) : null;     // what approval created is reversed or flagged (step M3)
 }
 
 // ------------------------------------------------------------------ the customer's link

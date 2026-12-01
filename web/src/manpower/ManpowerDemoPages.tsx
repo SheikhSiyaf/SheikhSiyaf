@@ -66,6 +66,17 @@ export function MpOverview({ books }: { books: CompanyBooks }) {
   );
 }
 
+// ------------------------------------------------------------------ what approval or re-opening did (live)
+interface LiveOutputs { payroll: string; invoices: { documentId: string | null; customer: string; from: string; to: string }[]; credits: { documentId: string }[]; autoPost: { ok: boolean; message?: string }[] }
+function describeOutputs(t: (k: Key, p?: Record<string, string | number>) => string, act: string, o: LiveOutputs): string {
+  const parts = [t(act === 'approve' ? 'mpd.o.done.approved' : 'mpd.o.done.reopened')];
+  if (o.payroll && o.payroll !== 'none') parts.push(t(`mpd.o.pay.${o.payroll}` as Key));
+  if (act === 'approve' && o.invoices.length) parts.push(t('mpd.o.done.invoices', { n: o.invoices.length }));
+  if (o.credits.length) parts.push(t('mpd.o.done.credit', { n: o.credits.length }));
+  for (const a of o.autoPost) parts.push(a.ok ? t('mpd.o.done.posted') : t('mpd.o.done.notPosted'));
+  return parts.join(' ');
+}
+
 // ------------------------------------------------------------------ timesheets
 interface TsRow { id: string; month: string; contractId?: string; worker: string; customer: string; contract: string; role: string; status: string; regular: number; overtime: number; restDay: number; holiday: number; absent: number; sick: number; warnings: number; cutOff: number }
 interface Grid { month: string; days: string[]; rows: (TsRow & { cells: Record<string, { type: string; hours: number }> })[] }
@@ -132,9 +143,13 @@ function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onC
   const [day, setDay] = useState<{ date: string; type: string; hours: string }>({ date: '', type: 'regular', hours: '8' });
   const [who, setWho] = useState('');
   const [why, setWhy] = useState('');
+  const [info, setInfo] = useState('');
   if (!d.data) return <Loading />;
   const x = d.data, reload = () => { d.reload(); onChange(); };
-  const step = (act: string, body: Record<string, unknown> = {}, ok?: string) => void run(() => api(`/api/manpower-timesheets/${id}/${act}`, { body }), ok ?? t('mp.saved'), reload);
+  const step = (act: string, body: Record<string, unknown> = {}, ok?: string) => void run(async () => {
+    const r = await api<{ outputs?: LiveOutputs | null }>(`/api/manpower-timesheets/${id}/${act}`, { body });
+    setInfo(r.outputs ? describeOutputs(t, act, r.outputs) : (ok ?? t('mp.saved')));
+  }, undefined, reload);
   const editable = ['draft', 'submitted', 'disputed'].includes(x.status);
   return (
     <div className="card" id="mp-ts-panel">
@@ -152,6 +167,7 @@ function TsPanel({ id, books, onChange }: { id: string; books: CompanyBooks; onC
         {['submitted', 'customer_approved', 'internally_approved'].includes(x.status) && <label className="f" style={{ margin: 0, flex: '1 1 220px' }}>{t('mpd.why')}<input value={why} onChange={(e) => setWhy(e.target.value)} id="mp-why" /></label>}
       </div>
       {note}
+      {info && <div className="notice" id="mp-outputs-info">{info}</div>}
       {x.warnings.length > 0 && <div className="notice bad">{t('mpd.legal')}: {x.warnings.map((w) => w.date).join(', ')}</div>}
       <div className="grid2">
         <div><b>{t('mpd.hours')}</b><table className="stack"><tbody>
@@ -435,4 +451,40 @@ function Deductions({ books, month }: { books: CompanyBooks; month: string }) {
   if (!r.data) return <Loading />;
   return <div className="card" id="mp-ded"><h3>{t('mpd.rep.deductions')}</h3><p className="muted">{t('mpd.dedNote', { n: r.data.limit })}</p><div className="wrap"><table className="stack"><thead><tr><th>{t('mp.worker')}</th><th>{t('mpd.gross')}</th><th>{t('mpd.gosi')}</th><th>{t('mpd.absence')}</th><th>{t('mpd.advance')}</th><th>{t('mpd.total')}</th><th>%</th></tr></thead>
     <tbody>{r.data.rows.map((x) => <tr key={x.worker} style={x.warn ? { background: '#fde2e0' } : undefined}><td>{x.worker}</td><td dir="ltr">{x.gross}</td><td dir="ltr">{x.insurance}</td><td dir="ltr">{x.absence}</td><td dir="ltr">{x.advance}</td><td dir="ltr">{x.total}</td><td dir="ltr">{x.pct.toFixed(1)}%{x.warn ? ` ⚠ ${t('mpd.overLimit')}` : ''}</td></tr>)}</tbody></table></div></div>;
+}
+
+// ------------------------------------------------------------------ the live screen: what approved timesheets made (payroll input, draft invoices)
+interface LiveList { month: string;
+  payroll: { tsId: string; worker: string; customer: string; role: string; status: string; late: boolean; regular: string; extra: string; unpaidDays: number; sick: string; runId: string | null; runStatus: string | null }[];
+  adjustments: { id: string; worker: string; amount: string; note: string; applied: boolean }[];
+  invoices: { documentId: string; number: string | null; status: string; customer: string; from: string; to: string; lines: number; net: string; vat: string; gross: string }[];
+  credits: { documentId: string; number: string | null; status: string; gross: string; customer: string }[] }
+export function MpOutputsLive({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const [month, setMonth] = useState(prevMonth());
+  const o = useApi<LiveList>(`${base(books)}/outputs?month=${month}`);
+  if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
+  if (!o.data) return <Loading />;
+  const d = o.data, link = (id: string) => `/c/${books.company.id}/Sales/invoices/${id}`;
+  return (
+    <>
+      <MonthPick month={month} set={setMonth} />
+      <div className="card" id="mp-live-invoices">
+        <h3>{t('mpd.o.invoices')}</h3><p className="muted small">{t('mpd.o.invoicesHelp')}</p>
+        {d.invoices.length === 0 ? <p className="muted">{t('mpd.o.none')}</p> : (
+          <div className="wrap"><table className="stack"><thead><tr><th>{t('mp.customer')}</th><th>{t('mpd.supply')}</th><th>{t('mpd.o.lines')}</th><th>{t('mpd.net')}</th><th>{t('mpd.vat')}</th><th>{t('mpd.total')}</th><th>{t('mp.status')}</th><th /></tr></thead>
+            <tbody>{d.invoices.map((i) => <tr key={i.documentId}><td>{i.customer}</td><td dir="ltr">{i.from} → {i.to}</td><td dir="ltr">{i.lines}</td><td dir="ltr">{i.net}</td><td dir="ltr">{i.vat}</td><td dir="ltr"><b>{i.gross}</b></td>
+              <td>{i.status === 'draft' ? t('mpd.draft') : t('mpd.postedLabel')}{i.number ? ` · ${i.number}` : ''}</td><td><a href={link(i.documentId)}>{t('mpd.o.open')}</a></td></tr>)}</tbody></table></div>)}
+        {d.credits.length > 0 && <><h4>{t('mpd.credits')}</h4><table className="stack"><tbody>{d.credits.map((c) => <tr key={c.documentId}><td>{c.customer}</td><td dir="ltr">{c.gross}</td><td>{c.status === 'draft' ? t('mpd.draft') : t('mpd.postedLabel')}</td><td><a href={link(c.documentId)}>{t('mpd.o.open')}</a></td></tr>)}</tbody></table></>}
+      </div>
+      <div className="card" id="mp-live-payroll">
+        <h3>{t('mpd.o.payroll')}</h3><p className="muted small">{t('mpd.o.payrollHelp')}</p>
+        {d.payroll.length === 0 ? <p className="muted">{t('mpd.o.none')}</p> : (
+          <div className="wrap"><table className="stack"><thead><tr><th>{t('mp.worker')}</th><th>{t('mp.customer')}</th><th>{t('mpd.b.regular')}</th><th>{t('mpd.o.extra')}</th><th>{t('mpd.absDays')}</th><th>{t('mp.status')}</th></tr></thead>
+            <tbody>{d.payroll.map((p) => <tr key={p.tsId}><td>{p.worker}</td><td>{p.customer}</td><td dir="ltr">{p.regular}</td><td dir="ltr">{p.extra}</td><td dir="ltr">{p.unpaidDays}</td>
+              <td>{p.status === 'withdrawn' ? t('mpd.o.withdrawn') : p.late ? t('mpd.o.late') : p.runStatus === 'draft' ? t('mpd.o.runDraft') : p.runStatus ? t('mpd.o.runPosted') : t('mpd.o.notInRun')}</td></tr>)}</tbody></table></div>)}
+        {d.adjustments.length > 0 && <><h4>{t('mpd.o.adjustments')}</h4><table className="stack"><tbody>{d.adjustments.map((a) => <tr key={a.id}><td>{a.worker}</td><td dir="ltr">{a.amount}</td><td>{a.note}</td><td>{a.applied ? t('mpd.o.applied') : t('mpd.o.waiting')}</td></tr>)}</tbody></table></>}
+      </div>
+    </>
+  );
 }

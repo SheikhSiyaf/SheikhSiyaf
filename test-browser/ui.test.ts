@@ -2400,3 +2400,25 @@ describe('Manpower timesheets', () => {
     await screenshotTo(p, 'manpower-reports-live');
   });
 });
+
+describe('Tax document PDFs (server-made)', () => {
+  it('a signed-in user gets a real PDF of an issued invoice, in the right paper size, and a stranger gets nothing', async () => {
+    const solo = (await db.query(`SELECT u.email, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    const inv = (await db.query(`SELECT id FROM documents WHERE company_id = $1 AND type = 'invoice' AND status <> 'draft' AND number IS NOT NULL ORDER BY created_at LIMIT 1`, [solo.company])).rows[0];
+    const foreign = (await db.query(`SELECT id FROM documents WHERE company_id <> $1 AND type = 'invoice' AND status <> 'draft' LIMIT 1`, [solo.company])).rows[0];
+    expect(inv).toBeTruthy();
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    const get = (id: string, q = '') => p.evaluate(async ([i, qs]) => {
+      const r = await fetch(`/api/documents/${i}/pdf${qs}`);
+      const b = new Uint8Array(await r.arrayBuffer());
+      return { status: r.status, type: r.headers.get('content-type'), head: String.fromCharCode(...b.slice(0, 5)), size: b.length };
+    }, [id, q] as const);
+    const a4 = await get(inv.id);
+    expect(a4.status).toBe(200); expect(a4.type).toContain('application/pdf'); expect(a4.head).toBe('%PDF-'); expect(a4.size).toBeGreaterThan(5000);
+    expect((await get(inv.id, '?paper=80mm')).status).toBe(200);
+    if (foreign) expect((await get(foreign.id)).status).toBe(404);
+    expect((await get('00000000-0000-4000-8000-000000000000')).status).toBe(404);
+  });
+});

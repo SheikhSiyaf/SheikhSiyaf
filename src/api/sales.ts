@@ -1,5 +1,6 @@
 // Sales and purchases routes: customers, suppliers, quotations, invoices, credit notes, bills,
 // supplier credits and payments. Row-level security decides what each person can see and do.
+import { taxDocumentPdf } from '../books/documentPdf.js';
 import { sendAfterIssue } from './einvoice.js';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
@@ -47,6 +48,12 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
       if (b.type === 'credit_note' || b.type === 'supplier_credit') throw new HttpError(400, 'Create credit notes from the invoice or bill.', 'err.format');
       return { id: await S.saveDraft(db, c, { ...b, originalId: null }) };
     }));
+  // the tax document as a PDF made on the server (PDF phase C): ?paper=80mm for the receipt layout of a simplified invoice
+  app.get<{ Params: P; Querystring: { paper?: string } }>('/api/documents/:id/pdf', async (req, reply) => {
+    const f = await as(req, (db) => taxDocumentPdf(db, uuidParam(req.params.id), { paper: req.query.paper }));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.get<{ Params: P }>('/api/documents/:id', async (req) => as(req, (db) => S.getDocument(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: S.DocumentInput }>('/api/documents/:id', async (req) => as(req, async (db) => {
     const d = await S.getDocument(db, uuidParam(req.params.id));

@@ -825,3 +825,17 @@ Every change below is covered by a test in `test/`.
 | New `manpower_invoice_lines` (which timesheet and billing period each draft-invoice line came from; active, removed or credited; the invoice and credit note it sits in). A unique index allows one live line of each kind per timesheet and period | Approval creates its invoice lines once; re-opening removes them from a draft invoice or credits them if it was posted. |
 | `postRun` also marks the adjustments counted in that payroll as applied; `writeLines` and `updateLine` take already-counted adjustments out of the kept bonus and deductions before recalculating | A recalculated draft payroll never counts an adjustment twice. |
 | All three tables: row-level security, audit triggers | Separation between companies and the audit log. |
+
+## 0101_manpower_advances.sql
+
+Manpower rental, step M4: advance salary (separate from the existing employee loans).
+
+| Change | Why |
+|---|---|
+| New `manpower_advances` (worker, number, amount, reason, status requested/approved/rejected/paid/cleared/cancelled, recovery plan fixed or percent, the worker's signed consent name and date, who asked, who decided, payment date, account and journal entry). Checks: nobody decides their own request; an advance that has been decided or paid does not change; status moves only along the allowed steps | A request is approved by someone else, paid once, and kept as a record. |
+| New `manpower_advance_files` (the signed request, PDF/PNG/JPEG up to 2 MB; no audit trigger so the file is never copied into the audit log) | The signed request is kept with the advance and is needed before paying. |
+| New `manpower_advance_recoveries` (what each posted payroll or final settlement took back, one row per advance and payroll) | The balance owed is paid minus recoveries; a payroll never takes the same advance twice. |
+| `payroll_lines.advance` added; the net-pay check is replaced by `payroll_lines_net_sum_check` (net = gross - absence - sick - insurance - loan - advance - other deductions) | The advance recovery is its own deduction line on the payslip. |
+| `eos_settlements.advance_recovered` added; the total-due check is replaced (total due = end of service + leave pay - loan - advance) | The final settlement takes back what is still owed. |
+| All three tables: row-level security (read for the company; write for posting roles), audit triggers (not on the file table) | Separation between companies and the audit log. |
+

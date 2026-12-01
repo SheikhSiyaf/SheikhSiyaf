@@ -350,7 +350,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
   const d = r.data;
   const draft = d.status === 'draft';
   const banks = bankAccounts(books);
-  const deductions = (l: PayLineRow) => sumOf([l.absence, l.sick, l.insuranceEmployee, l.loan, l.otherDeductions]);
+  const deductions = (l: PayLineRow) => sumOf([l.absence, l.sick, l.insuranceEmployee, l.loan, l.advance ?? '0.00', l.otherDeductions]);
   const payslips = (only?: PayLineRow) => run(async () => {
     const [seller, staff] = await Promise.all([api<{ seller: Seller }>(`/api/companies/${books.company.id}/print-header`), api<HrEmp[]>(`/api/companies/${books.company.id}/hr/employees`)]);
     const lines = (only ? [only] : d.lines).map((l) => { const e = staff.find((x) => x.id === l.contactId); return { ...l, idNumber: e?.idNumber ?? null, iban: e?.iban ?? null }; });
@@ -417,7 +417,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
                 {l.note && <div className="small mut">{l.note}</div>}</td>
               <td className="num ltr" data-label={t('hr.wageEarned')}>{fmt(sumOf([l.basic, l.housing, l.transport, l.otherAllowance]))}</td>
               <td className="num ltr" data-label={t('hr.overtimeBonus')}>{fmt(sumOf([l.overtime, l.bonus]))}{toMinor(l.overtimeHours) > 0n && <div className="small mut">{t('hr.hoursN', { n: l.overtimeHours })}</div>}</td>
-              <td className="num ltr" data-label={t('hr.deductions')}>{fmt(deductions(l))}{toMinor(l.loan) > 0n && <div className="small mut">{t('hr.loanN', { amount: fmt(l.loan) })}</div>}</td>
+              <td className="num ltr" data-label={t('hr.deductions')}>{fmt(deductions(l))}{toMinor(l.loan) > 0n && <div className="small mut">{t('hr.loanN', { amount: fmt(l.loan) })}</div>}{toMinor(l.advance ?? '0') > 0n && <div className="small mut">{t('hr.advanceN', { amount: fmt(l.advance!), left: fmt(l.advanceBalance ?? '0') })}</div>}</td>
               <td className="num ltr" data-label={t('hr.netPay')}><b>{fmt(l.net)}</b></td>
               <td className="num ltr" data-label={t('hr.employerInsurance')}>{fmt(l.insuranceEmployer)}</td>
               <td className="num ltr" data-label={t('hr.eosAccrual')}>{fmt(l.eosAccrual)}</td>
@@ -429,7 +429,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
           ))}
             <tr className="total"><td>{t('total')}</td><td className="num ltr">{fmt(sumOf([d.totals.basic!, d.totals.housing!, d.totals.transport!, d.totals.otherAllowance!]))}</td>
               <td className="num ltr">{fmt(sumOf([d.totals.overtime!, d.totals.bonus!]))}</td>
-              <td className="num ltr">{fmt(sumOf([d.totals.absence!, d.totals.sick!, d.totals.insuranceEmployee!, d.totals.loan!, d.totals.otherDeductions!]))}</td>
+              <td className="num ltr">{fmt(sumOf([d.totals.absence!, d.totals.sick!, d.totals.insuranceEmployee!, d.totals.loan!, d.totals.advance ?? '0.00', d.totals.otherDeductions!]))}</td>
               <td className="num ltr"><b>{fmt(d.totals.net!)}</b></td><td className="num ltr">{fmt(d.totals.insuranceEmployer!)}</td><td className="num ltr">{fmt(d.totals.eosAccrual!)}</td><td /></tr>
           </tbody>
         </table></div>

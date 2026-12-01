@@ -9,6 +9,8 @@ import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { nextNumber } from './documentsService.js';
 import { monthEnd } from './assets.js';
 import * as P from './payroll.js';
+import * as MA from './manpowerAdvances.js';
+import { rules as manpowerRules } from './manpowerService.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -305,9 +307,11 @@ export async function settlementPreview(db: Db, contactId: string, x: { leavingD
   const loan = await openLoan(db, e.id);
   const loanRecovered = loan ? (loan.balance < eos.amount + leavePay ? loan.balance : eos.amount + leavePay) : 0n;
   const provision = await provisionHeld(db, e);
+  const adv = await MA.forSettlement(db, e.companyId, e.id, eos.amount + leavePay - loanRecovered);   // advance salary still owed (0101)
   return { contactId: e.id, name: e.name, leavingDate, reason, serviceDays: eos.serviceDays, basis: fromMinor(eos.basis), share: eos.share, eosFull: fromMinor(eos.full),
     eosAmount: fromMinor(eos.amount), leaveDays: (leaveHundredths / 100).toFixed(2), leavePay: fromMinor(leavePay), loanId: loan?.id ?? null, loanBalance: fromMinor(loan?.balance ?? 0n),
-    loanRecovered: fromMinor(loanRecovered), provision: fromMinor(provision), totalDue: fromMinor(eos.amount + leavePay - loanRecovered), costCentreId: e.costCentreId };
+    loanRecovered: fromMinor(loanRecovered), provision: fromMinor(provision), totalDue: fromMinor(eos.amount + leavePay - loanRecovered - adv.take), costCentreId: e.costCentreId,
+    advanceBalance: fromMinor(adv.owed), advanceRecovered: fromMinor(adv.take), advanceLeft: fromMinor(adv.left), advanceWarn: adv.warn, advancePct: adv.pct, advanceLimit: adv.limit };
 }
 
 /** Records the final settlement and posts it; the amount due waits in 2210 Salaries payable until paid. */
@@ -316,20 +320,22 @@ export async function settle(db: Db, contactId: string, x: { leavingDate?: strin
   const e = await employee(db, contactId);
   const id = randomUUID();
   const acc = (code: string) => accountByCode(db, e.companyId, code);
-  const eos = toMinor(s.eosAmount), provision = toMinor(s.provision), leavePay = toMinor(s.leavePay), loan = toMinor(s.loanRecovered), due = toMinor(s.totalDue);
+  const eos = toMinor(s.eosAmount), provision = toMinor(s.provision), leavePay = toMinor(s.leavePay), loan = toMinor(s.loanRecovered), advance = toMinor(s.advanceRecovered), due = toMinor(s.totalDue);
   const lines = [
     ...(provision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.eosProvision), debit: fromMinor(provision) }] : provision < 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.eosProvision), credit: fromMinor(-provision) }] : []),
     ...(eos - provision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.eosExpense), costCentreId: e.costCentreId, debit: fromMinor(eos - provision) }]
       : eos - provision < 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.eosExpense), costCentreId: e.costCentreId, credit: fromMinor(provision - eos) }] : []),
     ...(leavePay > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.salaries), costCentreId: e.costCentreId, debit: fromMinor(leavePay) }] : []),
     ...(loan > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.employeeLoans), credit: fromMinor(loan) }] : []),
+    ...(advance > 0n ? [{ accountId: await acc('1155'), credit: fromMinor(advance) }] : []),
     ...(due > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.salariesPayable), credit: fromMinor(due) }] : []),
   ];
   if (lines.length < 2) bad('There is nothing to settle for this person.', 'err.nothingToSettle');
   const entryId = await postEntry(db, { companyId: e.companyId, entryDate: s.leavingDate, memo: `Final settlement · ${e.name}`, sourceType: 'eos_settlement', sourceId: id, lines });
   await db.query(`INSERT INTO eos_settlements (id, company_id, contact_id, leaving_date, reason, service_days, eos_amount, provision, leave_days, leave_pay, loan_id,
-      loan_recovered, total_due, entry_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, app_user_id())`,
-    [id, e.companyId, e.id, s.leavingDate, s.reason, s.serviceDays, s.eosAmount, s.provision, s.leaveDays, s.leavePay, loan > 0n ? s.loanId : null, s.loanRecovered, s.totalDue, entryId]);
+      loan_recovered, advance_recovered, total_due, entry_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, app_user_id())`,
+    [id, e.companyId, e.id, s.leavingDate, s.reason, s.serviceDays, s.eosAmount, s.provision, s.leaveDays, s.leavePay, loan > 0n ? s.loanId : null, s.loanRecovered, s.advanceRecovered, s.totalDue, entryId]);
+  if (advance > 0n) await MA.recordSettlement(db, e.companyId, e.id, id, s.leavingDate, advance);
   return id;
 }
 export async function listSettlements(db: Db, companyId: string) {
@@ -342,7 +348,7 @@ export async function listSettlements(db: Db, companyId: string) {
 const LINE_COLS = `l.id, l.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", c.employee_no AS "employeeNo", c.job_title AS "jobTitle", l.cost_centre_id AS "costCentreId",
   l.unpaid_days AS "unpaidDays", l.absent_days AS "absentDays", l.sick_unpaid AS "sickUnpaid", l.overtime_hours::text AS "overtimeHours", l.loan_id AS "loanId", l.note,
   l.basic::text, l.housing::text, l.transport::text, l.other_allowance::text AS "otherAllowance", l.overtime::text, l.bonus::text, l.gross::text, l.absence::text, l.sick::text,
-  l.insurance_employee::text AS "insuranceEmployee", l.insurance_employer::text AS "insuranceEmployer", l.loan::text, l.other_deductions::text AS "otherDeductions",
+  l.insurance_employee::text AS "insuranceEmployee", l.insurance_employer::text AS "insuranceEmployer", l.loan::text, l.advance::text, l.other_deductions::text AS "otherDeductions",
   l.net::text, l.eos_accrual::text AS "eosAccrual"`;
 const RUN_COLS = `r.id, r.period_end::text AS "periodEnd", r.status, r.total_gross::text AS "totalGross", r.total_net::text AS "totalNet", r.total_employer::text AS "totalEmployer",
   r.entry_id AS "entryId", r.payment_entry_id AS "paymentEntryId", r.paid_on::text AS "paidOn", person_name(r.created_by) AS "createdBy", person_name(r.posted_by) AS "postedBy",
@@ -354,9 +360,10 @@ export const listRuns = async (db: Db, companyId: string) =>
 export async function getRun(db: Db, id: string) {
   const run = (await db.query(`SELECT ${RUN_COLS}, r.company_id AS "companyId" FROM payroll_runs r WHERE r.id = $1`, [id])).rows[0] ?? notFound();
   const lines = (await db.query(`SELECT ${LINE_COLS} FROM payroll_lines l JOIN contacts c ON c.id = l.contact_id WHERE l.run_id = $1 ORDER BY c.name`, [id])).rows;
+  for (const l of lines as Record<string, string>[]) l.advanceBalance = fromMinor(await MA.balanceAfter(db, l.contactId!, run.status, toMinor(l.advance!)));
   const sum = (k: string) => fromMinor(lines.reduce((s: Minor, l: Record<string, string>) => s + toMinor(l[k]!), 0n));
   const totals = Object.fromEntries(['basic', 'housing', 'transport', 'otherAllowance', 'overtime', 'bonus', 'gross', 'absence', 'sick', 'insuranceEmployee', 'insuranceEmployer',
-    'loan', 'otherDeductions', 'net', 'eosAccrual'].map((k) => [k, sum(k)]));
+    'loan', 'advance', 'otherDeductions', 'net', 'eosAccrual'].map((k) => [k, sum(k)]));
   const missing = (await employees(db, run.companyId)).filter((e) => !e.hasProfile && e.status === 'active').map((e) => e.name);
   return { ...run, lines, totals, missingDetails: missing };
 }
@@ -383,13 +390,15 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   const loanDeduction = loan ? [loan.installment, loan.balance, before.net > 0n ? before.net : 0n].reduce((a, b) => (a < b ? a : b)) : 0n;
   const l = P.payLine({ ...base, loanDeduction });
   if (l.net < 0n) bad(`Deductions for ${e.name} are more than the pay this month. Lower the other deductions.`, 'err.payrollNegative', [e.name]);
+  // advance salary (0101): taken back from what is left, by the plan, within the monthly cap
+  const advance = (await MA.dueForPayroll(db, e.id, periodEnd, l.net, (await manpowerRules(db, e.companyId)).advanceRecoveryCapPct)).total;
   let eos = 0n;
   if (!e.settled) {
     const end = e.leavingDate && e.leavingDate < periodEnd ? e.leavingDate : periodEnd;
     const target = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: end, pay, reason: 'termination' }, true).amount;
     eos = target - await provisionHeld(db, e);
   }
-  return { l, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos, ...kept };
+  return { l, advance, netFinal: l.net - advance, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos, ...kept };
 }
 
 /** What the manpower adjustments already counted in this draft added to a person's bonus or took off (so a recalculation never counts them twice). */
@@ -410,10 +419,10 @@ async function writeLines(db: Db, runId: string, companyId: string, periodEnd: s
     await db.query(`UPDATE manpower_payroll_adjustments SET draft_run_id = $1 WHERE contact_id = $2 AND applied_run_id IS NULL AND month < $3::date AND (draft_run_id IS NULL OR draft_run_id = $1)`, [runId, e.id, monthStartOf(periodEnd)]);
     const l = c.l;
     await db.query(`INSERT INTO payroll_lines (company_id, run_id, contact_id, cost_centre_id, unpaid_days, absent_days, sick_unpaid, overtime_hours, loan_id, note,
-        basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, other_deductions, net, eos_accrual)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+        basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, advance, other_deductions, net, eos_accrual)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
       [companyId, runId, e.id, e.costCentreId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross,
-        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, l.otherDeductions, l.net, c.eos].map(fromMinor)]);
+        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos].map(fromMinor)]);
   }
 }
 
@@ -438,9 +447,9 @@ export async function updateLine(db: Db, lineId: string, x: { bonus?: string; ot
   const c = await computeLine(db, e, r.pe, { bonus: take(money(x.bonus), counted > 0n ? counted : 0n), otherDeductions: take(money(x.otherDeductions), counted < 0n ? -counted : 0n), note: t(x.note) }, r.run_id);
   const l = c.l;
   await db.query(`UPDATE payroll_lines SET unpaid_days=$2, absent_days=$3, sick_unpaid=$4, overtime_hours=$5, loan_id=$6, note=$7, basic=$8, housing=$9, transport=$10,
-      other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, other_deductions=$20, net=$21, eos_accrual=$22
+      other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, advance=$20, other_deductions=$21, net=$22, eos_accrual=$23
     WHERE id = $1`, [lineId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross, l.absence, l.sick,
-      l.insuranceEmployee, l.insuranceEmployer, l.loan, l.otherDeductions, l.net, c.eos].map(fromMinor)]);
+      l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos].map(fromMinor)]);
 }
 
 export async function deleteDraft(db: Db, id: string) {
@@ -464,26 +473,27 @@ export async function postRun(db: Db, id: string): Promise<string> {
   }
   type G = { cc: string | null; salary: Minor; employer: Minor; eos: Minor };
   const groups = new Map<string, G>();
-  let insurance = 0n, loans = 0n, net = 0n, eos = 0n;
+  let insurance = 0n, loans = 0n, advances = 0n, net = 0n, eos = 0n;
   for (const l of run.lines as Record<string, string>[]) {
     const k = l.costCentreId ?? '';
     const g = groups.get(k) ?? { cc: l.costCentreId ?? null, salary: 0n, employer: 0n, eos: 0n };
     g.salary += toMinor(l.gross!) - toMinor(l.absence!) - toMinor(l.sick!) - toMinor(l.otherDeductions!);
     g.employer += toMinor(l.insuranceEmployer!); g.eos += toMinor(l.eosAccrual!);
     groups.set(k, g);
-    insurance += toMinor(l.insuranceEmployee!) + toMinor(l.insuranceEmployer!); loans += toMinor(l.loan!); net += toMinor(l.net!); eos += toMinor(l.eosAccrual!);
+    insurance += toMinor(l.insuranceEmployee!) + toMinor(l.insuranceEmployer!); loans += toMinor(l.loan!); advances += toMinor(l.advance!); net += toMinor(l.net!); eos += toMinor(l.eosAccrual!);
   }
   const side = (accountId: string, v: Minor, cc?: string | null) => (v > 0n ? [{ accountId, costCentreId: cc ?? null, debit: fromMinor(v) }] : v < 0n ? [{ accountId, costCentreId: cc ?? null, credit: fromMinor(-v) }] : []);
   const [ins, eosExp, eosProv, loanAcc, payable] = [await acc(SYSTEM_ACCOUNTS.insuranceExpense), await acc(SYSTEM_ACCOUNTS.eosExpense), await acc(SYSTEM_ACCOUNTS.eosProvision),
     await acc(SYSTEM_ACCOUNTS.employeeLoans), await acc(SYSTEM_ACCOUNTS.salariesPayable)];
   const lines = [
     ...[...groups.values()].flatMap((g) => [...side(salaries, g.salary, g.cc), ...side(ins, g.employer, g.cc), ...side(eosExp, g.eos, g.cc)]),
-    ...side(eosProv, -eos), ...side(await acc(SYSTEM_ACCOUNTS.insurancePayable), -insurance), ...side(loanAcc, -loans), ...side(payable, -net),
+    ...side(eosProv, -eos), ...side(await acc(SYSTEM_ACCOUNTS.insurancePayable), -insurance), ...side(loanAcc, -loans), ...(advances > 0n ? side(await acc('1155'), -advances) : []), ...side(payable, -net),
   ];
   const entryId = await postEntry(db, { companyId, entryDate: periodEnd, memo: `Payroll ${periodEnd.slice(0, 7)}`, sourceType: 'payroll', sourceId: id, lines });
   await db.query(`UPDATE payroll_runs SET status = 'posted', entry_id = $2, total_gross = $3, total_net = $4, total_employer = $5 WHERE id = $1`,
     [id, entryId, run.totals.gross, run.totals.net, run.totals.insuranceEmployer]);
   await db.query('UPDATE manpower_payroll_adjustments SET applied_run_id = $1 WHERE draft_run_id = $1 AND applied_run_id IS NULL', [id]);
+  await MA.recordRecoveries(db, id, companyId, periodEnd);
   return entryId;
 }
 

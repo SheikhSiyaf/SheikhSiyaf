@@ -167,6 +167,9 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/ownership-movements/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'owner_transactions', m[1]!, ['Ownership'])],
   // manpower rental (the pay on an assignment is HR data: it needs HRM access, not Manpower)
   ['*', new RegExp(`^/api/manpower-assignments/${UUID}/pay$`), (db, m) => companyOf(db, 'manpower_assignments', m[1]!, ['HRM'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/manpower/advance(s|-ledger)$`), (_db, m) => ({ companyId: m[1]!, modules: ['Manpower'], also: ['HRM'] })],
+  ['POST', new RegExp(`^/api/manpower-advances/${UUID}/(approve|reject|pay)$`), async (db, m) => { const n = await companyOf(db, 'manpower_advances', m[1]!, ['Manpower']); return n && { ...n, also: ['HRM'], approve: true }; }],
+  ['*', new RegExp(`^/api/manpower-advances/${UUID}(/.*)?$`), async (db, m) => { const n = await companyOf(db, 'manpower_advances', m[1]!, ['Manpower']); return n && { ...n, also: ['HRM'] }; }],
   ['*', new RegExp(`^/api/companies/${UUID}/manpower(/.*)?$`), c(['Manpower'])],
   ['*', new RegExp(`^/api/manpower-contracts/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_contracts', m[1]!, ['Manpower'])],
   ['*', new RegExp(`^/api/manpower-rates/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_rates', m[1]!, ['Manpower'])],

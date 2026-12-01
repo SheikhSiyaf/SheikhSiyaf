@@ -4,6 +4,7 @@ import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import * as M from '../books/manpowerService.js';
 import * as T from '../books/manpowerTimesheets.js';
 import * as O from '../books/manpowerOutputs.js';
+import * as A from '../books/manpowerAdvances.js';
 import { HttpError } from './errors.js';
 
 type P = { id: string };
@@ -82,4 +83,20 @@ export function registerManpowerRoutes(app: FastifyInstance, { as, pool }: Ctx) 
     if (!t) throw new HttpError(404, 'Not found.', 'err.notFound');
     return { id: await M.saveChargeType(db, t.company_id, req.body ?? {}, id) };
   }));
+  // ---- advance salary (step M4): the permission rules ask for HRM as well, and the approval right for approve, reject and pay
+  app.get<{ Params: P }>('/api/companies/:id/manpower/advances', async (req) => as(req, (db) => A.list(db, uuidParam(req.params.id))));
+  app.get<{ Params: P }>('/api/companies/:id/manpower/advance-ledger', async (req) => as(req, (db) => A.ledger(db, uuidParam(req.params.id))));
+  app.post<{ Params: P; Body: A.RequestInput }>('/api/companies/:id/manpower/advances', async (req) =>
+    as(req, async (db) => ({ id: await A.request(db, uuidParam(req.params.id), req.body ?? {}) })));
+  app.get<{ Params: P }>('/api/manpower-advances/:id/file', async (req) => as(req, async (db) => {
+    const f = await A.getFile(db, uuidParam(req.params.id));
+    return { fileName: f.fileName, contentType: f.contentType, data: Buffer.from(f.bytes).toString('base64') };
+  }));
+  app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/manpower-advances/:id/file', async (req) =>
+    as(req, async (db) => { await A.attachFile(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+  app.post<{ Params: P }>('/api/manpower-advances/:id/approve', async (req) => as(req, async (db) => { await A.approve(db, uuidParam(req.params.id)); return ok; }));
+  app.post<{ Params: P; Body: { reason?: string } }>('/api/manpower-advances/:id/reject', async (req) => as(req, async (db) => { await A.reject(db, uuidParam(req.params.id), req.body?.reason); return ok; }));
+  app.post<{ Params: P }>('/api/manpower-advances/:id/cancel', async (req) => as(req, async (db) => { await A.cancel(db, uuidParam(req.params.id)); return ok; }));
+  app.post<{ Params: P; Body: { method?: string; bankAccountId?: string; date?: string } }>('/api/manpower-advances/:id/pay', async (req) =>
+    as(req, async (db) => ({ entryId: await A.pay(db, uuidParam(req.params.id), req.body ?? {}) })));
 }

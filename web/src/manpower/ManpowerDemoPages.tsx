@@ -319,16 +319,24 @@ export function MpOutputs({ books }: { books: CompanyBooks }) {
 }
 
 // ------------------------------------------------------------------ advance salary
-interface Adv { id: string; number: string; worker: string; workerId: string; requestedOn: string; amount: string; reason: string; status: string; approvedBy: string | null; paidOn: string | null; method: string | null; plan: { kind: string; value: string }; recovered: string; balance: string; wage: string; maxAllowed: string; consent: { name: string; on: string } | null; schedule: { month: string; amount: string }[] }
+interface Adv { id: string; number: string; worker: string; workerId: string; requestedOn: string; amount: string; reason: string; status: string; approvedBy: string | null; paidOn: string | null; method: string | null; plan: { kind: string; value: string }; recovered: string; balance: string; wage: string; maxAllowed: string; consent: { name: string; on: string } | null; schedule: { month: string; amount: string }[]; hasFile?: boolean; fileName?: string | null; rejectionReason?: string | null }
 export function MpAdvances({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const list = useApi<Adv[]>(`${base(books)}/advances`);
   const pick = useApi<{ workers: { id: string; name: string }[] }>(`${base(books)}/pick`);
   const { run, busy, note } = useAction();
   const [open, setOpen] = useState<string | null>(null);
+  const [why, setWhy] = useState('');
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data || !pick.data) return <Loading />;
-  const act = (id: string, a: string, body: Record<string, unknown> = {}) => void run(() => api(`/api/manpower-advances/${id}/${a}`, { body }), t('mp.saved'), list.reload);
+  const act = (id: string, a: string, body: Record<string, unknown> = {}) => void run(() => api(`/api/manpower-advances/${id}/${a}`, { body: a === 'reject' ? { reason: why, ...body } : body }), t('mp.saved'), list.reload);
+  const attach = (id: string, file: File | undefined) => {
+    if (!file) return;
+    void run(async () => {
+      const data = await new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+      return api(`/api/manpower-advances/${id}/file`, { body: { fileName: file.name, data } });
+    }, t('mp.saved'), list.reload);
+  };
   return (
     <>
       <Preview />
@@ -336,13 +344,15 @@ export function MpAdvances({ books }: { books: CompanyBooks }) {
         <div className="wrap"><table className="stack" id="mp-advances"><thead><tr><th>{t('mpd.no')}</th><th>{t('mp.worker')}</th><th>{t('mpd.amount')}</th><th>{t('mpd.recovered')}</th><th>{t('mpd.balance')}</th><th>{t('mp.status')}</th><th /></tr></thead>
           <tbody>{list.data.map((a) => (<tr key={a.id}><td>{a.number}</td><td>{a.worker}</td><td dir="ltr">{a.amount}</td><td dir="ltr">{a.recovered}</td><td dir="ltr"><b>{a.balance}</b></td><td>{t(`mpd.as.${a.status}` as Key)}</td>
             <td style={{ whiteSpace: 'nowrap' }}>{a.status === 'requested' && <><button className="b small" disabled={busy} onClick={() => act(a.id, 'approve')}>{t('mpd.a.approveAdv')}</button> <button className="b small" disabled={busy} onClick={() => act(a.id, 'reject')}>{t('mpd.a.reject')}</button></>}
+              {!IS_DEMO && ['requested', 'approved'].includes(a.status) && <label className="b small" style={{ cursor: 'pointer' }} title={a.hasFile ? t('mpd.a.fileOn') : t('mpd.a.fileOff')}>{a.hasFile ? '✔ ' : ''}{t('mpd.a.attach')}<input type="file" accept="application/pdf,image/png,image/jpeg" style={{ display: 'none' }} onChange={(e) => attach(a.id, e.target.files?.[0])} /></label>}
               {a.status === 'approved' && <><button className="b small p" disabled={busy} onClick={() => act(a.id, 'pay', { method: 'bank' })}>{t('mpd.a.payBank')}</button> <button className="b small" disabled={busy} onClick={() => act(a.id, 'pay', { method: 'cash' })}>{t('mpd.a.payCash')}</button></>}
               {a.status === 'paid' && <button className="b small" onClick={() => setOpen(open === a.id ? null : a.id)}>{t('mpd.schedule')}</button>}</td></tr>))}</tbody></table></div>
+        <label className="f" style={{ maxWidth: 420 }}>{t('mpd.a.rejectWhy')}<input value={why} onChange={(e) => setWhy(e.target.value)} id="mp-reject-why" /></label>
         {note}
         {open && (() => { const a = list.data!.find((x) => x.id === open)!; return <div className="notice" id="mp-schedule"><b>{t('mpd.schedule')}: {a.worker}</b> · {t('mpd.plan')}: {a.plan.kind === 'fixed' ? `${a.plan.value} / ${t('mpd.month')}` : `${a.plan.value}% ${t('mpd.ofNet')}`} · {t('mpd.consent')}: {a.consent?.name} <span dir="ltr">({a.consent?.on})</span>
           <table className="stack"><tbody>{a.schedule.map((s2) => <tr key={s2.month}><td dir="ltr">{s2.month}</td><td dir="ltr">{s2.amount}</td></tr>)}</tbody></table><p className="muted small">{t('mpd.journalAdv')}</p></div>; })()}
       </div>
-      <form className="card" id="mp-adv-form" onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget; void run(() => api(`${base(books)}/advances`, { body: { workerId: val(e, 'workerId'), amount: val(e, 'amount'), reason: val(e, 'reason'), planKind: val(e, 'planKind'), planValue: val(e, 'planValue'), consentName: val(e, 'consent'), overrideReason: val(e, 'override') } }), t('mp.saved'), () => { f.reset(); list.reload(); }); }}>
+      <form className="card" id="mp-adv-form" onSubmit={(e) => { e.preventDefault(); const f = e.currentTarget; void run(() => api(`${base(books)}/advances`, { body: { workerId: val(e, 'workerId'), amount: val(e, 'amount'), reason: val(e, 'reason'), planKind: val(e, 'planKind'), planValue: val(e, 'planValue'), consentName: val(e, 'consent'), consentOn: val(e, 'consentOn') || undefined, overrideReason: val(e, 'override') } }), t('mp.saved'), () => { f.reset(); list.reload(); }); }}>
         <h3>{t('mpd.newAdvance')}</h3>
         <div className="grid2">
           <label className="f">{t('mp.worker')}<select name="workerId" required><option value="">—</option>{pick.data.workers.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
@@ -351,6 +361,7 @@ export function MpAdvances({ books }: { books: CompanyBooks }) {
           <label className="f">{t('mpd.plan')}<select name="planKind"><option value="fixed">{t('mpd.planFixed')}</option><option value="percent">{t('mpd.planPercent')}</option></select></label>
           <label className="f">{t('mpd.planValue')}<input name="planValue" dir="ltr" placeholder="500" /></label>
           <label className="f">{t('mpd.consentName')}<input name="consent" /></label>
+          <label className="f">{t('mpd.consentOn')}<input name="consentOn" type="date" dir="ltr" /></label>
           <label className="f">{t('mpd.override')}<input name="override" /></label>
         </div>
         <p className="muted small">{t('mpd.advRules')}</p>

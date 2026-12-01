@@ -315,7 +315,7 @@ export function ReportSheet({ books, title, period, html }: { books: CompanyBook
 export interface PayslipLine {
   name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; idNumber?: string | null; iban?: string | null;
   basic: string; housing: string; transport: string; otherAllowance: string; overtime: string; overtimeHours: string; bonus: string; gross: string;
-  absence: string; sick: string; insuranceEmployee: string; insuranceEmployer: string; loan: string; otherDeductions: string; net: string;
+  absence: string; sick: string; insuranceEmployee: string; insuranceEmployer: string; loan: string; advance?: string; advanceBalance?: string; otherDeductions: string; net: string;
   unpaidDays: number; absentDays: number; note: string | null;
 }
 
@@ -330,7 +330,7 @@ export function PayslipPdf({ seller, periodEnd, paidOn, lines }: { seller: Selle
       {lines.map((l, i) => {
         const earn: [Key, string][] = [['pdf.basic', l.basic], ['pdf.housing', l.housing], ['pdf.transport', l.transport], ['pdf.otherAllowance', l.otherAllowance],
           ['pdf.overtime', l.overtime], ['pdf.bonus', l.bonus]];
-        const ded: [Key, string][] = [['pdf.absence', l.absence], ['pdf.sickDeduction', l.sick], ['pdf.socialInsurance', l.insuranceEmployee], ['pdf.loanRepayment', l.loan], ['pdf.otherDeductions', l.otherDeductions]];
+        const ded: [Key, string][] = [['pdf.absence', l.absence], ['pdf.sickDeduction', l.sick], ['pdf.socialInsurance', l.insuranceEmployee], ['pdf.loanRepayment', l.loan], ['pdf.advanceRecovery', l.advance ?? '0.00'], ['pdf.otherDeductions', l.otherDeductions]];
         const shown = (r: [Key, string][]) => r.filter(([, v]) => nonZero(v));
         return (
           <div key={i} className="pdf payslip" dir="ltr" style={{ breakAfter: i < lines.length - 1 ? 'page' : undefined }}>
@@ -338,7 +338,7 @@ export function PayslipPdf({ seller, periodEnd, paidOn, lines }: { seller: Selle
               <div className="pdf-row">
                 <Party label="pdf.employee" name={l.name} nameAr={l.nameAr} lines={[['pdf.employeeNo', l.employeeNo], ['pdf.jobTitle', l.jobTitle], ['pdf.idNumber', l.idNumber], ['pdf.iban', l.iban]]} />
                 <Meta rows={[['pdf.payPeriod', label], ['pdf.daysOff', l.unpaidDays + l.absentDays ? String(l.unpaidDays + l.absentDays) : null],
-                  ['pdf.overtimeHours', nonZero(l.overtimeHours) ? l.overtimeHours : null], ['pdf.paidOn', paidOn], ['pdf.currency', seller.currency]]} />
+                  ['pdf.overtimeHours', nonZero(l.overtimeHours) ? l.overtimeHours : null], ['pdf.advanceBalance', nonZero(l.advanceBalance ?? '0') ? l.advanceBalance! : null], ['pdf.paidOn', paidOn], ['pdf.currency', seller.currency]]} />
               </div>
             </Head>
             <div className="pdf-row" style={{ alignItems: 'flex-start', gap: 14 }}>

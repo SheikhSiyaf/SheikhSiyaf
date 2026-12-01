@@ -988,6 +988,8 @@ describe('The free trial on screen', () => {
     expect(await o.locator('#tr-mod-HRM').isChecked()).toBe(true);
     expect(await o.locator('#tr-cleanup').isChecked()).toBe(true);
     expect(await o.locator('#tr-go').isDisabled()).toBe(true);   // needs a reason
+    // the demo firm was seeded with monthly invoices up to this month; on the 1st that is the very period the order's first invoice covers, so move that one back a year (numbers stay)
+    { const k = await db.connect(); try { await k.query("SET session_replication_role = 'replica'"); await k.query(`UPDATE billing_invoices SET period_start = period_start - interval '1 year', period_end = period_end - interval '1 year' WHERE firm_id = $1 AND period_start >= date_trunc('month', current_date)`, [firm]); await k.query("SET session_replication_role = 'origin'"); } finally { k.release(); } }
     await o.locator('#tr-reason').fill('Browser check: money seen in the bank');
     await o.locator('#tr-go').click();
     await o.locator('#tr-msg').waitFor({ timeout: 30000 });

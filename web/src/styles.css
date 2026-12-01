@@ -1115,3 +1115,8 @@ a.b.big { font-size: 17px; padding: 13px 30px; border-radius: 12px; box-shadow: 
 .cs-monogram { width: 56px; height: 56px; border-radius: 14px; background: #0f766e; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.1rem; }
 .cs-swatch { display: inline-block; padding: 4px 10px; border-radius: 8px; color: #fff; font-size: .85rem; }
 .cs-badge img { vertical-align: middle; max-width: 120px; object-fit: contain; }
+
+/* Manpower rental forms: two columns on a computer, one on a phone */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0 14px; }
+.grid2 .f { min-width: 0; }
+.grid2 input, .grid2 select { max-width: 100%; }

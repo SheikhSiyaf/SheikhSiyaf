@@ -2,8 +2,11 @@
 // Journal, Ledger, Reports, Review) are always on. Shared by the API, the web app and the demo build.
 export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manufacturing', 'other'] as const;
 export type Industry = (typeof INDUSTRIES)[number];
-export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM'] as const;
+export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower'] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
+/** Modules not for sale yet: the platform owner can switch them on for a company, but the buy panel and the website's order do not offer them. */
+export const NOT_FOR_SALE: readonly OptionalModule[] = ['Manpower'];
+export const SELLABLE_MODULES = OPTIONAL_MODULES.filter((m) => !NOT_FOR_SALE.includes(m));
 
 /** What each industry starts with. A restaurant tracks its materials in Restaurant, so Inventory is off. */
 export const DEFAULT_MODULES: Record<Industry, OptionalModule[]> = {
@@ -23,7 +26,7 @@ export const cleanModules = (v: unknown): OptionalModule[] =>
   OPTIONAL_MODULES.filter((m) => Array.isArray(v) && v.includes(m));
 
 /** Modules a client role sets access for (none, view or edit). Home is always shown. */
-export const ROLE_MODULES = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects', 'HRM', 'CRM', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports'] as const;
+export const ROLE_MODULES = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects', 'HRM', 'CRM', 'Manpower', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports'] as const;
 export type RoleModule = (typeof ROLE_MODULES)[number];
 export type AccessLevel = 'none' | 'view' | 'edit';
 export const ACCESS_LEVELS: AccessLevel[] = ['none', 'view', 'edit'];

@@ -2150,3 +2150,105 @@ describe('Settings: the company logo', () => {
     expect(await v.locator('#cs-accent').isDisabled()).toBe(true);
   });
 });
+
+// Manpower rental, step M1 (db/migrations/0098): the module shows only when the company has it, and its screens work in English and Arabic.
+describe('Manpower rental', () => {
+  let solo: { email: string; firm: string; company: string };
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Manpower":"edit"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+  });
+
+  it('a company without the module has no Manpower in its menu and no manpower accounts; switching it on adds both', async () => {
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'Manpower') WHERE id = $1`, [solo.company]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '4110'`, [solo.company])).rows[0].n).toBe(0);
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
+    expect(await p.locator('nav').innerText()).not.toContain('Manpower rental');
+    await db.query(`UPDATE companies SET modules = modules || ARRAY['Manpower'] WHERE id = $1`, [solo.company]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '4110'`, [solo.company])).rows[0].n).toBe(1);
+    await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
+    expect(await p.locator('nav').innerText()).toContain('Manpower rental');
+  });
+
+  it('a contract with a rate card, a worker placed, reminders and the rules with their sources', async () => {
+    const cust = (await db.query(`SELECT id, name FROM contacts WHERE company_id = $1 AND is_customer AND status = 'active' ORDER BY name LIMIT 1`, [solo.company])).rows[0];
+    const worker = (await db.query(`INSERT INTO contacts (company_id, is_employee, name) VALUES ($1, true, 'Ravi Kumar') RETURNING id`, [solo.company])).rows[0].id;
+    await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic) VALUES ($1, $2, 'IN', '2025-01-01', 2000)`, [worker, solo.company]);
+    await db.query(`INSERT INTO employee_documents (company_id, contact_id, kind, number, expiry_date) VALUES ($1, $2, 'iqama', '2300000001', current_date + 10)`, [solo.company, worker]);
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-contracts`, { waitUntil: 'networkidle' });
+    await p.locator('#mp-contract-form').waitFor({ timeout: 15000 });
+    await p.locator('#mp-contract-form [name=number]').fill('MP-2026-001');
+    await p.locator('#mp-contract-form [name=customerId]').selectOption(cust.id);
+    await p.locator('#mp-contract-form [name=startDate]').fill('2026-01-01');
+    await p.locator('#mp-contract-form [name=cutOffDay]').fill('25');
+    await p.locator('#mp-contract-form button').click();
+    await p.locator('#mp-contracts').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-contracts').innerText()).toContain('MP-2026-001');
+    await p.getByRole('button', { name: 'Rate card' }).click();
+    await p.locator('#mp-ratecard').waitFor({ timeout: 15000 });
+    await p.locator('#mp-ratecard [name=role]').fill('Electrician');
+    await p.locator('#mp-ratecard [name=rate]').fill('45.00');
+    await p.locator('#mp-ratecard [name=from]').fill('2026-01-01');
+    await p.getByRole('button', { name: 'Add rate' }).click();
+    await expect.poll(async () => p.locator('#mp-ratecard').innerText(), { timeout: 15000 }).toContain('Electrician');
+    await screenshotTo(p, 'manpower-contracts');
+
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-assignments`, { waitUntil: 'networkidle' });
+    await p.locator('#mp-assignment-form').waitFor({ timeout: 15000 });
+    await p.locator('#mp-assignment-form [name=contractId]').selectOption({ index: 1 });
+    await p.locator('#mp-assignment-form [name=workerId]').selectOption(worker);
+    await p.locator('#mp-assignment-form [name=role]').fill('Electrician');
+    await p.locator('#mp-assignment-form [name=startDate]').fill('2026-02-01');
+    await p.locator('#mp-assignment-form [name=billRate]').fill('45.00');
+    await p.locator('#mp-ajeer').check();
+    await p.locator('#mp-ajeer-fields [name=ajeerNo]').fill('AJ-1001');
+    await p.locator('#mp-ajeer-fields [name=ajeerTo]').fill('2020-01-01');           // expired: refused
+    await p.locator('#mp-assignment-form button.p').click();
+    await p.locator('#mp-assignment-form [role=alert]').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-assignment-form [role=alert]').innerText()).toMatch(/expired/i);
+    await p.locator('#mp-ajeer-fields [name=ajeerTo]').fill('2099-12-31');
+    await p.locator('#mp-assignment-form button.p').click();
+    await expect.poll(async () => p.locator('#mp-assignments').innerText().catch(() => ''), { timeout: 15000 }).toContain('Ravi Kumar');
+    await screenshotTo(p, 'manpower-assignments');
+
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-reminders`, { waitUntil: 'networkidle' });
+    await p.locator('#mp-alerts').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-alerts').innerText()).toContain('Iqama');
+    await screenshotTo(p, 'manpower-reminders');
+
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-rules`, { waitUntil: 'networkidle' });
+    await p.locator('#mp-rules').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-rule-deductionWarnPct').innerText()).toContain('To confirm');
+    await screenshotTo(p, 'manpower-rules');
+  });
+
+  it('on a phone none of the four screens scrolls sideways', async () => {
+    const { page: p } = await newPage(390);
+    await signIn(p, solo.email);
+    for (const sub of ['mp-contracts', 'mp-assignments', 'mp-reminders', 'mp-rules']) {
+      await p.goto(`${BASE}/c/${solo.company}/Manpower/${sub}`, { waitUntil: 'networkidle' });
+      await p.locator('main .card').first().waitFor({ timeout: 15000 });
+      const over = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(over, `${sub} scrolls sideways by ${over}px`).toBeLessThanOrEqual(1);
+    }
+    await screenshotTo(p, 'manpower-rules-phone');
+  });
+
+  it('in Arabic the screens read right to left', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-contracts`, { waitUntil: 'networkidle' });
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForTimeout(600);
+    expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await p.locator('main').innerText()).toContain('عقود العمالة');
+    await screenshotTo(p, 'manpower-contracts-ar');
+  });
+});

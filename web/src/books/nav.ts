@@ -25,6 +25,7 @@ export const NAV: Module[] = [
   { key: 'Rentals', subs: [s('rental-board'), s('rental-contracts'), h('equipment')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents')] },
+  { key: 'Manpower', subs: [s('mp-contracts'), s('mp-assignments'), s('mp-reminders'), h('mp-rules')] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
   { key: 'Journal', subs: [s('entries'), s('new'), h('periods'), h('year-end')] },
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data')] },
@@ -40,7 +41,7 @@ export const GROUPS: [string, string[]][] = [
   ['today', ['Home', 'Portal', 'Calendar', 'Approvals']],
   ['money', ['Sales', 'Purchases', 'Expenses', 'Bank']],
   ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects']],
-  ['people', ['HRM', 'CRM']],
+  ['people', ['HRM', 'CRM', 'Manpower']],
   ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings']],
 ];
 export const groupOf = (key: string) => GROUPS.find(([, ks]) => ks.includes(key))?.[0] ?? 'books';

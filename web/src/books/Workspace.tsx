@@ -48,6 +48,7 @@ import { OnlinePayments } from '../sales/OnlinePayments.tsx';
 import { Rentals } from '../rentals/Rentals.tsx';
 import { Rooms } from '../rooms/Rooms.tsx';
 import { Settings } from '../settings/Settings.tsx';
+import { Manpower } from '../manpower/Manpower.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
 import { Budgets, RecurringInvoices, Reminders, Statements } from '../sales/Tools.tsx';
@@ -243,6 +244,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;
     case 'Calendar': return <Calendar books={books} sub={sub} />;
     case 'Approvals': return <ApprovalsHub books={books} sub={sub} />;
+    case 'Manpower': return <Manpower books={books} sub={sub} />;
     case 'CRM':
       if (sub === 'leads') return <Leads books={books} id={item} />;
       if (sub === 'activities') return <Activities books={books} />;

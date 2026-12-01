@@ -4,7 +4,7 @@
 // (these go out only when TRIAL_EMAILS=on, like the customer reminders).
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { OPTIONAL_MODULES } from './modules.js';
+import { SELLABLE_MODULES } from './modules.js';
 import { queue } from './emailService.js';
 import type { Mail } from '../email/templates.js';
 import { SUPPORT, buildNotice } from './trialEmails.js';
@@ -18,7 +18,7 @@ async function requireOwner(db: Db) {
 const alertsOn = () => process.env.TRIAL_EMAILS === 'on';
 const modulesOf = (v: unknown): string[] => {
   if (v === undefined || v === null) return [];
-  if (!Array.isArray(v) || v.some((m) => !(OPTIONAL_MODULES as readonly string[]).includes(String(m)))) bad('Choose optional modules from the list.', 'err.orderModules');
+  if (!Array.isArray(v) || v.some((m) => !(SELLABLE_MODULES as readonly string[]).includes(String(m)))) bad('Choose optional modules from the list.', 'err.orderModules');
   return [...new Set((v as unknown[]).map(String))];
 };
 

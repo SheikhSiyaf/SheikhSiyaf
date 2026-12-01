@@ -794,3 +794,15 @@ Every change below is covered by a test in `test/`.
 | New `company_bank_details` (bank, account name, IBAN, SWIFT, show on documents) | The company's own bank account for its invoices and statements (not the platform's subscription bank). |
 | All five tables: row-level security (everyone on the company reads; only `app_is_company_admin` writes and deletes), audit triggers on the four detail tables | Only the company administrator changes them; another company and the platform owner read nothing. |
 
+
+## 0098_manpower.sql
+| Change | Why |
+|---|---|
+| `companies.modules` may now contain `Manpower`; every function that spells out the module list (role keys, default job titles, pricing, order and trial lists) is rewritten from its own current text with `Manpower` added; the standard job titles Client accountant (edit), Client management, Owner and Finance (view) get the new key | Manpower rental is an optional module. It is not for sale yet: the buy panel and the website order refuse it; the platform owner switches it on per company. |
+| New function `add_manpower_accounts(company)` and trigger `companies_manpower_accounts`: when a company has the module, accounts 1155, 1160, 1170, 2240, 4110, 4120, 5010, 5215, 5225 (English and Arabic names; cost centre required on 5010, 5215, 5225) are added; none exist without the module; switching it off removes nothing | The owner asked that a company without the module sees no 4110 or other manpower account. |
+| New `manpower_settings` (the company's rule values over the defaults in code, and per rule when it was last reviewed and whether it is confirmed) | Every Saudi default is editable per company and shows its source and review date. |
+| New `manpower_contracts` (customer, dates, cut-off day, payment terms, overtime, rest-day and holiday bill multipliers, minimum guaranteed hours, retention %, VAT code, default cost centre, pass-through allowed), `manpower_rates` (rate card per role per hour, day or month with effective dates) | The customer contract and its rate card. Trigger: the customer must be one of the company's customers; two rates for one role never overlap in dates. |
+| New `manpower_assignments` (worker, contract, role, site, dates, bill rate, shift, status, replacement link, Ajeer number, dates and status) | A worker placed at a customer. Trigger: the worker must be an HRM employee; no two active or planned assignments for one worker overlap unless overlap is allowed; an assignment through Ajeer cannot be active with an expired permit. |
+| New `manpower_assignment_pay` (pay on an assignment, kept apart) | Worker pay is HR data: only the HRM-gated routes read or write it. |
+| New `manpower_charge_types` (pass-through charges: code, name, mark-up, billable or absorbed) | Optional charges the customer may be billed. |
+| All six tables: row-level security (everyone in the company reads; those who may post write), audit triggers | Separation between companies and the audit log. |

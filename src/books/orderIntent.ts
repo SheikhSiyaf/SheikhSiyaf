@@ -5,7 +5,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { OPTIONAL_MODULES } from './modules.js';
+import { SELLABLE_MODULES } from './modules.js';
 import type { SignupConfig } from './signupService.js';
 
 /** The version of the terms and privacy policy a person accepts at sign-up. Change it when the legal pages change (their wording is the website's). */
@@ -18,7 +18,7 @@ const ipKey = (cfg: SignupConfig, ip: string) => createHmac('sha256', cfg.pepper
 /** Only listed modules survive, once each; anything else in the request is dropped. */
 export function cleanSelection(body: Record<string, unknown>): { modules: string[]; cleanup: boolean } {
   const raw = Array.isArray(body.modules) ? body.modules : typeof body.modules === 'string' ? body.modules.split(',') : [];
-  const modules = OPTIONAL_MODULES.filter((m) => raw.slice(0, 40).some((x) => String(x).trim() === m));
+  const modules = SELLABLE_MODULES.filter((m) => raw.slice(0, 40).some((x) => String(x).trim() === m));
   return { modules: [...modules], cleanup: body.cleanup === true || body.cleanup === '1' || body.cleanup === 1 };
 }
 

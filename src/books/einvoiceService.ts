@@ -47,15 +47,23 @@ function localParts(at: Date, country: string) {
 }
 
 // ------------------------------------------------------------------ settings
-export interface Settings { enabled: boolean; street: string | null; buildingNumber: string | null; district: string | null; postalCode: string | null;
+export interface Settings { enabled: boolean; productionAllowed: boolean; street: string | null; buildingNumber: string | null; district: string | null; postalCode: string | null;
   zeroReasonCode: string; zeroReason: string; exemptReasonCode: string; exemptReason: string; oosReason: string }
-const SETTINGS_COLS = `enabled, street, building_number AS "buildingNumber", district, postal_code AS "postalCode", zero_reason_code AS "zeroReasonCode",
+const SETTINGS_COLS = `enabled, production_allowed AS "productionAllowed", street, building_number AS "buildingNumber", district, postal_code AS "postalCode", zero_reason_code AS "zeroReasonCode",
   zero_reason AS "zeroReason", exempt_reason_code AS "exemptReasonCode", exempt_reason AS "exemptReason", oos_reason AS "oosReason"`;
-const DEFAULTS: Settings = { enabled: false, street: null, buildingNumber: null, district: null, postalCode: null, zeroReasonCode: 'VATEX-SA-32', zeroReason: 'Export of goods',
+const DEFAULTS: Settings = { enabled: false, productionAllowed: false, street: null, buildingNumber: null, district: null, postalCode: null, zeroReasonCode: 'VATEX-SA-32', zeroReason: 'Export of goods',
   exemptReasonCode: 'VATEX-SA-29', exemptReason: 'Financial services mentioned in Article 29 of the VAT Regulations', oosReason: 'Not subject to VAT' };
 
 export async function getSettings(db: Db, companyId: string): Promise<Settings> {
   return (await db.query(`SELECT ${SETTINGS_COLS} FROM einvoice_settings WHERE company_id = $1`, [companyId])).rows[0] ?? { ...DEFAULTS };
+}
+/** Production needs the host switch AND the platform owner's allowance for this company. */
+export async function productionAllowedFor(db: Db, companyId: string): Promise<boolean> {
+  return allowProduction && (await getSettings(db, companyId)).productionAllowed;
+}
+/** Platform owner only (the database refuses anyone else): allow or stop Production for one company. */
+export async function setProductionAllowed(db: Db, companyId: string, allowed: boolean): Promise<void> {
+  await db.query('SELECT set_einvoice_production_allowed($1, $2)', [companyId, allowed]);
 }
 export async function saveSettings(db: Db, companyId: string, b: Partial<Settings>): Promise<void> {
   const v = { ...(await getSettings(db, companyId)), ...b };
@@ -142,7 +150,7 @@ export interface OnboardInput { environment?: string; otp?: string; name?: strin
 /** Step 1: a new key and CSR; ZATCA gives the compliance CSID for the one-time password from the Fatoora portal. */
 export async function onboard(db: Db, companyId: string, b: OnboardInput): Promise<string> {
   const env = (['sandbox', 'simulation', 'production'] as const).find((e) => e === b.environment) ?? bad('Choose where to connect.', 'err.format');
-  if (env === 'production' && !allowProduction) bad('Connecting to ZATCA Production is switched off on this site. Use Simulation to test.', 'err.einvProdOff');
+  if (env === 'production' && !(await productionAllowedFor(db, companyId))) bad('Connecting to ZATCA Production is switched off on this site. Use Simulation to test.', 'err.einvProdOff');
   const otp = text(b.otp, 10) ?? bad('Enter the one-time password from the Fatoora portal.', 'err.einvOtp');
   if (!/^\d{6}$/.test(otp)) bad('The one-time password has 6 digits.', 'err.einvOtp');
   const co = await company(db, companyId);
@@ -233,7 +241,7 @@ export async function finishOnboarding(db: Db, deviceId: string): Promise<{ stat
 export async function renew(db: Db, deviceId: string, b: { otp?: string }): Promise<{ certValidTo: string | null; resigned: number }> {
   const dev = (await db.query('SELECT * FROM einvoice_devices WHERE id = $1 FOR UPDATE', [deviceId])).rows[0] ?? notFound();
   if (dev.status !== 'active' || !dev.production_token || !dev.production_secret_enc) bad('Only a connected device can be renewed.', 'err.einvRenewState');
-  if (dev.environment === 'production' && !allowProduction) bad('Connecting to ZATCA Production is switched off on this site. Use Simulation to test.', 'err.einvProdOff');
+  if (dev.environment === 'production' && !(await productionAllowedFor(db, dev.company_id))) bad('Connecting to ZATCA Production is switched off on this site. Use Simulation to test.', 'err.einvProdOff');
   const otp = text(b.otp, 10) ?? bad('Enter the one-time password from the Fatoora portal.', 'err.einvOtp');
   if (!/^\d{6}$/.test(otp)) bad('The one-time password has 6 digits.', 'err.einvOtp');
   // Invoices signed with the old key must reach ZATCA before that key is replaced. The exception is when they
@@ -436,5 +444,5 @@ export async function overview(db: Db, companyId: string) {
   const co = await company(db, companyId);
   const counts = (await db.query(`SELECT status, count(*)::int AS n FROM einvoices WHERE company_id = $1 GROUP BY status`, [companyId])).rows;
   return { country: co.country, vatStatus: co.vatStatus, settings: await getSettings(db, companyId), devices: await devices(db, companyId),
-    counts: Object.fromEntries(counts.map((r) => [r.status, r.n])) as Record<string, number>, productionAllowed: allowProduction, certWarnDays: CERT_WARN_DAYS };
+    counts: Object.fromEntries(counts.map((r) => [r.status, r.n])) as Record<string, number>, productionAllowed: await productionAllowedFor(db, companyId), certWarnDays: CERT_WARN_DAYS };
 }

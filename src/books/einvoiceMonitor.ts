@@ -5,7 +5,7 @@
 // is tested without a database; monitor() only gathers the facts.
 import type { Db } from '../db/session.js';
 import { JOB } from './einvoiceSender.js';
-import { getSettings, productionAllowed } from './einvoiceService.js';
+import { getSettings, productionAllowedFor } from './einvoiceService.js';
 import { assess, CERT_WARN_DAYS, SENDER_GAP_MINUTES } from './einvoiceAssess.js';
 export { assess, SENDER_GAP_MINUTES } from './einvoiceAssess.js';
 export type { Facts, Finding, FindingAction, MonitorState, Severity } from './einvoiceAssess.js';
@@ -14,6 +14,7 @@ export type { Facts, Finding, FindingAction, MonitorState, Severity } from './ei
 export async function monitor(db: Db, companyId: string, now: Date = new Date()) {
   const country: string = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country ?? '';
   const settings = await getSettings(db, companyId);
+  const prodAllowed = await productionAllowedFor(db, companyId);
   const devices = (await db.query(
     `SELECT id, name, environment, status, created_at AS "createdAt", activated_at AS "activatedAt", cert_valid_to AS "certValidTo", renewed_at AS "renewedAt",
             CASE WHEN status = 'active' AND cert_valid_to IS NOT NULL THEN ceil(extract(epoch FROM cert_valid_to - now()) / 86400)::int END AS "certDaysLeft"
@@ -46,12 +47,12 @@ export async function monitor(db: Db, companyId: string, now: Date = new Date())
 
   const sender = { lastFinishedAt: job?.last_finished_at ? new Date(job.last_finished_at).toISOString() : null, lastOk: job?.last_ok ?? null, lastError: job?.last_error ?? null };
   const verdict = assess({
-    country, enabled: settings.enabled, productionAllowed: productionAllowed(),
+    country, enabled: settings.enabled, productionAllowed: prodAllowed,
     devices: devices.map((d) => ({ id: d.id, environment: d.environment, status: d.status, certDaysLeft: d.certDaysLeft })),
     waiting, rejected: rejectedRows.length, loginRefused, sender, now,
   });
   return {
-    ...verdict, country, enabled: settings.enabled, productionAllowed: productionAllowed(), certWarnDays: CERT_WARN_DAYS, senderGapMinutes: SENDER_GAP_MINUTES,
+    ...verdict, country, enabled: settings.enabled, productionAllowed: prodAllowed, certWarnDays: CERT_WARN_DAYS, senderGapMinutes: SENDER_GAP_MINUTES,
     devices, waiting, waitingList, rejected: rejectedRows.slice(0, 20), sender,
     lastSevenDays: { cleared: week.cleared, reported: week.reported, lastAcceptedAt: week.lastAcceptedAt ? new Date(week.lastAcceptedAt).toISOString() : null },
     checkedAt: now.toISOString(),

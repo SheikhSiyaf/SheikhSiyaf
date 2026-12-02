@@ -420,3 +420,56 @@ describe('Renewing the certificate and the warning before it ends (0054)', () =>
     expect(asHttp.message).toMatch(/different ENCRYPTION_KEY/);
   });
 });
+
+// Production is allowed per company: the host switch (ZATCA_PRODUCTION) AND the platform owner's allowance for that one company.
+describe('Production is allowed per company', () => {
+  const connect = (co: Company, who: string) => as(who, (db) => E.onboard(db, co.id, { environment: 'production', otp: '123345', name: 'EGS-Prod' }));
+  const prodCalls = () => calls.filter((c) => /compliance/.test(c.url)).length;
+  const allowedFor = (co: Company, who: string) => as(who, async (db) => (await E.overview(db, co.id)).productionAllowed);
+
+  it('is off for every company by default, even with the host switch on, and nothing is sent to ZATCA', async () => {
+    E.configureEInvoicing({ allowProduction: true });
+    try {
+      expect((await as(f.staff, (db) => E.getSettings(db, f.a.id))).productionAllowed).toBe(false);
+      expect(await allowedFor(f.a, f.staff)).toBe(false);
+      const before = prodCalls();
+      await expect(connect(f.a, f.staff)).rejects.toThrow(/switched off/);
+      expect(prodCalls()).toBe(before);
+    } finally { E.configureEInvoicing({ allowProduction: false }); }
+  });
+
+  it('only the platform owner can allow it; a partner, staff and a client cannot', async () => {
+    for (const who of [f.partner, f.staff, f.a.clientViewer]) await expect(as(who, (db) => E.setProductionAllowed(db, f.a.id, true))).rejects.toThrow();
+    expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0]?.production_allowed ?? false).toBe(false);
+    // saving the ordinary settings never changes it, whatever the request says
+    await as(f.staff, (db) => E.saveSettings(db, f.a.id, { district: 'Al Olaya', productionAllowed: true } as never));
+    expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(false);
+    // and a direct write from a company user is refused by the database
+    await expect(as(f.staff, (db) => db.query('UPDATE einvoice_settings SET production_allowed = true WHERE company_id = $1', [f.a.id]))).rejects.toThrow(/platform owner/);
+  });
+
+  it('allowing it for one company does not allow it for another, and the host switch still has to be on', async () => {
+    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
+    try {
+      expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(true);
+      expect(await allowedFor(f.a, f.staff)).toBe(false);                    // host switch off: still refused
+      await expect(connect(f.a, f.staff)).rejects.toThrow(/switched off/);
+      E.configureEInvoicing({ allowProduction: true });
+      expect(await allowedFor(f.a, f.staff)).toBe(true);
+      expect(await allowedFor(f.b, f.partner)).toBe(false);                  // the other company stays off
+      await expect(connect(f.b, f.partner)).rejects.toThrow();
+      expect((await owner.query('SELECT 1 FROM einvoice_settings WHERE company_id = $1 AND production_allowed', [f.b.id])).rows).toHaveLength(0);
+    } finally {
+      E.configureEInvoicing({ allowProduction: false });
+      await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
+    }
+    expect(await allowedFor(f.a, f.staff)).toBe(false);
+  });
+
+  it('the change is in the audit log', async () => {
+    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
+    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
+    const n = (await owner.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'einvoice_settings'`, [f.a.id])).rows[0].n;
+    expect(n).toBeGreaterThan(1);
+  });
+});

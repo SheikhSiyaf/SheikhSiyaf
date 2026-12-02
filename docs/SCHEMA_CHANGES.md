@@ -872,3 +872,15 @@ A tax document's issue date and time are set by the system when it is issued; th
 |---|---|
 | `documents.supply_date`, `supply_from`, `supply_to` (all nullable dates) and check `documents_supply_period` (`supply_from <= supply_to`) | The date the goods or services were supplied, or the period they were supplied over, kept apart from the issue date. Only used by tax documents (invoice, credit note, debit note). |
 | No change to row-level security or the audit trigger | The columns are on `documents`, which already has both; changes to them are in the audit log like every other column. |
+
+
+## 0105 ZATCA Production per company
+
+Connecting to ZATCA Production needs the host switch (`ZATCA_PRODUCTION=on`) and the platform owner's allowance for that one company. Off for every company by default.
+
+| Change | Why |
+|---|---|
+| `einvoice_settings.production_allowed boolean NOT NULL DEFAULT false` | Production is allowed company by company, not for the whole site. |
+| `before_einvoice_settings_change()` rewritten: setting or changing `production_allowed` raises "Only the platform owner can do this." unless the signed-in user is the platform owner (or no user is signed in, the database owner) | A company's partner, staff or client cannot switch real invoicing on for themselves. |
+| New function `set_einvoice_production_allowed(company, allowed)` (SECURITY DEFINER; platform owner only; execute granted to `nusuh_app`) | The owner has no row-level access to a company's rows and that is not weakened; this is the one thing the owner may do there. |
+| No change to row-level security or the audit trigger | The column is on `einvoice_settings`, which already has both; changes are in the audit log. |

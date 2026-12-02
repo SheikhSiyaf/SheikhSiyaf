@@ -99,7 +99,7 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
     // ---- the document facts: English label, value, Arabic label
     const facts: [readonly [string, string], string][] = [[L.number, d.number], [L.issue, d.issueDate]];
     if (i.kind !== 'quotation' && i.kind !== 'purchase_order') facts.push([L.time, d.issueTime]);
-    if (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice') facts.push([L.supply, d.supplyDate]);
+    if (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice') facts.push([L.supply, d.supplyEnd && d.supplyEnd !== d.supplyDate ? `${d.supplyDate} → ${d.supplyEnd}` : d.supplyDate]);
     if (d.dueDate && (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice')) facts.push([L.due, d.dueDate]);
     if (d.dueDate && i.kind === 'quotation') facts.push([L.validUntil, d.dueDate]);
     if (d.dueDate && i.kind === 'purchase_order') facts.push([L.delivery, d.dueDate]);

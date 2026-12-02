@@ -15,7 +15,7 @@ export interface Contact {
 }
 export interface DocRow {
   id: string; type: DocType; status: string; state: string; number: string | null; einvoiceFlag?: 'not_cleared' | 'rejected' | null; contactId: string; contactName: string; contactNameAr: string | null;
-  issueDate: string; dueDate: string | null; reference: string | null; notes: string | null; originalId: string | null; journalEntryId: string | null;
+  issueDate: string; supplyDate?: string | null; supplyFrom?: string | null; supplyTo?: string | null; dueDate: string | null; reference: string | null; notes: string | null; originalId: string | null; journalEntryId: string | null;
   netTotal: string; vatTotal: string; grossTotal: string; amountDue: string;
   /** Written in another currency (0058): the code, the rate, and the totals as written. The totals above are always
    *  in the company's own currency, which is what the ledger and every report hold. */
@@ -32,6 +32,7 @@ export interface DocLine {
 export interface DocDetail extends DocRow {
   lines: DocLine[];
   /** An advance-payment invoice (ZATCA 386), and the advances deducted on a final invoice (0046). */
+  dateRules?: { issueDateBySystem: boolean; today: string; late?: { late: boolean; supplyMonthEnd: string | null; days: number } };
   isAdvance?: boolean; advances?: { advanceId: string; number: string; issueDate: string; total: string }[];
   payments: { id: string; number: string; date: string; amount: string; fxAmount?: string | null; currency?: string | null; method: string; voidedAt: string | null }[];
   related: { id: string; type: DocType; status: string; number: string | null; issueDate: string; grossTotal: string }[];

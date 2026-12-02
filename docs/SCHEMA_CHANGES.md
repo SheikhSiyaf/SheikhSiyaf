@@ -863,3 +863,12 @@ New prices: basic package SAR 6,000 once, each additional module SAR 2,000 once,
 | Existing subscriptions: `modules_billed` is set to the modules they already have on | Nobody is charged for a module they already had. |
 | The active annual plan's prices are set to 6,000 / 5,000 / 1,500 / 2,000 | The owner's new price list (Owner > Payment settings changes them later). |
 
+
+## 0104 supply dates (master prompt, phase 1: date rules)
+
+A tax document's issue date and time are set by the system when it is issued; the supply date (or supply period) is a separate, editable field and may be earlier.
+
+| Change | Why |
+|---|---|
+| `documents.supply_date`, `supply_from`, `supply_to` (all nullable dates) and check `documents_supply_period` (`supply_from <= supply_to`) | The date the goods or services were supplied, or the period they were supplied over, kept apart from the issue date. Only used by tax documents (invoice, credit note, debit note). |
+| No change to row-level security or the audit trigger | The columns are on `documents`, which already has both; changes to them are in the audit log like every other column. |

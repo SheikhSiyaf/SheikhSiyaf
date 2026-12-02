@@ -7,10 +7,9 @@ describe('logo file kind', () => {
     expect(R.logoKind(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]))).toBe('png');
     expect(R.logoKind(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBe('jpeg');
   });
-  it('refuses SVG, GIF, WEBP, PDF, scripts and empty or short files, whatever they are called', () => {
+  it('refuses GIF, WEBP, PDF, scripts and empty or short files, whatever they are called', () => {
     const t = (s: string) => R.logoKind(new TextEncoder().encode(s));
-    expect(t('<svg xmlns="http://www.w3.org/2000/svg"></svg>')).toBeNull();
-    expect(t('<?xml version="1.0"?><svg/>')).toBeNull();
+    expect(t('<svg xmlns="http://www.w3.org/2000/svg"></svg>')).toBeNull();      // an SVG is not a PNG/JPEG kind; it is recognised by isSvg and converted
     expect(t('GIF89a......')).toBeNull();
     expect(t('RIFF....WEBPVP8 ')).toBeNull();
     expect(t('%PDF-1.4')).toBeNull();
@@ -67,5 +66,22 @@ describe('document types and paper', () => {
   it('Saudi address parts: building and additional number are four digits, the postal code five', () => {
     expect(R.isSaBuilding('8228')).toBe(true); expect(R.isSaBuilding('822')).toBe(false); expect(R.isSaBuilding('82a8')).toBe(false);
     expect(R.isSaPostal('12611')).toBe(true); expect(R.isSaPostal('1261')).toBe(false);
+  });
+});
+
+describe('SVG logos', () => {
+  const enc = (s: string) => new TextEncoder().encode(s);
+  it('recognises an SVG by its text, with or without an XML line, and not other text', () => {
+    expect(R.isSvg(enc('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(true);
+    expect(R.isSvg(enc('\uFEFF<?xml version="1.0"?>\n<!-- made by a tool -->\n<svg viewBox="0 0 10 10"/>'))).toBe(true);
+    expect(R.isSvg(enc('<html><svg/></html>'))).toBe(false);
+    expect(R.isSvg(enc('<script>alert(1)</script>'))).toBe(false);
+    expect(R.isSvg(enc('GIF89a'))).toBe(false);
+  });
+  it('removes scripts, handlers, outside links and style imports before drawing', () => {
+    const dirty = '<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>alert(1)</script><foreignObject><div/></foreignObject><image href="http://evil.test/a.png"/><style>@import url(http://evil.test/x.css);</style><rect fill="url(http://evil.test/p)" width="5" height="5"/><rect fill="url(#g)"/></svg>';
+    const c = R.cleanSvg(dirty);
+    expect(c).not.toMatch(/script|foreignObject|onload|evil\.test/i);
+    expect(c).toContain('url(#g)');
   });
 });

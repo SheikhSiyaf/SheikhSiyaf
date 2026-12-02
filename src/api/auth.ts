@@ -1,3 +1,4 @@
+import { historicalDatesAllowed } from '../books/dateRules.js';
 import { baseUrl, encryptionKeyOf } from './context.js';
 // Sign-in, two-factor, invitations and the signed-in person's own account.
 import { createHash } from 'node:crypto';
@@ -45,6 +46,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   };
 
   app.get('/api/config', async () => ({
+    systemIssueDate: !historicalDatesAllowed(),
     demoLogins: demo,
     demoSite: Boolean(opts.demoSite),
     demoPassword: demo ? DEMO_PASSWORD : undefined,

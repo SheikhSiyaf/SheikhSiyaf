@@ -52,7 +52,7 @@ function LogoCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
   const logo = d.branding.logo;
   const pick = async (f?: File) => {
     if (!f) return;
-    if (!/\.(png|jpe?g)$/i.test(f.name) || !['image/png', 'image/jpeg'].includes(f.type)) { void run(async () => { throw new Error('type'); }); return; }
+    if (!/\.(png|jpe?g|svg)$/i.test(f.name) || !['image/png', 'image/jpeg', 'image/svg+xml'].includes(f.type)) { void run(async () => { throw new Error('type'); }); return; }
     if (f.size > LOGO_MAX_BYTES) { void run(async () => { throw new Error('size'); }); return; }
     const data = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (b) => String.fromCharCode(b)).join(''));
     void run(() => api(`/api/companies/${books.company.id}/logo`, { body: { fileName: f.name, data } }), logo ? t('cs.logoReplaced') : t('cs.logoSaved'), changed);
@@ -64,14 +64,20 @@ function LogoCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
       <div className="small mut">{t('cs.logoHint')}</div>
       {note}
       <div className="cs-logo-box">
-        {logo ? <img id="cs-logo-img" alt={t('cs.logoAlt')} src={`/api/companies/${books.company.id}/logo?v=${logo.sha256.slice(0, 12)}`} width={Math.min(logo.width, 240)} />
+        {logo ? <div id="cs-logo-preview" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            {[['#FFFFFF', t('cs.previewLight')], ['#1B2430', t('cs.previewDark')]].map(([bg, label]) => (
+              <figure key={bg} style={{ margin: 0, background: bg, padding: 12, borderRadius: 8, border: '1px solid var(--line, #d0d5dd)' }}>
+                <img {...(bg === '#FFFFFF' ? { id: 'cs-logo-img' } : {})} alt={t('cs.logoAlt')} src={`/api/companies/${books.company.id}/logo?v=${logo.sha256.slice(0, 12)}`} width={Math.min(logo.width, 160)} />
+                <figcaption className="small" style={{ color: bg === '#FFFFFF' ? '#475467' : '#D0D5DD' }}>{label}</figcaption>
+              </figure>))}
+          </div>
           : <div className="cs-monogram" id="cs-logo-none" aria-label={t('cs.noLogo')}>{initials(books.company.name)}</div>}
         <div className="small mut">{logo ? t('cs.logoInfo', { w: logo.width, h: logo.height, kb: Math.max(1, Math.round(logo.size / 1024)) }) : t('cs.noLogoText')}</div>
       </div>
       {d.canEdit && (
         <div className="actions">
           <label className="b p" id="cs-logo-upload-label">{logo ? t('cs.logoReplace') : t('cs.logoUpload')}
-            <input ref={file} id="cs-logo-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} /></label>
+            <input ref={file} id="cs-logo-file" type="file" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hidden disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} /></label>
           {logo && <button className="b" id="cs-logo-remove" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/logo/remove`, { body: {} }), t('cs.logoRemoved'), changed)}>{t('cs.logoRemove')}</button>}
         </div>
       )}

@@ -29,6 +29,15 @@ const FILTERS: Record<string, string[]> = {
 };
 
 // ------------------------------------------------------------------ list
+/** Days past the 15th day after the end of the supply month (0 when not late or no supply date). Mirrors src/books/dateRules.ts lateIssue. */
+const lateDays = (supply: string, now: string): number => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(supply)) return 0;
+  const end = new Date(Date.UTC(+supply.slice(0, 4), +supply.slice(5, 7), 0));
+  const limit = new Date(end.getTime() + 15 * 86_400_000);
+  const days = Math.floor((new Date(`${now}T00:00:00Z`).getTime() - limit.getTime()) / 86_400_000);
+  return days > 0 ? days + 15 : 0;
+};
+
 export function DocList({ books, type, filter }: { books: CompanyBooks; type: DocType; filter?: string }) {
   const { t } = useI18n();
   const local = useLocalName();
@@ -132,6 +141,9 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const isClaim = type === 'claim';
   const banks = bankAccounts(books);
   const existing = useApi<DocDetail>(id ? `/api/documents/${id}` : null);
+  const cfg = useApi<{ systemIssueDate?: boolean }>('/api/config');
+  const taxDoc = type === 'invoice' || type === 'credit_note' || type === 'debit_note';
+  const systemDate = taxDoc && cfg.data?.systemIssueDate === true;      // the issue date of a tax document is set by the system when it is issued (src/books/dateRules.ts)
   const contacts = useApi<(Contact & { defaultCostCentreId?: string | null })[]>(`/api/companies/${books.company.id}/contacts?role=${side === 'sales' ? 'customer' : isClaim ? 'employee' : 'supplier'}`);
   // Approvals (bills and credit notes): the rules, and this draft's request if it was sent.
   const approvable = type === 'bill' || type === 'credit_note';
@@ -142,7 +154,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const registered = books.company.vatStatus !== 'unregistered';
   const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: defaultAccount, costCentreId: '', vatCode: registered ? 'standard' : 'out_of_scope' });
 
-  const [form, setForm] = useState<{ contactId: string; issueDate: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
+  const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -157,13 +169,13 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     const d = existing.data;
     const contactId = d?.contactId ?? presetContactId ?? '';
     setForm(d ? {
-      contactId, issueDate: d.issueDate, dueDate: d.dueDate ?? '', dueTouched: true, reference: d.reference ?? '', notes: d.notes ?? '',
+      contactId, issueDate: d.issueDate, supplyDate: d.supplyDate ?? '', supplyFrom: d.supplyFrom ?? '', supplyTo: d.supplyTo ?? '', dueDate: d.dueDate ?? '', dueTouched: true, reference: d.reference ?? '', notes: d.notes ?? '',
       payee: d.payee ?? '', paidFrom: d.paidFromAccountId ?? banks[0]?.id ?? '',
       currency: d.currency ?? '', fxRate: d.fxRate ?? '', rateTouched: Boolean(d.fxRate),
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
       lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode })),
     } : {
-      contactId, issueDate: today(), dueDate: hasDue ? addDays(today(), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
+      contactId, issueDate: today(), supplyDate: today(), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(today(), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
       dueTouched: false, reference: '', notes: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
       currency: '', fxRate: '', rateTouched: false,
     });
@@ -213,6 +225,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     if (!form.paidFrom) problems.push(t('err.bankAccount'));
   } else if (!form.contactId) problems.push(t(side === 'sales' ? 'doc.pickCustomer' : isClaim ? 'claim.pickEmployee' : 'doc.pickSupplier'));
   if (!form.issueDate) problems.push(t('err.date'));
+  if (systemDate && form.supplyFrom && form.supplyTo && form.supplyFrom > form.supplyTo) problems.push(t('err.supplyPeriod'));
+  const lateSupply = systemDate ? lateDays(form.supplyTo || form.supplyFrom || form.supplyDate, today()) : 0;
   if (form.dueDate && form.issueDate && form.dueDate < form.issueDate) problems.push(t('err.dueDate'));
   if (docCur && !rateOk) problems.push(t('err.fxRate'));
   if (form.lines.length === 0) problems.push(t('err.noLines'));
@@ -228,7 +242,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   if (willPost && form.issueDate && isLocked(books, form.issueDate)) problems.push(t('journal.dateLocked', { date: lockedUpTo(books) ?? '' }));
 
   const body = () => ({
-    type, contactId: form.contactId || null, issueDate: form.issueDate, dueDate: form.dueDate || null, reference: form.reference, notes: form.notes,
+    type, contactId: form.contactId || null, issueDate: systemDate ? today() : form.issueDate,
+    ...(systemDate ? { supplyDate: form.supplyDate || null, supplyFrom: form.supplyFrom || null, supplyTo: form.supplyTo || null } : {}), dueDate: form.dueDate || null, reference: form.reference, notes: form.notes,
     ...(isExpense ? { payee: form.contactId ? null : form.payee, paidFromAccountId: form.paidFrom } : {}),
     ...(canFx ? { currency: form.currency || null, fxRate: rateOk ? rateToString(rateOk) : null } : {}),
     lines: form.lines.map((l) => ({ ...l, unitPrice: normalise(l.unitPrice || '0'), costCentreId: l.costCentreId || null })),
@@ -297,7 +312,15 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                 style={tried && !form.payee.trim() ? { borderColor: 'var(--bad)' } : undefined} />
             </label>
           )}
-          <label className="f">{t('doc.date')}<input id="doc-date" type="date" value={form.issueDate} onChange={(e) => setIssueDate(e.target.value)} /></label>
+          {systemDate ? (
+            <>
+              <label className="f">{t('doc.date')}<input id="doc-date" type="text" readOnly value={t('dr.setWhenIssued')} aria-describedby="doc-date-hint" /><small id="doc-date-hint" className="mut">{t('dr.issueHint')}</small></label>
+              <label className="f">{t('dr.supplyDate')}<input id="doc-supply-date" type="date" max={today()} value={form.supplyDate} onChange={(e) => set({ supplyDate: e.target.value, ...(e.target.value ? { supplyFrom: '', supplyTo: '' } : {}) })} /></label>
+              <label className="f">{t('dr.supplyFrom')}<input id="doc-supply-from" type="date" value={form.supplyFrom} onChange={(e) => set({ supplyFrom: e.target.value, supplyDate: '' })} /></label>
+              <label className="f">{t('dr.supplyTo')}<input id="doc-supply-to" type="date" min={form.supplyFrom || undefined} value={form.supplyTo} onChange={(e) => set({ supplyTo: e.target.value, supplyDate: '' })} /></label>
+              {lateSupply > 0 && <div className="notice warn" id="doc-late-note" style={{ gridColumn: '1 / -1' }}>{t('dr.late', { days: lateSupply })}</div>}
+            </>
+          ) : <label className="f">{t('doc.date')}<input id="doc-date" type="date" value={form.issueDate} onChange={(e) => setIssueDate(e.target.value)} /></label>}
           {isExpense && (
             <label className="f">{t('exp.paidFrom')}
               <select id="doc-paid-from" value={form.paidFrom} onChange={(e) => set({ paidFrom: e.target.value })}>
@@ -600,6 +623,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           </div>
           <div className="small">
             <div>{t('doc.date')}: <b>{x.issueDate}</b></div>
+            {(x.supplyFrom || x.supplyDate) && <div>{t('dr.supplyDate')}: <b>{x.supplyFrom ?? x.supplyDate}{x.supplyTo ? ` → ${x.supplyTo}` : ''}</b></div>}
             {x.dueDate && <div>{t(x.type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}: <b>{x.dueDate}</b></div>}
             {x.reference && <div>{t(side === 'sales' ? 'doc.referenceSales' : 'doc.referencePurchases')}: <b className="ltr">{x.reference}</b></div>}
           </div>

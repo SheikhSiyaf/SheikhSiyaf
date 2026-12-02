@@ -14,12 +14,31 @@ export const DEFAULT_ACCENT = '#0F766E';
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const LOGO_MAX_WIDTH = 600;
 
-/** The logo's kind from its first bytes: only PNG and JPEG. SVG (text) and everything else is refused whatever the file is called. */
+/** The logo's kind from its first bytes: PNG or JPEG. An SVG is recognised separately (isSvg) and converted; everything else is refused whatever the file is called. */
 export function logoKind(b: Uint8Array): 'png' | 'jpeg' | null {
   const at = (i: number, s: number[]) => s.every((x, j) => b[i + j] === x);
   if (b.length >= 8 && at(0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
   if (b.length >= 3 && at(0, [0xff, 0xd8, 0xff])) return 'jpeg';
   return null;
+}
+
+/** True when the bytes are an SVG picture (text that starts, after an optional byte-order mark, XML declaration, comments or a doctype, with <svg).
+ *  An SVG is never stored: the server first makes it safe (cleanSvg) and draws it to a PNG. */
+export function isSvg(b: Uint8Array): boolean {
+  const head = new TextDecoder('utf-8', { fatal: false }).decode(b.subarray(0, 2048)).replace(/^\uFEFF/, '').trimStart();
+  return /^(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head);
+}
+/** Removes everything in an SVG that could run or fetch something before it is drawn: scripts, foreign objects, event handlers, external links
+ *  and style imports. The result is only used to draw a PNG; it is never stored or sent on. */
+export function cleanSvg(text: string): string {
+  return text
+    .replace(/<!DOCTYPE[\s\S]*?(\[[\s\S]*?\])?\s*>/gi, '')
+    .replace(/<script[\s\S]*?<\/script\s*>/gi, '').replace(/<script[^>]*\/>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, '')
+    .replace(/@import[^;]*;/gi, '')
+    .replace(/(xlink:href|href)\s*=\s*("|')\s*(?!#|data:image\/(png|jpeg);base64,)[^"']*\2/gi, '$1=$2$2')
+    .replace(/url\(\s*("|')?\s*(?!#)[^)]*\)/gi, 'none');
 }
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;

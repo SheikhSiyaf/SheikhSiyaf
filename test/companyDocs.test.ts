@@ -44,10 +44,22 @@ describe('the logo', () => {
   });
   it('the file is judged by its first bytes, never its name', async () => {
     await up(await png(80, 80), 'logo.svg');                                            // a PNG named .svg is accepted: it is a PNG
-    await expect(up(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'), 'logo.png')).rejects.toThrow(/PNG or JPG/);
-    await expect(up(Buffer.from('GIF89a\x01\x00\x01\x00'), 'logo.png')).rejects.toThrow(/PNG or JPG/);
-    await expect(up(Buffer.from('%PDF-1.4 ...'), 'logo.jpg')).rejects.toThrow(/PNG or JPG/);
-    await expect(up(await sharp({ create: { width: 50, height: 50, channels: 3, background: '#fff' } }).webp().toBuffer(), 'logo.png')).rejects.toThrow(/PNG or JPG/);
+    await expect(up(Buffer.from('<html><script>alert(1)</script></html>'), 'logo.png')).rejects.toThrow(/PNG, JPG or SVG/);
+    await expect(up(Buffer.from('GIF89a\x01\x00\x01\x00'), 'logo.png')).rejects.toThrow(/PNG, JPG or SVG/);
+    await expect(up(Buffer.from('%PDF-1.4 ...'), 'logo.jpg')).rejects.toThrow(/PNG, JPG or SVG/);
+    await expect(up(await sharp({ create: { width: 50, height: 50, channels: 3, background: '#fff' } }).webp().toBuffer(), 'logo.png')).rejects.toThrow(/PNG, JPG or SVG/);
+  });
+  it('an SVG is cleaned, drawn to a PNG on the server, and only the PNG is stored', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100" onload="evil()"><script>alert(1)</script><rect width="200" height="100" fill="#0F766E"/><circle cx="100" cy="50" r="30" fill="#fff"/></svg>';
+    const r = await up(Buffer.from(svg), 'logo.svg');
+    expect(r.contentType).toBe('image/png');
+    const l = await stored();
+    expect(l.data.subarray(0, 4).toString('hex')).toBe('89504e47');
+    expect(l.data.includes(Buffer.from('script'))).toBe(false);
+    const m = await sharp(l.data).metadata();
+    expect(m.format).toBe('png');
+    expect(m.width! / m.height!).toBeCloseTo(2, 1);
+    expect(m.width!).toBeLessThanOrEqual(600);
   });
   it('refuses a file over 2 MB, an empty file, text that is not base64, and a corrupt picture', async () => {
     const big = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2 * 1024 * 1024)]);

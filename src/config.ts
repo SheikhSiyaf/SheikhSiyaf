@@ -55,6 +55,7 @@ export const config = {
 export function validateConfig(e: Record<string, string | undefined>): string[] {
   const out: string[] = [];
   try { caFrom(e.DATABASE_CA_CERT); } catch (err) { out.push((err as Error).message); }
+  if (e.NUSUH_HISTORICAL_DATES === 'on') out.push('NUSUH_HISTORICAL_DATES is on: it lets issue dates be typed and exists only for tests and the demo data. Remove it.');
   const session = e.SESSION_SECRET ?? '';
   const key = e.ENCRYPTION_KEY ?? '';
   if (!session) out.push('SESSION_SECRET is not set: sign-in cookies would be signed with a random secret.');

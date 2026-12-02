@@ -41,21 +41,24 @@ export async function saveBranding(db: Db, companyId: string, x: BrandingInput):
 }
 
 // ------------------------------------------------------------------ the logo
-/** Saves or replaces the logo. The file must really be a PNG or JPEG (its first bytes decide), up to 2 MB as sent. The server decodes it, turns it upright,
+/** Saves or replaces the logo. The file must really be a PNG, a JPEG or an SVG (its first bytes decide), up to 2 MB as sent. An SVG is made safe and drawn to a PNG; the SVG itself is never stored. The server decodes it, turns it upright,
  *  strips every piece of metadata, resizes it to at most 600 px wide and stores that: a PNG stays a PNG with its transparency; a JPEG stays a JPEG. */
 export async function saveLogo(db: Db, companyId: string, f: { fileName?: unknown; data?: unknown }): Promise<{ width: number; height: number; contentType: string }> {
   await requireAdmin(db, companyId);
   const raw = typeof f.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(f.data) ? Buffer.from(f.data, 'base64') : null;
-  if (!raw || !raw.length) bad('The logo could not be read. Choose a PNG or JPG file.', 'err.logoRead');
-  if (raw!.length > R.LOGO_MAX_BYTES) bad('The logo is larger than 2 MB. Choose a smaller PNG or JPG file.', 'err.logoSize');
-  const kind = R.logoKind(raw!);
-  if (!kind) bad('The logo must be a PNG or JPG file. SVG and other types are not accepted.', 'err.logoType');
+  if (!raw || !raw.length) bad('The logo could not be read. Choose a PNG, JPG or SVG file.', 'err.logoRead');
+  if (raw!.length > R.LOGO_MAX_BYTES) bad('The logo is larger than 2 MB. Choose a smaller PNG, JPG or SVG file.', 'err.logoSize');
+  let kind = R.logoKind(raw!);
+  const svg = !kind && R.isSvg(raw!);
+  if (!kind && !svg) bad('The logo must be a PNG, JPG or SVG file.', 'err.logoType');
+  if (svg) kind = 'png';                                                  // an SVG is cleaned, drawn to a PNG here, and only the PNG is kept
   let out: { data: Buffer; info: sharp.OutputInfo };
   try {
-    const img = sharp(raw!, { limitInputPixels: 40_000_000, failOn: 'error' }).rotate();   // upright by the camera's note; then the metadata is dropped on output
+    const source = svg ? Buffer.from(R.cleanSvg(raw!.toString('utf8'))) : raw!;
+    const img = sharp(source, { ...(svg ? { density: 288 } : {}), limitInputPixels: 40_000_000, failOn: 'error' }).rotate();   // upright by the camera's note; then the metadata is dropped on output
     const resized = img.resize({ width: R.LOGO_MAX_WIDTH, height: 4000, fit: 'inside', withoutEnlargement: true });
     out = await (kind === 'png' ? resized.png({ compressionLevel: 9 }) : resized.jpeg({ quality: 88, mozjpeg: true })).toBuffer({ resolveWithObject: true });
-  } catch { return bad('This file is not a valid PNG or JPG picture.', 'err.logoType'); }
+  } catch { return bad('This file is not a valid PNG, JPG or SVG picture.', 'err.logoType'); }
   const contentType = kind === 'png' ? 'image/png' : 'image/jpeg';
   const sha = createHash('sha256').update(out.data).digest('hex');
   await db.query(`INSERT INTO company_logos (company_id, content_type, width, height, size_bytes, sha256, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6, app_user_id(), now())

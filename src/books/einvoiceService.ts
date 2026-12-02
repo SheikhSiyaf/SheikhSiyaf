@@ -87,7 +87,7 @@ async function company(db: Db, id: string) {
 export async function invoiceData(db: Db, documentId: string, uuid: string): Promise<{ data: EInvoiceData; companyId: string; country: string }> {
   const d = (await db.query(
     `SELECT d.id, d.company_id, d.type, d.status, d.number, d.issue_date::text AS issue_date, d.due_date::text AS due_date, d.issued_at, d.notes,
-            d.net_total::text AS net, d.vat_total::text AS vat, d.gross_total::text AS gross, o.number AS orig_number, o.issue_date::text AS orig_date, d.is_advance,
+            d.supply_date::text AS supply_date, d.supply_from::text AS supply_from, d.supply_to::text AS supply_to, d.net_total::text AS net, d.vat_total::text AS vat, d.gross_total::text AS gross, o.number AS orig_number, o.issue_date::text AS orig_date, d.is_advance,
             d.currency AS doc_currency, d.fx_net_total::text AS fx_net, d.fx_vat_total::text AS fx_vat, d.fx_gross_total::text AS fx_gross,
             c.name, c.name_ar, c.vat_number, c.cr_number, c.address, c.city, c.country, c.email, c.building_number, c.district, c.postal_code,
             EXISTS (SELECT 1 FROM payment_allocations a WHERE a.document_id = d.id) AS paid
@@ -109,7 +109,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
   const buyer: EParty | null = !d.name || walkIn ? null : { name: d.name, nameAr: d.name_ar, vatNumber: d.vat_number, crNumber: d.cr_number, street: d.address, building: d.building_number,
     district: d.district, city: d.city, postalCode: d.postal_code, country: d.country ?? co.country, email: d.email };
   const data: EInvoiceData = {
-    number: d.number, uuid, type: d.type === 'credit_note' ? 'credit_note' : d.type === 'debit_note' ? 'debit_note' : 'invoice', issueDate: d.issue_date, issueTime: at.time, supplyDate: d.issue_date, dueDate: d.due_date,
+    number: d.number, uuid, type: d.type === 'credit_note' ? 'credit_note' : d.type === 'debit_note' ? 'debit_note' : 'invoice', issueDate: d.issue_date, issueTime: at.time, supplyDate: d.supply_from ?? d.supply_date ?? d.issue_date, supplyEnd: d.supply_to ?? null, dueDate: d.due_date,
     // An invoice written in another currency (0058) is REPORTED in that currency: the figures the customer reads are
     // the ones on the invoice. The VAT is still accounted for in SAR, so the company-currency VAT total goes
     // alongside it as BT-111. Nothing changes for an invoice in the company's own currency.

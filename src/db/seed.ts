@@ -3,6 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import pg from 'pg';
+import { configureDateRules, historicalDatesAllowed } from '../books/dateRules.js';
 import { clientConfig } from './ssl.js';
 import { config } from '../config.js';
 import { hashPassword } from '../auth/password.js';
@@ -50,6 +51,11 @@ const firstOfNextMonth = () => { const d = new Date(); return iso(new Date(Date.
 /** Loads the demo data. Never in production: demo people, companies and passwords must not reach a real installation. */
 export async function seed(adminUrl: string, o: { production?: boolean } = {}): Promise<'seeded' | 'exists'> {
   if (o.production ?? config.production) throw new Error('The demo data is never loaded in production (NODE_ENV=production). A real installation starts with `npm run db:install`.');
+  const before = historicalDatesAllowed();
+  configureDateRules({ allowHistorical: true });                        // the demo data is dated across past months
+  try { return await seedInner(adminUrl); } finally { configureDateRules({ allowHistorical: before }); }
+}
+async function seedInner(adminUrl: string): Promise<'seeded' | 'exists'> {
   const client = new pg.Client(clientConfig(adminUrl, config.databaseCa));
   await client.connect();
   const asUser = (id: string) => client.query("SELECT set_config('app.user_id', $1, true)", [id]);

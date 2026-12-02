@@ -18,6 +18,8 @@ export interface EInvoiceData {
   issueTime: string;
   /** When the goods or services were supplied (the issue date when not known). */
   supplyDate: string;
+  /** The end of the supply period, when the supply lasted a period (the start is supplyDate). Printed on the PDF; not in the XML yet. */
+  supplyEnd?: string | null;
   dueDate?: string | null;
   currency: string;
   /** ZATCA: VAT is always accounted for in SAR (BR-KSA-EN16931-02). When the invoice itself is written in another

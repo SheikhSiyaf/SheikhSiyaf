@@ -7,6 +7,7 @@ import { postEntry, reverseEntry } from '../ledger/ledger.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
   numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
@@ -20,7 +21,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 async function companyInfo(db: Db, companyId: string) {
   const { rows } = await db.query(
-    `SELECT id, currency, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
+    `SELECT id, currency, country, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
      FROM companies WHERE id = $1`, [companyId]);
   return rows[0] ?? notFound();
 }
@@ -124,6 +125,8 @@ export async function getContact(db: Db, id: string) {
 export interface DocumentInput {
   type?: DocType; contactId?: string | null; issueDate?: string; dueDate?: string | null; reference?: string | null; notes?: string | null;
   originalId?: string | null; lines?: LineInput[];
+  /** When the goods or services were supplied (may be earlier than the issue date), or the period they were supplied over. */
+  supplyDate?: string | null; supplyFrom?: string | null; supplyTo?: string | null;
   /** Expenses only: who was paid when there is no supplier record, and the bank or cash account it came from. */
   payee?: string | null; paidFromAccountId?: string | null; recurringId?: string | null;
   /** Written in another currency (0058): the three-letter code and how much of the company's currency one unit of
@@ -170,6 +173,16 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   const type = id ? (await db.query('SELECT type FROM documents WHERE id = $1', [id])).rows[0]?.type : d.type;
   const isExpense = type === 'expense';
   if (!d.contactId && !isExpense) bad('Choose the customer or supplier.', 'err.contact');
+  // A tax document's issue date is the system's, set when it is issued (src/books/dateRules.ts): what is typed is ignored, and the future is refused.
+  const zatca = isZatcaType(type) && !historicalDatesAllowed();
+  const today = localNow(company.country).date;
+  if (zatca) {
+    if (d.issueDate && DATE.test(d.issueDate) && d.issueDate > today) bad('The issue date is set by the system when the document is issued. It cannot be in the future.', 'err.futureDate');
+    // The same days of credit are kept when the typed date moves to today.
+    d = { ...d, issueDate: today, dueDate: d.dueDate && DATE.test(d.dueDate) && d.issueDate && DATE.test(d.issueDate) ? shiftDue(d.dueDate, d.issueDate, today) : d.dueDate };
+  }
+  for (const k of ['supplyDate', 'supplyFrom', 'supplyTo'] as const) if (d[k] && !DATE.test(String(d[k]))) bad('Some values are not in the right format.', 'err.format');
+  if (d.supplyFrom && d.supplyTo && d.supplyFrom > d.supplyTo) bad('The supply period ends before it starts.', 'err.supplyPeriod');
   if (!d.issueDate || !DATE.test(d.issueDate)) bad('Enter the date.', 'err.date');
   if (d.dueDate && !DATE.test(d.dueDate)) bad('Some values are not in the right format.', 'err.format');
   if (d.dueDate && d.dueDate < d.issueDate!) bad('The due date cannot be before the document date.', 'err.dueDate');
@@ -190,21 +203,23 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
     fromMinor(totals.net), fromMinor(totals.vat), fromMinor(totals.gross),
     isExpense ? d.payee?.trim() || null : null, isExpense ? d.paidFromAccountId || null : null,
     currency, rateScaled ? rateToString(rateScaled) : null,
-    fxTotals ? fromMinor(fxTotals.net) : null, fxTotals ? fromMinor(fxTotals.vat) : null, fxTotals ? fromMinor(fxTotals.gross) : null];
+    fxTotals ? fromMinor(fxTotals.net) : null, fxTotals ? fromMinor(fxTotals.vat) : null, fxTotals ? fromMinor(fxTotals.gross) : null,
+    isZatcaType(type) ? d.supplyDate || null : null, isZatcaType(type) ? d.supplyFrom || null : null, isZatcaType(type) ? d.supplyTo || null : null];
   let docId = id;
   if (docId) {
     const { rowCount } = await db.query(
       `UPDATE documents SET contact_id=$2, issue_date=$3, due_date=$4, reference=$5, notes=$6, net_total=$7, vat_total=$8, gross_total=$9,
-         payee=$10, paid_from_account_id=$11, currency=$12, fx_rate=$13, fx_net_total=$14, fx_vat_total=$15, fx_gross_total=$16
-       WHERE id = $1 AND company_id = $17 AND status = 'draft'`, [docId, ...head, companyId]);
+         payee=$10, paid_from_account_id=$11, currency=$12, fx_rate=$13, fx_net_total=$14, fx_vat_total=$15, fx_gross_total=$16,
+         supply_date=$17, supply_from=$18, supply_to=$19
+       WHERE id = $1 AND company_id = $20 AND status = 'draft'`, [docId, ...head, companyId]);
     if (!rowCount) bad('Only drafts can be changed.', 'err.notDraft');
     await db.query('DELETE FROM document_lines WHERE document_id = $1', [docId]);
   } else {
     if (!d.type || !['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'expense', 'claim', 'purchase_order'].includes(d.type)) bad('Choose the document type.', 'err.format');
     const { rows } = await db.query(
       `INSERT INTO documents (company_id, type, contact_id, issue_date, due_date, reference, notes, net_total, vat_total, gross_total,
-         payee, paid_from_account_id, currency, fx_rate, fx_net_total, fx_vat_total, fx_gross_total, original_id, recurring_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, app_user_id()) RETURNING id`,
+         payee, paid_from_account_id, currency, fx_rate, fx_net_total, fx_vat_total, fx_gross_total, supply_date, supply_from, supply_to, original_id, recurring_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, app_user_id()) RETURNING id`,
       [companyId, d.type, ...head, d.originalId || null, isExpense ? d.recurringId || null : null]);
     docId = rows[0].id as string;
   }
@@ -293,6 +308,16 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
   if (d.type === 'expense' && !d.paid_from_account_id) bad('Choose the bank or cash account the expense was paid from.', 'err.bankAccount');
   if (d.type === 'expense' && !d.contact_id && !String(d.payee ?? '').trim()) bad('Enter who was paid (a supplier or a payee name).', 'err.payee');
   const company = await companyInfo(db, d.company_id);
+  // The system sets the issue date of a tax document at this moment (the time is stamped by the database); the due date keeps its days of credit.
+  if (isZatcaType(d.type) && !d.is_opening && !historicalDatesAllowed()) {
+    const today = localNow(company.country).date;
+    if (d.issue_day !== today) {
+      const dueNow = (await db.query('SELECT due_date::text AS due FROM documents WHERE id = $1', [id])).rows[0].due as string | null;
+      const due = shiftDue(dueNow, d.issue_day, today);
+      await db.query('UPDATE documents SET issue_date = $2, due_date = $3 WHERE id = $1', [id, today, due]);
+      d.issue_day = today;
+    }
+  }
   const number = await nextNumber(db, d.company_id, d.type, numberPrefix(d.type, company.invoicePrefix));
   const entryId = await postEntry(db, {
     companyId: d.company_id, entryDate: d.issue_day,
@@ -384,7 +409,7 @@ const DOC_COLS = `d.id, d.company_id AS "companyId", d.type, d.status, d.number,
   c.name_ar AS "contactNameAr", d.payee, d.paid_from_account_id AS "paidFromAccountId", pa.name AS "paidFromName", pa.name_ar AS "paidFromNameAr",
   d.recurring_id AS "recurringId", d.voided_at AS "voidedAt", d.submitted_by AS "submittedBy", d.submitted_at AS "submittedAt",
   d.decided_by AS "decidedBy", d.decided_at AS "decidedAt", d.rejection_reason AS "rejectionReason",
-  person_name(d.submitted_by) AS "submittedByName", person_name(d.decided_by) AS "decidedByName", d.issue_date::text AS "issueDate", d.due_date::text AS "dueDate", d.reference, d.notes,
+  person_name(d.submitted_by) AS "submittedByName", person_name(d.decided_by) AS "decidedByName", d.issue_date::text AS "issueDate", d.due_date::text AS "dueDate", d.supply_date::text AS "supplyDate", d.supply_from::text AS "supplyFrom", d.supply_to::text AS "supplyTo", d.reference, d.notes,
   d.original_id AS "originalId", d.journal_entry_id AS "journalEntryId",
   d.net_total::text AS "netTotal", d.vat_total::text AS "vatTotal", d.gross_total::text AS "grossTotal",
   d.currency, d.fx_rate::text AS "fxRate", d.fx_net_total::text AS "fxNetTotal", d.fx_vat_total::text AS "fxVatTotal",
@@ -444,7 +469,12 @@ export async function getDocument(db: Db, id: string) {
   // Advances deducted on this invoice (0046): each advance invoice and the amount (with VAT) taken off.
   const advances = (await db.query(`SELECT x.advance_id AS "advanceId", a.number, a.issue_date::text AS "issueDate", (x.net_amount + x.vat_amount)::text AS total
     FROM advance_deductions x JOIN documents a ON a.id = x.advance_id WHERE x.document_id = $1 ORDER BY a.issue_date, a.number`, [id])).rows;
-  return { ...d, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: seller.rows[0], counter, advances };
+  // The date rules (src/books/dateRules.ts): who sets the issue date, today in the company's time, and the late-issue reminder for a draft.
+  const sellerRow = seller.rows[0];
+  const now = localNow(sellerRow?.country ?? 'SA');
+  const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
+    ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
+  return { ...d, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

@@ -2480,3 +2480,22 @@ describe('Tax document PDFs (server-made)', () => {
     expect((await get('00000000-0000-4000-8000-000000000000')).status).toBe(404);
   });
 });
+
+describe('Date rules on a tax invoice (master prompt phase 1)', () => {
+  it('the invoice date is read-only and set when issued; the supply date is separate; a long-past supply month shows the reminder; the saved invoice carries today\'s date', async () => {
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    expect(await page.locator('#doc-date').getAttribute('readonly')).not.toBeNull();
+    expect(await page.locator('#doc-supply-date').count()).toBe(1);
+    await page.locator('#doc-supply-date').fill('2026-01-15');
+    expect(await page.locator('#doc-late-note').count()).toBe(1);
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, 'Date rule check', '1', '10.00');
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    await page.waitForTimeout(2000);
+    const id = await newestDoc('invoice');
+    const r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE id = $1`, [id])).rows[0];
+    expect(r.s).toBe('2026-01-15');
+    expect(r.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
+  });
+});

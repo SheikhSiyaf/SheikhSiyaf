@@ -141,3 +141,16 @@ Please check each Arabic line. The quotation and purchase order use the tax-docu
 | Cheque | شيك | payment method |
 | Other | أخرى | payment method |
 
+## Master prompt phase 1: date rules and logo (new Arabic text, for review)
+
+| English | Arabic | Where |
+|---|---|---|
+| Set when you issue it | يُحدَّد عند الإصدار | Invoice form, date field |
+| The system stamps today's date and time when you issue. It cannot be typed or changed. | يختم النظام تاريخ اليوم ووقته عند الإصدار، ولا يمكن كتابته أو تغييره. | hint under the date |
+| Supply date / Supply period from / Supply period to | تاريخ التوريد / فترة التوريد من / فترة التوريد إلى | Invoice form |
+| {days} days have passed since the end of the month of supply. A tax invoice should be issued within 15 days of the end of that month. You can still issue it now. | مرّ {days} يوماً على نهاية شهر التوريد. ينبغي إصدار الفاتورة الضريبية خلال 15 يوماً من نهاية ذلك الشهر. يمكنك إصدارها الآن. | reminder |
+| A tax invoice cannot be dated in the future. ... | لا يجوز تأريخ الفاتورة الضريبية بتاريخ مستقبلي. ... | error |
+| The supply period must end on or after the day it starts. | يجب أن تنتهي فترة التوريد في يوم بدايتها أو بعده. | error |
+| On a light page / On a dark page | على صفحة فاتحة / على صفحة داكنة | Logo preview |
+| PNG, JPG or SVG, up to 2 MB ... | ملف PNG أو JPG أو SVG حتى 2 ميغابايت ... | Logo hint and errors |
+

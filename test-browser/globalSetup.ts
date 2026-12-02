@@ -32,7 +32,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   await admin.end();
 
   await migrate(url(), APP_PASSWORD);
-  await seed(url());
+  await seed(url());                                  // the demo data is dated in past months; the server below then runs with the real date rules (src/books/dateRules.ts)
 
   // A key pair made for this run stands in for Google's: the server is told its public half, the checks sign with the private half (googleDouble.ts).
   const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });

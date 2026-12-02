@@ -1811,7 +1811,7 @@ const routes: [string, RegExp, Handler][] = [
       otherIncome: s(sums.other_income!), netProfit: s(gross - sums.indirect_expense! + sums.other_income!) };
     return { from, to, total: { income: s(income), expense: s(expense), profit: s(income - expense) }, byCostCentre, statement };
   }],
-  ['GET', /^\/api\/config$/, () => ({ demoLogins: true, demoPassword: DEMO_PASSWORD, minPassword: 10, publicUrl: '' })],
+  ['GET', /^\/api\/config$/, () => ({ systemIssueDate: true, demoLogins: true, demoPassword: DEMO_PASSWORD, minPassword: 10, publicUrl: '' })],
   // ---------------------------------------------------------------- expenses
   ['POST', /^\/api\/documents\/([\w-]+)\/void$/, (m, b) => {
     const d = docOf(m[1]!); canPostIn(d.companyId);

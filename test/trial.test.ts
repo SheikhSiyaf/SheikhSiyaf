@@ -130,10 +130,10 @@ describe('Billing and trials', () => {
     const made = (await billingRun('2025-10-22')).filter((x) => x.firmId === f.firmId);
     expect(made).toHaveLength(1);
     const inv = await as(f.platformOwner, (db) => B.invoice(db, made[0]!.id));
-    // The test firm's companies have five optional modules switched on (Inventory, Assets, Projects, HRM, CRM): 5 x 500.
-    // By hand: 9,000 + 1,500 + 2,500 = 13,000; VAT 15% = 1,950; total 14,950.
-    expect(inv.lines.map((l: { key: string; amount: number }) => [l.key, l.amount])).toEqual([['software', 9000], ['membership', 1500], ['extraModules', 2500]]);
-    expect([inv.subtotal, inv.vat, inv.total]).toEqual(['13000.00', '1950.00', '14950.00']);
+    // The test firm's companies have five optional modules switched on (Inventory, Assets, Projects, HRM, CRM): 5 x 2,000, once.
+    // By hand: 6,000 + 1,500 + 10,000 = 17,500; VAT 15% = 2,625; total 20,125.
+    expect(inv.lines.map((l: { key: string; amount: number }) => [l.key, l.amount])).toEqual([['software', 6000], ['membership', 1500], ['extraModules', 10000]]);
+    expect([inv.subtotal, inv.vat, inv.total]).toEqual(['17500.00', '2625.00', '20125.00']);
   });
 });
 

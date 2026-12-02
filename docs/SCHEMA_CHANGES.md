@@ -849,3 +849,17 @@ Manpower rental, step M5: month-end accruals and pass-through charges.
 | New `manpower_charges` (contract, customer, worker, charge type, date, cost, the type's mark-up and billable choice at the time, amount billed, status open/billed/absorbed/cancelled, the draft invoice it sits in). Trigger: only on a contract whose customer agreed to pass-through charges; a billed charge's amounts never change | The customer is charged extra costs only when agreed; the mark-up used is kept even if the type changes later. |
 | Both tables: row-level security (read for the company, write for posting roles), audit triggers | Separation between companies and the audit log. |
 
+## 0103_new_prices.sql
+
+New prices: basic package SAR 6,000 once, each additional module SAR 2,000 once, maintenance SAR 1,500 a year; the optional SAR 5,000 implementation stays.
+
+| Change | Why |
+|---|---|
+| `subscriptions.modules_billed` (list of module names already paid for) | An additional module used to be charged every year; it is now charged once. This remembers which modules are already on an invoice. |
+| New `billing_modules_raw(firm)`: the optional modules (now including Manpower) the customer's active companies have on | The quote and the billing run use one list. |
+| `billing_quote` rewritten for annual plans: the "extraModules" line is only for modules in use that are not in `modules_billed`, marked `once`, with the module names; the yearly invoice is the maintenance fee only | New price structure. |
+| `billing_run` rewritten: after an invoice it adds the billed modules to `modules_billed` (as it already did for the software and implementation flags) | Never charged twice. |
+| `trial_order_quote` rewritten: the order's one-time total includes each extra module; the yearly total is the maintenance fee only | The buy panel, the website order and the first invoice agree. |
+| Existing subscriptions: `modules_billed` is set to the modules they already have on | Nobody is charged for a module they already had. |
+| The active annual plan's prices are set to 6,000 / 5,000 / 1,500 / 2,000 | The owner's new price list (Owner > Payment settings changes them later). |
+

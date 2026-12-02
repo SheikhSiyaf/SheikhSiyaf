@@ -36,8 +36,8 @@ export function BuyPanel({ trial }: { trial: TrialInfo }) {
   const picked = pick ?? (o ? o.modules : trial.intent?.modules ?? trial.modules ?? []);   // the website's selection comes first, then what the trial has on
   const wantsCleanup = cleanup ?? (o ? o.cleanup : trial.intent?.cleanup ?? false);
   const toggle = (m: string) => { setError(undefined); setPick(picked.includes(m) ? picked.filter((x) => x !== m) : [...picked, m]); };
-  const once = price('implementation') + (wantsCleanup ? price('cleanup') : 0);
-  const yearly = price('annualCore') + price('perModule') * picked.length;
+  const once = price('implementation') + (wantsCleanup ? price('cleanup') : 0) + price('perModule') * picked.length;   // each extra module is paid once
+  const yearly = price('annualCore');                                                                                 // the maintenance fee is what repeats each year
 
   const place = async () => {
     setBusy(true); setError(undefined);

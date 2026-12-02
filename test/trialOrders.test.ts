@@ -29,9 +29,10 @@ describe('Placing an order', () => {
     const f = await trial();
     const r = await as(f.admin, (db) => O.placeOrder(db, { modules: ['Inventory', 'HRM'], cleanup: true, amount: '1', lines: [{ key: 'implementation', amount: 1 }] } as never));
     const impl = await price('implementation'), clean = await price('cleanup'), yr = await price('annualCore'), per = await price('perModule');
-    expect(r.order).toMatchObject({ modules: ['HRM', 'Inventory'], cleanup: true, oneTime: impl + clean, yearly: yr + per * 2 });
+    expect(r.order).toMatchObject({ modules: ['HRM', 'Inventory'], cleanup: true, oneTime: impl + clean + per * 2, yearly: yr });   // an extra module is paid once; only the maintenance repeats
     expect(r.order!.lines.map((l) => l.key)).toEqual(['implementation', 'annualCore', 'cleanup', 'perModule']);
     expect(r.order!.lines.find((l) => l.key === 'perModule')).toMatchObject({ quantity: 2, amount: per * 2 });
+    expect([impl, clean, yr, per]).toEqual([6000, 5000, 1500, 2000]);   // the prices as set: basic 6,000, implementation 5,000, maintenance 1,500 a year, each extra module 2,000
   });
 
   it('a new order replaces the one still waiting, and only one waits at a time', async () => {

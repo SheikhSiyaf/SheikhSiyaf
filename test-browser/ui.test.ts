@@ -568,7 +568,7 @@ describe('The new pricing in the owner console', () => {
     await p.goto(`${BASE}/owner/plans`, { waitUntil: 'networkidle' });
     await waitForText(p, 'Nusuh Books');
     const text = await p.locator('main').innerText();
-    for (const want of ['9,000.00', 'once', '1,500.00', 'Annual membership', '500.00', 'Each additional module', '5,000.00', 'Optional implementation']) expect(text, want).toContain(want);
+    for (const want of ['6,000.00', 'once', '1,500.00', 'Maintenance fee', '2,000.00', 'Each additional module', '5,000.00', 'Optional implementation']) expect(text, want).toContain(want);
     await screenshotTo(p, 'pricing-plans');
   });
 });
@@ -897,7 +897,7 @@ describe('The free trial on screen', () => {
     // what you keep, what it costs (the owner's prices), how buying works, and our own promotional panel beside it
     expect(await text(page, '#trialui-keep')).toContain('The same company and the same data');
     expect(await page.locator('#trial-price tr').count()).toBe(4);
-    expect(await text(page, '#trial-price')).toMatch(/SAR 9,000[\s\S]*SAR 1,500/);
+    expect(await text(page, '#trial-price')).toMatch(/SAR 6,000[\s\S]*SAR 1,500/);
     expect(await text(page, '#trial-price')).toContain('before VAT');
     expect(await page.locator('#trial-steps li').count()).toBe(3);
     expect(await text(page, '#trial-promo')).toContain('Close every month on one set of books.');
@@ -947,8 +947,8 @@ describe('The free trial on screen', () => {
     for (const m of ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM']) { const box = c.locator(`#buy-mod-${m}`); if (await box.isChecked()) await box.uncheck(); }
     await c.locator('#buy-mod-HRM').check();
     await c.locator('#buy-mod-CRM').check();
-    expect(await text(c, '#buy-year')).toBe('SAR 2,500.00');   // 1,500 core + 2 x 500
-    expect(await text(c, '#buy-once')).toBe('SAR 9,000.00');
+    expect(await text(c, '#buy-year')).toBe('SAR 1,500.00');   // the maintenance fee: what repeats every year
+    expect(await text(c, '#buy-once')).toBe('SAR 10,000.00');   // 6,000 basic + 2 x 2,000 for the two extra modules, paid once
     expect(await text(c, '#buy-sub')).toBe('SAR 11,500.00');
     await c.locator('#buy-cleanup').check();
     expect(await text(c, '#buy-sub')).toBe('SAR 16,500.00');
@@ -1214,8 +1214,8 @@ describe('The free trial on screen', () => {
     expect(shown).toContain('HRM'); expect(shown).toContain('CRM'); expect(shown).not.toContain('<img');
     expect(await p.evaluate(() => (window as unknown as { __x?: number }).__x)).toBeUndefined();           // nothing in the address ran
     expect(p.url()).toBe(`${BASE}/order`);                                                                   // the address no longer carries the choice
-    expect(await text(p, '#order-once')).toBe('SAR 14,000.00');                                              // 9,000 + 5,000 clean-up: from the owner's prices, not from the address
-    expect(await text(p, '#order-year')).toBe('SAR 2,500.00');                                               // 1,500 + 2 x 500
+    expect(await text(p, '#order-once')).toBe('SAR 15,000.00');                                              // 6,000 + 5,000 clean-up + 2 x 2,000: from the owner's prices, not from the address
+    expect(await text(p, '#order-year')).toBe('SAR 1,500.00');                                               // the maintenance fee
     expect(await overflowOf(p)).toBeLessThanOrEqual(2);
     await p.locator('#order-signin').click();
     await p.locator('input[type=email]').fill(accountant);
@@ -1227,7 +1227,7 @@ describe('The free trial on screen', () => {
     expect(await p.locator('#buy-mod-CRM').isChecked()).toBe(true);
     expect(await p.locator('#buy-mod-Inventory').isChecked()).toBe(false);
     expect(await p.locator('#buy-cleanup').isChecked()).toBe(true);
-    expect(await text(p, '#buy-sub')).toBe('SAR 16,500.00');                                                  // 14,000 once + 2,500 a year
+    expect(await text(p, '#buy-sub')).toBe('SAR 16,500.00');                                                  // 15,000 once + 1,500 a year
   });
 
   it('/order offers both ways: the free trial and order-and-pay-now; pay now is remembered on the server and changes the sign-up heading', async () => {

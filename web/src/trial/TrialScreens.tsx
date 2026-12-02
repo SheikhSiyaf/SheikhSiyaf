@@ -82,7 +82,7 @@ export function TrialEnded({ me, trial, onSignOut }: { me: Me; trial: TrialInfo;
   const lines = trial.prices?.lines ?? [];
   const cur = trial.prices?.currency ?? 'SAR';
   const money = (a: number | string) => `${cur} ${Number(a).toLocaleString('en-US', Number(a) % 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined)}`;
-  const when: Record<string, Key> = { implementation: 'trialui.price.once', cleanup: 'trialui.price.onceOptional', annualCore: 'trialui.price.year', perModule: 'trialui.price.yearModule' };
+  const when: Record<string, Key> = { implementation: 'trialui.price.once', cleanup: 'trialui.price.onceOptional', annualCore: 'trialui.price.year', perModule: 'trialui.price.onceModule' };
   const mod = lines.find((l) => l.key === 'perModule');
   const modules = trial.modules ?? [];
   const companies = me.companies;

@@ -44,8 +44,8 @@ export function OrderLanding() {
   if (site.error) return <main><ErrorNote error={site.error} onRetry={site.reload} /></main>;
   const cur = site.data?.currency ?? 'SAR';
   const price = (k: string) => cents(site.data?.lines.find((l) => l.key === k)?.amount ?? 0);
-  const once = price('implementation') + (sel.cleanup ? price('cleanup') : 0);
-  const yearly = price('annualCore') + price('perModule') * sel.modules.length;
+  const once = price('implementation') + (sel.cleanup ? price('cleanup') : 0) + price('perModule') * sel.modules.length;   // each extra module is paid once
+  const yearly = price('annualCore');                                                                                         // the maintenance fee repeats each year
   const money = (c: number) => `${cur} ${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return (
     <AuthShell variant="signup"><h1>{t('order.title')}</h1>

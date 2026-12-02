@@ -4918,8 +4918,8 @@ let demoBank = { accountName: '', bank: '', iban: '', swift: '' };
 const wsite = {
   planName: 'Nusuh Books', planNameAr: 'نصوح بوكس', limit: 8,
   lines: [
-    { key: 'implementation', name: 'Implementation', nameAr: 'التنفيذ', amount: '9000.00' }, { key: 'cleanup', name: 'Accounts clean-up and setup', nameAr: 'تنظيف الحسابات وإعدادها', amount: '5000.00' },
-    { key: 'annualCore', name: 'Annual fee', nameAr: 'الرسوم السنوية', amount: '1500.00' }, { key: 'perModule', name: 'Extra module', nameAr: 'وحدة إضافية', amount: '500.00' },
+    { key: 'implementation', name: 'Basic package', nameAr: 'الباقة الأساسية', amount: '6000.00' }, { key: 'cleanup', name: 'Accounts clean-up and setup', nameAr: 'تنظيف الحسابات وإعدادها', amount: '5000.00' },
+    { key: 'annualCore', name: 'Annual fee', nameAr: 'الرسوم السنوية', amount: '1500.00' }, { key: 'perModule', name: 'Extra module', nameAr: 'وحدة إضافية', amount: '2000.00' },
   ] as { key: string; name: string; nameAr: string; amount: string }[],
   history: [] as { at: string; by: string | null; reason: string; before: Record<string, string>; after: Record<string, string>; customersAffected: number }[],
   items: [] as { id: string; name: string; nameAr: string; role: string; roleAr: string; company: string; companyAr: string; quote: string; quoteAr: string; consent: boolean; consentNote: string; visible: boolean }[],

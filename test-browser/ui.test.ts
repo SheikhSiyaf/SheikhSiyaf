@@ -228,6 +228,18 @@ describe('Sub-accounts in reports', () => {
     expect(folded).toHaveLength(1);
     expect(folded[0]).toContain('140.50');
     expect((await rows()).find((x) => x.startsWith('Total'))).toBe(total);
+    // On a phone nothing scrolls sideways, and in Arabic the screen reads right to left with the same numbers.
+    const { page: phone } = await newPage(390);
+    await signIn(phone, accountant);
+    await phone.goto(`${BASE}/c/${company}/Reports/trial-balance`, { waitUntil: 'networkidle' });
+    await waitForText(phone, 'Zz Car one');
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
+    expect(await page.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await page.locator('button.fold').first().getAttribute('title')).toBe('إظهار الحسابات الفرعية');
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
   });
 });
 

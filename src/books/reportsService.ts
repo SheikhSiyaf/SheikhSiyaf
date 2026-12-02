@@ -3,16 +3,21 @@
 // Each income and expense account sits on one of these lines (accounts.pnl_group, db/migrations/0016).
 import type { Db } from '../db/session.js';
 import { fromMinor, toMinor } from '../money.js';
+import { HttpError } from '../api/errors.js';
 
 export type PnlGroup = 'revenue' | 'cost_of_sales' | 'indirect_expense' | 'other_income';
 
-export async function profitAndLoss(db: Db, companyId: string, from: string, to: string) {
+/** `costCentre`: one cost centre's id, or 'none' for what was posted without one; left out, the whole company. */
+export async function profitAndLoss(db: Db, companyId: string, from: string, to: string, costCentre?: string | null) {
+  const cc = costCentre ?? null;
+  if (cc && cc !== 'none' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cc)) throw new HttpError(400, 'Choose a cost centre from the list.', 'err.reportCostCentre');
   const { rows } = await db.query(
     `SELECT a.id AS "accountId", a.name, a.name_ar AS "nameAr", a.pnl_group AS "group",
             (CASE WHEN a.type = 'income' THEN sum(l.credit - l.debit) ELSE sum(l.debit - l.credit) END)::numeric(18,2)::text AS amount
      FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
      WHERE e.company_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND a.type IN ('income', 'expense') AND e.source_type IS DISTINCT FROM 'year_end_close'
-     GROUP BY a.id HAVING sum(l.debit - l.credit) <> 0 ORDER BY a.code`, [companyId, from, to]);
+       AND ($4::text IS NULL OR ($4 = 'none' AND l.cost_centre_id IS NULL) OR l.cost_centre_id::text = $4)
+     GROUP BY a.id HAVING sum(l.debit - l.credit) <> 0 ORDER BY a.code`, [companyId, from, to, cc]);
   const lines = rows as { accountId: string; name: string; nameAr: string | null; group: PnlGroup; amount: string }[];
   const sum = (g: PnlGroup) => lines.filter((l) => l.group === g).reduce((t, l) => t + toMinor(l.amount), 0n);
   const revenue = sum('revenue'), cost = sum('cost_of_sales'), indirect = sum('indirect_expense'), other = sum('other_income');
@@ -65,11 +70,11 @@ export function periodsFor(from: string, to: string, compare: Compare): { from: 
   }
   return [{ from, to }];
 }
-export async function pnlColumns(db: Db, companyId: string, from: string, to: string, compare: Compare) {
+export async function pnlColumns(db: Db, companyId: string, from: string, to: string, compare: Compare, costCentre?: string | null) {
   const periods = periodsFor(from, to, compare);
   // One query at a time: a transaction's connection runs them in order anyway.
   const columns = [];
-  for (const p of periods) columns.push(await profitAndLoss(db, companyId, p.from, p.to));
+  for (const p of periods) columns.push(await profitAndLoss(db, companyId, p.from, p.to, costCentre));
   return { compare, columns };
 }
 

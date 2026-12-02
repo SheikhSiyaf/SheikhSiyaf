@@ -233,8 +233,10 @@ type Compare = 'none' | 'previous' | 'lastYear' | 'monthly';
 export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: string; to: string }) {
   const { t, lang } = useI18n();
   const [compare, setCompare] = useState<Compare>('none');
+  const [cc, setCc] = useState('');
+  const local = useLocalName();
   const tree = useTree(books);
-  const r = useApi<{ columns: Pnl[] }>(`/api/companies/${books.company.id}/reports/pnl-columns?from=${from}&to=${to}&compare=${compare}`);
+  const r = useApi<{ columns: Pnl[] }>(`/api/companies/${books.company.id}/reports/pnl-columns?from=${from}&to=${to}&compare=${compare}${cc ? `&cc=${cc}` : ''}`);
   const cols = r.data?.columns ?? [];
   const two = cols.length === 2 && compare !== 'monthly';
   const label = (p: Pnl) => (compare === 'monthly' ? new Date(`${p.from.slice(0, 7)}-01T00:00:00Z`).toLocaleString(lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -259,6 +261,10 @@ export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: s
       <div className="actions" style={{ marginBottom: 8 }}>
         <label className="f">{t('rep.view')}<select id="pnl-compare" value={compare} onChange={(e) => setCompare(e.target.value as Compare)}>
           {(['none', 'previous', 'lastYear', 'monthly'] as const).map((x) => <option key={x} value={x}>{t(`rep.cmp.${x}`)}</option>)}</select></label>
+        {books.costCentres.length > 0 && <label className="f">{t('rep.costCentre')}<select id="pnl-cc" value={cc} onChange={(e) => setCc(e.target.value)}>
+          <option value="">{t('rep.allCostCentres')}</option>
+          {books.costCentres.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}
+          <option value="none">{t('rep.noCostCentre')}</option></select></label>}
       </div>
       {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
       {!r.data ? <Loading /> : (

@@ -22,7 +22,7 @@ export function registerReportRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P; Querystring: Q }>('/api/companies/:id/reports/pnl-columns', async (req) => inCompany(req, req.params.id, (db, c) => {
     const { from, to } = range(req.query);
     const compare = (['none', 'previous', 'lastYear', 'monthly'] as const).find((x) => x === req.query.compare) ?? 'none';
-    return R.pnlColumns(db, c, from, to, compare);
+    return R.pnlColumns(db, c, from, to, compare, req.query.cc || null);
   }));
   app.get<{ Params: P; Querystring: Q }>('/api/companies/:id/reports/balance-sheet', async (req) => inCompany(req, req.params.id, async (db, c) => {
     const asOf = dateParam(req.query.asOf, today());

@@ -60,6 +60,19 @@ describe('P&L in columns', () => {
   });
 });
 
+describe('P&L filtered by cost centre', () => {
+  it('shows one branch, or what has no cost centre, and the parts add up to the whole', async () => {
+    const post = (cc: string | null, amount: string) => as(f.staff, (db) => postEntry(db, { companyId: f.a.id, entryDate: '2026-04-10', lines: [
+      { accountId: f.a.cash, debit: amount }, { accountId: f.a.sales, credit: amount, costCentreId: cc }] }));
+    await post(f.a.headOffice, '500.00'); await post(f.a.branch1, '300.25'); await post(null, '10.00');
+    const at = (cc?: string) => as(f.partner, (db) => R.pnlColumns(db, f.a.id, '2026-04-01', '2026-04-30', 'none', cc));
+    const all = (await at()).columns[0]!, ho = (await at(f.a.headOffice)).columns[0]!, b1 = (await at(f.a.branch1)).columns[0]!, none = (await at('none')).columns[0]!;
+    expect([all.revenue, ho.revenue, b1.revenue, none.revenue]).toEqual(['810.25', '500.00', '300.25', '10.00']);
+    expect(all.netProfit).toBe('810.25');
+    await expect(as(f.partner, (db) => R.pnlColumns(db, f.a.id, '2026-04-01', '2026-04-30', 'none', 'not-an-id'))).rejects.toThrow();
+  });
+});
+
 describe('Owner summary', () => {
   it('this month, last month, year to date, position and ratios', async () => {
     const s = await as(f.partner, (db) => R.ownerSummary(db, f.a.id, '2026-02-28'));

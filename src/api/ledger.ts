@@ -11,7 +11,7 @@ async function member(db: Db, companyId: string) {
   if (!rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
 }
 type P = { id: string };
-type Q = { from?: string; to?: string; asOf?: string };
+type Q = { from?: string; to?: string; asOf?: string; sub?: string };
 const range = (q: Q) => { const to = dateParam(q.to, today()); return { from: dateParam(q.from, `${to.slice(0, 4)}-01-01`), to }; };
 const ROLES = ['customer', 'supplier', 'employee'] as const;
 
@@ -23,7 +23,7 @@ export function registerLedgerRoutes(app: FastifyInstance, { as }: Ctx) {
 
   // ledgers
   app.get<{ Params: P & { accountId: string }; Querystring: Q }>('/api/companies/:id/ledger/account/:accountId', async (req) =>
-    inCompany(req, req.params.id, (db, c) => { const r = range(req.query); return L.accountLedger(db, c, uuidParam(req.params.accountId), r.from, r.to); }));
+    inCompany(req, req.params.id, (db, c) => { const r = range(req.query); return L.accountLedger(db, c, uuidParam(req.params.accountId), r.from, r.to, req.query.sub === '1'); }));
   app.get<{ Params: P & { ccId: string }; Querystring: Q }>('/api/companies/:id/ledger/cost-centre/:ccId', async (req) =>
     inCompany(req, req.params.id, (db, c) => { const r = range(req.query); return L.costCentreLedger(db, c, uuidParam(req.params.ccId), r.from, r.to); }));
   app.get<{ Params: P & { contactId: string }; Querystring: Q }>('/api/companies/:id/ledger/contact/:contactId', async (req) =>

@@ -70,7 +70,7 @@ export interface Me {
   /** Platform staff only: the role and what it may open (the Owner role may open everything). */
   access?: { role: string; full: boolean; permissions: string[] } | null;
 }
-export interface Account { id: string; code: string; name: string; nameAr: string | null; type: string; costCentreRequired: boolean; isBank?: boolean; currency?: string | null }
+export interface Account { id: string; code: string; name: string; nameAr: string | null; type: string; costCentreRequired: boolean; isBank?: boolean; currency?: string | null; parentId?: string | null }
 export interface CostCentre { id: string; name: string; nameAr: string | null; kind: string }
 export interface Period { startDate: string; endDate: string; lockedAt: string | null;
   /** A standing sign-off on this month: it stays locked until the sign-off is withdrawn (db/migrations/0039). */

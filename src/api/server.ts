@@ -134,7 +134,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
               payment_terms_days AS "paymentTermsDays", industry, modules
        FROM companies WHERE id = $1`, [id]);
     const accounts = await db.query(
-      `SELECT id, code, name, name_ar AS "nameAr", type, cost_centre_required AS "costCentreRequired", is_bank AS "isBank", currency
+      `SELECT id, code, name, name_ar AS "nameAr", type, cost_centre_required AS "costCentreRequired", is_bank AS "isBank", currency, parent_id AS "parentId"
        FROM accounts WHERE company_id = $1 ORDER BY code`, [id]);
     const costCentres = await db.query(
       `SELECT id, name, name_ar AS "nameAr", kind FROM cost_centres WHERE company_id = $1 ORDER BY name`, [id]);

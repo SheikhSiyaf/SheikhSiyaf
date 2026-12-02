@@ -895,3 +895,13 @@ A company moves from its old books in steps, proves the opening figures with a M
 | New table `go_live` (one row per company: status migrating / submitted / live, go-live date (first of a month), target date, who submitted and signed and when, the report as signed) with row-level security (read for the company's members), the audit trigger, no delete, select-only grant | The state of the move, kept and audited. Rows change only through the functions below. |
 | New functions `go_live_start`, `go_live_submit`, `go_live_return`, `go_live_approve` (SECURITY DEFINER, execute granted to `nusuh_app`) | Staff who can post start and submit; only a partner or reviewer sends back or signs off, and never the person who submitted. Approval sets the company live and locks every period before the go-live date (existing periods locked, gaps filled with locked periods; refuses a period that crosses the date). |
 | No change to the ledger, posted entries or other tables' policies | Locking uses the existing `periods` rule that already rejects postings. |
+
+
+## 0107 sub-accounts
+
+An account can sit under a parent account of the same type, up to three levels. The parent shows its own balance and the total with its sub-accounts.
+
+| Change | Why |
+|---|---|
+| New trigger `accounts_parent_check` (function `before_account_parent_change`) on `accounts`: the parent is in the same company and of the same type, not the account itself, no loops, at most three levels, and an account with sub-accounts keeps its type | `accounts.parent_id` existed since 0001 but was unused. The rules are in the database so no screen or import can break them. |
+| No change to journal entries or lines, row-level security or the audit trigger | Only the account's place in the tree changes; posted entries are untouched, and changes to `parent_id` are in the audit log like every other column. |

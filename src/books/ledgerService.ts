@@ -30,16 +30,20 @@ const LINE_COLS = `e.entry_date::text AS date, e.id AS "entryId", e.memo, e.sour
   a.code AS "accountCode", a.name AS "accountName", a.name_ar AS "accountNameAr", cc.name AS "costCentre", cc.name_ar AS "costCentreAr",
   l.debit::text, l.credit::text`;
 
-export async function accountLedger(db: Db, companyId: string, accountId: string, from: string, to: string) {
+/** `withSub`: a parent account's ledger also lists the lines of every account under it (each line carries its own account code and name). */
+export async function accountLedger(db: Db, companyId: string, accountId: string, from: string, to: string, withSub = false) {
   const acct = (await db.query('SELECT id, code, name, name_ar AS "nameAr", type FROM accounts WHERE id = $1 AND company_id = $2', [accountId, companyId])).rows[0] ?? notFound();
   const sign: 1n | -1n = ['asset', 'expense'].includes(acct.type) ? 1n : -1n;
+  const ids = withSub
+    ? (await db.query(`WITH RECURSIVE t AS (SELECT id FROM accounts WHERE id = $1 UNION ALL SELECT a.id FROM accounts a JOIN t ON a.parent_id = t.id) SELECT id FROM t`, [accountId])).rows.map((r) => r.id as string)
+    : [accountId];
   const open = (await db.query(
     `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
-     WHERE l.account_id = $1 AND e.entry_date < $2`, [accountId, from])).rows[0].v;
+     WHERE l.account_id = ANY ($1::uuid[]) AND e.entry_date < $2`, [ids, from])).rows[0].v;
   const { rows } = await db.query<Row>(
     `SELECT ${LINE_COLS} FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
      LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
-     WHERE l.account_id = $1 AND e.entry_date BETWEEN $2 AND $3 ORDER BY e.entry_date, e.created_at, l.debit DESC`, [accountId, from, to]);
+     WHERE l.account_id = ANY ($1::uuid[]) AND e.entry_date BETWEEN $2 AND $3 ORDER BY e.entry_date, e.created_at, l.debit DESC`, [ids, from, to]);
   return { account: acct, from, to, ...withRunning(sign * toMinor(open), rows, sign) };
 }
 

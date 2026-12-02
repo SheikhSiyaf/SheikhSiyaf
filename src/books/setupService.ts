@@ -2,6 +2,7 @@
 // Every function runs inside withUser(); db/migrations/0014_attachments_chart.sql checks codes and attachments.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
+import { fromMinor, toMinor } from '../money.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -19,7 +20,17 @@ export async function chart(db: Db, companyId: string) {
             coalesce(sum(l.debit - l.credit), 0)::numeric(18,2)::text AS balance, count(l.id)::int AS postings
      FROM accounts a LEFT JOIN journal_lines l ON l.account_id = a.id
      WHERE a.company_id = $1 GROUP BY a.id ORDER BY a.code`, [companyId]);
-  return rows;
+  // Sub-accounts (db/migrations/0107): where each account sits, and a parent's total with everything under it (exact, in minor units).
+  const parents = new Map((await db.query('SELECT id, parent_id FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.id as string, r.parent_id as string | null]));
+  const own = new Map<string, bigint>(rows.map((r) => [r.id as string, toMinor(r.balance as string)]));
+  const total = new Map(own), children = new Map<string, number>(), level = new Map<string, number>();
+  for (const [id, parent] of parents) {
+    let up = parent, n = 0;
+    if (parent) children.set(parent, (children.get(parent) ?? 0) + 1);
+    while (up && n < 10) { total.set(up, total.get(up)! + own.get(id)!); up = parents.get(up) ?? null; n++; }
+    level.set(id, n);
+  }
+  return rows.map((r) => ({ ...r, parentId: parents.get(r.id) ?? null, level: level.get(r.id) ?? 0, children: children.get(r.id) ?? 0, total: fromMinor(total.get(r.id)!) }));
 }
 
 /** The next free code for a type, e.g. 5410 after 5400. */
@@ -34,7 +45,7 @@ export async function nextCode(db: Db, companyId: string, type: AccountType): Pr
   return bad('There is no free code left for this type of account.', 'err.noCode');
 }
 
-export interface AccountInput { code?: string; name?: string; nameAr?: string; type?: string; costCentreRequired?: boolean; pnlGroup?: string | null; currency?: string | null; revalue?: boolean }
+export interface AccountInput { parentId?: string | null; code?: string; name?: string; nameAr?: string; type?: string; costCentreRequired?: boolean; pnlGroup?: string | null; currency?: string | null; revalue?: boolean }
 
 export async function saveAccount(db: Db, companyId: string, a: AccountInput, id?: string): Promise<string> {
   const name = String(a.name ?? '').trim();
@@ -55,14 +66,15 @@ export async function saveAccount(db: Db, companyId: string, a: AccountInput, id
   if (id) {
     const { rowCount } = await db.query(
       `UPDATE accounts SET code = $2, name = $3, name_ar = $4, type = $5, cost_centre_required = $6, pnl_group = $7,
-         currency = CASE WHEN $10::boolean THEN $9::char(3) ELSE currency END, revalue = coalesce($11::boolean, revalue)
-       WHERE id = $1 AND company_id = $8`, [id, ...v, companyId, currency ?? null, currency !== undefined, a.revalue ?? null]);
+         currency = CASE WHEN $10::boolean THEN $9::char(3) ELSE currency END, revalue = coalesce($11::boolean, revalue),
+         parent_id = CASE WHEN $12::boolean THEN $13::uuid ELSE parent_id END
+       WHERE id = $1 AND company_id = $8`, [id, ...v, companyId, currency ?? null, currency !== undefined, a.revalue ?? null, a.parentId !== undefined, a.parentId || null]);
     if (!rowCount) notFound();
     return id;
   }
   return (await db.query(
-    `INSERT INTO accounts (company_id, code, name, name_ar, type, cost_centre_required, pnl_group, currency, revalue) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::boolean, true)) RETURNING id`,
-    [companyId, ...v, currency ?? null, a.revalue ?? null])).rows[0].id;
+    `INSERT INTO accounts (company_id, code, name, name_ar, type, cost_centre_required, pnl_group, currency, revalue, parent_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, coalesce($9::boolean, true), $10::uuid) RETURNING id`,
+    [companyId, ...v, currency ?? null, a.revalue ?? null, a.parentId || null])).rows[0].id;
 }
 
 // ------------------------------------------------------------------ cost centres (branches and departments; projects are in Projects)

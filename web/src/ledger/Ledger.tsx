@@ -92,8 +92,10 @@ export function GeneralLedger({ books, initial }: { books: CompanyBooks; initial
   const ref = useRef<HTMLDivElement>(null);
   const [accountId, setAccountId] = useState(initial ?? books.accounts.find((a) => a.isBank)?.id ?? books.accounts[0]?.id ?? '');
   const acct = books.accounts.find((a) => a.id === accountId);
+  const [withSub, setWithSub] = useState(true);
+  const hasSub = books.accounts.some((a) => a.parentId === accountId);
   const d = useApi<{ opening: string; closing: string; totalDebit: string; totalCredit: string; rows: LRow[] }>(
-    accountId ? `/api/companies/${books.company.id}/ledger/account/${accountId}?from=${r.from}&to=${r.to}` : null);
+    accountId ? `/api/companies/${books.company.id}/ledger/account/${accountId}?from=${r.from}&to=${r.to}${hasSub && withSub ? '&sub=1' : ''}` : null);
   return (
     <div className="card" ref={ref}>
       <Header title={`${t('sub.general-ledger')} (${books.company.currency})`}>
@@ -103,6 +105,7 @@ export function GeneralLedger({ books, initial }: { books: CompanyBooks; initial
             {books.accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}</option>)}
           </select>
         </label>
+        {hasSub && <label className="actions small"><input type="checkbox" id="gl-sub" checked={withSub} onChange={(e) => setWithSub(e.target.checked)} />{t('sub.withSub')}</label>}
         <RangeInputs r={r} />
       </Header>
       {d.error && <ErrorNote error={d.error} onRetry={d.reload} />}

@@ -1920,7 +1920,7 @@ const routes: [string, RegExp, Handler][] = [
   ['GET', /^\/api\/companies\/([\w-]+)\/chart$/, (m) => { const id = inCo(m[1]!);
     return db.accounts.filter((a) => a.companyId === id).sort((a, b) => a.code.localeCompare(b.code)).map((a) => {
       const ls = db.entries.flatMap((e) => e.lines).filter((l) => l.accountId === a.id);
-      return { id: a.id, code: a.code, name: a.name, nameAr: a.nameAr, type: a.type, costCentreRequired: a.costCentreRequired, isBank: a.isBank, pnlGroup: pnlGroupOf(a), balance: s(ls.reduce((t, l) => t + l.debit - l.credit, 0n)), postings: ls.length,
+      return { id: a.id, code: a.code, name: a.name, nameAr: a.nameAr, type: a.type, costCentreRequired: a.costCentreRequired, isBank: a.isBank, pnlGroup: pnlGroupOf(a), balance: s(ls.reduce((t, l) => t + l.debit - l.credit, 0n)), parentId: null, level: 0, children: 0, total: s(ls.reduce((t, l) => t + l.debit - l.credit, 0n)), postings: ls.length,
         currency: a.currency ?? null, revalue: a.revalue ?? true, fxBalance: s(ls.reduce((t, l) => t + (l.debit > 0n ? 1n : -1n) * (l.fxAmount ?? 0n), 0n)) };
     }); }],
   ['GET', /^\/api\/companies\/([\w-]+)\/chart\/next-code$/, (m, _b, q) => ({ code: nextCodeM(inCo(m[1]!), q.get('type') ?? 'expense') })],

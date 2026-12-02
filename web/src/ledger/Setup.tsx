@@ -14,8 +14,24 @@ import { CURRENCIES } from '../../../src/books/fx.ts';
 type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 const TYPES: AccountType[] = ['asset', 'liability', 'equity', 'income', 'expense'];
 const START: Record<AccountType, string> = { asset: '1', liability: '2', equity: '3', income: '4', expense: '5-9' };
-interface ChartRow { id: string; code: string; name: string; nameAr: string | null; type: AccountType; costCentreRequired: boolean; isBank: boolean; balance: string; postings: number; pnlGroup: string | null;
+interface ChartRow { parentId: string | null; level: number; children: number; total: string; id: string; code: string; name: string; nameAr: string | null; type: AccountType; costCentreRequired: boolean; isBank: boolean; balance: string; postings: number; pnlGroup: string | null;
   currency: string | null; revalue: boolean; fxBalance: string }
+
+/** Accounts in tree order (a parent, then what is under it), each level by code. */
+function inTree(rows: ChartRow[]): ChartRow[] {
+  const by = new Map<string | null, ChartRow[]>();
+  for (const r of rows) { const k = r.parentId && rows.some((x) => x.id === r.parentId) ? r.parentId : null; by.set(k, [...(by.get(k) ?? []), r]); }
+  const out: ChartRow[] = [];
+  const walk = (k: string | null) => { for (const r of (by.get(k) ?? []).sort((a, b) => a.code.localeCompare(b.code))) { out.push(r); walk(r.id); } };
+  walk(null);
+  return out;
+}
+/** Accounts that may be the parent of this one: the same type, not itself or anything under it, and not so deep that three levels would be passed. */
+function parentChoices(all: ChartRow[], e: { id?: string; type: AccountType }): ChartRow[] {
+  const under = new Set<string>(e.id ? [e.id] : []);
+  for (let grew = true; grew;) { grew = false; for (const r of all) if (r.parentId && under.has(r.parentId) && !under.has(r.id)) { under.add(r.id); grew = true; } }
+  return inTree(all.filter((r) => r.type === e.type && !under.has(r.id) && r.level < 2));
+}
 
 export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onChanged: () => void }) {
   const { t, has } = useI18n();
@@ -24,15 +40,15 @@ export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onC
   const list = useApi<ChartRow[]>(`/api/companies/${books.company.id}/chart`);
   const ref = useRef<HTMLDivElement>(null);
   const [edit, setEdit] = useState<{ id?: string; code: string; name: string; nameAr: string; type: AccountType; costCentreRequired: boolean; used: boolean; pnlGroup: string;
-    currency: string; revalue: boolean; isBank: boolean }>();
+    currency: string; revalue: boolean; isBank: boolean; parentId: string }>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
   const [busy, setBusy] = useState(false);
   const open = async (type: AccountType, r?: ChartRow) => {
     setMsg({});
     if (r) { setEdit({ id: r.id, code: r.code, name: r.name, nameAr: r.nameAr ?? '', type: r.type, costCentreRequired: r.costCentreRequired, used: r.postings > 0, pnlGroup: r.pnlGroup ?? '',
-      currency: r.currency ?? '', revalue: r.revalue, isBank: r.isBank }); return; }
+      currency: r.currency ?? '', revalue: r.revalue, isBank: r.isBank, parentId: r.parentId ?? '' }); return; }
     const { code } = await api<{ code: string }>(`/api/companies/${books.company.id}/chart/next-code?type=${type}`);
-    setEdit({ code, name: '', nameAr: '', type, costCentreRequired: false, used: false, pnlGroup: '', currency: '', revalue: true, isBank: false });
+    setEdit({ code, name: '', nameAr: '', type, costCentreRequired: false, used: false, pnlGroup: '', currency: '', revalue: true, isBank: false, parentId: '' });
   };
   const codeOk = (e: NonNullable<typeof edit>) => /^[1-9]\d{3}$/.test(e.code) && (e.type === 'expense' ? '56789'.includes(e.code[0]!) : e.code[0] === START[e.type]);
   const taken = (e: NonNullable<typeof edit>) => (list.data ?? []).some((a) => a.code === e.code && a.id !== e.id);
@@ -40,7 +56,7 @@ export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onC
     if (!edit || !edit.name.trim() || !codeOk(edit) || taken(edit)) return;
     setBusy(true); setMsg({});
     try {
-      await api(edit.id ? `/api/accounts/${edit.id}` : `/api/companies/${books.company.id}/accounts`, { body: { ...edit, pnlGroup: edit.pnlGroup || null, currency: edit.type === 'asset' || edit.type === 'liability' ? edit.currency || null : null } });
+      await api(edit.id ? `/api/accounts/${edit.id}` : `/api/companies/${books.company.id}/accounts`, { body: { ...edit, parentId: edit.parentId || null, pnlGroup: edit.pnlGroup || null, currency: edit.type === 'asset' || edit.type === 'liability' ? edit.currency || null : null } });
       setMsg({ ok: t('admin.saved') }); setEdit(undefined); list.reload(); onChanged();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
@@ -56,6 +72,11 @@ export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onC
               {edit.used && <span className="small mut">{t('coa.usedNote')}</span>}</label>
             <label className="f">{t('coa.name')}<input id="coa-name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value, nameAr: followArabic(edit.name, e.target.value, edit.nameAr) })} /></label>
             <label className="f">{t('ar.nameAr')}<input dir="rtl" value={edit.nameAr} onChange={(e) => setEdit({ ...edit, nameAr: e.target.value })} /><ArabicHint english={edit.name} arabic={edit.nameAr} /></label>
+            {!DEMO && <label className="f">{t('coa.parent')}
+              <select id="coa-parent" value={edit.parentId} onChange={(e) => setEdit({ ...edit, parentId: e.target.value })}>
+                <option value="">{t('coa.parentNone')}</option>
+                {parentChoices(list.data ?? [], edit).map((a) => <option key={a.id} value={a.id}>{'— '.repeat(a.level)}{a.code} {local(a.name, a.nameAr)}</option>)}
+              </select><span className="small mut">{t('coa.parentHint')}</span></label>}
           </div>
           <div className="row">
             <label className="f">{t('coa.type')}
@@ -109,7 +130,7 @@ export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onC
             await download(new Uint8Array(await r.arrayBuffer()), name, 'application/zip'); }).catch(() => setMsg({ bad: t('err.server') }))}>{t('exp.all')}</button>}</div>}
       <div ref={ref}>
         {TYPES.map((type) => {
-          const rows = list.data!.filter((a) => a.type === type);
+          const rows = inTree(list.data!.filter((a) => a.type === type));
           return (
             <div key={type} className="card">
               <div className="actions" style={{ marginBottom: 6 }}>
@@ -123,12 +144,13 @@ export function ChartOfAccounts({ books, onChanged }: { books: CompanyBooks; onC
                 <tbody>{rows.map((a) => (
                   <tr key={a.id}>
                     <td className="ltr">{a.code}</td>
-                    <td><button className="link" onClick={() => go('Ledger', 'general-ledger', a.id)}>{local(a.name, a.nameAr)}</button>
+                    <td style={{ paddingInlineStart: (a.level ?? 0) * 18 }}>{a.level > 0 && <span className="mut">└ </span>}<button className="link" onClick={() => go('Ledger', 'general-ledger', a.id)}>{local(a.name, a.nameAr)}</button>
                       {a.costCentreRequired && <span className="badge" style={{ marginInlineStart: 6 }}>{t('coa.ccBadge')}</span>}
                       {a.isBank && <span className="badge" style={{ marginInlineStart: 6 }}>{t('coa.bankBadge')}</span>}
                       {a.currency && <span className="badge" style={{ marginInlineStart: 6 }}>{a.currency}</span>}
                       {a.pnlGroup && <div className="small mut">{t(`coa.pnl.${a.pnlGroup}` as Key)}</div>}</td>
-                    <td className="num ltr" data-label={t('led.balance')}>{toMinor(a.balance) === 0n ? '—' : fmt(a.balance)}
+                    <td className="num ltr" data-label={t('led.balance')}>{toMinor(a.children ? a.total : a.balance) === 0n ? '—' : fmt(a.children ? a.total : a.balance)}
+                      {a.children > 0 && toMinor(a.balance) !== 0n && <div className="small mut">{t('coa.ownBalance', { amount: fmt(a.balance) })}</div>}
                       {a.currency && toMinor(a.fxBalance) !== 0n && <div className="small mut">{a.currency} {fmt(a.fxBalance)}</div>}</td>
                     <td className="no-print">{books.canPost && <button className="link small" onClick={() => void open(type, a)}>{t('coa.editLink')}</button>}</td>
                   </tr>

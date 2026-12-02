@@ -1140,3 +1140,6 @@ label.b:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
 @media (max-width: 720px) { .mp-pick .b { flex: 1 1 100%; justify-content: center; } }
 button.fold { padding: 0 6px 0 0; min-width: 18px; text-decoration: none; }
 .fold-gap { display: inline-block; width: 18px; }
+button.stat.linkish { text-align: start; background: none; cursor: pointer; font: inherit; color: inherit; }
+button.stat.linkish:hover { background: var(--tealbg); }
+.stats .stat b.warn { color: var(--warn); }

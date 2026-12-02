@@ -905,3 +905,11 @@ An account can sit under a parent account of the same type, up to three levels. 
 |---|---|
 | New trigger `accounts_parent_check` (function `before_account_parent_change`) on `accounts`: the parent is in the same company and of the same type, not the account itself, no loops, at most three levels, and an account with sub-accounts keeps its type | `accounts.parent_id` existed since 0001 but was unused. The rules are in the database so no screen or import can break them. |
 | No change to journal entries or lines, row-level security or the audit trigger | Only the account's place in the tree changes; posted entries are untouched, and changes to `parent_id` are in the audit log like every other column. |
+
+## 0108 owner dashboard and system health
+
+| Change | Why |
+|---|---|
+| Function `owner_overview()` (SECURITY DEFINER, owner only, read only) returns counts and money totals across customers: customers, trials, subscription invoices per currency, support, e-invoicing, go-live | The owner dashboard. Counts and totals only; no names, emails or books. |
+| Function `owner_health()` (same protections) returns database size, migrations applied, email and e-invoice queues, expiring certificates, locked sign-ins and job runs | The System health section. |
+| No new tables; no change to row-level security, journal entries or the audit trigger | The owner still cannot read other tables directly. |

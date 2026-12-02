@@ -243,6 +243,39 @@ describe('Sub-accounts in reports', () => {
   });
 });
 
+describe('Owner dashboard and system health', () => {
+  it('the owner lands on the dashboard, System health sits below it, it fits a phone, reads right to left, and shows no customer data', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage();
+    await signIn(p, platform);
+    await p.waitForTimeout(800);
+    expect(new URL(p.url()).pathname).toBe('/owner/dashboard');
+    await waitForText(p, 'Active customers');
+    await p.locator('#system-health').waitFor({ timeout: 15000 });
+    await waitForText(p, 'Background jobs');
+    const y = async (sel: string) => (await p.evaluate((q: string) => document.querySelector(q)!.getBoundingClientRect().top, sel)) as number;
+    expect(await y('#system-health')).toBeGreaterThan(await y('#owner-dashboard'));
+    expect(await p.locator('#sh-checks tr').count()).toBeGreaterThanOrEqual(5);
+    expect(await p.locator('#sh-overall').count()).toBe(1);
+    const text = await p.locator('main').innerText();
+    expect(text).not.toMatch(/@/);                                   // no email address of any customer
+    const { page: phone } = await newPage(390);
+    await signIn(phone, platform);
+    await phone.goto(`${BASE}/owner/dashboard`, { waitUntil: 'networkidle' });
+    await waitForText(phone, 'System health');
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForTimeout(900);
+    expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await p.locator('#system-health').innerText()).toContain('سلامة النظام');
+    expect(await p.locator('#owner-dashboard').innerText()).toContain('العملاء');
+  });
+  it('a client or an accountant cannot read the owner figures by address', async () => {
+    expect((await call(page, '/api/owner/dashboard')).status).toBeGreaterThanOrEqual(400);
+    expect((await call(page, '/api/owner/health')).status).toBeGreaterThanOrEqual(400);
+  });
+});
+
 describe('One company cannot reach another', () => {
   it('changing the company in the address, or the document id in a request, is refused', async () => {
     const { page: intruder } = await newPage();

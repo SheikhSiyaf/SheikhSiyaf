@@ -61,7 +61,7 @@ function Screens() {
     if (path.startsWith('/order') || path.startsWith('/approve/') || path.startsWith('/invite/') || path.startsWith('/confirm-email/') || path.startsWith('/i/') || path.startsWith('/pay/') || path === '/security') return;
     if (user.kind === 'owner') {
       if (path.startsWith('/admin') && !getActingTenant()) navigate('/owner');
-      else if (!path.startsWith('/owner') && !path.startsWith('/admin')) navigate('/owner');
+      else if (!path.startsWith('/owner') && !path.startsWith('/admin')) navigate(me.data?.access && !me.data.access.full ? '/owner' : '/owner/dashboard');
       return;
     }
     if (path === '/buy') return;   // buying while the trial is open, for everybody who is not the platform owner

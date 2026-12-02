@@ -12,6 +12,7 @@ import { companyValues, insertCompany, newInvite, person, setupCompanyBooks, tex
 import { emailConfig } from '../email/transport.js';
 import { sendQueued } from '../email/mailer.js';
 import { testEmail } from '../email/templates.js';
+import * as OD from '../books/ownerDashboard.js';
 
 /** The job titles every customer starts with (db/migrations/0062_department_roles.sql); a new company's people are given one. */
 /** The one kind of person in a company's people list who is not a job title: the separate Administrator login. */
@@ -25,6 +26,16 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ctx) {
   const owner = <T>(req: Parameters<Ctx['as']>[0], fn: (db: Db) => Promise<T>) => as(req, async (db) => { await requireOwner(db); return fn(db); });
+
+  /** The owner's dashboard: counts and totals across all customers, nothing about anyone's books. */
+  app.get('/api/owner/dashboard', async (req) => owner(req, (db) => OD.overview(db)));
+  /** System health for maintenance: database, queues, background jobs, and the host's switches (no secrets). */
+  app.get('/api/owner/health', async (req) => owner(req, async (db) => {
+    const facts = await OD.healthFacts(db);
+    const jobs = OD.jobStates(facts.jobs);
+    const flags = OD.runtimeFlags();
+    return { time: new Date().toISOString(), facts, jobs, flags, checks: OD.checksFrom(facts, { jobs, flags }) };
+  }));
 
   app.get('/api/owner/tenants', async (req) => owner(req, async (db) => (await db.query(
     `SELECT id, name, kind, status, created_at AS "createdAt", companies, users, admins, removed_at AS "removedAt", erase_blockers AS "eraseBlockers" FROM owner_tenants()`)).rows));

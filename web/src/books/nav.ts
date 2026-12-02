@@ -2,13 +2,15 @@ import { OPTIONAL_MODULES, accessTo } from '../../../src/books/modules.ts';
 // The client workspace menu: each module and its sub-pages, in order.
 // `built: false` pages show what comes next in the build order (CLAUDE.md).
 /** `menu: false` pages are not in the sidebar; they stay reachable (More links, search, addresses). `needs` is a role module the page also requires. */
-export interface SubPage { key: string; built: boolean; menu: boolean; needs?: string }
+/** `cap` is the small heading above a run of pages in the sidebar menu (the first page of each run carries it). */
+export interface SubPage { key: string; built: boolean; menu: boolean; needs?: string; cap?: string }
 export interface Module { key: string; subs: SubPage[] }
 
 const DEMO = import.meta.env.VITE_DEMO === '1';
 const s = (key: string, built = true, needs?: string): SubPage => ({ key, built, menu: true, needs });
 const h = (key: string, built = true): SubPage => ({ key, built, menu: false });
 const own = (key: string): SubPage => s(key, true, 'OwnerReports');
+const cap = (c: string, p: SubPage): SubPage => ({ ...p, cap: c });
 
 export const NAV: Module[] = [
   { key: 'Home', subs: [] },
@@ -24,11 +26,14 @@ export const NAV: Module[] = [
   { key: 'Assets', subs: [s('register'), s('depreciation')] },
   { key: 'Rooms', subs: [s('front-desk'), s('room-calendar'), s('bookings'), s('room-contracts'), h('room-setup')] },
   { key: 'Rentals', subs: [s('rental-board'), s('rental-contracts'), h('equipment')] },
+  // The demo shows the whole module; the live software shows what is built so far (the rest is added step by step).
+  { key: 'Manpower', subs: DEMO
+    ? [s('mp-overview'), cap('mp-setup', s('mp-contracts')), s('mp-assignments'), s('mp-reminders'), cap('mp-month', s('mp-timesheets')), s('mp-approvals'), s('mp-outputs'), s('mp-monthend'),
+      cap('mp-money', s('mp-advances')), s('mp-charges'), s('mp-reports'), h('mp-rules')]
+    : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-outputs'), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'), s('mp-reports'),
+      h('mp-approvals'), h('mp-reminders'), h('mp-rules')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents')] },
-  // The demo shows the whole module; the live software shows what is built so far (the rest is added step by step).
-  { key: 'Manpower', subs: DEMO ? [s('mp-overview'), s('mp-contracts'), s('mp-assignments'), s('mp-timesheets'), s('mp-approvals'), s('mp-outputs'), s('mp-advances'), s('mp-charges'), s('mp-monthend'), s('mp-reports'), s('mp-reminders'), h('mp-rules')]
-    : [s('mp-contracts'), s('mp-assignments'), s('mp-timesheets'), s('mp-outputs'), s('mp-advances'), s('mp-charges'), s('mp-monthend'), s('mp-reports'), h('mp-approvals'), h('mp-reminders'), h('mp-rules')] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
   { key: 'Journal', subs: [s('entries'), s('new'), h('periods'), h('year-end')] },
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data')] },
@@ -43,8 +48,8 @@ export const NAV: Module[] = [
 export const GROUPS: [string, string[]][] = [
   ['today', ['Home', 'Portal', 'Calendar', 'Approvals']],
   ['money', ['Sales', 'Purchases', 'Expenses', 'Bank']],
-  ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects']],
-  ['people', ['HRM', 'CRM', 'Manpower']],
+  ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Manpower', 'Projects']],
+  ['people', ['HRM', 'CRM']],
   ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings']],
 ];
 export const groupOf = (key: string) => GROUPS.find(([, ks]) => ks.includes(key))?.[0] ?? 'books';

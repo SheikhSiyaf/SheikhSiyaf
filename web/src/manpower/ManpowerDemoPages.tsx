@@ -4,6 +4,8 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { readXlsx } from '../../../src/bank/xlsx.ts';
+import { DAY_TYPES } from '../../../src/manpower/rules.ts';
 
 const prevMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 const val = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? '');
@@ -113,24 +115,100 @@ export function MpTimesheets({ books }: { books: CompanyBooks }) {
     </>
   );
 }
+interface CheckRow { line: number; who: string; worker: string | null; date: string; type: string; hours: string; reason: string; error: string | null }
+const csvOf = (rows: { who: string; date: string; type: string; hours: string; reason: string }[]) => rows.map((r) => [r.who, r.date, r.type, r.hours, r.reason].map((c) => String(c).replace(/[,\r\n]/g, ' ').trim()).join(',')).join('\n');
 function MonthTools({ books, month, onDone }: { books: CompanyBooks; month: string; onDone: () => void }) {
-  const { t } = useI18n();
+  const { t, has } = useI18n();
   const { run, busy, note } = useAction();
+  const [paste, setPaste] = useState(false);
   const [csv, setCsv] = useState('');
-  const [errs, setErrs] = useState<{ line: number; message: string }[]>([]);
+  const [consent, setConsent] = useState(false);
+  const [rows, setRows] = useState<CheckRow[] | null>(null);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+  const [fileErr, setFileErr] = useState<string | null>(null);
+  const info = useApi<{ extractEnabled: boolean }>(IS_DEMO ? null : '/api/setup');
+  const readerOn = IS_DEMO || Boolean(info.data?.extractEnabled);
+  const check = async (text: string) => {
+    const r = await api<{ rows: CheckRow[]; ok: boolean }>(`${base(books)}/timesheets/import-preview`, { body: { month, text } });
+    setRows(r.rows);
+    return r;
+  };
+  const ok = rows !== null && rows.length > 0 && rows.every((r) => !r.error);
+  const bad = rows?.filter((r) => r.error).length ?? 0;
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    setRows(null); setFileNote(null); setFileErr(null);
+    const name = f.name.toLowerCase();
+    const sheet = /\.(csv|txt|xlsx)$/.test(name), picture = /\.(pdf|png|jpe?g|webp)$/.test(name) || /^(image\/|application\/pdf)/.test(f.type);
+    if (!sheet && !picture) return setFileErr(t('mpd.fileType'));
+    if (picture && !readerOn) return setFileErr(t('mpd.readerOff'));
+    if (picture && !consent) return setFileErr(t('mpd.consentNeeded'));
+    void run(async () => {
+      let text: string;
+      if (name.endsWith('.csv') || name.endsWith('.txt')) text = (await f.text()).replace(/^\uFEFF/, '');
+      else if (name.endsWith('.xlsx')) text = (await readXlsx(new Uint8Array(await f.arrayBuffer()))).map((r) => r.map((c) => String(c).replace(/,/g, ' ')).join(',')).join('\n');
+      else {
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        const r = await api<{ csv: string; lines: number; dropped: number; demo?: boolean }>(`${base(books)}/timesheets/extract`, { body: { month, fileBase64: btoa(bin), fileType: f.type || (name.endsWith('.pdf') ? 'application/pdf' : name.endsWith('.png') ? 'image/png' : 'image/jpeg'), consent: true } });
+        setFileNote(t(r.demo ? 'mpd.readDemo' : 'mpd.readNote', { n: r.lines, dropped: r.dropped }));
+        text = r.csv;
+      }
+      setCsv(text); await check(text);
+    });
+  };
+  const edit = (i: number, k: 'who' | 'date' | 'type' | 'hours' | 'reason', v: string) => setRows((cur) => cur && cur.map((r, n) => (n === i ? { ...r, [k]: v, error: null } : r)));
   return (
     <div className="card" id="mp-month-tools">
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button className="b p" id="mp-create-month" disabled={busy} onClick={() => void run(async () => { const r = await api<{ created: number }>(`${base(books)}/timesheets/create-month`, { body: { month } }); setErrs([]); (window as unknown as { __mpCreated?: number }).__mpCreated = r.created; }, t('mpd.monthMade'), onDone)}>{t('mpd.createMonth')}</button>
+      <div className="mp-bar">
+        <button className="b p" id="mp-create-month" disabled={busy} onClick={() => void run(async () => { const r = await api<{ created: number }>(`${base(books)}/timesheets/create-month`, { body: { month } }); setRows(null); (window as unknown as { __mpCreated?: number }).__mpCreated = r.created; onDone(); }, t('mpd.created'))}>{t('mpd.createMonth')}</button>
         <span className="muted small">{t('mpd.createMonthHelp')}</span>
       </div>
-      <details style={{ marginTop: 8 }}><summary>{t('mpd.importCsv')}</summary>
-        <p className="muted small">{t('mpd.importHelp')}</p>
-        <textarea id="mp-csv" rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} dir="ltr" style={{ width: '100%' }} placeholder={'W-001,2026-11-02,regular,8\nW-001,2026-11-03,overtime,3,Customer asked'} />
-        <button className="b" id="mp-csv-go" disabled={busy || !csv.trim()} onClick={() => void run(async () => { const r = await api<{ lines: number; errors: { line: number; message: string }[] }>(`${base(books)}/timesheets/import`, { body: { month, text: csv } }); setErrs(r.errors); if (!r.errors.length) { setCsv(''); onDone(); } }, undefined)}>{t('mpd.importGo')}</button>
-        {errs.length > 0 && <ul className="notice bad" id="mp-csv-errors">{errs.map((e) => <li key={e.line}>{t('mpd.importLine', { n: e.line })}: {e.message}</li>)}</ul>}
-      </details>
-      {note}
+      <div className="mp-fill" id="mp-fill">
+        <h3>{t('mpd.fillTitle')}</h3>
+        <p className="muted small">{t('mpd.fillHelp')}</p>
+        <div className="mp-pick">
+          <label className="b p" id="mp-upload">{t('mpd.uploadFile')}<input type="file" hidden id="mp-file" accept=".csv,.txt,.xlsx,.pdf,.png,.jpg,.jpeg,.webp,image/*,application/pdf" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          <label className="b" id="mp-camera">{t('mpd.takePhoto')}<input type="file" hidden id="mp-photo" accept="image/*" capture="environment" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          <button className={paste ? 'b p' : 'b'} id="mp-paste-toggle" type="button" onClick={() => setPaste(!paste)}>{t('mpd.pasteLines')}</button>
+        </div>
+        {readerOn
+          ? <label className="mp-consent small"><input type="checkbox" id="mp-consent" checked={consent} onChange={(e) => setConsent(e.target.checked)} /> {t('mpd.readConsent')}</label>
+          : <p className="muted small" id="mp-reader-off">{t('mpd.readerOffHint')}</p>}
+        {paste && <>
+          <p className="muted small">{t('mpd.importHelp')}</p>
+          <textarea id="mp-csv" rows={5} value={csv} onChange={(e) => setCsv(e.target.value)} dir="ltr" style={{ width: '100%' }} placeholder={'W-001,2026-11-02,regular,8\nW-001,2026-11-03,overtime,3,Customer asked'} />
+          <button className="b" id="mp-csv-go" disabled={busy || !csv.trim()} onClick={() => void run(async () => { setFileNote(null); await check(csv); })}>{t('mpd.checkLines')}</button>
+        </>}
+        {fileNote && <div className="notice" id="mp-file-note">{fileNote}</div>}
+        {fileErr && <div className="notice bad" role="alert" id="mp-file-err">{fileErr}</div>}
+      </div>
+      {rows && (
+        <div id="mp-check">
+          <h3>{t('mpd.checkTitle')}</h3>
+          <p className={ok ? 'notice' : 'notice bad'} role={ok ? undefined : 'alert'} id="mp-check-summary">{rows.length === 0 ? t('mpd.checkEmpty') : ok ? t('mpd.checkOk', { n: rows.length }) : t('mpd.checkBad', { n: bad })}</p>
+          <div className="wrap"><table className="stack mp-checktable"><thead><tr><th /><th>{t('mp.worker')}</th><th>{t('mpd.date')}</th><th>{t('mpd.dayType')}</th><th>{t('mpd.hours')}</th><th>{t('mpd.reason')}</th><th /></tr></thead>
+            <tbody>{rows.map((r, i) => (
+              <tr key={i} className={r.error ? 'imp-bad' : ''}>
+                <td data-label={r.error ? t('mpd.rowBad') : t('mpd.rowOk')} aria-label={r.error ? t('mpd.rowBad') : t('mpd.rowOk')}>{r.error ? '✖' : '✔'}</td>
+                <td data-label={t('mp.worker')}><input value={r.who} onChange={(e) => edit(i, 'who', e.target.value)} aria-label={t('mp.worker')} />{r.worker && r.worker !== r.who && <div className="muted small">{r.worker}</div>}{r.error && <div className="small" style={{ color: '#b42318' }}>{r.error}</div>}</td>
+                <td data-label={t('mpd.date')}><input value={r.date} onChange={(e) => edit(i, 'date', e.target.value)} dir="ltr" aria-label={t('mpd.date')} /></td>
+                <td data-label={t('mpd.dayType')}><select value={r.type} onChange={(e) => edit(i, 'type', e.target.value)} aria-label={t('mpd.dayType')}>{[...new Set([r.type, ...DAY_TYPES])].map((x) => <option key={x} value={x}>{has(`mpd.dt.${x}` as Key) ? t(`mpd.dt.${x}` as Key) : x}</option>)}</select></td>
+                <td data-label={t('mpd.hours')}><input value={r.hours} onChange={(e) => edit(i, 'hours', e.target.value)} dir="ltr" inputMode="decimal" style={{ width: 70 }} aria-label={t('mpd.hours')} /></td>
+                <td data-label={t('mpd.reason')}><input value={r.reason} onChange={(e) => edit(i, 'reason', e.target.value)} aria-label={t('mpd.reason')} /></td>
+                <td><button className="b small" type="button" onClick={() => setRows((cur) => cur && cur.filter((_, n) => n !== i))} aria-label={t('mpd.removeRow')}>✕</button></td>
+              </tr>))}</tbody></table></div>
+          <div className="mp-bar">
+            <button className="b" id="mp-recheck" disabled={busy || rows.length === 0} onClick={() => void run(async () => { await check(csvOf(rows)); })}>{t('mpd.checkAgain')}</button>
+            <button className="b p" id="mp-fill-go" disabled={busy || !ok} onClick={() => void run(async () => {
+              const r = await api<{ lines: number; errors: { line: number; message: string }[] }>(`${base(books)}/timesheets/import`, { body: { month, text: csvOf(rows) } });
+              if (r.errors.length) { await check(csvOf(rows)); throw new Error(r.errors[0]!.message); }
+              setRows(null); setCsv(''); setFileNote(null); onDone();
+            }, t('mpd.filled'))}>{t('mpd.fillGo')}</button>
+          </div>
+        </div>
+      )}
+      {!fileErr && note}
     </div>
   );
 }

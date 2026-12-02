@@ -126,10 +126,11 @@ export async function bulkFill(db: Db, id: string, x: { from?: string; to?: stri
   await event(db, t.company_id, id, 'bulk_fill', `${n} days`);
   return { days: n };
 }
-/** CSV text: employee number or name, date, type (optional), hours, reason (optional). All or nothing: any bad line stops the whole import. */
-export async function importCsv(db: Db, companyId: string, m: string, text: string): Promise<{ lines: number; errors: { line: number; message: string }[] }> {
-  const mo = month(m), errors: { line: number; message: string }[] = [], plan: { ts: string; date: string; type: string; hours: number; reason: string | null }[] = [];
-  const emp = (await db.query(`SELECT c.id, c.name, c.employee_no FROM contacts c WHERE c.company_id = $1 AND c.is_employee`, [companyId])).rows as { id: string; name: string; employee_no: string | null }[];
+export interface ImportRow { line: number; who: string; worker: string | null; date: string; type: string; hours: string; reason: string; error: string | null }
+/** Reads the lines (employee number or name, date, type (optional), hours, reason (optional)) and checks each against the company's open timesheets. Writes nothing. */
+async function planImport(db: Db, companyId: string, m: string, text: string) {
+  const mo = month(m), rows: ImportRow[] = [], plan: { ts: string; date: string; type: string; hours: number; reason: string | null }[] = [];
+  const emp = (await db.query(`SELECT c.id, c.name, c.employee_no FROM contacts c WHERE c.company_id = $1 AND c.is_employee`, [companyId])).rows as { id: string; name: string; employee_no: string }[];
   const tsOf = new Map<string, string>();
   for (const r of (await db.query(`SELECT t.id, a.worker_id FROM manpower_timesheets t JOIN manpower_assignments a ON a.id = t.assignment_id WHERE t.company_id = $1 AND t.month = $2::date AND t.status IN ('draft', 'disputed')`, [companyId, `${mo}-01`])).rows) tsOf.set(r.worker_id, r.id);
   const lines = String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -137,18 +138,31 @@ export async function importCsv(db: Db, companyId: string, m: string, text: stri
     const cells = line.split(',').map((c) => c.trim());
     if (i === 0 && /date/i.test(cells[1] ?? '') && !DATE.test(cells[1] ?? '')) return;   // a header row
     const [who, d, type, hours, reason] = cells.length >= 4 ? cells : [cells[0], cells[1], 'regular', cells[2], cells[3]];
+    const row: ImportRow = { line: i + 1, who: who ?? '', worker: null, date: d ?? '', type: (type || 'regular').toLowerCase().replace(/[- ]/g, '_'), hours: hours ?? '', reason: reason ?? '', error: null };
+    rows.push(row);
     const w = emp.find((e) => e.employee_no === who || e.name.toLowerCase() === (who ?? '').toLowerCase());
-    if (!w) return void errors.push({ line: i + 1, message: `Unknown worker "${who}".` });
+    if (!w) return void (row.error = `Unknown worker "${who}".`);
+    row.worker = w.name;
     const ts = tsOf.get(w.id);
-    if (!ts) return void errors.push({ line: i + 1, message: `${w.name} has no open timesheet for ${mo}.` });
-    if (!DATE.test(d ?? '') || !d!.startsWith(mo)) return void errors.push({ line: i + 1, message: `The date must be in ${mo}.` });
-    const ty = (type || 'regular').toLowerCase().replace(/[- ]/g, '_');
-    if (!TYPES.includes(ty)) return void errors.push({ line: i + 1, message: `Unknown type "${type}".` });
+    if (!ts) return void (row.error = `${w.name} has no open timesheet for ${mo}.`);
+    if (!DATE.test(d ?? '') || !d!.startsWith(mo)) return void (row.error = `The date must be in ${mo}.`);
+    if (!TYPES.includes(row.type)) return void (row.error = `Unknown type "${type}".`);
     const hr = Number(hours);
-    if (!(hr > 0 && hr <= 24)) return void errors.push({ line: i + 1, message: 'Hours are above 0 and at most 24.' });
-    plan.push({ ts, date: d!, type: ty, hours: hr, reason: reason || null });
+    if (!(hr > 0 && hr <= 24)) return void (row.error = 'Hours are above 0 and at most 24.');
+    plan.push({ ts, date: d!, type: row.type, hours: hr, reason: reason || null });
   });
-  if (errors.length || !plan.length) return { lines: lines.length, errors: plan.length ? errors : [...errors, ...(lines.length ? [] : [{ line: 0, message: 'The file is empty.' }])] };
+  return { rows, plan, lines: lines.length };
+}
+/** What an import would do, line by line, with the matched worker and what is wrong. Nothing is written. */
+export async function previewImport(db: Db, companyId: string, m: string, text: string): Promise<{ rows: ImportRow[]; ok: boolean }> {
+  const { rows } = await planImport(db, companyId, m, text);
+  return { rows, ok: rows.length > 0 && rows.every((r) => !r.error) };
+}
+/** CSV text: employee number or name, date, type (optional), hours, reason (optional). All or nothing: any bad line stops the whole import. */
+export async function importCsv(db: Db, companyId: string, m: string, text: string): Promise<{ lines: number; errors: { line: number; message: string }[] }> {
+  const { rows, plan, lines } = await planImport(db, companyId, m, text);
+  const errors = rows.filter((r) => r.error).map((r) => ({ line: r.line, message: r.error! }));
+  if (errors.length || !plan.length) return { lines, errors: plan.length ? errors : [...errors, ...(lines ? [] : [{ line: 0, message: 'The file is empty.' }])] };
   for (const p of plan) await setDayTrusted(db, p.ts, p);
   for (const id of new Set(plan.map((p) => p.ts))) await event(db, companyId, id, 'imported', `${plan.filter((p) => p.ts === id).length} days`);
   return { lines: plan.length, errors: [] };

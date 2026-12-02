@@ -203,3 +203,56 @@ describe('Separation between companies', () => {
     expect(await err(() => as(f.a.clientViewer, (db) => T.createMonth(db, f.a.id, '2026-10')))).toBeTruthy();
   });
 });
+
+describe('Timesheets read from a file or a photo', () => {
+  const M8 = '2026-08';
+  beforeAll(async () => { await as(f.staff, (db) => T.createMonth(db, f.a.id, M8)); });
+  const days = async () => (await owner.query(`SELECT count(*)::int AS n FROM manpower_timesheet_days WHERE company_id = $1`, [f.a.id])).rows[0].n as number;
+  it('previews an import line by line (the matched worker, what is wrong) and writes nothing', async () => {
+    const before = await days();
+    const p = await as(f.staff, (db) => T.previewImport(db, f.a.id, M8, ['T-001,2026-08-02,regular,8', 'Imran Khan,2026-08-03,overtime,3,Customer asked', 'X-9,2026-08-02,regular,8', 'T-001,2026-10-02,regular,8', 'T-001,2026-08-04,flying,8', 'T-001,2026-08-05,regular,30'].join('\n')));
+    expect(p.ok).toBe(false);
+    expect(p.rows.map((r) => [r.worker, r.error])).toEqual([['Ravi Kumar', null], ['Imran Khan', null], [null, 'Unknown worker "X-9".'], ['Ravi Kumar', 'The date must be in 2026-08.'],
+      ['Ravi Kumar', 'Unknown type "flying".'], ['Ravi Kumar', 'Hours are above 0 and at most 24.']]);
+    expect(p.rows[1]).toMatchObject({ line: 2, type: 'overtime', hours: '3', reason: 'Customer asked' });
+    expect(await days()).toBe(before);
+  });
+  it('a clean preview says ok, and the same text then imports, all or nothing', async () => {
+    const text = 'T-001,2026-08-02,regular,8\nT-001,2026-08-03,regular,8';
+    expect((await as(f.staff, (db) => T.previewImport(db, f.a.id, M8, text))).ok).toBe(true);
+    expect((await as(f.staff, (db) => T.previewImport(db, f.a.id, M8, ''))).ok).toBe(false);
+    const before = await days();
+    expect(await as(f.staff, (db) => T.importCsv(db, f.a.id, M8, `${text}\nX-9,2026-08-04,regular,8`))).toMatchObject({ errors: [{ line: 3 }] });
+    expect(await days()).toBe(before);
+    expect(await as(f.staff, (db) => T.importCsv(db, f.a.id, M8, text))).toEqual({ lines: 2, errors: [] });
+    expect(await days()).toBe(before + 2);
+  });
+  it('the reader keeps only what the import can use and never guesses', async () => {
+    const { cleanTimesheetRows } = await import('../src/books/manpowerExtract.js');
+    const r = cleanTimesheetRows([
+      { worker: 'T-001', date: '2026-08-02', hours: '8' }, { worker: 'Imran, Khan', date: '2026-08-03', hours: '3,5', type: 'Over-time', note: 'late, again' },
+      { worker: 'T-001', date: '2026-10-02', hours: '8' }, { worker: 'T-001', date: '2026-08-04', hours: '30' }, { worker: '', date: '2026-08-05', hours: '8' }, { worker: 'T-001', date: '2026-08-06', hours: 'abc' },
+      { worker: 'T-002', date: '2026-08-07', hours: '7', type: 'nonsense' }], '2026-08');
+    expect(r.csv.split('\n')).toEqual(['T-001,2026-08-02,regular,8,', 'Imran Khan,2026-08-03,overtime,3.5,late again', 'T-002,2026-08-07,regular,7,']);
+    expect([r.lines, r.dropped]).toEqual([3, 4]);
+    expect(() => cleanTimesheetRows([], '2026-08')).toThrow(/Nothing that looks like a timesheet/);
+    expect(() => cleanTimesheetRows([{ worker: 'x', date: '2026-10-01', hours: '1' }], '2026-08')).toThrow(/Nothing that looks like a timesheet/);
+  });
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+  const cfg = { enabled: true, apiKey: 'k', model: 'm', endpoint: 'https://reader.test/v1' };
+  it('reading a photo needs the switch, the tick, a real picture or PDF, and the month; and sends the file only then', async () => {
+    const { extractTimesheet } = await import('../src/books/manpowerExtract.js');
+    let calls = 0;
+    const fetcher = async () => { calls++; return { ok: true, status: 200, json: async () => ({ content: [{ type: 'tool_use', name: 'submit_days', input: { rows: [{ worker: 'T-001', date: '2026-08-02', hours: '8' }] } }] }) }; };
+    const ok = { month: '2026-08', fileBase64: png, fileType: 'image/png', consent: true };
+    await expect(extractTimesheet({ ...cfg, enabled: false }, ok, fetcher)).rejects.toThrow(/not switched on/);
+    await expect(extractTimesheet(cfg, { ...ok, consent: false }, fetcher)).rejects.toThrow(/confirm/);
+    await expect(extractTimesheet(cfg, { ...ok, fileType: 'text/html' }, fetcher)).rejects.toThrow(/PDF, PNG, JPG or WebP/);
+    await expect(extractTimesheet(cfg, { ...ok, fileBase64: Buffer.from('not a picture').toString('base64') }, fetcher)).rejects.toThrow(/PDF, PNG, JPG or WebP/);
+    await expect(extractTimesheet(cfg, { ...ok, month: 'soon' }, fetcher)).rejects.toThrow(/month/);
+    expect(calls).toBe(0);
+    expect(await extractTimesheet(cfg, ok, fetcher)).toEqual({ csv: 'T-001,2026-08-02,regular,8,', lines: 1, dropped: 0 });
+    expect(calls).toBe(1);
+    await expect(extractTimesheet(cfg, ok, async () => ({ ok: false, status: 500, json: async () => ({}) }))).rejects.toThrow(/could not read/);
+  });
+});

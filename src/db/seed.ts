@@ -352,7 +352,8 @@ export async function seed(adminUrl: string, o: { production?: boolean } = {}): 
         }
         if (rows.length > 1) {
           await Att.importRun(db, id, { periodEnd: monthEnd(clockFrom), rows, fileName: 'time-clock.csv' });
-          if (absentDay) await Att.requestCorrection(db, id, { contactId: yusuf, kind: 'absence_to_leave', leaveKind: 'sick', dayFrom: absentDay, reason: 'Medical certificate from the clinic' });
+          // the absence is only on record once the clock shows him on a later day (one working day into the month it does not)
+          if (absentDay && rows.some((r) => r[0] === 'E-001')) await Att.requestCorrection(db, id, { contactId: yusuf, kind: 'absence_to_leave', leaveKind: 'sick', dayFrom: absentDay, reason: 'Medical certificate from the clinic' });
         }
       }
 

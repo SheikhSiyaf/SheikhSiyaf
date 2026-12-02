@@ -2399,6 +2399,57 @@ describe('Manpower timesheets', () => {
     }
     await screenshotTo(p, 'manpower-reports-live');
   });
+  it('timesheet hours are filled from an uploaded file: checked line by line, corrected, then filled; a photo is refused while the reader is off; the menu is grouped with an icon', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-timesheets`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill('2026-04');
+    await p.locator('#mp-create-month').click();
+    await p.locator('.notice', { hasText: 'ready' }).first().waitFor({ timeout: 15000 });
+    // the sidebar: Manpower rental has an icon, sits in Operations (above People), and its pages are grouped under small headings
+    const side = await p.evaluate(() => {
+      const names = [...document.querySelectorAll('nav.side .side-group')].map((x) => x.textContent);
+      const btn = [...document.querySelectorAll('nav.side .side-items > div > button')].find((b) => /Manpower rental/.test(b.textContent ?? ''))!;
+      return { names, icon: Boolean(btn.querySelector('svg.ico')), caps: [...document.querySelectorAll('nav.side .subcap')].map((x) => x.textContent) };
+    });
+    expect(side.icon).toBe(true); expect(side.caps).toEqual(['Set up', 'Each month', 'Money and reports']);
+    const order = await p.evaluate(() => [...document.querySelectorAll('nav.side .side-items > div > button .side-label, nav.side .side-group')].map((x) => x.textContent));
+    expect(order.indexOf('Manpower rental')).toBeLessThan(order.indexOf('HRM'));
+    // upload a CSV: one line is for somebody who is not a worker
+    await p.setInputFiles('#mp-file', { name: 'april.csv', mimeType: 'text/csv', buffer: Buffer.from('Hassan Worker,2026-04-02,regular,8\nNobody Here,2026-04-03,regular,8\nHassan Worker,2026-04-05,overtime,3,Customer asked\n') });
+    await p.locator('#mp-check-summary').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-check-summary').innerText()).toContain('1 lines need a correction');
+    expect(await p.locator('#mp-fill-go').isDisabled()).toBe(true);
+    expect(await p.locator('#mp-check').innerText()).toContain('Unknown worker "Nobody Here"');
+    await screenshotTo(p, 'manpower-timesheets-upload');
+    // correct it by removing the line, check again, fill
+    await p.locator('#mp-check tbody tr', { hasText: 'Nobody Here' }).getByRole('button', { name: 'Remove this line' }).click();
+    await p.locator('#mp-recheck').click();
+    await expect.poll(async () => p.locator('#mp-check-summary').innerText(), { timeout: 15000 }).toContain('All 2 lines are right');
+    await p.locator('#mp-fill-go').click();
+    await p.locator('.notice', { hasText: 'The hours are in the timesheets' }).waitFor({ timeout: 15000 });
+    const filled = (await db.query(`SELECT d.work_date::text AS d, d.day_type, d.hours::text AS h FROM manpower_timesheet_days d JOIN manpower_timesheets t ON t.id = d.timesheet_id JOIN manpower_assignments a ON a.id = t.assignment_id JOIN contacts w ON w.id = a.worker_id WHERE w.name = 'Hassan Worker' AND t.month = '2026-04-01' ORDER BY d.work_date`)).rows;
+    expect(filled).toEqual([{ d: '2026-04-02', day_type: 'regular', h: '8.00' }, { d: '2026-04-05', day_type: 'overtime', h: '3.00' }]);
+    // a photo while the reader is not switched on: said plainly, nothing saved
+    await p.setInputFiles('#mp-photo', { name: 'sheet.png', mimeType: 'image/png', buffer: Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex') });
+    await p.locator('#mp-file-err').waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-file-err').innerText()).toMatch(/not switched on|Tick the box/);
+    await screenshotTo(p, 'manpower-menu-grouped');
+    // on a phone and in Arabic: the check table scrolls inside its box and the page does not
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.goto(`${BASE}/c/${solo.company}/Manpower/mp-timesheets`, { waitUntil: 'networkidle' });
+    await ph.locator('input[type=month]').fill('2026-04');
+    await ph.setInputFiles('#mp-file', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('Hassan Worker,2026-04-08,regular,8\nNobody Here,2026-04-09,regular,8\n') });
+    await ph.locator('#mp-check-summary').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await screenshotTo(ph, 'manpower-timesheets-upload-phone');
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${solo.company}/Manpower/mp-timesheets`, { waitUntil: 'networkidle' });
+    await ph.locator('#mp-fill').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#mp-fill h3').innerText()).toContain('تعبئة الساعات');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
 });
 
 describe('Tax document PDFs (server-made)', () => {

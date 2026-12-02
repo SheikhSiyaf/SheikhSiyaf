@@ -8,10 +8,14 @@ import * as A from '../books/manpowerAdvances.js';
 import * as AC from '../books/manpowerAccruals.js';
 import * as CH from '../books/manpowerCharges.js';
 import * as RP from '../books/manpowerReports.js';
+import { extractTimesheet, extractConfig } from '../books/manpowerExtract.js';
+import { Limiter } from '../books/documentExtract.js';
 import { HttpError } from './errors.js';
 
 type P = { id: string };
-export function registerManpowerRoutes(app: FastifyInstance, { as, pool }: Ctx) {
+export function registerManpowerRoutes(app: FastifyInstance, { as, pool, opts }: Ctx) {
+  const perHour = new Limiter(10, 60 * 60 * 1000), perDay = new Limiter(30, 24 * 60 * 60 * 1000);
+  let running = 0;
   const ok = { ok: true };
   app.get<{ Params: P }>('/api/companies/:id/manpower/rules', async (req) => as(req, (db) => M.rulesView(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: { values?: Record<string, unknown>; reviews?: Record<string, 'confirmed' | 'to_confirm'> } }>('/api/companies/:id/manpower/rules', async (req) =>
@@ -55,6 +59,18 @@ export function registerManpowerRoutes(app: FastifyInstance, { as, pool }: Ctx) 
   app.post<{ Params: P; Body: { month?: string } }>('/api/companies/:id/manpower/timesheets/create-month', async (req) => as(req, async (db) => ({ created: await T.createMonth(db, uuidParam(req.params.id), String(req.body?.month ?? '')) })));
   app.post<{ Params: P; Body: { month?: string; text?: string } }>('/api/companies/:id/manpower/timesheets/import', async (req) =>
     as(req, (db) => T.importCsv(db, uuidParam(req.params.id), String(req.body?.month ?? ''), String(req.body?.text ?? '').slice(0, 400_000))));
+  app.post<{ Params: P; Body: { month?: string; text?: string } }>('/api/companies/:id/manpower/timesheets/import-preview', async (req) =>
+    as(req, (db) => T.previewImport(db, uuidParam(req.params.id), String(req.body?.month ?? ''), String(req.body?.text ?? '').slice(0, 400_000))));
+  // a photo or PDF of a signed timesheet read into draft lines: needs the customer's tick, is limited per person and in total, and keeps nothing
+  app.post<{ Params: P; Body: { month?: string; fileBase64?: unknown; fileType?: unknown; consent?: unknown } }>('/api/companies/:id/manpower/timesheets/extract', { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const cfg = extractConfig();
+    if (!cfg.enabled) throw new HttpError(400, 'Reading a PDF or picture is not switched on yet. Use an Excel or CSV file.', 'err.extractOff');
+    await as(req, (db) => db.query('SELECT 1 FROM companies WHERE id = $1', [uuidParam(req.params.id)]).then((r) => { if (!r.rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound'); }));
+    if (!perHour.take(req.userId ?? 'x') || !perDay.take(req.userId ?? 'x')) throw new HttpError(429, 'Too many files read just now. Try again later, or use an Excel or CSV file.', 'err.rateLimited');
+    if (running >= 3) throw new HttpError(429, 'The reader is busy. Try again in a minute.', 'err.rateLimited');
+    running++;
+    try { return await extractTimesheet(cfg, req.body ?? {}, opts.extractFetch); } finally { running--; }
+  });
   app.get<{ Params: P; Querystring: { month?: string } }>('/api/companies/:id/manpower/outputs', async (req) => as(req, (db) => O.listOutputs(db, uuidParam(req.params.id), month(req.query))));
   app.get<{ Params: P }>('/api/manpower-timesheets/:id', async (req) => as(req, (db) => T.get(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: { date?: string; type?: string; hours?: string; reason?: string } }>('/api/manpower-timesheets/:id/day', async (req) => as(req, async (db) => { await T.setDay(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));

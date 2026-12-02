@@ -1,7 +1,7 @@
 // A client's books: left sidebar of modules (the open one shows its sub-pages), top bar, and the page.
 // Address: /c/<company>/<Module>/<sub-page>/<item>/<extra>
 import { BalanceSheet, CashFlow, OwnerSummary, VatReturnSheet } from './Statements.tsx';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
@@ -103,12 +103,15 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   // The menu lists a module's main pages; the page you are on is listed too, even when it is one of the others.
   const subMenu = (m: (typeof NAV)[number], where: 'side' | 'top') => m.subs.length > 0 && (
     <div className={where === 'side' ? 'subnav' : 'subtabs'} role="navigation" aria-label={t(`mod.${m.key}` as Key)}>
-      {subsFor(m, perms).filter((s) => s.menu || (m.key === mod.key && s.key === sub?.key)).map((s) => (
-        <button key={s.key} className={`${m.key === mod.key && s.key === sub?.key ? 'on' : ''} ${s.built ? '' : 'soon'}`}
+      {subsFor(m, perms).filter((s) => s.menu || (m.key === mod.key && s.key === sub?.key)).map((s, i, all) => (
+        <Fragment key={s.key}>
+        {where === 'side' && s.cap && all.findIndex((x) => x.cap) !== -1 && <div className="subcap">{t(`subg.${s.cap}` as Key)}</div>}
+        <button className={`${m.key === mod.key && s.key === sub?.key ? 'on' : ''} ${s.built ? '' : 'soon'}`}
           aria-current={m.key === mod.key && s.key === sub?.key ? 'page' : undefined}
           onClick={() => goModule(m.key, s.key)}>
           {t(`sub.${s.key}` as Key)}
         </button>
+        </Fragment>
       ))}
     </div>
   );

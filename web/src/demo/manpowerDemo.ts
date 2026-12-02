@@ -378,6 +378,24 @@ export function manpowerRoutes(h: H): Route[] {
     ['GET', /^\/api\/companies\/([\w-]+)\/manpower\/timesheet-grid$/, (mm, _b, q) => { const id = co(mm[1]!), mo = q.get('month') || defaultMonth(), days: string[] = []; for (let d = `${mo}-01`; d <= R.monthEnd(`${mo}-01`); d = R.addDays(d, 1)) days.push(d);
       return { month: mo, days, rows: companyTs(id, mo).map((t) => ({ ...tsRow(t), cells: Object.fromEntries(t.rows.map((r) => [r.date, { type: r.type, hours: r.hours }])) })).sort((a, b) => a.contract.localeCompare(b.contract) || a.worker.localeCompare(b.worker)) }; }],
     ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/create-month$/, (mm) => { co(mm[1]!); return { created: 0 }; }],
+    // a check of lines before they are written, and a stand-in for the photo reader (the demo never sends a file anywhere)
+    ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/import-preview$/, (mm, b) => { const id = co(mm[1]!), mo = String(b?.month ?? defaultMonth());
+      const rows = String(b?.text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line, i) => {
+        const c = line.split(',').map((x) => x.trim()); const [who, d, type, hh, why] = c.length >= 4 ? c : [c[0], c[1], 'regular', c[2], c[3]];
+        const ty = (type || 'regular').toLowerCase().replace(/[- ]/g, '_');
+        const t = companyTs(id, mo).find((x) => nameOf(asgOf(x.assignmentId).workerId).toLowerCase() === (who ?? '').toLowerCase());
+        const open = t && ['draft', 'disputed'].includes(t.status);
+        const error = !t ? `Unknown worker "${who}".` : !open ? `${nameOf(asgOf(t.assignmentId).workerId)} has no open timesheet for ${mo}.` : !/^\d{4}-\d{2}-\d{2}$/.test(d ?? '') || !d!.startsWith(mo) ? `The date must be in ${mo}.`
+          : !R.DAY_TYPES.includes(ty as R.DayType) ? `Unknown type "${type}".` : !(Number(hh) > 0 && Number(hh) <= 24) ? 'Hours are above 0 and at most 24.' : null;
+        return { line: i + 1, who: who ?? '', worker: t ? nameOf(asgOf(t.assignmentId).workerId) : null, date: d ?? '', type: ty, hours: hh ?? '', reason: why ?? '', error };
+      });
+      return { rows, ok: rows.length > 0 && rows.every((r) => !r.error) }; }],
+    ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/extract$/, (mm, b) => { const id = co(mm[1]!), mo = String(b?.month ?? defaultMonth());
+      if (b?.consent !== true) h.fail(400, 'Please confirm that we may send this file to our AI reader.', 'err.extractConsent');
+      const open = companyTs(id, mo).filter((x) => ['draft', 'disputed'].includes(x.status)).slice(0, 3);
+      if (!open.length) h.fail(400, 'Nothing that looks like a timesheet could be read from this file. Try a clearer photo, or an Excel or CSV file.', 'err.extractFailed');
+      const lines = open.flatMap((t, k) => [2, 3, 4, 5, 6, 9, 10].map((day) => `${nameOf(asgOf(t.assignmentId).workerId)},${mo}-${String(day).padStart(2, '0')},${k === 1 && day === 10 ? 'overtime' : 'regular'},${k === 1 && day === 10 ? 3 : 8},`));
+      return { csv: lines.join('\n'), lines: lines.length, dropped: 0, demo: true }; }],
     ['POST', /^\/api\/companies\/([\w-]+)\/manpower\/timesheets\/import$/, (mm, b) => { const id = co(mm[1]!), mo = String(b?.month ?? defaultMonth()), errors: { line: number; message: string }[] = []; let n = 0;
       String(b?.text ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((line, i) => {
         const c = line.split(',').map((x) => x.trim()); const [who, d, type, hh] = c.length >= 4 ? c : [c[0], c[1], 'regular', c[2]];

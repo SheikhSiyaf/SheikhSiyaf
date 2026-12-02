@@ -158,4 +158,18 @@ describe('Reports', () => {
     const f = call('GET', `/api/companies/${CO}/manpower/payment-file?month=${M}`);
     expect(f.content.trim().split('\r\n').length).toBe(payrollRows(CO, M).length + 1);
   });
+  it('timesheet lines are checked before they are written, and a photo reading (a stand-in in the demo) needs the tick and gives lines to check', () => {
+    const open = call('GET', `/api/companies/${CO}/manpower/timesheets?month=${M}`) as { worker: string; status: string }[];
+    const who = open.find((x) => ['draft', 'disputed'].includes(x.status))?.worker;
+    if (!who) return;
+    const text = `${who},${M}-03,regular,8\nNobody Here,${M}-04,regular,8\n${who},${M}-05,flying,8`;
+    const p = call('POST', `/api/companies/${CO}/manpower/timesheets/import-preview`, { month: M, text });
+    expect(p.ok).toBe(false);
+    expect(p.rows.map((r: { error: string | null }) => r.error)).toEqual([null, 'Unknown worker "Nobody Here".', 'Unknown type "flying".']);
+    expect(() => call('POST', `/api/companies/${CO}/manpower/timesheets/extract`, { month: M, consent: false })).toThrow(/confirm/);
+    const r = call('POST', `/api/companies/${CO}/manpower/timesheets/extract`, { month: M, consent: true });
+    expect(r.demo).toBe(true);
+    expect(call('POST', `/api/companies/${CO}/manpower/timesheets/import-preview`, { month: M, text: r.csv }).ok).toBe(true);
+  });
 });
+

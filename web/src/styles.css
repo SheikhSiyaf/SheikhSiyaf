@@ -66,8 +66,8 @@ button.b { cursor: pointer; }
 button.b:hover:not(:disabled) { border-color: var(--teal); }
 button.p { background: var(--teal); color: var(--onteal); border-color: var(--teal); font-weight: 600; }
 /* a link that looks like a button (the trial-ended screen's way to buy) */
-a.b { display: inline-block; font: inherit; text-decoration: none; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
-a.b.p { background: var(--teal); color: var(--onteal); border-color: var(--teal); font-weight: 600; }
+a.b, label.b { display: inline-block; font: inherit; text-decoration: none; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+a.b.p, label.b.p { background: var(--teal); color: var(--onteal); border-color: var(--teal); font-weight: 600; }
 button.link { background: none; border: 0; color: var(--teal); cursor: pointer; padding: 0; font: inherit; text-decoration: underline; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
@@ -165,6 +165,9 @@ nav.side .side-user button.security-link { width: auto; padding: 0; border: 0; b
 nav.side .chev { float: inline-end; color: inherit; opacity: .7; font-size: 11px; margin-top: 3px; }
 .subnav { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px; padding-inline-start: 10px; border-inline-start: 2px solid var(--tealbg); margin-inline-start: 12px; }
 nav.side .subnav button { padding: 6px 10px; font-size: 14px; border-radius: 8px; }
+/* menu captions inside a module (the Manpower menu is grouped) */
+nav.side .subnav .subcap { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--mut); padding: 10px 10px 2px; }
+nav.side .subnav .subcap:first-child { padding-top: 4px; }
 nav.side .subnav button.on { background: var(--tealbg); color: var(--teal); font-weight: 600; }
 .subtabs { display: none; }
 @media (max-width: 760px) {
@@ -1120,3 +1123,18 @@ a.b.big { font-size: 17px; padding: 13px 30px; border-radius: 12px; box-shadow: 
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0 14px; }
 .grid2 .f { min-width: 0; }
 .grid2 input, .grid2 select { max-width: 100%; }
+
+/* Manpower: the timesheet toolbar, the file-or-photo fill and its check table */
+.mp-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.mp-fill { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mp-fill h3, #mp-check h3 { margin: 0 0 4px; }
+.mp-pick { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.mp-pick label.b { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; }
+label.b:hover { border-color: var(--teal); }
+label.b:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
+.mp-consent { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+#mp-check { margin-top: 14px; }
+.mp-checktable td { vertical-align: top; }
+.mp-checktable input, .mp-checktable select { width: 100%; min-width: 0; }
+.mp-checktable tr.imp-bad td { background: var(--badbg); }
+@media (max-width: 720px) { .mp-pick .b { flex: 1 1 100%; justify-content: center; } }

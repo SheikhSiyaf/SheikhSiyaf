@@ -210,7 +210,8 @@ describe('The texts', () => {
 
   it('use the prices and names as set in Payment settings, exactly, with halalas where there are some', () => {
     const m = buildNotice(notice('2026-01-19T06:00:00Z'), ctx);
-    expect(m.text).toContain('Prices (before VAT, in SAR): Implementation SAR 9,500 once; Annual fee SAR 1,800.50 each year; Extra module SAR 600 each year.');
+    expect(m.text).not.toMatch(/Extra module[^.]*each year/);
+    expect(m.text).toContain('Prices (before VAT, in SAR): Implementation SAR 9,500 once; Annual fee SAR 1,800.50 each year; Extra module SAR 600 once, for each module.');
     expect(m.subject).toBe('Your Nusuh Books trial ends in 5 days');
     expect(m.text).toContain('Saturday, 24 January 2026');
     expect(m.text).toContain('until Monday, 23 February 2026');

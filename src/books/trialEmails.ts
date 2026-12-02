@@ -34,14 +34,14 @@ function priceSentence(pr: Price): string {
   const by = (k: string) => pr.lines.find((l) => l.key === k);
   const imp = by('implementation'), yr = by('annualCore'), mod = by('perModule');
   if (!imp || !yr || !mod) return '';
-  return `Prices (before VAT, in ${pr.currency}): ${imp.name} ${money(imp.amount, pr.currency)} once; ${yr.name} ${money(yr.amount, pr.currency)} each year; ${mod.name} ${money(mod.amount, pr.currency)} each year.`;
+  return `Prices (before VAT, in ${pr.currency}): ${imp.name} ${money(imp.amount, pr.currency)} once; ${yr.name} ${money(yr.amount, pr.currency)} each year; ${mod.name} ${money(mod.amount, pr.currency)} once, for each module.`;
 }
 const buy = (c: Ctx) => `To buy, see ${SUPPORT.website}/pricing/ and pay by bank transfer as shown at ${SUPPORT.website}/how-to-pay/. ${priceSentence(c.prices)}`.trim();
 
 function modulesSentence(c: Ctx): string {
   const mod = c.prices.lines.find((l) => l.key === 'perModule');
   const on = c.modules.length ? `The optional modules switched on in your trial are: ${c.modules.join(', ')}. ` : 'No optional modules are switched on in your trial. ';
-  return `${on}The six core modules stay on when you buy. Each optional module stays on only if you buy it${mod ? ` (${money(mod.amount, c.prices.currency)} each year)` : ''}; the others are switched off.`;
+  return `${on}The six core modules stay on when you buy. Each optional module stays on only if you buy it${mod ? ` (${money(mod.amount, c.prices.currency)} once, for each module)` : ''}; the others are switched off.`;
 }
 
 /** The e-mail for one reminder. Every one says what happens next, gives the date, and has the button, the how-to-buy links and our contact details. */

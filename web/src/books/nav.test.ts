@@ -44,3 +44,16 @@ describe('A company that runs its own books', () => {
     expect(hiddenFor('firm')).toEqual([]);
   });
 });
+
+describe('Pages the server hides for a company', () => {
+  const hide = ['Sales/online-payments', 'Ledger/go-live'];
+  it('online payments and the finished migration leave the menu, the More links and search', () => {
+    expect(moreSubs(moduleOf('Sales'), null, hide).map((s) => s.key)).not.toContain('online-payments');
+    expect(menuSubs(moduleOf('Ledger'), null, hide).map((s) => s.key)).not.toContain('go-live');
+    expect(subsFor(moduleOf('Ledger'), null, hide).map((s) => s.key)).not.toContain('go-live');
+  });
+  it('nothing else changes, and with nothing hidden the pages are all there', () => {
+    expect(subsFor(moduleOf('Sales'), null, hide).length).toBe(subsFor(moduleOf('Sales'), null).length - 1);
+    expect(subsFor(moduleOf('Ledger'), null).map((s) => s.key)).toContain('go-live');
+  });
+});

@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     globalSetup: ['./test/globalSetup.ts'],
     // The older tests post invoices on fixed past dates; the date rules (src/books/dateRules.ts) are tested with this switched off in test/dateRules.test.ts.
-    env: { NUSUH_HISTORICAL_DATES: 'on' },
+    env: { NUSUH_HISTORICAL_DATES: 'on', SHOW_UNFINISHED_FEATURES: 'on' },
     testTimeout: 20_000,
     hookTimeout: 60_000,
     projects: [

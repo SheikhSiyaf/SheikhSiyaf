@@ -6,6 +6,7 @@ import { migrate } from '../src/db/migrate.js';
 import { seed } from '../src/db/seed.js';
 import { buildServer, WEB_DIST } from '../src/api/server.js';
 import { createPool } from '../src/db/session.js';
+import { configureFeatures } from '../src/books/hiddenFeatures.js';
 import { existsSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { GOOGLE_CLIENT_ID, GOOGLE_KEY_ENV } from './googleDouble.js';
@@ -22,6 +23,7 @@ const url = (user?: string, password?: string) => {
 };
 
 export default async function setup(): Promise<() => Promise<void>> {
+  configureFeatures({ showUnfinished: true });         // the checks that try bank feeds and online payments need them shown
   if (!existsSync(WEB_DIST)) {
     throw new Error(`The web app is not built: ${WEB_DIST} is missing. Run "npm run build" first (npm run test:browser does).`);
   }

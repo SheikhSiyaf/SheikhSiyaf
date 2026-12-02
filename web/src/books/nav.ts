@@ -54,10 +54,12 @@ export const GROUPS: [string, string[]][] = [
 ];
 export const groupOf = (key: string) => GROUPS.find(([, ks]) => ks.includes(key))?.[0] ?? 'books';
 /** The pages of a module this job title may open (pages that need a module the title lacks are left out). */
-export const subsFor = (m: Module, permissions?: Record<string, string> | null) => m.subs.filter((x) => !x.needs || accessTo(permissions, x.needs) !== 'none');
+/** `hidden` lists pages ("Module/page") the server leaves out for this company: unfinished features, a migration that is finished. */
+export const subsFor = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) =>
+  m.subs.filter((x) => (!x.needs || accessTo(permissions, x.needs) !== 'none') && !hidden.includes(`${m.key}/${x.key}`));
 /** The pages shown in the sidebar, and the rest (shown as "More" links inside the module). */
-export const menuSubs = (m: Module, permissions?: Record<string, string> | null) => subsFor(m, permissions).filter((x) => x.menu);
-export const moreSubs = (m: Module, permissions?: Record<string, string> | null) => subsFor(m, permissions).filter((x) => !x.menu);
+export const menuSubs = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) => subsFor(m, permissions, hidden).filter((x) => x.menu);
+export const moreSubs = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) => subsFor(m, permissions, hidden).filter((x) => !x.menu);
 export const moduleOf = (key: string) => NAV.find((m) => m.key === key) ?? NAV[0]!;
 /** The menu for one client: core modules always, optional ones only when turned on for that client.
  *  Review, Portal and Calendar are open to everyone on the client (they are not part of client roles). */

@@ -181,7 +181,7 @@ export function BankAccountPage({ books, id, filter }: { books: CompanyBooks; id
           </div>
         </div>
       )}
-      {b.kind === 'bank' && b.status === 'active' && <BankFeedCard books={books} id={id} onSynced={reload} />}
+      {books.unfinishedShown && b.kind === 'bank' && b.status === 'active' && <BankFeedCard books={books} id={id} onSynced={reload} />}
       {msg && <div className="notice">{msg}</div>}
       <div className="top" style={{ marginBottom: 10 }}>
         <div className="chips" role="tablist">

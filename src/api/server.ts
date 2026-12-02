@@ -25,6 +25,7 @@ import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
 import { registerGoLiveRoutes } from './goLive.js';
+import { hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
 import { registerOwnerRoutes } from './owner.js';
 import { registerReportRoutes } from './reports.js';
 import { registerPortalRoutes } from './portal.js';
@@ -120,6 +121,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return rows[0].role;
   }
 
+  registerFeatureGate(app);
   registerAuthRoutes(app, ctx);
 
   // ---------------------------------------------------------------- books
@@ -150,6 +152,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       // Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind.
       portal: (await db.query('SELECT portal_is_firm($1) AS firm, app_has_role($1, calendar_roles()) AS "calendarEdit", app_firm_kind() AS "tenantKind"', [id])).rows[0],
       canPost: POSTING_ROLES.includes(role), canLock: role === 'partner',
+      hiddenPages: await hiddenPages(db, id), unfinishedShown: showUnfinished(),
       accounts: accounts.rows, costCentres: costCentres.rows, periods: periods.rows,
     };
   }));

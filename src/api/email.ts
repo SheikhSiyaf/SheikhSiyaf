@@ -1,5 +1,6 @@
 // Email routes: send a document to the customer, links to view it, the emails sent, retry; the public document page
 // behind a link; and "forgot password" (no sign-in needed for the last two).
+import { showUnfinished } from '../books/hiddenFeatures.js';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
@@ -33,7 +34,7 @@ export function registerEmailRoutes(app: FastifyInstance, { as, pool, opts }: Ct
     const r = (await pool.query('SELECT document_public($1) AS d', [E.hashLinkToken(String(req.params.token))])).rows[0]?.d;
     if (!r) throw new HttpError(404, 'This link has expired or was withdrawn. Ask the sender for a new one.', 'err.linkInvalid');
     await pool.query('SELECT * FROM document_link_open($1)', [E.hashLinkToken(String(req.params.token))]);
-    return r;
+    return showUnfinished() ? r : { ...r, payOnline: false };   // no "Pay online" button while online payments are hidden
   });
 
   // Forgotten password: always the same answer, so it does not tell whether the address has an account.

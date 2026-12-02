@@ -79,8 +79,9 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   const mod = moduleOf(modKey ?? 'Home');
   const b = books.data;
   const perms = b?.access?.permissions;
+  const hide = b?.hiddenPages ?? [];
   // The page asked for, or the first one in the menu that this job title may open (pages need not be in the menu to be opened).
-  const sub = subsFor(mod, perms).find((s) => s.key === subKey) ?? menuSubs(mod, perms)[0] ?? mod.subs[0];
+  const sub = subsFor(mod, perms, hide).find((s) => s.key === subKey) ?? menuSubs(mod, perms, hide)[0] ?? mod.subs[0];
   const subBlocked = Boolean(b?.access && sub && mod.subs.find((s) => s.key === subKey && s.needs && accessTo(perms, s.needs) === 'none'));
   const goModule = (m: string, s?: string) => navigate(`/c/${companyId}/${m}${s ? `/${s}` : ''}`);
   const title = mod.key === 'Home' ? t('home.greeting', { name: me.user.name.split(' ')[0]! })
@@ -104,7 +105,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   // The menu lists a module's main pages; the page you are on is listed too, even when it is one of the others.
   const subMenu = (m: (typeof NAV)[number], where: 'side' | 'top') => m.subs.length > 0 && (
     <div className={where === 'side' ? 'subnav' : 'subtabs'} role="navigation" aria-label={t(`mod.${m.key}` as Key)}>
-      {subsFor(m, perms).filter((s) => s.menu || (m.key === mod.key && s.key === sub?.key)).map((s, i, all) => (
+      {subsFor(m, perms, hide).filter((s) => s.menu || (m.key === mod.key && s.key === sub?.key)).map((s, i, all) => (
         <Fragment key={s.key}>
         {where === 'side' && s.cap && all.findIndex((x) => x.cap) !== -1 && <div className="subcap">{t(`subg.${s.cap}` as Key)}</div>}
         <button className={`${m.key === mod.key && s.key === sub?.key ? 'on' : ''} ${s.built ? '' : 'soon'}`}
@@ -150,10 +151,10 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
           </TopControls>
         </div>
         {subMenu(mod, 'top')}
-        {b && moreSubs(mod, perms).length > 0 && (
+        {b && moreSubs(mod, perms, hide).length > 0 && (
           <div className="morelinks" id="more-links" role="navigation" aria-label={t('more.in', { module: t(`mod.${mod.key}` as Key) })}>
             <span className="mut small">{t('more.in', { module: t(`mod.${mod.key}` as Key) })}</span>
-            {moreSubs(mod, perms).map((s) => (
+            {moreSubs(mod, perms, hide).map((s) => (
               <button key={s.key} className={s.key === sub?.key ? 'on' : ''} aria-current={s.key === sub?.key ? 'page' : undefined} onClick={() => goModule(mod.key, s.key)}>{t(`sub.${s.key}` as Key)}</button>
             ))}
           </div>

@@ -39,7 +39,7 @@ export function QuickSearch({ books }: { books: CompanyBooks }) {
     return () => { live = false; clearTimeout(h); };
   }, [q, books.company.id]);
   const pages = useMemo(() => navFor(books.company.modules, books.access?.permissions, hiddenFor(books.portal?.tenantKind))
-    .flatMap((m) => [{ m: m.key, s: undefined as string | undefined }, ...subsFor(m, books.access?.permissions).map((s) => ({ m: m.key, s: s.key }))]), [books]);
+    .flatMap((m) => [{ m: m.key, s: undefined as string | undefined }, ...subsFor(m, books.access?.permissions, books.hiddenPages ?? []).map((s) => ({ m: m.key, s: s.key }))]), [books]);
   const needle = q.trim().toLowerCase();
   const hits: Hit[] = [];
   if (needle) {

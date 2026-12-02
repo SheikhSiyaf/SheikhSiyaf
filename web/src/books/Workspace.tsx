@@ -20,6 +20,7 @@ import { ZatcaMonitor } from '../sales/ZatcaMonitor.tsx';
 import { Approvals as ApprovalsHub } from '../approvals/Approvals.tsx';
 import { CashForecast } from './Forecast.tsx';
 import { ImportData } from './ImportData.tsx';
+import { GoLive } from './GoLive.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 import { Overview } from '../sales/Overview.tsx';
 import { ContactList, ContactPage } from '../sales/Contacts.tsx';
@@ -204,6 +205,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'chart-of-accounts') return <ChartOfAccounts books={books} onChanged={reloadBooks} />;
       if (sub === 'currencies') return <CurrencyRates books={books} />;
       if (sub === 'fx-revaluation') return <CurrencyRevaluation books={books} />;
+      if (sub === 'go-live') return <GoLive books={books} />;
       if (sub === 'import-data') return <ImportData key={item ?? ''} books={books} initial={item} />;
       if (sub === 'cost-centres-setup') return <CostCentres books={books} onChanged={reloadBooks} />;
       if (sub === 'general-ledger') return <GeneralLedger key={item ?? ''} books={books} initial={item} />;

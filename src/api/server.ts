@@ -24,6 +24,7 @@ import { registerStockRoutes } from './stock.js';
 import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
+import { registerGoLiveRoutes } from './goLive.js';
 import { registerOwnerRoutes } from './owner.js';
 import { registerReportRoutes } from './reports.js';
 import { registerPortalRoutes } from './portal.js';
@@ -299,6 +300,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerHrmRoutes(app, ctx);
   registerCrmRoutes(app, ctx);
   registerReviewRoutes(app, ctx);
+  registerGoLiveRoutes(app, ctx);
   registerOwnerRoutes(app, ctx);
   registerReportRoutes(app, ctx);
   registerPortalRoutes(app, ctx);

@@ -3231,6 +3231,7 @@ function yeReopenM(id: string, reason: string) {
   if (y.entryId) { const p = db.periods.find((x) => x.companyId === y.companyId && y.endDate >= x.startDate && y.endDate <= x.endDate); const was = p?.lockedAt ?? null; if (p) p.lockedAt = null; reverse(session!, y.entryId, y.endDate); if (p) p.lockedAt = was; }
 }
 routes.push(
+  ['GET', /^\/api\/companies\/([\w-]+)\/go-live$/, () => ({ state: 'not_started', goLiveDate: null, targetDate: null, daysLeft: null, signedAt: null, returnedNote: null, steps: [], report: null })],
   ['GET', /^\/api\/companies\/([\w-]+)\/year-end$/, (m) => yearsM(inCo(m[1]!))],
   ['GET', /^\/api\/companies\/([\w-]+)\/year-end\/preview$/, (m, _b, q) => yePreviewM(inCo(m[1]!), String(q.get('end') ?? ''))],
   ['POST', /^\/api\/companies\/([\w-]+)\/year-end\/close$/, (m, b) => yeCloseM(inCo(m[1]!), String(b?.end ?? ''))],

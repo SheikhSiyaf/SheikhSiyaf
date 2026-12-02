@@ -175,6 +175,34 @@ describe('Both languages and a phone', () => {
   });
 });
 
+describe('Migration and go-live', () => {
+  it('starts a migration, shows the steps and the Migration Report, fits a phone and reads right to left in Arabic', async () => {
+    await page.goto(`${BASE}/c/${company}/Ledger/go-live`, { waitUntil: 'networkidle' });
+    await waitForText(page, 'Plan your move');
+    await page.locator('#golive-date').fill('2027-01-01');
+    await page.locator('#golive-target').fill('2026-12-20');
+    await page.locator('#golive-start').click();
+    await waitForText(page, 'Migration in progress');
+    expect(await page.locator('#golive-steps li').count()).toBe(7);
+    const rep = await page.locator('#golive-report').innerText();
+    expect(rep).toContain('Migration Report');
+    expect((await db.query('SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1', [company])).rows[0]).toEqual({ status: 'migrating', d: '2027-01-01' });
+    // A report that is not ready cannot be sent for sign-off.
+    if (await page.locator('#golive-problems').count()) expect(await page.locator('#golive-submit').isDisabled()).toBe(true);
+    const { page: phone } = await newPage(390);
+    await signIn(phone, accountant);
+    await phone.goto(`${BASE}/c/${company}/Ledger/go-live`, { waitUntil: 'networkidle' });
+    await waitForText(phone, 'Migration in progress');
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
+    expect(await page.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await page.locator('#golive-report').innerText()).toContain('تقرير الترحيل');
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
+  });
+});
+
 describe('One company cannot reach another', () => {
   it('changing the company in the address, or the document id in a request, is refused', async () => {
     const { page: intruder } = await newPage();

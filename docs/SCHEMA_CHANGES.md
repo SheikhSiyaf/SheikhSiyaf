@@ -884,3 +884,14 @@ Connecting to ZATCA Production needs the host switch (`ZATCA_PRODUCTION=on`) and
 | `before_einvoice_settings_change()` rewritten: setting or changing `production_allowed` raises "Only the platform owner can do this." unless the signed-in user is the platform owner (or no user is signed in, the database owner) | A company's partner, staff or client cannot switch real invoicing on for themselves. |
 | New function `set_einvoice_production_allowed(company, allowed)` (SECURITY DEFINER; platform owner only; execute granted to `nusuh_app`) | The owner has no row-level access to a company's rows and that is not weakened; this is the one thing the owner may do there. |
 | No change to row-level security or the audit trigger | The column is on `einvoice_settings`, which already has both; changes are in the audit log. |
+
+
+## 0106 migration and go-live
+
+A company moves from its old books in steps, proves the opening figures with a Migration Report, and goes live when a second person signs off. Going live locks every period before the go-live date.
+
+| Change | Why |
+|---|---|
+| New table `go_live` (one row per company: status migrating / submitted / live, go-live date (first of a month), target date, who submitted and signed and when, the report as signed) with row-level security (read for the company's members), the audit trigger, no delete, select-only grant | The state of the move, kept and audited. Rows change only through the functions below. |
+| New functions `go_live_start`, `go_live_submit`, `go_live_return`, `go_live_approve` (SECURITY DEFINER, execute granted to `nusuh_app`) | Staff who can post start and submit; only a partner or reviewer sends back or signs off, and never the person who submitted. Approval sets the company live and locks every period before the go-live date (existing periods locked, gaps filled with locked periods; refuses a period that crosses the date). |
+| No change to the ledger, posted entries or other tables' policies | Locking uses the existing `periods` rule that already rejects postings. |

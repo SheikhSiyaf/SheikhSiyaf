@@ -5,7 +5,7 @@ import { fmt, toMinor, fromMinor } from '../money.ts';
 import { today, queryDate } from '../router.ts';
 import { ErrorNote, Loading } from '../ui.tsx';
 import { Aged } from '../sales/Aged.tsx';
-import { AccountLink, PnlStatement } from './Statements.tsx';
+import { PnlStatement, TreeName, useTree } from './Statements.tsx';
 
 interface TB { asOf: string; rows: { accountId: string; code: string; name: string; nameAr: string | null; debit: string; credit: string }[] }
 interface PnlRow { income: string; expense: string; profit: string }
@@ -24,6 +24,7 @@ export function Reports({ books, sub }: { books: CompanyBooks; sub: string }) {
   const tb = useApi<TB>(sub === 'trial-balance' && asOf ? `/api/companies/${id}/reports/trial-balance?asOf=${asOf}` : null);
   const pnl = useApi<PNL>(sub !== 'trial-balance' && from && to ? `/api/companies/${id}/reports/profit-and-loss?from=${from}&to=${to}` : null);
 
+  const tree = useTree(books);
   const dr = tb.data?.rows.reduce((s, r) => s + toMinor(r.debit), 0n) ?? 0n;
   const cr = tb.data?.rows.reduce((s, r) => s + toMinor(r.credit), 0n) ?? 0n;
   const ccSum = pnl.data?.byCostCentre.reduce((s, r) => s + toMinor(r.profit), 0n);
@@ -44,11 +45,11 @@ export function Reports({ books, sub }: { books: CompanyBooks; sub: string }) {
             <table>
               <thead><tr><th>{t('journal.account')}</th><th className="num">{t('debit')}</th><th className="num">{t('credit')}</th></tr></thead>
               <tbody>
-                {tb.data.rows.map((r) => (
-                  <tr key={r.accountId}>
-                    <td><AccountLink books={books} l={r} /></td>
-                    <td className="num ltr">{toMinor(r.debit) ? fmt(r.debit) : ''}</td>
-                    <td className="num ltr">{toMinor(r.credit) ? fmt(r.credit) : ''}</td>
+                {tree.rows(tb.data.rows.map((r) => r.accountId), (id) => { const r = tb.data!.rows.find((x) => x.accountId === id)!; return [toMinor(r.debit), toMinor(r.credit)]; }).map((r) => (
+                  <tr key={r.id}>
+                    <TreeName books={books} row={r} l={tb.data!.rows.find((x) => x.accountId === r.id)} toggle={tree.toggle} />
+                    <td className="num ltr">{r.shown[0] ? fmt(fromMinor(r.shown[0])) : ''}</td>
+                    <td className="num ltr">{r.shown[1] ? fmt(fromMinor(r.shown[1])) : ''}</td>
                   </tr>
                 ))}
                 <tr className="total"><td>{t('total')}</td><td className="num ltr">{fmt(fromMinor(dr))}</td><td className="num ltr">{fmt(fromMinor(cr))}</td></tr>

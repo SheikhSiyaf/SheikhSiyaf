@@ -1,6 +1,7 @@
 // Statements: owner summary (one page), balance sheet, cash flow, the P&L in columns, and the VAT return worksheet.
 // Every account name opens its ledger (drill-down to the transactions).
 import { useState, type ReactNode } from 'react';
+import { treeRows, visibleRows, type TreeRow } from './accountTree.ts';
 import { useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, toMinor, fromMinor } from '../money.ts';
@@ -22,6 +23,34 @@ export function AccountLink({ books, l }: { books: CompanyBooks; l: { accountId:
   const local = useLocalName();
   const go = useGo(books.company.id);
   return <button className="link drill" onClick={() => go('Ledger', 'general-ledger', l.accountId)}>{local(l.name, l.nameAr)}</button>;
+}
+
+/** Parents with sub-accounts can be folded: open, a parent shows its own figures; folded, it shows everything under it. */
+export function useTree(books: CompanyBooks) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggle = (id: string) => setCollapsed((c) => { const n = new Set(c); if (!n.delete(id)) n.add(id); return n; });
+  /** The rows to draw, in tree order, each with the figures to show (minor units, one per column). */
+  const rows = (ids: string[], amountOf: (id: string) => bigint[]) => visibleRows(treeRows(ids, books.accounts, amountOf), collapsed)
+    .map((r) => ({ ...r, shown: r.hasChildren && collapsed.has(r.id) ? r.total : r.heading ? r.own.map(() => 0n) : r.own, folded: collapsed.has(r.id) }));
+  return { rows, toggle, collapsed };
+}
+export type ShownRow = TreeRow & { shown: bigint[]; folded: boolean };
+
+/** The name cell of a report line: indented by level, with a fold button on parents; a parent that is only a heading is not a link. */
+export function TreeName({ books, row, l, toggle }: { books: CompanyBooks; row: ShownRow; l?: { accountId: string; name: string; nameAr: string | null }; toggle: (id: string) => void }) {
+  const { t } = useI18n();
+  const local = useLocalName();
+  const acc = books.accounts.find((a) => a.id === row.id);
+  const line = l ?? (acc ? { accountId: acc.id, name: acc.name, nameAr: acc.nameAr } : { accountId: row.id, name: '', nameAr: null });
+  return (
+    <td className="indent" style={{ paddingInlineStart: 22 + row.level * 18 }}>
+      {row.hasChildren
+        ? <button className="link fold" aria-expanded={!row.folded} title={t(row.folded ? 'rep.expand' : 'rep.collapse')} onClick={() => toggle(row.id)}>{row.folded ? '▸' : '▾'}</button>
+        : row.level > 0 && <span className="fold-gap" />}
+      {row.heading ? <b>{local(line.name, line.nameAr)}</b> : <AccountLink books={books} l={line} />}
+      {row.hasChildren && row.folded && <span className="mut small" title={t('rep.inclSub')}> *</span>}
+    </td>
+  );
 }
 
 // ------------------------------------------------------------------ owner summary
@@ -102,6 +131,7 @@ export function BalanceSheet({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const [asOf, setAsOf] = useState(today());
   const [cmp, setCmp] = useState<'none' | 'month' | 'year'>('year');
+  const tree = useTree(books);
   const compareTo = cmp === 'month' ? prevMonthEnd(asOf) : cmp === 'year' ? `${+asOf.slice(0, 4) - 1}-12-31` : '';
   const r = useApi<{ current: Bs; compare: Bs | null }>(`/api/companies/${books.company.id}/reports/balance-sheet?asOf=${asOf}${compareTo ? `&compareTo=${compareTo}` : ''}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
@@ -110,11 +140,12 @@ export function BalanceSheet({ books }: { books: CompanyBooks }) {
   const other = (sec: string, id: string) => d?.compare?.sections[sec]?.find((l) => l.accountId === id)?.amount ?? (d?.compare ? '0.00' : null);
   const section = (sec: string, title: Key, total: Key, totKey: string) => {
     const ids = [...new Set([...(d!.current.sections[sec] ?? []), ...(d!.compare?.sections[sec] ?? [])].map((l) => l.accountId))];
-    const lineOf = (id: string) => d!.current.sections[sec]!.find((l) => l.accountId === id) ?? { ...d!.compare!.sections[sec]!.find((l) => l.accountId === id)!, amount: '0.00' };
+    const lineOf = (id: string) => d!.current.sections[sec]?.find((l) => l.accountId === id) ?? { ...d!.compare!.sections[sec]!.find((l) => l.accountId === id)!, amount: '0.00' };
+    const shown = tree.rows(ids, (id) => [toMinor(lineOf(id).amount), toMinor(other(sec, id) ?? '0')]);
     return (
       <>
         <tr className="section"><td colSpan={d!.compare ? 3 : 2}><b>{t(title)}</b></td></tr>
-        {ids.map((id) => { const l = lineOf(id); return <tr key={id}><td className="indent"><AccountLink books={books} l={l} /></td><td className="num"><Amt v={l.amount} /></td>{d!.compare && <td className="num mut"><Amt v={other(sec, id)} /></td>}</tr>; })}
+        {shown.map((r) => <tr key={r.id}><TreeName books={books} row={r} l={r.heading ? undefined : lineOf(r.id)} toggle={tree.toggle} /><td className="num"><Amt v={fromMinor(r.shown[0]!)} /></td>{d!.compare && <td className="num mut"><Amt v={fromMinor(r.shown[1]!)} /></td>}</tr>)}
         <tr className="subtotal"><td>{t(total)}</td><td className="num"><Amt v={d!.current.totals[totKey]} /></td>{d!.compare && <td className="num"><Amt v={d!.compare.totals[totKey]} /></td>}</tr>
       </>
     );
@@ -202,6 +233,7 @@ type Compare = 'none' | 'previous' | 'lastYear' | 'monthly';
 export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: string; to: string }) {
   const { t, lang } = useI18n();
   const [compare, setCompare] = useState<Compare>('none');
+  const tree = useTree(books);
   const r = useApi<{ columns: Pnl[] }>(`/api/companies/${books.company.id}/reports/pnl-columns?from=${from}&to=${to}&compare=${compare}`);
   const cols = r.data?.columns ?? [];
   const two = cols.length === 2 && compare !== 'monthly';
@@ -210,8 +242,13 @@ export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: s
   const ids = (g: string) => [...new Map(cols.flatMap((c) => c.lines.filter((l) => l.group === g)).map((l) => [l.accountId, l])).values()];
   const amt = (c: Pnl, id: string) => c.lines.find((l) => l.accountId === id)?.amount ?? '0.00';
   const variance = (a: string, b: string) => <><td className="num"><Amt v={change(a, b)} /></td><td className="num small">{changePct(a, b) === null ? '—' : `${changePct(a, b)! > 0 ? '+' : ''}${changePct(a, b)}%`}</td></>;
-  const lines = (g: string) => ids(g).map((l) => (
-    <tr key={l.accountId}><td className="indent"><AccountLink books={books} l={l} /></td>{cols.map((c, i) => <td key={i} className="num"><Amt v={amt(c, l.accountId)} /></td>)}{two && variance(amt(cols[0]!, l.accountId), amt(cols[1]!, l.accountId))}</tr>));
+  const lines = (g: string) => {
+    const known = ids(g);
+    return tree.rows(known.map((l) => l.accountId), (id) => cols.map((c) => toMinor(amt(c, id)))).map((r) => {
+      const v = r.shown.map(fromMinor);
+      return <tr key={r.id}><TreeName books={books} row={r} l={known.find((l) => l.accountId === r.id)} toggle={tree.toggle} />{v.map((x, i) => <td key={i} className="num"><Amt v={x} /></td>)}{two && variance(v[0]!, v[1]!)}</tr>;
+    });
+  };
   const head = (k: Key) => <tr className="section"><td colSpan={cols.length + (two ? 3 : 1)}><b>{t(k)}</b></td></tr>;
   const sub = (k: Key, f: keyof Pnl, cls = 'subtotal', loss?: Key) => {
     const v0 = String(cols[0]?.[f] ?? '0');

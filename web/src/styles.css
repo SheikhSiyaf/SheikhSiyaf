@@ -1138,3 +1138,5 @@ label.b:focus-within { outline: 2px solid var(--teal); outline-offset: 2px; }
 .mp-checktable input, .mp-checktable select { width: 100%; min-width: 0; }
 .mp-checktable tr.imp-bad td { background: var(--badbg); }
 @media (max-width: 720px) { .mp-pick .b { flex: 1 1 100%; justify-content: center; } }
+button.fold { padding: 0 6px 0 0; min-width: 18px; text-decoration: none; }
+.fold-gap { display: inline-block; width: 18px; }

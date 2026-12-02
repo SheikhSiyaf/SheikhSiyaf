@@ -203,6 +203,34 @@ describe('Migration and go-live', () => {
   });
 });
 
+describe('Sub-accounts in reports', () => {
+  it('the trial balance shows sub-accounts under their parent, folds them into the parent total, and the grand total does not change', async () => {
+    const mk = async (code: string, name: string, parentId?: string) => ((await call(page, `/api/companies/${company}/accounts`, { code, name, type: 'expense', parentId: parentId ?? null })).json as { id: string }).id;
+    const parent = await mk('6990', 'Zz Vehicles');
+    const car1 = await mk('6991', 'Zz Car one', parent);
+    const car2 = await mk('6992', 'Zz Car two', parent);
+    const day = new Date().toISOString().slice(0, 10);
+    for (const [acc, amt] of [[car1, '100.00'], [car2, '40.50']] as const) {
+      const r = await call(page, `/api/companies/${company}/entries`, { entryDate: day, memo: 'Fleet', lines: [{ accountId: acc, debit: amt }, { accountId: bank, credit: amt }] });
+      expect(r.status).toBe(200);
+    }
+    await page.goto(`${BASE}/c/${company}/Reports/trial-balance`, { waitUntil: 'networkidle' });
+    await waitForText(page, 'Zz Car one');
+    const rows = async () => (await page.locator('table tbody tr').allInnerTexts()).map((x) => x.replace(/\s+/g, ' '));
+    const flat = (await rows()).filter((x) => x.includes('Zz '));
+    expect(flat).toHaveLength(3);
+    expect(flat[0]).toContain('Zz Vehicles');
+    expect(flat[1]).toContain('Zz Car one'); expect(flat[1]).toContain('100.00');
+    expect(flat[2]).toContain('Zz Car two'); expect(flat[2]).toContain('40.50');
+    const total = (await rows()).find((x) => x.startsWith('Total'));
+    await page.locator('button.fold').first().click();
+    const folded = (await rows()).filter((x) => x.includes('Zz '));
+    expect(folded).toHaveLength(1);
+    expect(folded[0]).toContain('140.50');
+    expect((await rows()).find((x) => x.startsWith('Total'))).toBe(total);
+  });
+});
+
 describe('One company cannot reach another', () => {
   it('changing the company in the address, or the document id in a request, is refused', async () => {
     const { page: intruder } = await newPage();

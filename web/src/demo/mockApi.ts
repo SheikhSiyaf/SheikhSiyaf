@@ -2890,7 +2890,8 @@ function seedHrm(companyId: string, poster: string) {
     }
     if (rows.length > 1) {
       attImportM(companyId, { periodEnd: monthEndM(clockFrom), rows, fileName: 'time-clock.csv' });
-      if (absentDay) requestCorrM(companyId, { contactId: yusuf, kind: 'absence_to_leave', leaveKind: 'sick', dayFrom: absentDay, reason: 'Medical certificate from the clinic' });
+      // Early in the month the clock may hold a single day, on which nobody was marked absent yet: then there is nothing to correct (the demo must still start).
+      if (absentDay && hdb.days.some((d) => d.contactId === yusuf && d.day === absentDay && d.status === 'absent')) requestCorrM(companyId, { contactId: yusuf, kind: 'absence_to_leave', leaveKind: 'sick', dayFrom: absentDay, reason: 'Medical certificate from the clinic' });
     }
   }
   session = prev;
@@ -5348,6 +5349,7 @@ export function handle(method: string, url: string, body: unknown, actingTenant?
     return { status: 404, data: { error: 'Not found.', key: 'err.notFound' } };
   } catch (e) {
     if (e instanceof Fail) return { status: e.status, data: { error: e.message, key: e.key, details: e.details } };
+    console.error('demo mock failed', method, path, e);   // the screen only says "something went wrong"; this says where
     return { status: 500, data: { error: 'Something went wrong. Please try again.', key: 'err.server' } };
   }
 }

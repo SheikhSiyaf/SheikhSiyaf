@@ -14,7 +14,14 @@ const day = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : 
 const before = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
 
 export type State = 'not_started' | 'migrating' | 'submitted' | 'live';
-export interface Step { key: string; done: boolean; /** where in the books the step is done */ where: [string, string] | null }
+export type Phase = 'prepare' | 'setup' | 'import' | 'verify' | 'signoff' | 'golive';
+export interface Step {
+  key: string; phase: Phase;
+  /** auto: the books prove it. manual: a person ticks it. */
+  kind: 'auto' | 'manual'; who: 'accountant' | 'client' | 'reviewer'; optional?: boolean;
+  done: boolean; doneAt?: string | null;
+  /** where in the books the step is done */ where: [string, string] | null;
+}
 export interface Report {
   date: string;                               // the go-live date; the figures are as at the day before
   asOf: string;
@@ -68,30 +75,55 @@ export async function report(db: Db, companyId: string): Promise<Report> {
 
 export async function status(db: Db, companyId: string) {
   const g = await row(db, companyId);
-  const steps: Step[] = [];
   const facts = (await db.query(
-    `SELECT co.address <> 'To be completed in company settings' AS company,
+    `SELECT co.address <> 'To be completed in company settings' AS company, co.country,
         (SELECT count(*) FROM accounts WHERE company_id = $1)::int AS accounts,
         EXISTS (SELECT 1 FROM contacts WHERE company_id = $1 AND (is_customer OR is_supplier)) AS contacts,
         EXISTS (SELECT 1 FROM journal_entries WHERE company_id = $1) AS opening,
-        EXISTS (SELECT 1 FROM documents WHERE company_id = $1 AND is_opening) AS docs
+        EXISTS (SELECT 1 FROM documents WHERE company_id = $1 AND is_opening) AS docs,
+        EXISTS (SELECT 1 FROM einvoice_devices d WHERE d.company_id = $1 AND d.status = 'active') AS zatca
      FROM companies co WHERE co.id = $1`, [companyId])).rows[0];
+  const ticks = new Map((await db.query('SELECT key, done, done_at AS "doneAt" FROM go_live_ticks WHERE company_id = $1', [companyId])).rows.map((r) => [r.key as string, r]));
   const rep = g && g.status !== 'live' ? await report(db, companyId) : (g?.report as Report | null) ?? null;
   const live = g?.status === 'live', submitted = g?.status === 'submitted' || live;
-  steps.push({ key: 'company', done: Boolean(facts.company), where: ['Settings', 'company'] });
-  steps.push({ key: 'chart', done: facts.accounts > 0, where: ['Ledger', 'chart-of-accounts'] });
-  steps.push({ key: 'contacts', done: Boolean(facts.contacts), where: ['Ledger', 'import-data'] });
-  steps.push({ key: 'opening', done: Boolean(facts.opening), where: ['Ledger', 'import-data'] });
-  steps.push({ key: 'open_documents', done: Boolean(facts.docs), where: ['Ledger', 'import-data'] });
-  steps.push({ key: 'report', done: Boolean(rep?.ok) || submitted, where: null });
-  steps.push({ key: 'signoff', done: live, where: null });
+  const auto = (key: string, phase: Phase, done: boolean, where: [string, string] | null, who: Step['who'] = 'accountant'): Step => ({ key, phase, kind: 'auto', who, done, where });
+  const manual = (key: string, phase: Phase, where: [string, string] | null, who: Step['who'] = 'accountant', optional = false): Step => {
+    const t = ticks.get(key);
+    return { key, phase, kind: 'manual', who, optional: optional || undefined, done: Boolean(t?.done), doneAt: t?.done ? t.doneAt : null, where };
+  };
+  const steps: Step[] = [
+    auto('plan', 'prepare', Boolean(g), null),
+    manual('old_reports', 'prepare', null),
+    manual('users', 'prepare', null),
+    auto('company', 'prepare', Boolean(facts.company), ['Settings', 'company']),
+    auto('chart', 'setup', facts.accounts > 0, ['Ledger', 'chart-of-accounts']),
+    manual('bank', 'setup', ['Bank', 'accounts']),
+    auto('contacts', 'import', Boolean(facts.contacts), ['Ledger', 'import-data']),
+    manual('items', 'import', ['Ledger', 'import-data'], 'accountant', true),
+    auto('opening', 'import', Boolean(facts.opening), ['Ledger', 'import-data']),
+    auto('open_documents', 'import', Boolean(facts.docs), ['Ledger', 'import-data']),
+    manual('vat_opening', 'import', null),
+    auto('report', 'verify', Boolean(rep?.ok) || submitted, null),
+    manual('client_check', 'verify', null, 'client'),
+    auto('submit', 'signoff', submitted, null),
+    auto('signoff', 'signoff', live, null, 'reviewer'),
+  ];
+  if (facts.country === 'SA') steps.push(auto('zatca', 'golive', Boolean(facts.zatca), ['Sales', 'e-invoicing']));
+  const required = steps.filter((x) => !x.optional);
+  const progress = { done: required.filter((x) => x.done).length, total: required.length };
   const target = day(g?.target_date);
   const daysLeft = target && !live ? Math.ceil((Date.parse(`${target}T00:00:00Z`) - Date.now()) / 86400000) : null;
   return {
     state: (g?.status ?? 'not_started') as State, goLiveDate: day(g?.go_live_date), targetDate: target, daysLeft,
     startedAt: g?.started_at ?? null, submittedAt: g?.submitted_at ?? null, signedAt: g?.signed_at ?? null, returnedNote: g?.returned_note ?? null,
-    submittedBy: g?.submitted_by ?? null, steps, report: rep,
+    submittedBy: g?.submitted_by ?? null, steps, progress, complete: progress.done === progress.total, report: rep,
   };
+}
+
+/** Tick or untick an item that only a person can vouch for. */
+export async function tick(db: Db, companyId: string, key: string, done: boolean) {
+  try { await db.query('SELECT go_live_tick($1, $2, $3)', [companyId, key, done]); }
+  catch (e) { throw friendly(e); }
 }
 
 export async function start(db: Db, companyId: string, b: { goLiveDate?: string; targetDate?: string | null }) {
@@ -126,6 +158,9 @@ export async function approve(db: Db, companyId: string) {
 /** The database's plain-language refusals, passed on with a key the screen can translate. */
 function friendly(e: unknown): unknown {
   const m = String((e as Error)?.message ?? '');
+  if (/Start the migration first/.test(m)) return new HttpError(400, m, 'err.goLiveNotStarted');
+  if (/proved by the books/.test(m)) return new HttpError(400, m, 'err.goLiveAutoItem');
+  if (/cannot change the checklist/.test(m)) return new HttpError(403, m, 'err.goLiveRole');
   if (/already live/.test(m)) return new HttpError(400, m, 'err.goLiveLive');
   if (/Someone else/.test(m)) return new HttpError(403, m, 'err.goLiveSelf');
   if (/Only a partner|cannot (start|submit)/.test(m)) return new HttpError(403, m, 'err.goLiveRole');

@@ -913,3 +913,12 @@ An account can sit under a parent account of the same type, up to three levels. 
 | Function `owner_overview()` (SECURITY DEFINER, owner only, read only) returns counts and money totals across customers: customers, trials, subscription invoices per currency, support, e-invoicing, go-live | The owner dashboard. Counts and totals only; no names, emails or books. |
 | Function `owner_health()` (same protections) returns database size, migrations applied, email and e-invoice queues, expiring certificates, locked sign-ins and job runs | The System health section. |
 | No new tables; no change to row-level security, journal entries or the audit trigger | The owner still cannot read other tables directly. |
+
+## 0109 go-live checklist
+
+| Change | Why |
+|---|---|
+| Table `go_live_ticks` (company_id, key, done, done_by, done_at), row-level security by company, audit trigger, no-delete trigger | Items no screen can prove (old reports received, users invited, bank agreed, opening VAT checked, client review, stock list) are ticked by a person; unticking sets `done` to false. |
+| Function `go_live_tick(company, key, done)` (SECURITY DEFINER): posting roles only, the migration must have started, only the six manual keys | Role and order are checked in the database. |
+| No change to journal entries, periods, locks or row-level security elsewhere | The checklist records progress only. |
+

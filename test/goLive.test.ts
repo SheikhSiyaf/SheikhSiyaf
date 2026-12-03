@@ -25,7 +25,43 @@ describe('Starting the migration', () => {
     await as(f.staff, (db) => G.start(db, f.a.id, { goLiveDate: GO_LIVE, targetDate: '2026-01-20' }));
     const s = await as(f.staff, (db) => G.status(db, f.a.id));
     expect(s).toMatchObject({ state: 'migrating', goLiveDate: GO_LIVE, targetDate: '2026-01-20' });
-    expect(s.steps.map((x) => x.key)).toEqual(['company', 'chart', 'contacts', 'opening', 'open_documents', 'report', 'signoff']);
+    expect(s.steps.map((x) => x.key)).toEqual(['plan', 'old_reports', 'users', 'company', 'chart', 'bank', 'contacts', 'items', 'opening', 'open_documents', 'vat_opening', 'report', 'client_check', 'submit', 'signoff', 'zatca']);
+    // Grouped in the order the work happens, each item says who does it and whether the books prove it or a person ticks it.
+    expect([...new Set(s.steps.map((x) => x.phase))]).toEqual(['prepare', 'setup', 'import', 'verify', 'signoff', 'golive']);
+    expect(s.steps.find((x) => x.key === 'plan')).toMatchObject({ done: true, kind: 'auto' });
+    expect(s.steps.find((x) => x.key === 'old_reports')).toMatchObject({ done: false, kind: 'manual', who: 'accountant' });
+    expect(s.steps.find((x) => x.key === 'items')).toMatchObject({ optional: true });
+    expect(s.progress).toMatchObject({ done: expect.any(Number), total: 15 });   // the optional item is not counted
+    expect(s.complete).toBe(false);
+  });
+});
+
+describe('Items a person ticks', () => {
+  const step = async (key: string) => (await as(f.staff, (db) => G.status(db, f.a.id))).steps.find((x) => x.key === key)!;
+  it('a person ticks and unticks a manual item; it records when, and it is in the audit log', async () => {
+    await as(f.staff, (db) => G.tick(db, f.a.id, 'old_reports', true));
+    expect(await step('old_reports')).toMatchObject({ done: true, kind: 'manual' });
+    expect((await step('old_reports')).doneAt).toBeTruthy();
+    await as(f.staff, (db) => G.tick(db, f.a.id, 'old_reports', false));
+    expect((await step('old_reports')).done).toBe(false);
+    const n = (await owner.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'go_live_ticks'`, [f.a.id])).rows[0].n;
+    expect(n).toBeGreaterThanOrEqual(2);
+  });
+  it('only a manual item can be ticked: not an automatic one, not an unknown one; a viewer cannot tick', async () => {
+    await expect(as(f.staff, (db) => G.tick(db, f.a.id, 'chart', true))).rejects.toThrow(/proved by the books|automatic/i);
+    await expect(as(f.staff, (db) => G.tick(db, f.a.id, 'nonsense', true))).rejects.toThrow();
+    await expect(as(f.a.clientViewer, (db) => G.tick(db, f.a.id, 'users', true))).rejects.toThrow();
+  });
+  it('ticks cannot be made before the migration has started, and another company never sees them', async () => {
+    await expect(as(f.partner, (db) => G.tick(db, f.b.id, 'users', true))).rejects.toThrow(/start the migration/i);
+    await as(f.staff, (db) => G.tick(db, f.a.id, 'users', true));
+    expect((await as(f.staff, (db) => db.query('SELECT 1 FROM go_live_ticks WHERE company_id = $1', [f.b.id]))).rows).toHaveLength(0);
+  });
+  it('the submit item follows the real state, and the list is complete only when every required item is done', async () => {
+    expect((await step('submit')).done).toBe(false);
+    const s = await as(f.staff, (db) => G.status(db, f.a.id));
+    expect(s.complete).toBe(false);
+    expect(s.progress.done).toBeLessThan(s.progress.total);
   });
 });
 
@@ -87,6 +123,10 @@ describe('Sign-off and going live', () => {
     await as(f.reviewer, (db) => G.approve(db, f.a.id));
     expect((await row())).toMatchObject({ status: 'live' });
     expect((await as(f.staff, (db) => G.status(db, f.a.id))).state).toBe('live');
+    const live = await as(f.staff, (db) => G.status(db, f.a.id));
+    expect(live.steps.find((x) => x.key === 'submit')!.done).toBe(true);
+    expect(live.steps.find((x) => x.key === 'signoff')!.done).toBe(true);
+    expect(live.steps.find((x) => x.key === 'zatca')!.done).toBe(false);   // no device connected in this test
     await expect(as(f.staff, (db) => postEntry(db, sale(f.a, '2025-06-15', '1.00')))).rejects.toThrow(/period is locked/);
     await expect(as(f.partner, (db) => postEntry(db, sale(f.a, '2026-01-31', '1.00')))).rejects.toThrow(/period is locked/);
     await expect(as(f.staff, (db) => postEntry(db, sale(f.a, GO_LIVE, '1.00')))).resolves.toBeDefined();   // the go-live day itself is open

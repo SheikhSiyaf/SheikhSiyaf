@@ -22,5 +22,7 @@ export function registerGoLiveRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P }>('/api/companies/:id/go-live/submit', async (req) => inCompany(req, req.params.id, async (db, c) => { await G.submit(db, c); return ok; }));
   app.post<{ Params: P; Body: { note?: string } }>('/api/companies/:id/go-live/return',
     async (req) => inCompany(req, req.params.id, async (db, c) => { await G.returnForFixes(db, c, String(req.body?.note ?? '')); return ok; }));
+  app.post<{ Params: P; Body: { key?: string; done?: boolean } }>('/api/companies/:id/go-live/tick',
+    async (req) => inCompany(req, req.params.id, async (db, c) => { await G.tick(db, c, String(req.body?.key ?? ''), req.body?.done !== false); return ok; }));
   app.post<{ Params: P }>('/api/companies/:id/go-live/approve', async (req) => inCompany(req, req.params.id, async (db, c) => { await G.approve(db, c); return ok; }));
 }

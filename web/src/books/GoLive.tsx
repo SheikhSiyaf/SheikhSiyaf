@@ -11,7 +11,8 @@ interface Report { date: string; asOf: string; trial: { debit: string; credit: s
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   problems: string[]; ok: boolean }
 interface Status { state: 'not_started' | 'migrating' | 'submitted' | 'live'; goLiveDate: string | null; targetDate: string | null; daysLeft: number | null;
-  signedAt: string | null; returnedNote: string | null; steps: { key: string; done: boolean; where: [string, string] | null }[]; report: Report | null }
+  signedAt: string | null; returnedNote: string | null; steps: Step[]; progress: { done: number; total: number }; complete: boolean; report: Report | null }
+interface Step { key: string; phase: string; kind: 'auto' | 'manual'; who: 'accountant' | 'client' | 'reviewer'; optional?: boolean; done: boolean; doneAt?: string | null; where: [string, string] | null }
 
 export function GoLive({ books }: { books: CompanyBooks }) {
   const { t, has } = useI18n();
@@ -27,6 +28,7 @@ export function GoLive({ books }: { books: CompanyBooks }) {
     try { await api(`${base}/${path}`, { body }); setMsg({ ok }); setSure(false); setReturning(false); setNote(''); st.reload(); }
     catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
+  const tick = (key: string, done: boolean) => run('tick', { key, done }, 'golive.saved');
   if (st.error) return <ErrorNote error={st.error} onRetry={st.reload} />;
   if (!st.data) return <Loading />;
   const s = st.data, canSign = Boolean(books.review?.canSignOff);
@@ -59,16 +61,30 @@ export function GoLive({ books }: { books: CompanyBooks }) {
           {left && <p className="small" id="golive-left">{left}</p>}
           {s.state === 'live' && s.signedAt && s.goLiveDate && <p className="small">{t('golive.liveOn', { date: s.signedAt.slice(0, 10), from: s.goLiveDate })}</p>}
           {s.returnedNote && s.state === 'migrating' && <div className="notice warn small">{t('golive.returnedNote', { note: s.returnedNote })}</div>}
-          <h4>{t('golive.steps')}</h4>
-          <ol className="steps" id="golive-steps">
-            {s.steps.map((x) => (
-              <li key={x.key} className={x.done ? 'done' : ''}>
-                <b>{t(`golive.step.${x.key}` as Key)}</b> <span className={`badge ${x.done ? 'good' : 'warn'}`}>{x.done ? t('golive.done') : t('golive.todo')}</span>
-                <div className="mut small">{t(`golive.step.${x.key}.hint` as Key)}</div>
-                {x.where && s.state === 'migrating' && <button className="link" onClick={() => go(x.where![0], x.where![1])}>{t('golive.open')}</button>}
-              </li>
+          <h4>{t('golive.steps')} <span className="badge" id="golive-progress">{t('golive.progress', { done: s.progress.done, total: s.progress.total })}</span></h4>
+          <div className="mut small" aria-hidden><progress value={s.progress.done} max={s.progress.total} style={{ width: '100%' }} /></div>
+          {s.complete && <div className="notice good small" id="golive-complete">{t('golive.complete')}</div>}
+          <div id="golive-steps">
+            {[...new Set(s.steps.map((x) => x.phase))].map((ph) => (
+              <div key={ph} className="phase" data-phase={ph}>
+                <h5>{t(`golive.phase.${ph}` as Key)}</h5>
+                <ol className="steps">
+                  {s.steps.filter((x) => x.phase === ph).map((x) => (
+                    <li key={x.key} className={x.done ? 'done' : ''} data-step={x.key}>
+                      {x.kind === 'manual' && s.state !== 'submitted'
+                        ? <label><input type="checkbox" checked={x.done} onChange={(e) => void tick(x.key, e.target.checked)} /> <b>{t(`golive.step.${x.key}` as Key)}</b></label>
+                        : <><span aria-hidden>{x.done ? '☑' : '☐'}</span> <b>{t(`golive.step.${x.key}` as Key)}</b></>}
+                      {' '}<span className={`badge ${x.done ? 'good' : 'warn'}`}>{x.done ? t('golive.done') : x.optional ? t('golive.optional') : t('golive.todo')}</span>
+                      <span className="badge">{t(`golive.who.${x.who}` as Key)}</span>
+                      <div className="mut small">{t(`golive.step.${x.key}.hint` as Key)}</div>
+                      {x.done && x.doneAt && <div className="mut small">{t('golive.tickedOn', { date: x.doneAt.slice(0, 10) })}</div>}
+                      {x.where && s.state === 'migrating' && <button className="link" onClick={() => go(x.where![0], x.where![1])}>{t('golive.open')}</button>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
             ))}
-          </ol>
+          </div>
         </div>
       )}
 

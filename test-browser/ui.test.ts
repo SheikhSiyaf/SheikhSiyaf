@@ -183,7 +183,14 @@ describe('Migration and go-live', () => {
     await page.locator('#golive-target').fill('2026-12-20');
     await page.locator('#golive-start').click();
     await waitForText(page, 'Migration in progress');
-    expect(await page.locator('#golive-steps li').count()).toBe(7);
+    expect(await page.locator('#golive-steps li').count()).toBe(16);
+    expect(await page.locator('#golive-steps .phase').count()).toBe(6);
+    // A person ticks an item the books cannot prove; the progress counter moves and the tick is kept.
+    const before = await page.locator('#golive-progress').innerText();
+    await page.locator('[data-step="old_reports"] input[type=checkbox]').click();
+    await page.waitForFunction((b: string) => document.querySelector('#golive-progress')!.textContent !== b, before);
+    expect((await db.query(`SELECT done FROM go_live_ticks WHERE company_id = $1 AND key = 'old_reports'`, [company])).rows[0]).toEqual({ done: true });
+    expect(await page.locator('[data-step="old_reports"]').innerText()).toContain('Ticked on');
     const rep = await page.locator('#golive-report').innerText();
     expect(rep).toContain('Migration Report');
     expect((await db.query('SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1', [company])).rows[0]).toEqual({ status: 'migrating', d: '2027-01-01' });

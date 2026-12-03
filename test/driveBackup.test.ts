@@ -260,15 +260,20 @@ describe('what the backup job really sends', () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD']).toString().trim();
     const versions = r.live('per_version');
-    expect(versions).toHaveLength(1);
-    expect(versions[0]!.name).toMatch(new RegExp(`^nusuh-books-source-\\d{4}-\\d{2}-\\d{2}-${sha}\\.zip$`));
+    // The source zip is one file, or pieces (.part00, .part01 ...) once it passes the 3 MB limit; the pieces joined are the zip.
+    const pieces = versions.filter((v) => /^nusuh-books-source-/.test(v.name)).sort((a, b) => a.name.localeCompare(b.name));
+    expect(pieces.length).toBeGreaterThanOrEqual(1);
+    if (pieces.length === 1) expect(pieces[0]!.name).toMatch(new RegExp(`^nusuh-books-source-\\d{4}-\\d{2}-\\d{2}-${sha}\\.zip$`));
+    else pieces.forEach((v, i) => expect(v.name).toMatch(new RegExp(`^nusuh-books-source-\\d{4}-\\d{2}-\\d{2}-${sha}\\.zip\\.part${String(i).padStart(2, '0')}$`)));
     const zip = join(work, 'source.zip');
-    writeFileSync(zip, versions[0]!.bytes);
+    writeFileSync(zip, Buffer.concat(pieces.map((v) => v.bytes)));
     const names = execFileSync('unzip', ['-Z1', zip], { maxBuffer: 1 << 26 }).toString().split('\n').filter(Boolean);
     expect(names).toContain('package.json');
     expect(names).toContain('src/config.ts');
     expect(names.filter((n) => n === '.env' || n.startsWith('node_modules/') || n.startsWith('dist/') || n.endsWith('.pem') || n.startsWith('marketing-screens/'))).toEqual([]);
-    expect(r.live('software').map((f) => f.name)).toEqual(['nusuh-books-source-latest.zip']);
+    // Known limit: over 3 MB the per_version copy goes in pieces, but the single "latest" copy cannot be replaced in pieces: it is skipped and the log says so.
+    if (pieces.length === 1) expect(r.live('software').map((f) => f.name)).toEqual(['nusuh-books-source-latest.zip']);
+    else { expect(r.live('software')).toHaveLength(0); expect(lines.some((l) => /^skipped\s+software\/nusuh-books-source-latest\.zip/.test(l))).toBe(true); }
     expect(r.live('documents').map((f) => f.name)).toEqual(expect.arrayContaining(['ADVISOR_BRIEF.md', 'DECISIONS.md', 'SCHEMA_CHANGES.md']));
     for (const f of r.files) expect(f.bytes.includes(SECRET)).toBe(false);
   }, 60_000);

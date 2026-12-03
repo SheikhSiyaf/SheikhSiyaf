@@ -2598,7 +2598,7 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
     let r: { i: string; s: string } | undefined;
     for (let i = 0; i < 40 && !r; i++) {
       await page.waitForTimeout(500);
-      r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE supply_date = '2026-01-15' AND kind = 'invoice' ORDER BY created_at DESC LIMIT 1`)).rows[0];
+      r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE supply_date = '2026-01-15' AND type = 'invoice' AND company_id = $1 ORDER BY created_at DESC LIMIT 1`, [company])).rows[0];
     }
     expect(r?.s).toBe('2026-01-15');
     expect(r!.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));

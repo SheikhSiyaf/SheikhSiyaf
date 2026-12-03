@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { uuidParam, type Ctx } from './context.js';
 import { HttpError } from './errors.js';
 import * as D from '../books/companyDocsService.js';
+import * as F from '../books/documentFieldsService.js';
 
 type P = { id: string };
 export function registerCompanyDocsRoutes(app: FastifyInstance, { as }: Ctx) {
@@ -14,6 +15,11 @@ export function registerCompanyDocsRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: D.BankInput }>('/api/companies/:id/bank-details', async (req) => as(req, async (db) => { await D.saveBank(db, id(req), req.body ?? {}); return ok; }));
   app.post<{ Params: P & { type: string }; Body: D.DocSettingInput }>('/api/companies/:id/document-settings/:type', async (req) => as(req, async (db) => { await D.saveDocSetting(db, id(req), String(req.params.type), req.body ?? {}); return ok; }));
   app.post<{ Params: P; Body: { hiddenModules?: unknown } }>('/api/companies/:id/menu', async (req) => as(req, async (db) => { await D.saveMenu(db, id(req), req.body ?? {}); return ok; }));
+  // extra fields on documents (db/migrations/0116)
+  app.get<{ Params: P }>('/api/companies/:id/document-fields', async (req) => as(req, (db) => F.listFields(db, id(req), true)));
+  app.post<{ Params: P; Body: F.FieldInput }>('/api/companies/:id/document-fields', async (req) => as(req, async (db) => ({ id: await F.saveField(db, id(req), req.body ?? {}) })));
+  app.get<{ Params: P }>('/api/documents/:id/custom-values', async (req) => as(req, (db) => F.documentFields(db, id(req))));
+  app.post<{ Params: P; Body: { values?: unknown } }>('/api/documents/:id/custom-values', async (req) => as(req, async (db) => { await F.setCustomValues(db, id(req), req.body?.values ?? {}); return ok; }));
   // the logo: a PNG or JPG sent as base64 (up to 2 MB), kept privately and shown only to the company's own signed-in people
   app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/companies/:id/logo', { bodyLimit: 3.5 * 1024 * 1024 }, async (req) => as(req, (db) => D.saveLogo(db, id(req), req.body ?? {})));
   app.post<{ Params: P }>('/api/companies/:id/logo/remove', async (req) => as(req, async (db) => { await D.removeLogo(db, id(req)); return ok; }));

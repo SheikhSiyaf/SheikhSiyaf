@@ -969,3 +969,16 @@ An account can sit under a parent account of the same type, up to three levels. 
 | `company_document_settings`: new columns `default_account_id`, `default_cost_centre_id`, `default_vat_code` (standard, zero, exempt, out of scope), with a trigger that checks the account and the cost centre belong to the company | A company chooses what a new line on its invoice, quotation, credit note, debit note or purchase order starts with. The person writing the document can still change it. |
 | New table `company_menu` (`hidden_modules`) with `company_id`, row-level security (everyone in the company reads, only the administrator writes), audit trigger, and a check that Home and Settings are never in the list | A company leaves modules it does not use out of its menu. This tidies the menu only; it grants and removes no access. |
 
+## 0115 ZATCA Production for all companies
+
+| Change | Why |
+|---|---|
+| Functions `set_einvoice_production_allowed_all(boolean)` and `einvoice_production_counts()` (security definer, platform owner only); the first sets `einvoice_settings.production_allowed` for every Saudi company and returns how many changed | The owner wrote "Stage 2 approved" for all companies. This is only the per-company gate; the host switch ZATCA_PRODUCTION and each company's device onboarding are still needed. No ZATCA call is made by it. |
+
+## 0116 Extra fields on documents
+
+| Change | Why |
+|---|---|
+| New table `company_document_fields` (label, Arabic label, document types, active or archived) with `company_id`, row-level security (members read, administrator writes), audit trigger; at most 5 active per company; never deleted, only archived | A company defines its own fields (PO number, project, contract number). |
+| `documents.custom_values` (jsonb) with a trigger: keys must be this company's field ids, values text up to 200 characters, and frozen once the document is not a draft ("A posted document is never changed.") | The values print at the top of the PDF; they never touch amounts or the ZATCA invoice data. |
+

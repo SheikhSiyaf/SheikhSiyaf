@@ -14,6 +14,7 @@ import { convertLine, documentTotals, priceLine, rateToScaled, rateToString, typ
 import { CURRENCIES } from '../../../src/books/fx.ts';
 import { AttachmentsCard, PdfButton, printDocument } from '../print/Attachments.tsx';
 import { docTitle } from '../print/Pdf.tsx';
+import { DocFieldInputs, DocFieldsView, useDocFields } from './DocFields.tsx';
 import { StateBadge, bankAccounts, lineAccounts, sideOf, useGo, type Contact, type DocDetail, type DocRow, type DocType } from './common.tsx';
 
 const FILTERS: Record<string, string[]> = {
@@ -161,6 +162,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const startVat = (mine?.vatCode as VatCode | null | undefined) && (registered || mine!.vatCode === 'out_of_scope') ? (mine!.vatCode as VatCode) : registered ? 'standard' : 'out_of_scope';
   const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat });
 
+  const extra = useDocFields(books.company.id, type, id);
   const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -264,6 +266,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     try {
       const saved = id ? await api<{ id: string }>(`/api/documents/${id}`, { body: body() })
         : await api<{ id: string }>(`/api/companies/${books.company.id}/documents`, { body: body() });
+      await extra.save(saved.id);
       await api(`/api/documents/${saved.id}/approval`, { body: {} });
       go(m, page, saved.id);
       if (id === saved.id) { request.reload(); existing.reload(); }
@@ -277,6 +280,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     try {
       const saved = id ? await api<{ id: string }>(`/api/documents/${id}`, { body: body() })
         : await api<{ id: string }>(`/api/companies/${books.company.id}/documents`, { body: body() });
+      await extra.save(saved.id);
       if (andIssue) {
         if (type === 'quotation' || type === 'purchase_order') await api(`/api/documents/${saved.id}/quotation-status`, { body: { status: 'sent' } });
         else if (isClaim) await api(`/api/documents/${saved.id}/submit`, { body: {} });
@@ -340,6 +344,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
               <input id="doc-due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value, dueTouched: true })} />
             </label>
           )}
+          <DocFieldInputs x={extra} />
           <label className="f">{t(side === 'sales' ? 'doc.referenceSales' : isExpense ? 'exp.receiptNo' : isClaim ? 'claim.receipts' : 'doc.referencePurchases')}
             <input id="doc-ref" value={form.reference} onChange={(e) => set({ reference: e.target.value })} dir="ltr" disabled={isCreditDoc} />
           </label>
@@ -495,6 +500,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   const title = t(docTitle(x));
   return (
     <>
+      {['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'].includes(x.type) && <DocFieldsView id={x.id} />}
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, pageForType(x.type))}>{t(`doc.back.${x.type}` as Key)}</button>
         <span className="spacer" />

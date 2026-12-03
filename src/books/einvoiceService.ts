@@ -64,6 +64,15 @@ export async function productionAllowedFor(db: Db, companyId: string): Promise<b
 export async function setProductionAllowed(db: Db, companyId: string, allowed: boolean): Promise<void> {
   await db.query('SELECT set_einvoice_production_allowed($1, $2)', [companyId, allowed]);
 }
+/** Platform owner only: allow or stop Production for every Saudi company. Returns how many companies it covered. Talks to no one outside. */
+export async function setProductionAllowedForAll(db: Db, allowed: boolean): Promise<number> {
+  return (await db.query('SELECT set_einvoice_production_allowed_all($1) AS n', [allowed])).rows[0].n;
+}
+/** Counts for the owner's screen, and whether the host switch is on (the other gate). */
+export async function productionOverview(db: Db): Promise<{ hostSwitch: boolean; companies: number; allowed: number }> {
+  const r = (await db.query('SELECT companies, allowed FROM einvoice_production_counts()')).rows[0];
+  return { hostSwitch: allowProduction, companies: r.companies, allowed: r.allowed };
+}
 export async function saveSettings(db: Db, companyId: string, b: Partial<Settings>): Promise<void> {
   const v = { ...(await getSettings(db, companyId)), ...b };
   const co = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0] ?? notFound();

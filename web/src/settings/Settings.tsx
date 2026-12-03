@@ -40,6 +40,7 @@ export function Settings({ books, sub, onChanged }: { books: CompanyBooks; sub?:
       <LogoCard books={books} d={d} reload={all.reload} />
       <BrandCard books={books} d={d} reload={all.reload} />
       <DocsCard books={books} d={d} reload={all.reload} />
+      <FieldsCard books={books} d={d} />
       <MenuCard books={books} d={d} reload={all.reload} onChanged={onChanged} />
       <BankCard books={books} d={d} reload={all.reload} />
     </>
@@ -223,6 +224,44 @@ function MenuCard({ books, d, reload, onChanged }: { books: CompanyBooks; d: All
           <label key={m} className="check"><input type="checkbox" id={`cs-menu-${m}`} disabled={ro} checked={!hidden.includes(m)} onChange={() => toggle(m)} />{name(m)}</label>))}
       </div>
       {d.canEdit && <div className="actions"><button className="b small p" id="cs-menu-save" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/menu`, { body: { hiddenModules: hidden } }), t('cs.saved'), () => { reload(); onChanged?.(); })}>{t('save')}</button></div>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ extra fields on documents (db/migrations/0116)
+const FIELD_TYPES: [string, Key][] = [['invoice', 'cs.t.tax_invoice'], ['quotation', 'cs.t.quotation'], ['credit_note', 'cs.t.credit_note'], ['debit_note', 'cs.t.debit_note'], ['purchase_order', 'cs.t.purchase_order']];
+interface FieldRow { id: string; label: string; labelAr: string | null; docTypes: string[]; status: string }
+function FieldsCard({ books, d }: { books: CompanyBooks; d: All }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const list = useApi<FieldRow[]>(`/api/companies/${books.company.id}/document-fields`);
+  const [f, setF] = useState<{ label: string; labelAr: string; types: string[] }>({ label: '', labelAr: '', types: ['invoice'] });
+  const url = `/api/companies/${books.company.id}/document-fields`;
+  const rows = list.data ?? [];
+  const toggle = (k: string) => setF({ ...f, types: f.types.includes(k) ? f.types.filter((x) => x !== k) : [...f.types, k] });
+  return (
+    <div className="card" id="cs-fields">
+      <h2>{t('cs.fields')}</h2>
+      <div className="small mut">{t('cs.fieldsHint')}</div>
+      {note}
+      <ul id="cs-fields-list" style={{ listStyle: 'none', padding: 0 }}>
+        {rows.map((x) => (
+          <li key={x.id} className="inset" style={{ marginTop: 6, opacity: x.status === 'archived' ? 0.6 : 1 }}>
+            <b>{x.label}</b>{x.labelAr ? <span className="mut"> · <span dir="rtl">{x.labelAr}</span></span> : null}
+            <span className="small mut"> · {x.docTypes.map((k) => t(FIELD_TYPES.find((y) => y[0] === k)![1])).join(', ')}{x.status === 'archived' ? ` · ${t('cs.fieldArchived')}` : ''}</span>
+            {d.canEdit && <button className="link small" style={{ marginInlineStart: 8 }} disabled={busy}
+              onClick={() => void run(() => api(url, { body: { id: x.id, label: x.label, labelAr: x.labelAr, docTypes: x.docTypes, archived: x.status !== 'archived' } }), undefined, list.reload)}>{t(x.status === 'archived' ? 'cs.fieldRestore' : 'cs.fieldArchive')}</button>}
+          </li>))}
+      </ul>
+      {d.canEdit && (
+        <form className="inset" id="cs-field-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(url, { body: { label: f.label, labelAr: f.labelAr, docTypes: f.types } }), t('cs.saved'), () => { setF({ label: '', labelAr: '', types: ['invoice'] }); list.reload(); }); }}>
+          <div className="row">
+            <label className="f">{t('cs.fieldName')}<input id="cs-field-name" maxLength={60} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></label>
+            <label className="f">{t('cs.fieldNameAr')}<input id="cs-field-name-ar" dir="rtl" maxLength={60} value={f.labelAr} onChange={(e) => setF({ ...f, labelAr: e.target.value })} /></label>
+          </div>
+          <div className="wiz-goals">{FIELD_TYPES.map(([k, key]) => <label key={k} className="check"><input type="checkbox" id={`cs-field-on-${k}`} checked={f.types.includes(k)} onChange={() => toggle(k)} />{t(key)}</label>)}</div>
+          <div className="actions"><button className="b small p" id="cs-field-add" disabled={busy}>{t('cs.fieldAdd')}</button></div>
+        </form>)}
     </div>
   );
 }

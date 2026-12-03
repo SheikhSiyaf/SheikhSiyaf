@@ -179,6 +179,8 @@ const RAISED: [RegExp, string][] = [
   [/sent many requests/, 'err.leaveDaily'],
   [/starts before you joined/, 'err.leaveBeforeJoin'],
   [/last day is before the first/, 'err.leaveDates'],
+  [/A posted document is never changed/, 'err.docPosted'],
+  [/up to 5 extra fields/, 'err.fieldMany'],
   [/still holds stock/, 'err.whHasStock'],
   [/Make another warehouse the default/, 'err.whDefaultArchive'],
   [/posted stock count is never changed/, 'err.countPosted'],

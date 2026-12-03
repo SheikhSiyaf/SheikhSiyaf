@@ -2924,3 +2924,72 @@ describe('Company customisation: line defaults and the menu', () => {
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 });
+
+// Extra fields on documents (db/migrations/0116): defined in Settings > Company, filled on a new invoice.
+describe('Company customisation: extra document fields', () => {
+  let solo: { email: string; company: string };
+  beforeAll(async () => {
+    const r = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    solo = r;
+    await db.query('SELECT add_default_client_roles($1)', [r.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [r.firm, r.email, r.company]);
+    await db.query(`UPDATE client_roles SET can_manage_users = true WHERE firm_id = $1 AND name = 'Owner'`, [r.firm]);
+    await db.query(`UPDATE company_document_fields SET status = 'archived' WHERE company_id = $1`, [solo.company]);
+  });
+
+  it('the administrator adds a field for invoices and it appears on a new invoice; Arabic and phone fit', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-field-name').waitFor({ timeout: 15000 });
+    await p.locator('#cs-field-name').fill('PO number');
+    await p.locator('#cs-field-name-ar').fill('رقم أمر الشراء');
+    await p.locator('#cs-field-add').click();
+    await p.waitForTimeout(1500);
+    expect((await db.query(`SELECT label AS l, doc_types AS d FROM company_document_fields WHERE company_id = $1 AND status = 'active'`, [solo.company])).rows).toEqual([{ l: 'PO number', d: ['invoice'] }]);
+    await p.goto(`${BASE}/c/${solo.company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await p.locator('.docfield-input').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('.docfield').first().innerText()).toContain('PO number');
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await ph.locator('#cs-fields').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#cs-fields').innerText()).toContain('رقم أمر الشراء');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await db.query(`UPDATE company_document_fields SET status = 'archived' WHERE company_id = $1`, [solo.company]);
+  });
+});
+
+// ZATCA Production for all companies (db/migrations/0115): the platform owner's card in Owner Settings. Allowing is only the second gate; nothing calls ZATCA.
+describe('Owner Settings: ZATCA Production for all companies', () => {
+  it('the owner allows Production for all Saudi companies after a confirmation, sees the count, then stops it again; Arabic and phone fit', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage();
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await p.locator('#oset-zatca').waitFor({ timeout: 15000 });
+    const total = (await db.query(`SELECT count(*)::int AS n FROM companies WHERE country = 'SA'`)).rows[0].n;
+    expect(await p.locator('#zp-count').innerText()).toContain(`0 of ${total}`);
+    await p.locator('#zp-allow').click();
+    await p.locator('#zp-confirm').waitFor();
+    expect((await db.query(`SELECT count(*)::int AS n FROM einvoice_settings WHERE production_allowed`)).rows[0].n).toBe(0);   // nothing until confirmed
+    await p.locator('#zp-yes').click();
+    await p.locator('#zp-ok').waitFor({ timeout: 10000 });
+    expect(await p.locator('#zp-count').innerText()).toContain(`${total} of ${total}`);
+    expect((await db.query(`SELECT count(*)::int AS n FROM einvoice_settings WHERE production_allowed`)).rows[0].n).toBe(total);
+    await screenshotTo(p, 'owner-zatca-production');
+    await p.locator('#zp-stop').click();
+    await p.locator('#zp-yes').click();
+    await p.locator('#zp-ok').waitFor({ timeout: 10000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM einvoice_settings WHERE production_allowed`)).rows[0].n).toBe(0);
+    const { page: ph } = await newPage(390);
+    await signIn(ph, platform);
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await ph.locator('#oset-zatca').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#oset-zatca').innerText()).toContain('ZATCA الإنتاج');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+});

@@ -7,6 +7,7 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { ChangeEmailForm } from '../pages/ChangeEmailForm.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { PaymentSettings } from './PaymentSettings.tsx';
+import { ZatcaProductionCard } from './ZatcaProduction.tsx';
 
 interface Test { id: string; createdAt: string; to: string; status: 'queued' | 'sending' | 'sent' | 'failed'; attempts: number; lastError: string | null; sentAt: string | null }
 interface Settings {
@@ -41,6 +42,8 @@ export function OwnerSettings() {
       {msg && <div className="notice" id="oset-msg">{msg}</div>}
 
       <PaymentSettings />
+
+      <ZatcaProductionCard />
 
       <div className="card" id="oset-service">
         <h2>{t('oset.service.title')}</h2>

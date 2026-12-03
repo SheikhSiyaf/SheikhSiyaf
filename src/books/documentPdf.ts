@@ -4,6 +4,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import { zatcaQrPayload, zatcaTimestamp, readZatcaQr } from '../einvoice/zatcaQr.js';
 import { invoiceData, forDocument } from './einvoiceService.js';
+import * as F from './documentFieldsService.js';
 import * as D from './companyDocsService.js';
 import * as R from './companyDocsRules.js';
 import { toCents, fromCents } from '../einvoice/invoiceData.js';
@@ -51,6 +52,7 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
     qr, notCleared, idLabel: 'VAT',
+    extraFields: await printedFields(db, documentId),
   });
   const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'
     ? (await db.query(`SELECT cleared_xml, xml FROM einvoices WHERE document_id = $1 AND scheme = 'zatca' ORDER BY created_at DESC LIMIT 1`, [documentId])).rows[0] : null;
@@ -99,4 +101,10 @@ export async function statementPdf(db: Db, companyId: string, contactId: string,
     opening: l.opening, closing: l.closing, rows: l.rows, open: s.open.map((o) => ({ number: o.number, dueDate: o.dueDate ?? null, amountDue: o.amountDue, daysOverdue: o.daysOverdue })), aging: s.aging as Record<string, string> });
   const archived = await toPdfA3(bytes, { title: `Statement of account ${to}`, author: b.sellerName, subject: 'Statement of account', lang: 'en', created: new Date() });
   return { fileName: `statement-${to}.pdf`, bytes: archived };
+}
+
+/** The company's own fields this document holds, for the details block (db/migrations/0116). Only fields with a value print. */
+async function printedFields(db: Db, documentId: string) {
+  const { fields, values } = await F.documentFields(db, documentId);
+  return fields.filter((f) => values[f.id]).map((f) => ({ label: f.label, labelAr: f.labelAr, value: values[f.id]! }));
 }

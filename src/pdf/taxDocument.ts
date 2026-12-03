@@ -17,6 +17,7 @@ export interface TaxDocInput {
   notesEn: string | null; notesAr: string | null; paymentTermsDays: number | null;
   qr: string | null;                                // the base64 QR text to print (none: no code)
   notCleared: boolean;                              // a standard invoice ZATCA has not cleared yet
+  extraFields?: { label: string; labelAr: string | null; value: string }[];   // the company's own fields (db/migrations/0116): printed only, never in the XML or the QR
   idLabel: 'VAT' | 'TRN';                           // the tax number's name (always VAT in Saudi Arabia)
 }
 
@@ -105,6 +106,7 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
     if (d.dueDate && i.kind === 'purchase_order') facts.push([L.delivery, d.dueDate]);
     if (d.original) facts.push([L.original, `${d.original.number} · ${d.original.issueDate}`]);
     if (i.paymentTermsDays != null && (i.kind === 'tax_invoice' || i.kind === 'quotation' || i.kind === 'purchase_order')) facts.push([L.terms, `${i.paymentTermsDays} ${L.days[0]}`]);
+    for (const x of i.extraFields ?? []) facts.push([[clean(x.label), clean(x.labelAr ?? x.label)], clean(x.value).slice(0, 80)]);
     for (const [lab, val] of facts) {
       if (doc.ensure(16)) doc.y += 0;
       doc.line(lab[0], { x: X, y: doc.y, w: 150, size: 9, color: GREY });

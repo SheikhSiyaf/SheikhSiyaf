@@ -13,6 +13,7 @@ import { emailConfig } from '../email/transport.js';
 import { sendQueued } from '../email/mailer.js';
 import { testEmail } from '../email/templates.js';
 import * as OD from '../books/ownerDashboard.js';
+import * as EI from '../books/einvoiceService.js';
 
 /** The job titles every customer starts with (db/migrations/0062_department_roles.sql); a new company's people are given one. */
 /** The one kind of person in a company's people list who is not a job title: the separate Administrator login. */
@@ -28,6 +29,14 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
   const owner = <T>(req: Parameters<Ctx['as']>[0], fn: (db: Db) => Promise<T>) => as(req, async (db) => { await requireOwner(db); return fn(db); });
 
   /** The owner's dashboard: counts and totals across all customers, nothing about anyone's books. */
+  // ZATCA Production, second gate (db/migrations/0105, 0115): allow or stop it for one company or all Saudi companies. No call to ZATCA is made here.
+  app.get('/api/owner/zatca/production', async (req) => owner(req, (db) => EI.productionOverview(db)));
+  app.post<{ Body: { allowed?: unknown; companyId?: unknown } }>('/api/owner/zatca/production', async (req) => owner(req, async (db) => {
+    if (typeof req.body?.allowed !== 'boolean') throw new HttpError(400, 'Choose allow or stop.', 'err.invalid');
+    if (req.body.companyId === undefined || req.body.companyId === null || req.body.companyId === '') return { changed: await EI.setProductionAllowedForAll(db, req.body.allowed) };
+    await EI.setProductionAllowed(db, uuidParam(String(req.body.companyId)), req.body.allowed);
+    return { changed: 1 };
+  }));
   app.get('/api/owner/dashboard', async (req) => owner(req, (db) => OD.overview(db)));
   /** System health for maintenance: database, queues, background jobs, and the host's switches (no secrets). */
   app.get('/api/owner/health', async (req) => owner(req, async (db) => {

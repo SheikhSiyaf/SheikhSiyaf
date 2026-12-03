@@ -285,7 +285,8 @@ describe('Signing in and signing up with Google', () => {
       expect(r.statusCode, r.body).toBe(200);
       const done = await finish(r.json().ticket, { ...company(), fullName: name || undefined });
       expect([200, 400], name).toContain(done.statusCode);
-      if (done.statusCode === 400) expect(done.json().key).toBe('err.signupName');
+      // a NUL character is now refused at the door for every route (err.badText) before the sign-up rules see it; either way the name is refused with a 400
+      if (done.statusCode === 400) expect(['err.signupName', 'err.badText']).toContain(done.json().key);
     }
     const ok = await login({ email: `ok.${uniq()}@throwaway-test.example.com`, name: 'علي 😀 Ali' });
     expect((await finish(ok.json().ticket, company())).statusCode).toBe(200);

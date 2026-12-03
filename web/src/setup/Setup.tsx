@@ -16,7 +16,9 @@ export interface SetupState {
   skipped: boolean; completed: boolean; tourSeen: string[]; inTrial: boolean; show: boolean; companies: { id: string; name: string; modules: string[] }[];
 }
 interface SetupReply { setup: SetupState | null; extractEnabled: boolean }
-const ORDER = ['about', 'chart', 'data', 'done'] as const;
+// The usual accounts are offered on the first screen (ticked, so one click does both); an older saved 'chart' step opens on that screen.
+const ORDER = ['about', 'data', 'done'] as const;
+type Step = (typeof ORDER)[number];
 export const openSetup = () => window.dispatchEvent(new Event('nb:open-setup'));
 
 /** Shows the wizard by itself while it is due, or when asked (the "run the setup again" link in the guide). */
@@ -39,7 +41,8 @@ export function SetupGate({ books, onChanged }: { books: CompanyBooks; onChanged
 
 function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; setup: SetupState; extractEnabled: boolean; onChanged: () => void; onClose: () => void }) {
   const { t, has, lang } = useI18n();
-  const [step, setStep] = useState<(typeof ORDER)[number]>(setup.step === 'done' ? 'about' : setup.step);
+  const [step, setStep] = useState<Step>(setup.step === 'done' || setup.step === 'chart' ? 'about' : setup.step);
+  const [addIt, setAddIt] = useState(true);
   const [type, setType] = useState<BusinessType | null>(setup.businessType);
   const [goals, setGoals] = useState<string[]>(setup.goals);
   const [choice, setChoice] = useState<'import' | 'fresh' | null>(setup.dataChoice);
@@ -51,7 +54,7 @@ function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; set
   const n = ORDER.indexOf(step) + 1;
   const goal = (g: string) => (has(`wiz.goal.${g}`) ? t(`wiz.goal.${g}` as Key) : g);
   const modName = (m: string) => (has(`mod.${m}`) ? t(`mod.${m}` as Key) : m);
-  const save = async (to: (typeof ORDER)[number], extra: Record<string, unknown> = {}) => {
+  const save = async (to: Step, extra: Record<string, unknown> = {}) => {
     setBusy(true); setErr(undefined);
     try {
       await api('/api/setup', { body: { step: to, ...(type ? { businessType: type } : {}), ...(goals.length ? { goals } : {}), ...(choice ? { dataChoice: choice } : {}), ...extra } });
@@ -66,6 +69,10 @@ function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; set
     try { const r = await api<{ added: number }>(`/api/companies/${books.company.id}/setup/chart`, { body: { businessType: type } }); setAdded(r.added); }
     catch (e) { if ((e as { key?: string }).key === 'err.roleNoAccess') setNoRights(true); else setErr(errorText(t, has, e)); } finally { setBusy(false); }
   };
+  const nextFromAbout = async () => {
+    if (addIt && rows.length > 0 && added === undefined) await addAccounts();
+    await save('data');
+  };
   return (
     <div className="wiz-back" id="wiz" role="dialog" aria-modal="true" aria-labelledby="wiz-title">
       <div className="wiz">
@@ -74,7 +81,7 @@ function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; set
           <div className="wiz-tools"><TopControls /></div>
           <button className="link" id="wiz-close" aria-label={t('guide.close')} onClick={onClose}>✕</button>
         </div>
-        <ol className="wiz-steps" aria-label={t('wiz.step', { n, total: 4 })}>
+        <ol className="wiz-steps" aria-label={t('wiz.step', { n, total: ORDER.length })}>
           {ORDER.map((s, i) => <li key={s} className={s === step ? 'on' : i < n - 1 ? 'past' : ''} aria-current={s === step ? 'step' : undefined}><span>{i + 1}</span>{t(`wiz.s.${s}` as Key)}</li>)}
         </ol>
         {err && <div className="notice bad" role="alert" id="wiz-error">{err}</div>}
@@ -89,24 +96,17 @@ function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; set
             <div className="wiz-goals">{GOALS.map((g) => (
               <label key={g} className="check"><input type="checkbox" id={`wiz-goal-${g}`} checked={goals.includes(g)} onChange={() => setGoals(goals.includes(g) ? goals.filter((x) => x !== g) : [...goals, g])} />{goal(g)}</label>))}</div>
             {goals.length > 0 && <p className="notice" id="wiz-switch">{wanted.length ? t('wiz.about.switchOn', { list: wanted.map(modName).join(', ') }) : t('wiz.about.switchNone')}</p>}
-            <div className="actions">
-              <button className="b p" id="wiz-next" disabled={busy || !type} onClick={() => void save('chart')}>{t('wiz.next')}</button>
-              {!type && <span className="small mut">{t('wiz.needType')}</span>}
-            </div>
-          </div>)}
-
-        {step === 'chart' && (
-          <div id="wiz-chart">
-            <h3>{t('wiz.chart.title')}</h3>
-            {rows.length === 0 ? <p>{t('wiz.chart.none')}</p> : <>
-              <p>{t('wiz.chart.body', { type: t(`wiz.type.${type!}` as Key).toLowerCase() })}</p>
-              <ul className="wiz-accounts">{rows.map((r) => <li key={r[0]}><b className="ltr">{r[0]}</b> {lang === 'ar' ? r[2] : r[1]} <span className="small mut">({r[3]})</span></li>)}</ul></>}
-            {added !== undefined && <p className="notice" id="wiz-added">{t('wiz.chart.added', { n: added })}</p>}
+            {rows.length > 0 && (
+              <div id="wiz-chart">
+                <h3>{t('wiz.chart.title')}</h3>
+                <p>{t('wiz.chart.body', { type: t(`wiz.type.${type!}` as Key).toLowerCase() })}</p>
+                <ul className="wiz-accounts">{rows.map((r) => <li key={r[0]}><b className="ltr">{r[0]}</b> {lang === 'ar' ? r[2] : r[1]} <span className="small mut">({r[3]})</span></li>)}</ul>
+                <label className="check"><input type="checkbox" id="wiz-add" checked={addIt} onChange={(e) => setAddIt(e.target.checked)} />{t('wiz.chart.add')}</label>
+              </div>)}
             {noRights && <p className="notice warn" id="wiz-norights">{t('wiz.chart.noRights')}</p>}
             <div className="actions">
-              {rows.length > 0 && added === undefined && <button className="b p" id="wiz-add" disabled={busy} onClick={() => void addAccounts()}>{t('wiz.chart.add')}</button>}
-              <button className={`b${rows.length === 0 || added !== undefined ? ' p' : ''}`} id="wiz-next" disabled={busy} onClick={() => void save('data')}>{rows.length > 0 && added === undefined ? t('wiz.chart.skip') : t('wiz.next')}</button>
-              <button className="b" id="wiz-back" disabled={busy} onClick={() => setStep('about')}>{t('wiz.back')}</button>
+              <button className="b p" id="wiz-next" disabled={busy || !type} onClick={() => void nextFromAbout()}>{t('wiz.next')}</button>
+              {!type && <span className="small mut">{t('wiz.needType')}</span>}
             </div>
           </div>)}
 
@@ -126,7 +126,7 @@ function Wizard({ books, setup, onChanged, onClose }: { books: CompanyBooks; set
               {choice === 'import' && <button className="b p" id="wiz-next" disabled={busy} onClick={() => void save('done', { dataChoice: 'import' })}>{t('wiz.next')}</button>}
               {choice === 'import' && kind && <button className="b" id="wiz-kinds-back" onClick={() => setKind(null)}>{t('wiz.data.back')}</button>}
               {choice === 'import' && !kind && <button className="b" id="wiz-choice-back" onClick={() => setChoice(null)}>{t('wiz.data.back')}</button>}
-              <button className="b" id="wiz-back" disabled={busy} onClick={() => setStep('chart')}>{t('wiz.back')}</button>
+              <button className="b" id="wiz-back" disabled={busy} onClick={() => setStep('about')}>{t('wiz.back')}</button>
             </div>
           </div>)}
 

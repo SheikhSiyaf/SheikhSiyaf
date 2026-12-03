@@ -1200,11 +1200,10 @@ describe('The free trial on screen', () => {
     await p.locator('#wiz-goal-invoicing').check();
     await p.locator('#wiz-switch').waitFor();
     await screenshotTo(p, 'setup-wizard-1');
-    await p.locator('#wiz-next').click();
+    // The usual accounts are on the same screen, ticked: one click adds them and moves on.
     await p.locator('#wiz-chart').waitFor({ timeout: 15000 });
     expect(await p.locator('.wiz-accounts li').count()).toBe(4);
-    await p.locator('#wiz-add').click();
-    await p.locator('#wiz-added').waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error(`${e.message} | error: ${await p.locator('#wiz-error').innerText().catch(() => 'none')} | norights: ${await p.locator('#wiz-norights').count()} | busy add disabled: ${await p.locator('#wiz-add').isDisabled().catch(() => 'gone')}`); });
+    expect(await p.locator('#wiz-add').isChecked()).toBe(true);
     await p.locator('#wiz-next').click();
     await p.locator('#wiz-data').waitFor();
     await p.locator('#wiz-import').click();

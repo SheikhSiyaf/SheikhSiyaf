@@ -381,6 +381,54 @@ describe('Ownership', () => {
     expect(errors.filter((e) => !/40[0-9]|favicon/.test(e))).toEqual([]);
   });
 
+  it('a cost centre gets its own shares, and a dividend is shared cost centre by cost centre', async () => {
+    errors.length = 0;
+    const cc = (await db.query(`INSERT INTO cost_centres (company_id, kind, name) VALUES ($1, 'branch', 'Browser Branch') RETURNING id`, [company])).rows[0].id as string;
+    await page.goto(`${BASE}/c/${company}/Ownership/owners`, { waitUntil: 'networkidle' });
+    await page.locator('#own-add').waitFor({ timeout: 15000 });
+    await page.locator('#own-add').click();
+    await page.locator('#own-name').fill('Second Owner');
+    await page.locator('#own-add-save').click();
+    await waitForText(page, 'Owner added');
+    await page.locator('#own-change').click();
+    const inputs = page.locator('#own-change-form input.num');
+    await inputs.nth(0).fill('600'); await inputs.nth(1).fill('400');
+    await page.locator('#own-change-save').click();
+    await waitForText(page, 'Ownership saved');
+    await page.locator('#own-cc-card').waitFor({ timeout: 15000 });
+    expect(await page.locator('#own-cc-table').innerText()).toContain('Company shares');
+    await page.locator(`#own-cc-set-${cc}`).click();
+    const pct = page.locator('#own-cc-form input.num');
+    await pct.nth(0).fill('25'); await pct.nth(1).fill('75');
+    await screenshotTo(page, 'ownership-cost-centre-shares');
+    await page.locator('#own-cc-save').click();
+    await waitForText(page, 'Cost centre shares saved');
+    expect(await page.locator('#own-cc-table').innerText()).toContain('75%');
+
+    await page.goto(`${BASE}/c/${company}/Ownership/owner-movements`, { waitUntil: 'networkidle' });
+    const byCc = page.locator('#div-bycc, #split-bycc');
+    await byCc.waitFor({ timeout: 15000 });
+    await byCc.check();
+    await page.locator(`#cc-amt-${cc}`).fill('1000.00');
+    await page.locator('#cc-amt-none').fill('200.00');
+    expect(await page.locator('#cc-total').innerText()).toContain('1,200.00');
+    await screenshotTo(page, 'ownership-cost-centre-share-form');
+    await page.locator('#div-save, #split-save').click();
+    await page.locator('#own-msg').waitFor({ timeout: 15000 });
+    const rows = (await db.query(`SELECT o.name, t.cost_centre_id, t.amount::text AS v FROM owner_transactions t JOIN owners o ON o.id = t.owner_id
+      WHERE t.company_id = $1 AND t.kind IN ('dividend_declared', 'profit_allocation') AND o.name IN ('Browser Owner', 'Second Owner') ORDER BY o.name, t.cost_centre_id NULLS LAST`, [company])).rows;
+    const of = (name: string, c: string | null) => rows.find((r) => r.name === name && r.cost_centre_id === c)?.v;
+    expect(of('Browser Owner', cc)).toBe('250.00'); expect(of('Second Owner', cc)).toBe('750.00');   // the branch's own 25 / 75
+    expect(of('Browser Owner', null)).toBe('120.00'); expect(of('Second Owner', null)).toBe('80.00');  // the rest by the company's 60 / 40
+    await page.locator('#own-history').waitFor({ timeout: 15000 });
+    expect(await page.locator('#own-history').innerText()).toContain('Browser Branch');
+
+    await page.goto(`${BASE}/c/${company}/Ownership/equity-statement`, { waitUntil: 'networkidle' });
+    await page.locator('#own-statement-cc').waitFor({ timeout: 15000 });
+    expect(await page.locator('#own-statement-cc').innerText()).toContain('Browser Branch');
+    expect(errors.filter((e) => !/40[0-9]|favicon/.test(e))).toEqual([]);
+  });
+
   it('fits a phone without sideways scrolling', async () => {
     const { page: ar } = await newPage();
     await signIn(ar, accountant);

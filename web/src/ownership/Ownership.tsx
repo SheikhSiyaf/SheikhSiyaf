@@ -13,9 +13,10 @@ import { accessTo } from '../../../src/books/modules.ts';
 type Kind = 'sole' | 'partnership' | 'shares';
 interface OwnerRow { id: string; name: string; nameAr: string | null; idNumber: string | null; isActive: boolean; shares: string | null; percent: string; since: string | null;
   capital: string; current: string; dividendsPayable: string }
-interface Overview { kind: Kind; legalForm: string; asOf: string; owners: OwnerRow[]; totalPercent: string; totalShares: string }
-interface Movement { id: string; ownerId: string; ownerName: string; ownerNameAr: string | null; kind: string; date: string; amount: string; memo: string | null; reversesId: string | null; reversed: boolean }
-interface Statement { from: string; to: string; owners: { ownerId: string; name: string; nameAr: string | null; opening: string; contributions: string; profit: string; drawings: string; dividends: string; closing: string }[];
+interface CcRow { id: string; name: string; nameAr: string | null; own: boolean; since: string | null; holdings: { ownerId: string; percent: string }[] }
+interface Overview { kind: Kind; legalForm: string; asOf: string; owners: OwnerRow[]; totalPercent: string; totalShares: string; costCentres: CcRow[] }
+interface Movement { id: string; ownerId: string; ownerName: string; ownerNameAr: string | null; kind: string; date: string; amount: string; memo: string | null; reversesId: string | null; reversed: boolean; costCentreName: string | null; costCentreNameAr: string | null }
+interface Statement { from: string; to: string; byCostCentre: { ownerId: string; costCentreId: string | null; costCentreName: string | null; costCentreNameAr: string | null; profit: string; dividends: string }[]; owners: { ownerId: string; name: string; nameAr: string | null; opening: string; contributions: string; profit: string; drawings: string; dividends: string; closing: string }[];
   totals: { opening: string; contributions: string; profit: string; drawings: string; dividends: string; closing: string } }
 
 /** 60.0000 shows as 60 and 33.3333 stays 33.3333: trailing zeros are noise on screen (the stored value is exact). */
@@ -36,6 +37,35 @@ function useRun() {
   return { busy, run, note };
 }
 
+const centsOf = (v: string) => Math.round(Number(v || '0') * 100);
+/** Who shares a cost centre's profit and by how much: its own percentages, else the company-wide ones. */
+function usedShares(d: Overview, c: CcRow | null): { ownerId: string; percent: string }[] {
+  return (c?.own ? c.holdings : d.owners.map((o) => ({ ownerId: o.id, percent: o.percent }))).filter((h) => centsOf(h.percent) > 0);
+}
+
+/** One row per cost centre (and one for what is in none): the amount to share and who gets what share of it. */
+function CcRows({ d, amt, setAmt, profit }: { d: Overview; amt: Record<string, string>; setAmt: (v: Record<string, string>) => void; profit?: Record<string, string> }) {
+  const { t } = useI18n();
+  const local = useLocalName();
+  const who = (c: CcRow | null) => usedShares(d, c).map((h) => { const o = d.owners.find((x) => x.id === h.ownerId); return `${o ? local(o.name, o.nameAr) : ''} ${trim(h.percent)}%`; }).join(' · ');
+  const rows = [...d.costCentres.map((c) => ({ key: c.id, label: local(c.name, c.nameAr), c })), { key: 'none', label: t('ownr.cc.none'), c: null as CcRow | null }];
+  const total = rows.reduce((a, r) => a + (isAmount(amt[r.key] ?? '') ? centsOf(amt[r.key]!) : 0), 0);
+  return (
+    <div className="wrap"><p className="small mut">{t('ownr.cc.byCcHint')}</p>
+      <table className="stack" id="own-cc-share">
+        <thead><tr><th>{t('ownr.cc.name')}</th>{profit && <th className="num">{t('ownr.cc.profit')}</th>}<th>{t('ownr.cc.holds')}</th><th className="num">{t('ownr.cc.amount')}</th></tr></thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.key}>
+            <td data-label={t('ownr.cc.name')}>{r.label}</td>
+            {profit && <td className="num ltr" data-label={t('ownr.cc.profit')}>{profit[r.key] === undefined ? '—' : fmt(profit[r.key]!)}</td>}
+            <td className="small" data-label={t('ownr.cc.holds')}>{r.c?.own ? who(r.c) : <>{who(null)} <span className="mut">({t('ownr.cc.companyWide')})</span></>}</td>
+            <td className="num" data-label={t('ownr.cc.amount')}><input className="num" inputMode="decimal" id={`cc-amt-${r.key}`} aria-label={r.label} value={amt[r.key] ?? ''} onChange={(e) => setAmt({ ...amt, [r.key]: e.target.value })} /></td>
+          </tr>))}</tbody>
+        <tfoot><tr><th colSpan={profit ? 3 : 2}>{t('ownr.cc.total')}</th><th className="num ltr" id="cc-total">{fmt((total / 100).toFixed(2))}</th></tr></tfoot>
+      </table></div>
+  );
+}
+
 export function Ownership({ books, sub }: { books: CompanyBooks; sub?: string }) {
   const canEdit = books.canPost && accessTo(books.access?.permissions, 'Ownership') === 'edit';
   if (sub === 'owner-movements') return <Movements books={books} canEdit={canEdit} />;
@@ -53,6 +83,7 @@ function Owners({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }) {
   const [edit, setEdit] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false);
   const [changing, setChanging] = useState(false);
+  const [ccEdit, setCcEdit] = useState<{ cc: CcRow; from: string; vals: Record<string, string> } | null>(null);
   if (ov.error) return <ErrorNote error={ov.error} onRetry={ov.reload} />;
   if (!ov.data) return <Loading />;
   const d = ov.data;
@@ -86,6 +117,39 @@ function Owners({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }) {
           </table></div>)}
         <div className="small mut">{t('ownr.asOf', { date: d.asOf })}</div>
       </div>
+
+      {d.kind !== 'sole' && d.owners.length > 0 && d.costCentres.length > 0 && (
+        <div className="card" id="own-cc-card">
+          <h2 style={{ margin: 0 }}>{t('ownr.cc.title')}</h2>
+          <p className="small mut">{t('ownr.cc.hint')}</p>
+          <div className="wrap"><table className="stack" id="own-cc-table">
+            <thead><tr><th>{t('ownr.cc.name')}</th><th>{t('ownr.cc.holds')}</th><th /></tr></thead>
+            <tbody>{d.costCentres.map((c) => (
+              <tr key={c.id}>
+                <td data-label={t('ownr.cc.name')}>{local(c.name, c.nameAr)}</td>
+                <td className="small" data-label={t('ownr.cc.holds')}>{c.own ? usedShares(d, c).map((h) => { const o = d.owners.find((x) => x.id === h.ownerId); return `${o ? local(o.name, o.nameAr) : ''} ${trim(h.percent)}%`; }).join(' · ') : <span className="mut">{t('ownr.cc.companyWide')}</span>}</td>
+                <td className="num">{canEdit && <button className="b small" id={`own-cc-set-${c.id}`} onClick={() => setCcEdit({ cc: c, from: isoToday(), vals: Object.fromEntries(d.owners.map((o) => [o.id, trim(c.own ? (c.holdings.find((h) => h.ownerId === o.id)?.percent ?? '0') : o.percent)])) })}>{t('ownr.cc.set')}</button>}</td>
+              </tr>))}</tbody>
+          </table></div>
+        </div>)}
+
+      {ccEdit && canEdit && (
+        <form className="card" id="own-cc-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/ownership/cost-centre-holdings`, { body: { costCentreId: ccEdit.cc.id, effectiveFrom: ccEdit.from,
+            holdings: d.owners.map((o) => ({ ownerId: o.id, percent: ccEdit.vals[o.id] })) } }), t('ownr.cc.saved'), () => { setCcEdit(null); ov.reload(); }); }}>
+          <h3>{t('ownr.cc.set')} · {local(ccEdit.cc.name, ccEdit.cc.nameAr)}</h3>
+          <p className="small mut">{t('ownr.cc.setHint')}</p>
+          <label className="f">{t('ownr.effectiveFrom')}<input id="own-cc-from" type="date" className="ltr" value={ccEdit.from} onChange={(e) => setCcEdit({ ...ccEdit, from: e.target.value })} /></label>
+          <div className="wrap"><table className="stack"><thead><tr><th>{t('ownr.name')}</th><th className="num">{t('ownr.percent')}</th></tr></thead>
+            <tbody>{d.owners.map((o) => (
+              <tr key={o.id}><td data-label={t('ownr.name')}>{local(o.name, o.nameAr)}</td>
+                <td className="num" data-label={t('ownr.percent')}><input className="num" inputMode="decimal" id={`own-cc-pct-${o.id}`} aria-label={local(o.name, o.nameAr)} value={ccEdit.vals[o.id] ?? ''} onChange={(e) => setCcEdit({ ...ccEdit, vals: { ...ccEdit.vals, [o.id]: e.target.value } })} /></td></tr>))}</tbody>
+            <tfoot><tr><th>{t('ownr.total')}</th><th className={`num ltr ${d.owners.reduce((a, o) => a + Math.round(Number(ccEdit.vals[o.id] || '0') * 10000), 0) === 1_000_000 ? '' : 'bad'}`}>{trim((d.owners.reduce((a, o) => a + Math.round(Number(ccEdit.vals[o.id] || '0') * 10000), 0) / 10000).toFixed(4))}%</th></tr></tfoot></table></div>
+          <div className="actions">
+            <button className="b p" id="own-cc-save" disabled={busy || !ccEdit.from || !d.owners.every((o) => isPercentText(ccEdit.vals[o.id] ?? '')) || d.owners.reduce((a, o) => a + Math.round(Number(ccEdit.vals[o.id] || '0') * 10000), 0) !== 1_000_000}>{t('save')}</button>
+            {ccEdit.cc.own && <button type="button" className="b" id="own-cc-company" disabled={busy || !ccEdit.from} onClick={() => void run(() => api(`/api/companies/${books.company.id}/ownership/cost-centre-holdings`, { body: { costCentreId: ccEdit.cc.id, effectiveFrom: ccEdit.from, useCompanyWide: true } }), t('ownr.cc.saved'), () => { setCcEdit(null); ov.reload(); })}>{t('ownr.cc.useCompany')}</button>}
+            <button type="button" className="b" onClick={() => setCcEdit(null)}>{t('cancel')}</button>
+          </div>
+        </form>)}
 
       {adding && canEdit && (
         <form className="card" id="own-add-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/owners`, { body: add }), t('ownr.added'), () => { setAdd({ name: '', nameAr: '', idNumber: '' }); setAdding(false); ov.reload(); }); }}>
@@ -124,13 +188,29 @@ function Movements({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }
   const [f, setF] = useState({ kind: 'contribution', ownerId: '', date: isoToday(), amount: '', accountId: banks[0]?.id ?? '', memo: '' });
   const [sp, setSp] = useState({ date: isoToday(), amount: '', memo: '', from: `${isoToday().slice(0, 4)}-01-01`, to: isoToday() });
   const [why, setWhy] = useState<{ id: string; memo: string }>();
+  const [byCc, setByCc] = useState(false);
+  const [ccAmt, setCcAmt] = useState<Record<string, string>>({});
+  const [ccProfit, setCcProfit] = useState<Record<string, string>>({});
   useEffect(() => { if (!f.ownerId && ov.data?.owners[0]) setF((x) => ({ ...x, ownerId: ov.data!.owners.find((o) => o.isActive)?.id ?? '' })); }, [ov.data, f.ownerId]);
   if (ov.error) return <ErrorNote error={ov.error} onRetry={ov.reload} />;
   if (!ov.data || !mv.data) return <Loading />;
   const d = ov.data;
   const kinds = d.kind === 'shares' ? ['contribution', 'dividend_paid'] : ['contribution', 'drawing'];
   const after = () => { ov.reload(); mv.reload(); };
-  const suggest = async () => { try { const r = await api<{ netProfit: string }>(`/api/companies/${books.company.id}/ownership/profit-suggestion?from=${sp.from}&to=${sp.to}`); setSp((x) => ({ ...x, amount: r.netProfit.startsWith('-') ? '' : r.netProfit })); } catch { /* the amount can be typed */ } };
+  const suggest = async (forCc = byCc) => { try {
+    const r = await api<{ netProfit: string; byCostCentre: { costCentreId: string | null; profit: string }[] }>(`/api/companies/${books.company.id}/ownership/profit-suggestion?from=${sp.from}&to=${sp.to}`);
+    if (forCc) {
+      const prof: Record<string, string> = {}, amt: Record<string, string> = {};
+      for (const x of r.byCostCentre) { const k = x.costCentreId ?? 'none'; prof[k] = x.profit; if (!x.profit.startsWith('-') && x.profit !== '0.00') amt[k] = x.profit; }
+      setCcProfit(prof); setCcAmt(amt);
+    } else setSp((x) => ({ ...x, amount: r.netProfit.startsWith('-') ? '' : r.netProfit }));
+  } catch { /* the amount can be typed */ } };
+  const ccRows = Object.entries(ccAmt).filter(([, v]) => v.trim() !== '');
+  const ccOk = ccRows.length > 0 && ccRows.every(([, v]) => isAmount(v) && Number(v) > 0);
+  const amountOk = byCc ? ccOk : isAmount(sp.amount) && Number(sp.amount) > 0;
+  const splitBody = byCc ? { date: sp.date, memo: sp.memo, costCentres: ccRows.map(([k, v]) => ({ costCentreId: k === 'none' ? null : k, amount: v })) } : { date: sp.date, amount: sp.amount, memo: sp.memo };
+  const ccToggle = (profitForm: boolean) => (d.kind !== 'sole' && d.costCentres.length > 0 ? (
+    <label className="f"><span><input id={profitForm ? 'split-bycc' : 'div-bycc'} type="checkbox" checked={byCc} onChange={(e) => { setByCc(e.target.checked); setCcAmt({}); setCcProfit({}); if (e.target.checked && profitForm) void suggest(true); }} /> {t('ownr.cc.byCc')}</span></label>) : null);
   return (
     <>
       {note}
@@ -150,8 +230,8 @@ function Movements({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }
         </form>)}
 
       {canEdit && d.owners.length > 0 && d.kind !== 'shares' && (
-        <form className="card" id="own-split-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/ownership/profit-split`, { body: { date: sp.date, amount: sp.amount, memo: sp.memo } }), t('ownr.splitSaved'), () => { setSp({ ...sp, amount: '', memo: '' }); after(); }); }}>
-          <h3>{t('ownr.splitTitle')}</h3><p className="small mut">{t('ownr.splitHint')}</p>
+        <form className="card" id="own-split-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/ownership/profit-split`, { body: splitBody }), t('ownr.splitSaved'), () => { setSp({ ...sp, amount: '', memo: '' }); setCcAmt({}); after(); }); }}>
+          <h3>{t('ownr.splitTitle')}</h3><p className="small mut">{t('ownr.splitHint')}</p>{ccToggle(true)}
           <div className="row">
             <label className="f">{t('ownr.periodFrom')}<input type="date" className="ltr" value={sp.from} onChange={(e) => setSp({ ...sp, from: e.target.value })} /></label>
             <label className="f">{t('ownr.periodTo')}<input type="date" className="ltr" value={sp.to} onChange={(e) => setSp({ ...sp, to: e.target.value })} /></label>
@@ -159,21 +239,23 @@ function Movements({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }
           </div>
           <div className="row">
             <label className="f">{t('ownr.date')}<input id="split-date" type="date" className="ltr" value={sp.date} onChange={(e) => setSp({ ...sp, date: e.target.value })} /></label>
-            <label className="f">{t('ownr.profitToShare')}<input id="split-amount" inputMode="decimal" className="num" value={sp.amount} onChange={(e) => setSp({ ...sp, amount: e.target.value })} /></label>
+            {!byCc && <label className="f">{t('ownr.profitToShare')}<input id="split-amount" inputMode="decimal" className="num" value={sp.amount} onChange={(e) => setSp({ ...sp, amount: e.target.value })} /></label>}
             <label className="f">{t('ownr.memo')}<input value={sp.memo} onChange={(e) => setSp({ ...sp, memo: e.target.value })} /></label>
           </div>
-          <div className="actions"><button className="b p" id="split-save" disabled={busy || !isAmount(sp.amount) || Number(sp.amount) <= 0 || d.totalPercent !== '100.0000'}>{t('ownr.shareProfit')}</button></div>
+          {byCc && <CcRows d={d} amt={ccAmt} setAmt={setCcAmt} profit={Object.keys(ccProfit).length ? ccProfit : undefined} />}
+          <div className="actions"><button className="b p" id="split-save" disabled={busy || !amountOk || d.totalPercent !== '100.0000'}>{t('ownr.shareProfit')}</button></div>
         </form>)}
 
       {canEdit && d.owners.length > 0 && d.kind === 'shares' && (
-        <form className="card" id="own-div-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/ownership/dividends`, { body: { date: sp.date, amount: sp.amount, memo: sp.memo } }), t('ownr.divSaved'), () => { setSp({ ...sp, amount: '', memo: '' }); after(); }); }}>
-          <h3>{t('ownr.divTitle')}</h3><p className="small mut">{t('ownr.divHint')}</p>
+        <form className="card" id="own-div-form" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/ownership/dividends`, { body: splitBody }), t('ownr.divSaved'), () => { setSp({ ...sp, amount: '', memo: '' }); setCcAmt({}); after(); }); }}>
+          <h3>{t('ownr.divTitle')}</h3><p className="small mut">{t('ownr.divHint')}</p>{ccToggle(false)}
           <div className="row">
             <label className="f">{t('ownr.date')}<input id="div-date" type="date" className="ltr" value={sp.date} onChange={(e) => setSp({ ...sp, date: e.target.value })} /></label>
-            <label className="f">{t('ownr.divAmount')}<input id="div-amount" inputMode="decimal" className="num" value={sp.amount} onChange={(e) => setSp({ ...sp, amount: e.target.value })} /></label>
+            {!byCc && <label className="f">{t('ownr.divAmount')}<input id="div-amount" inputMode="decimal" className="num" value={sp.amount} onChange={(e) => setSp({ ...sp, amount: e.target.value })} /></label>}
             <label className="f">{t('ownr.memo')}<input value={sp.memo} onChange={(e) => setSp({ ...sp, memo: e.target.value })} /></label>
           </div>
-          <div className="actions"><button className="b p" id="div-save" disabled={busy || !isAmount(sp.amount) || Number(sp.amount) <= 0 || d.totalPercent !== '100.0000'}>{t('ownr.declare')}</button></div>
+          {byCc && <CcRows d={d} amt={ccAmt} setAmt={setCcAmt} />}
+          <div className="actions"><button className="b p" id="div-save" disabled={busy || !amountOk || d.totalPercent !== '100.0000'}>{t('ownr.declare')}</button></div>
         </form>)}
 
       <div className="card">
@@ -183,7 +265,7 @@ function Movements({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }
             <tbody>{mv.data.map((m) => (
               <tr key={m.id} className={m.reversesId || m.reversed ? 'mut' : ''}>
                 <td className="ltr" data-label={t('ownr.date')}>{m.date}</td><td data-label={t('ownr.owner')}>{local(m.ownerName, m.ownerNameAr)}</td>
-                <td data-label={t('ownr.type')}>{t(`ownr.k.${m.kind}` as Key)}{m.reversesId && <span className="badge"> {t('ownr.reversal')}</span>}{m.reversed && <span className="badge"> {t('ownr.reversed')}</span>}</td>
+                <td data-label={t('ownr.type')}>{t(`ownr.k.${m.kind}` as Key)}{m.reversesId && <span className="badge"> {t('ownr.reversal')}</span>}{m.reversed && <span className="badge"> {t('ownr.reversed')}</span>}{m.costCentreName && <div className="small mut">{local(m.costCentreName, m.costCentreNameAr)}</div>}</td>
                 <td className="num ltr" data-label={t('ownr.amount')}>{m.reversesId ? '−' : ''}{fmt(m.amount)}</td><td className="small" data-label={t('ownr.memo')}>{m.memo ?? ''}</td>
                 <td className="num">{canEdit && !m.reversesId && !m.reversed && (why?.id === m.id ? <span className="actions" style={{ justifyContent: 'flex-end' }}>
                   <input aria-label={t('ownr.reverseWhy')} placeholder={t('ownr.reverseWhy')} value={why.memo} onChange={(e) => setWhy({ id: m.id, memo: e.target.value })} />
@@ -220,6 +302,15 @@ function EquityStatement({ books }: { books: CompanyBooks }) {
               <td className="num ltr" data-label={t('ownr.k.drawing')}>{fmt(o.drawings)}</td><td className="num ltr" data-label={t('ownr.dividendsDeclared')}>{fmt(o.dividends)}</td><td className="num ltr" data-label={t('ownr.closing')}><b>{fmt(o.closing)}</b></td></tr>))}</tbody>
           <tfoot><tr><th>{t('ownr.total')}</th>{(['opening', 'contributions', 'profit', 'drawings', 'dividends', 'closing'] as const).map((k) => <th key={k} className="num ltr">{fmt(st.data!.totals[k])}</th>)}</tr></tfoot>
         </table></div>)}
+      {st.data && st.data.byCostCentre.some((r) => r.costCentreId) && (
+        <div className="card wrap"><h3>{t('ownr.cc.stmtTitle')}</h3>
+          <table className="stack" id="own-statement-cc">
+            <thead><tr><th>{t('ownr.owner')}</th><th>{t('ownr.cc.name')}</th><th className="num">{t('ownr.profitShare')}</th><th className="num">{t('ownr.dividendsDeclared')}</th></tr></thead>
+            <tbody>{st.data.byCostCentre.map((r) => { const o = st.data!.owners.find((x) => x.ownerId === r.ownerId); return (
+              <tr key={`${r.ownerId}-${r.costCentreId ?? 'none'}`}><td data-label={t('ownr.owner')}>{o ? local(o.name, o.nameAr) : ''}</td>
+                <td data-label={t('ownr.cc.name')}>{r.costCentreName ? local(r.costCentreName, r.costCentreNameAr) : t('ownr.cc.none')}</td>
+                <td className="num ltr" data-label={t('ownr.profitShare')}>{fmt(r.profit)}</td><td className="num ltr" data-label={t('ownr.dividendsDeclared')}>{fmt(r.dividends)}</td></tr>); })}</tbody>
+          </table></div>)}
     </>
   );
 }

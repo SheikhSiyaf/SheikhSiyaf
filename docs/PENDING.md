@@ -43,6 +43,7 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 
 ## C. Larger additions
 
+- **Asked for by the owner (2026-12-03), not started:** simplify the main flows so they need fewer steps (no colour or style change); Rooms and Restaurant depth; hide features that are not available yet, such as online payments; an employee claim form that the employee fills in and that appears in the claims section; employee annual leave recorded per employee.
 - **Restaurant POS import**: bring sales from the restaurant's own POS (which systems clients use is still open).
 - **Direct bank feeds**: the feed, sync job and sandbox bank are done. Next: an agreement with Lean or Tarabut (licensed by SAMA and the UAE Central Bank), their API specification and keys, then their adapter in src/bankfeeds/providers.ts.
 - ~~Online payment of invoices~~ done (sandbox and Moyasar). Next: a live Moyasar account to confirm the API and settlement; other providers (Tap, HyperPay, and for the UAE Telr or Network International) as further adapters.

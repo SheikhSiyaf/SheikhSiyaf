@@ -15,6 +15,7 @@ export function registerOwnershipRoutes(app: FastifyInstance, { as }: Ctx) {
     return { id: await O.saveOwner(db, r?.company_id ?? '', req.body ?? {}, id(req)) };
   }));
   app.post<{ Params: P; Body: O.HoldingsInput }>('/api/companies/:id/ownership/holdings', async (req) => as(req, async (db) => { await O.setHoldings(db, id(req), req.body ?? {}); return { ok: true }; }));
+  app.post<{ Params: P; Body: O.CcHoldingsInput }>('/api/companies/:id/ownership/cost-centre-holdings', async (req) => as(req, async (db) => { await O.setCostCentreHoldings(db, id(req), req.body ?? {}); return { ok: true }; }));
   app.post<{ Params: P; Body: O.MovementInput }>('/api/companies/:id/ownership/movements', async (req) => as(req, async (db) => ({ id: await O.record(db, id(req), req.body ?? {}) })));
   app.post<{ Params: P; Body: O.SplitInput }>('/api/companies/:id/ownership/dividends', async (req) => as(req, (db) => O.declareDividend(db, id(req), req.body ?? {})));
   app.post<{ Params: P; Body: O.SplitInput }>('/api/companies/:id/ownership/profit-split', async (req) => as(req, (db) => O.allocateProfit(db, id(req), req.body ?? {})));

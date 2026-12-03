@@ -34,8 +34,11 @@ export interface OwnerInput { name?: string; nameAr?: string | null; idNumber?: 
 export interface HoldingRow { ownerId: string; shares?: string | null; percent?: string | null }
 export interface HoldingsInput { effectiveFrom?: string; holdings?: HoldingRow[] }
 export interface MovementInput { kind?: string; ownerId?: string; date?: string; amount?: string; accountId?: string; memo?: string | null }
-export interface SplitInput { date?: string; amount?: string; memo?: string | null }
-export interface SplitResult { entryId: string; parts: { id: string; ownerId: string; amount: string }[] }
+export interface CcShare { costCentreId?: string | null; amount?: string }
+/** `amount` shares one amount by the company-wide percentages; `costCentres` shares an amount per cost centre (null = not in any cost centre) by that cost centre's own percentages. */
+export interface SplitInput { date?: string; amount?: string; memo?: string | null; costCentres?: CcShare[] }
+export interface SplitResult { entryId: string; parts: { id: string; ownerId: string; costCentreId: string | null; amount: string }[] }
+export interface CcHoldingsInput { costCentreId?: string; effectiveFrom?: string; holdings?: { ownerId: string; percent?: string | null }[]; useCompanyWide?: boolean }
 
 async function company(db: Db, companyId: string): Promise<{ kind: OwnershipKind; legalForm: string }> {
   const r = (await db.query<{ legal_form: string }>('SELECT legal_form FROM companies WHERE id = $1', [companyId])).rows[0];
@@ -116,7 +119,13 @@ export async function overview(db: Db, companyId: string, asOf?: string) {
       capital: fromMinor(mn(r.contributions)), current: fromMinor(mn(r.profit) - mn(r.drawings)), dividendsPayable: fromMinor(mn(r.declared) - mn(r.paid)),
     };
   });
-  return { kind: co.kind, legalForm: co.legalForm, asOf: d, owners, totalPercent: fmtPercent(pct), totalShares: fmtUnits(shares) };
+  const own = await costCentreHoldingsAsOf(db, companyId, d);
+  const costCentres = (await db.query<{ id: string; name: string; nameAr: string | null }>('SELECT id, name, name_ar AS "nameAr" FROM cost_centres WHERE company_id = $1 ORDER BY name, id', [companyId])).rows.map((c) => {
+    const h = own.get(c.id);
+    return { id: c.id, name: c.name, nameAr: c.nameAr, own: !!h, since: h?.[0]?.since ?? null,
+      holdings: h ? owners.map((o) => ({ ownerId: o.id, percent: fmtPercent(h.find((x) => x.ownerId === o.id)?.percent ?? 0n) })) : [] };
+  });
+  return { kind: co.kind, legalForm: co.legalForm, asOf: d, owners, totalPercent: fmtPercent(pct), totalShares: fmtUnits(shares), costCentres };
 }
 
 /** Plain owner ids of a company (what the signed-in person is allowed to see). */
@@ -178,10 +187,10 @@ async function ownerOf(db: Db, companyId: string, ownerId: unknown): Promise<{ i
   if (!o) return bad('Choose the owner.', 'err.ownerPick');
   return { id: o.id, isActive: o.is_active, capital: o.capital_account_id, current: o.current_account_id, name: o.name };
 }
-async function insertMovement(db: Db, companyId: string, p: { id: string; ownerId: string; kind: MovementKind; date: string; amount: bigint; accountId: string | null; entryId: string; memo?: string | null; reverses?: string | null }) {
+async function insertMovement(db: Db, companyId: string, p: { id: string; ownerId: string; kind: MovementKind; date: string; amount: bigint; accountId: string | null; entryId: string; memo?: string | null; reverses?: string | null; costCentreId?: string | null }) {
   await db.query(
-    `INSERT INTO owner_transactions (id, company_id, owner_id, kind, entry_date, amount, account_id, journal_entry_id, reverses_id, memo, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, app_user_id())`,
-    [p.id, companyId, p.ownerId, p.kind, p.date, fromMinor(p.amount), p.accountId, p.entryId, p.reverses ?? null, p.memo ?? null]);
+    `INSERT INTO owner_transactions (id, company_id, owner_id, kind, entry_date, amount, account_id, journal_entry_id, reverses_id, memo, cost_centre_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id())`,
+    [p.id, companyId, p.ownerId, p.kind, p.date, fromMinor(p.amount), p.accountId, p.entryId, p.reverses ?? null, p.memo ?? null, p.costCentreId ?? null]);
 }
 const memoOf = (v: unknown, fallback: string) => (v ? String(v).trim().slice(0, 500) || fallback : fallback);
 
@@ -210,26 +219,99 @@ export async function record(db: Db, companyId: string, x: MovementInput): Promi
   return id;
 }
 
+/** What one cost centre's own percentages are on a date: null when it has none (the company-wide percentages apply). */
+async function costCentreHoldingsAsOf(db: Db, companyId: string, date: string): Promise<Map<string, { ownerId: string; percent: bigint; currentAccountId: string; since: string }[]>> {
+  const rows = (await db.query<{ cc: string; id: string; percent: string; ca: string; since: string }>(
+    `SELECT h.cost_centre_id AS cc, o.id, h.percent::text AS percent, o.current_account_id AS ca, h.effective_from::text AS since
+     FROM ownership_cc_holdings h JOIN owners o ON o.id = h.owner_id
+     WHERE h.company_id = $1 AND h.effective_from = (SELECT max(x.effective_from) FROM ownership_cc_holdings x WHERE x.cost_centre_id = h.cost_centre_id AND x.effective_from <= $2)
+     ORDER BY o.created_at, o.id`, [companyId, date])).rows;
+  const out = new Map<string, { ownerId: string; percent: bigint; currentAccountId: string; since: string }[]>();
+  for (const r of rows) {
+    const list = out.get(r.cc) ?? [];
+    list.push({ ownerId: r.id, percent: parsePercent(r.percent), currentAccountId: r.ca, since: r.since });
+    out.set(r.cc, list);
+  }
+  for (const [cc, list] of [...out]) {
+    const total = list.reduce((a, h) => a + h.percent, 0n);
+    if (total === 0n) out.delete(cc);   // set back to the company-wide percentages
+    else if (total !== PERCENT_TOTAL) bad('The percentages of this cost centre must total 100. Set them again.', 'err.holdSum');
+  }
+  return out;
+}
+
+/** Sets each owner's percentage in one cost centre from a date, or puts the cost centre back on the company-wide percentages. */
+export async function setCostCentreHoldings(db: Db, companyId: string, x: CcHoldingsInput): Promise<void> {
+  const co = await company(db, companyId);
+  if (co.kind === 'sole') bad('A sole establishment has one owner, so there is nothing to share by cost centre.', 'err.ccSole');
+  const from = isoDate(x.effectiveFrom, 'date the change applies from');
+  const cc = (await db.query<{ id: string }>('SELECT id FROM cost_centres WHERE id = $1 AND company_id = $2', [String(x.costCentreId ?? ''), companyId]).catch(() => ({ rows: [] }))).rows[0];
+  if (!cc) return bad('Choose a cost centre of this company.', 'err.ccPick');
+  const owners = (await db.query<{ id: string }>('SELECT id FROM owners WHERE company_id = $1 ORDER BY created_at, id', [companyId])).rows.map((r) => r.id);
+  let percents = new Map<string, bigint>();
+  if (!x.useCompanyWide) {
+    for (const h of x.holdings ?? []) {
+      if (!owners.includes(String(h.ownerId))) bad('Choose owners of this company.', 'err.ownerPick');
+      if (percents.has(h.ownerId)) bad('List each owner once.', 'err.format');
+      try { percents.set(h.ownerId, parsePercent(h.percent)); } catch (e) { bad(e instanceof Error ? e.message : 'Check the numbers.', 'err.format'); }
+    }
+    if (!percents.size) bad('Enter at least one owner.', 'err.ownerPick');
+    if ([...percents.values()].reduce((a, b) => a + b, 0n) !== PERCENT_TOTAL) bad('The percentages must total exactly 100.', 'err.holdSum');
+  } else percents = new Map();
+  await db.query('DELETE FROM ownership_cc_holdings WHERE company_id = $1 AND cost_centre_id = $2 AND effective_from = $3', [companyId, cc.id, from]);
+  for (const id of owners) {
+    await db.query(`INSERT INTO ownership_cc_holdings (company_id, owner_id, cost_centre_id, effective_from, percent) VALUES ($1,$2,$3,$4,$5)`,
+      [companyId, id, cc.id, from, fmtPercent(percents.get(id) ?? 0n)]);
+  }
+}
+
 async function share(db: Db, companyId: string, x: SplitInput, kind: 'profit_allocation' | 'dividend_declared'): Promise<SplitResult> {
   const co = await company(db, companyId);
   if (kind === 'profit_allocation' && co.kind === 'shares') bad('Profit of a company with shares is paid out as dividends. Declare a dividend instead.', 'err.divKind');
   if (kind === 'dividend_declared' && co.kind !== 'shares') bad('Partners and a sole owner share profit and take drawings. Dividends are for companies with shares.', 'err.divKind');
-  const amount = amountOf(x.amount), date = x.date ? isoDate(x.date) : today();
-  const hs = await holdingsAsOf(db, companyId, date);
-  const parts = splitByPercent(amount, hs.map((h) => h.percent));
+  const date = x.date ? isoDate(x.date) : today();
+  // What is shared: one amount (by the company-wide percentages) or one amount per cost centre (by that cost centre's own percentages, else the company-wide ones).
+  type Piece = { cc: string | null; amount: bigint };
+  let pieces: Piece[];
+  if (x.costCentres !== undefined) {
+    if (co.kind === 'sole') bad('A sole establishment has one owner, so there is nothing to share by cost centre.', 'err.ccSole');
+    if (!Array.isArray(x.costCentres) || !x.costCentres.length) bad('Enter the amount to share for at least one cost centre.', 'err.ccNone');
+    const seen = new Set<string>();
+    pieces = [];
+    for (const l of x.costCentres) {
+      const key = l.costCentreId ?? 'none';
+      if (seen.has(key)) bad('Each cost centre can be shared once in the same entry.', 'err.ccTwice');
+      seen.add(key);
+      if (l.costCentreId) {
+        const ok = (await db.query('SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2', [String(l.costCentreId), companyId]).catch(() => ({ rows: [] }))).rows.length > 0;
+        if (!ok) bad('Choose a cost centre of this company.', 'err.ccPick');
+      }
+      pieces.push({ cc: l.costCentreId ?? null, amount: amountOf(l.amount) });
+    }
+  } else pieces = [{ cc: null, amount: amountOf(x.amount) }];
+  const own = x.costCentres !== undefined ? await costCentreHoldingsAsOf(db, companyId, date) : new Map();
+  const everyone = pieces.some((p) => !p.cc || !own.has(p.cc)) ? await holdingsAsOf(db, companyId, date) : [];
   const retained = await retainedAccount(db, companyId), payable = kind === 'dividend_declared' ? await payableAccount(db, companyId) : null;
-  const pairs = hs.map((h, i) => ({ h, part: parts[i]! })).filter((p) => p.part > 0n);
   const memo = memoOf(x.memo, kind === 'profit_allocation' ? 'Profit shared between the partners' : 'Dividend declared');
-  const total = fromMinor(amount);
-  const lines = [{ accountId: retained, debit: total },
-    ...pairs.map((p) => ({ accountId: payable ?? p.h.currentAccountId, credit: fromMinor(p.part) }))];
+  const lines: { accountId: string; costCentreId?: string; debit?: string; credit?: string }[] = [];
+  const rows: { ownerId: string; cc: string | null; part: bigint }[] = [];
+  for (const p of pieces) {
+    const hs = (p.cc ? own.get(p.cc) : undefined) ?? everyone;
+    const parts = splitByPercent(p.amount, hs.map((h: { percent: bigint }) => h.percent));
+    lines.push({ accountId: retained, ...(p.cc ? { costCentreId: p.cc } : {}), debit: fromMinor(p.amount) });
+    hs.forEach((h: { ownerId: string; currentAccountId: string }, i: number) => {
+      if (parts[i]! <= 0n) return;
+      lines.push({ accountId: payable ?? h.currentAccountId, ...(p.cc ? { costCentreId: p.cc } : {}), credit: fromMinor(parts[i]!) });
+      rows.push({ ownerId: h.ownerId, cc: p.cc, part: parts[i]! });
+    });
+  }
   const sourceId = randomUUID();
   const entryId = await postEntry(db, { companyId, entryDate: date, memo, sourceType: 'ownership', sourceId, lines });
   const out: SplitResult = { entryId, parts: [] };
-  for (const p of pairs) {
+  for (const r of rows) {
     const id = randomUUID();
-    await insertMovement(db, companyId, { id, ownerId: p.h.ownerId, kind, date, amount: p.part, accountId: null, entryId, memo });
-    out.parts.push({ id, ownerId: p.h.ownerId, amount: fromMinor(p.part) });
+    await insertMovement(db, companyId, { id, ownerId: r.ownerId, kind, date, amount: r.part, accountId: null, entryId, memo, costCentreId: r.cc });
+    out.parts.push({ id, ownerId: r.ownerId, costCentreId: r.cc, amount: fromMinor(r.part) });
   }
   return out;
 }
@@ -244,8 +326,8 @@ export async function reverse(db: Db, transactionId: string, x: { date?: string;
     'SELECT id, company_id, kind, journal_entry_id, reverses_id FROM owner_transactions WHERE id = $1', [transactionId]).catch(() => ({ rows: [] }))).rows[0];
   if (!t) return notFound();
   if (t.reverses_id) bad('That is already a reversal. Record the movement again instead.', 'err.ownerReversed');
-  const sibs = (await db.query<{ id: string; owner_id: string; kind: MovementKind; amount: string; account_id: string | null; reversed: boolean }>(
-    `SELECT t.id, t.owner_id, t.kind, t.amount::text AS amount, t.account_id,
+  const sibs = (await db.query<{ id: string; owner_id: string; kind: MovementKind; amount: string; account_id: string | null; cost_centre_id: string | null; reversed: boolean }>(
+    `SELECT t.id, t.owner_id, t.kind, t.amount::text AS amount, t.account_id, t.cost_centre_id,
             EXISTS (SELECT 1 FROM owner_transactions r WHERE r.reverses_id = t.id) AS reversed
      FROM owner_transactions t WHERE t.journal_entry_id = $1 AND t.reverses_id IS NULL ORDER BY t.created_at, t.id`, [t.journal_entry_id])).rows;
   if (sibs.some((s) => s.reversed)) bad('That movement has already been reversed.', 'err.ownerReversed');
@@ -259,7 +341,7 @@ export async function reverse(db: Db, transactionId: string, x: { date?: string;
   }
   const date = x.date ? isoDate(x.date) : today();
   const entryId = await reverseEntry(db, t.journal_entry_id, date, x.memo ? String(x.memo).slice(0, 500) : undefined);
-  for (const s of sibs) await insertMovement(db, t.company_id, { id: randomUUID(), ownerId: s.owner_id, kind: s.kind, date, amount: mn(s.amount), accountId: s.account_id, entryId, memo: x.memo ? String(x.memo).slice(0, 500) : 'Reversal', reverses: s.id });
+  for (const s of sibs) await insertMovement(db, t.company_id, { id: randomUUID(), ownerId: s.owner_id, kind: s.kind, date, amount: mn(s.amount), accountId: s.account_id, entryId, memo: x.memo ? String(x.memo).slice(0, 500) : 'Reversal', reverses: s.id, costCentreId: s.cost_centre_id });
   return entryId;
 }
 
@@ -269,8 +351,8 @@ export async function movements(db: Db, companyId: string, q: { ownerId?: string
   return (await db.query(
     `SELECT t.id, t.owner_id AS "ownerId", o.name AS "ownerName", o.name_ar AS "ownerNameAr", t.kind, t.entry_date::text AS date, t.amount::text AS amount, t.memo,
             t.reverses_id AS "reversesId", EXISTS (SELECT 1 FROM owner_transactions r WHERE r.reverses_id = t.id) AS reversed,
-            t.account_id AS "accountId", t.journal_entry_id AS "entryId"
-     FROM owner_transactions t JOIN owners o ON o.id = t.owner_id
+            t.account_id AS "accountId", t.journal_entry_id AS "entryId", t.cost_centre_id AS "costCentreId", cc.name AS "costCentreName", cc.name_ar AS "costCentreNameAr"
+     FROM owner_transactions t JOIN owners o ON o.id = t.owner_id LEFT JOIN cost_centres cc ON cc.id = t.cost_centre_id
      WHERE t.company_id = $1 AND ($2::uuid IS NULL OR t.owner_id = $2) AND ($3::date IS NULL OR t.entry_date >= $3) AND ($4::date IS NULL OR t.entry_date <= $4)
      ORDER BY t.entry_date DESC, t.created_at DESC, t.id`, [companyId, q.ownerId ? String(q.ownerId) : null, q.from ? isoDate(q.from) : null, q.to ? isoDate(q.to) : null])).rows;
 }
@@ -297,16 +379,26 @@ export async function equityStatement(db: Db, companyId: string, from: string, t
      WHERE o.company_id = $1 GROUP BY o.id ORDER BY o.created_at, o.id`, [companyId, f, t])).rows;
   const owners = rows.map((r) => ({ ownerId: r.ownerId, name: r.name, nameAr: r.nameAr, opening: r.o, contributions: r.c, profit: r.p, drawings: r.d, dividends: r.v, closing: r.e }));
   const sum = (k: 'opening' | 'contributions' | 'profit' | 'drawings' | 'dividends' | 'closing') => fromMinor(owners.reduce((a, o) => a + mn(o[k]), 0n));
-  return { from: f, to: t, owners, totals: { opening: sum('opening'), contributions: sum('contributions'), profit: sum('profit'), drawings: sum('drawings'), dividends: sum('dividends'), closing: sum('closing') } };
+  const byCc = (await db.query<{ ownerId: string; costCentreId: string | null; name: string | null; nameAr: string | null; p: string; v: string }>(
+    `SELECT o.id AS "ownerId", t.cost_centre_id AS "costCentreId", cc.name, cc.name_ar AS "nameAr",
+            coalesce(sum(CASE WHEN t.kind = 'profit_allocation' THEN CASE WHEN t.reverses_id IS NULL THEN t.amount ELSE -t.amount END END), 0)::numeric(18,2)::text AS p,
+            coalesce(sum(CASE WHEN t.kind = 'dividend_declared' THEN CASE WHEN t.reverses_id IS NULL THEN t.amount ELSE -t.amount END END), 0)::numeric(18,2)::text AS v
+     FROM owner_transactions t JOIN owners o ON o.id = t.owner_id LEFT JOIN cost_centres cc ON cc.id = t.cost_centre_id
+     WHERE t.company_id = $1 AND t.entry_date BETWEEN $2 AND $3 AND t.kind IN ('profit_allocation', 'dividend_declared')
+     GROUP BY o.id, o.created_at, t.cost_centre_id, cc.name, cc.name_ar ORDER BY o.created_at, o.id, cc.name NULLS LAST`, [companyId, f, t])).rows
+    .map((r) => ({ ownerId: r.ownerId, costCentreId: r.costCentreId, costCentreName: r.name, costCentreNameAr: r.nameAr, profit: r.p, dividends: r.v }));
+  return { from: f, to: t, owners, byCostCentre: byCc, totals: { opening: sum('opening'), contributions: sum('contributions'), profit: sum('profit'), drawings: sum('drawings'), dividends: sum('dividends'), closing: sum('closing') } };
 }
 
-/** The net profit the books show for a period (what to share between partners), without posting anything. */
-export async function profitSuggestion(db: Db, companyId: string, from: string, to: string): Promise<{ netProfit: string }> {
+/** The net profit the books show for a period (what to share between partners), without posting anything, and the same split by cost centre. */
+export async function profitSuggestion(db: Db, companyId: string, from: string, to: string): Promise<{ netProfit: string; byCostCentre: { costCentreId: string | null; name: string | null; nameAr: string | null; profit: string }[] }> {
   await company(db, companyId);
-  const r = (await db.query<{ v: string }>(
-    `SELECT coalesce(sum(l.credit - l.debit), 0)::numeric(18,2)::text AS v
-     FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
-     WHERE e.company_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND a.type IN ('income', 'expense') AND e.source_type IS DISTINCT FROM 'year_end_close'`,
-    [companyId, isoDate(from, 'start date'), isoDate(to, 'end date')])).rows[0]!;
-  return { netProfit: r.v };
+  const rows = (await db.query<{ costCentreId: string | null; name: string | null; nameAr: string | null; v: string }>(
+    `SELECT l.cost_centre_id AS "costCentreId", cc.name, cc.name_ar AS "nameAr", sum(l.credit - l.debit)::numeric(18,2)::text AS v
+     FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
+     WHERE e.company_id = $1 AND e.entry_date BETWEEN $2 AND $3 AND a.type IN ('income', 'expense') AND e.source_type IS DISTINCT FROM 'year_end_close'
+     GROUP BY l.cost_centre_id, cc.name, cc.name_ar ORDER BY cc.name NULLS LAST`,
+    [companyId, isoDate(from, 'start date'), isoDate(to, 'end date')])).rows;
+  const byCostCentre = rows.map((r) => ({ costCentreId: r.costCentreId, name: r.name, nameAr: r.nameAr, profit: r.v }));
+  return { netProfit: fromMinor(rows.reduce((a, r) => a + mn(r.v), 0n)), byCostCentre };
 }

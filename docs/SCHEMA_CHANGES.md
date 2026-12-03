@@ -947,3 +947,10 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New account 5070 "Stock adjustments" (expense) for every existing company; also added to the chart template | Where count gains and losses go. |
 | `default_warehouse(company)` (security definer, checks the caller belongs to the company) | Used when a note or the counter does not name a warehouse. |
 
+## 0112 Ownership by cost centre
+
+| Change | Why |
+|---|---|
+| New table `ownership_cc_holdings` (owner, cost centre, effective date, percent) with `company_id`, row-level security, audit trigger and a check that the owner and the cost centre belong to the company | An owner can hold a different percentage in each cost centre. Kept by date like the company-wide percentages; a cost centre whose latest rows are all 0 is back on the company-wide percentages. |
+| `owner_transactions`: new column `cost_centre_id`; the trigger `before_owner_transaction` also checks the cost centre belongs to the company, and a reversal must carry the same cost centre | Profit shares and dividends declared by cost centre say which cost centre they came from. Nothing already posted changes. |
+

@@ -325,7 +325,7 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
     lines: [...postingFor(d.type, lines, await systemAccounts(db, d.company_id), d.paid_from_account_id ?? undefined), ...(await advancePosting(db, d.company_id, id))],
   });
   await db.query(`UPDATE documents SET status = 'issued', number = $2, journal_entry_id = $3 WHERE id = $1`, [id, number, entryId]);
-  await afterIssue(db, id);   // e-invoicing (ZATCA, PINT AE) when the company has it on
+  await afterIssue(db, id);   // e-invoicing (ZATCA) when the company has it on
 }
 
 export async function setQuotationStatus(db: Db, id: string, status: 'sent' | 'accepted' | 'declined' | 'received' | 'cancelled'): Promise<void> {

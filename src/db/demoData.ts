@@ -5,7 +5,7 @@ export const DEMO_FIRM = 'Demo Accounting Firm';
 export const DEMO_SELF = 'Desert Rose Trading';
 
 export interface DemoCompany {
-  key: string; name: string; nameAr: string; country: 'SA' | 'AE'; currency: string; vatRate: string;
+  key: string; name: string; nameAr: string; country: 'SA'; currency: string; vatRate: string;
   crNumber: string; vatNumber: string; legalForm: string; address: string; city: string; invoicePrefix: string;
   industry: 'trading' | 'restaurant' | 'hospitality';
   /** Which customer owns it: the demo accounting firm (default) or the company that runs its own books. */
@@ -15,8 +15,8 @@ export interface DemoCompany {
 export const DEMO_COMPANIES: DemoCompany[] = [
   { key: 'alnoor', name: 'Al Noor Trading', nameAr: 'النور للتجارة', country: 'SA', currency: 'SAR', vatRate: '15.00',
     crNumber: '1010123456', vatNumber: '300123456700003', legalForm: 'LLC', address: 'King Fahd Road, Al Olaya', city: 'Riyadh', invoicePrefix: 'ANT-', industry: 'trading' },
-  { key: 'marina', name: 'Marina Café LLC', nameAr: 'مقهى المارينا ذ.م.م', country: 'AE', currency: 'AED', vatRate: '5.00',
-    crNumber: 'DED-845210', vatNumber: '100234567800003', legalForm: 'LLC', address: 'Dubai Marina Walk', city: 'Dubai', invoicePrefix: 'MC-', industry: 'restaurant' },
+  { key: 'marina', name: 'Marina Café LLC', nameAr: 'مقهى المارينا ذ.م.م', country: 'SA', currency: 'SAR', vatRate: '15.00',
+    crNumber: '4030845210', vatNumber: '300234567800003', legalForm: 'LLC', address: 'Jeddah Yacht Club Marina', city: 'Jeddah', invoicePrefix: 'MC-', industry: 'restaurant' },
   { key: 'riyadh', name: 'Riyadh Supplies Co', nameAr: 'شركة إمدادات الرياض', country: 'SA', currency: 'SAR', vatRate: '15.00',
     crNumber: '1010654321', vatNumber: '310987654300003', legalForm: 'Joint stock company', address: 'Prince Sultan St', city: 'Jeddah', invoicePrefix: 'RSC-', industry: 'trading' },
   { key: 'desertrose', name: 'Desert Rose Trading', nameAr: 'وردة الصحراء للتجارة', country: 'SA', currency: 'SAR', vatRate: '15.00',

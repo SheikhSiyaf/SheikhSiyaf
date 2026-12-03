@@ -14,12 +14,11 @@ beforeAll(async () => {
 });
 
 describe('Deadlines from the company', () => {
-  it('a Saudi client starts with quarterly VAT and zakat; the UAE client with corporate tax', async () => {
+  it('a Saudi client starts with quarterly VAT and zakat', async () => {
     const a = await as(f.staff, (db) => K.calendar(db, f.a.id, TODAY, range));
     expect(a.map((d) => [d.key, d.due, d.status])).toEqual([['vat:2026-09-30', '2026-10-31', 'overdue']]);
     const b = await as(f.partner, (db) => K.calendar(db, f.b.id, TODAY, { from: '2026-01-01', to: '2026-12-31' }));
-    expect(b.filter((d) => d.kind === 'corporate_tax').map((d) => d.due)).toEqual(['2026-09-30']);
-    expect(b.filter((d) => d.kind === 'vat_return').map((d) => d.due)).toEqual(['2026-01-28', '2026-04-28', '2026-07-28', '2026-10-28']);
+    expect(b.filter((d) => d.kind === 'vat_return').map((d) => d.due)).toEqual(['2026-01-31', '2026-04-30', '2026-07-31', '2026-10-31']);
   });
 
   it('settings change the dates; view-only people cannot change them', async () => {
@@ -95,6 +94,6 @@ describe('Separation', () => {
     expect(rows.map((r) => r.companyId)).toEqual([f.a.id]);
     expect(rows[0]).toMatchObject({ overdue: 1 });   // the June quarter (September's is done)
     const p = await as(f.partner, (db) => K.myClients(db, TODAY));
-    expect(p.find((r) => r.companyId === f.b.id)).toMatchObject({ overdue: 3, next: { kind: 'vat_return', due: '2027-01-28' } });   // two VAT returns and corporate tax
+    expect(p.find((r) => r.companyId === f.b.id)).toMatchObject({ overdue: 2, next: { kind: 'vat_return', due: '2027-01-31' } });   // two VAT returns
   });
 });

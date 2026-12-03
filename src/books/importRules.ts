@@ -127,7 +127,6 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
     const c = (v.country || country).toUpperCase();
     const vat = (v.vatNumber ?? '').replace(/\s/g, '');
     if (vat && c === 'SA' && !/^3\d{13}3$/.test(vat)) out.push('imp.p.saVat');
-    if (vat && c === 'AE' && !/^\d{15}$/.test(vat)) out.push('imp.p.aeTrn');
     if (v.country && !/^[A-Za-z]{2}$/.test(v.country)) out.push('imp.p.country');
     if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) out.push('imp.p.email');
     if (v.buildingNumber && !/^\d{4}$/.test(v.buildingNumber)) out.push('imp.p.building');

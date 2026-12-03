@@ -1,5 +1,5 @@
 // E-invoicing in the database: settings, ZATCA onboarding, the e-invoice made on issue, the hash chain, sending
-// (cleared, reported, rejected, unreachable), UAE PINT AE, roles and separation. ZATCA is a stand-in here (the
+// (cleared, reported, rejected, unreachable), roles and separation. ZATCA is a stand-in here (the
 // real sandbox is reached from the server; see docs/DECISIONS.md).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -229,19 +229,6 @@ describe('The chain and the record are protected', () => {
   });
 });
 
-describe('UAE: PINT AE for the accredited service provider', () => {
-  it('a business buyer gets the PINT AE XML ready; a consumer sale does not', async () => {
-    await as(f.partner, (db) => E.saveSettings(db, f.b.id, { enabled: true }));
-    const trn = await as(f.partner, (db) => S.saveContact(db, f.b.id, { isCustomer: true, name: 'Jumeirah Hotels', country: 'AE', vatNumber: '100998877600003', city: 'Dubai' }));
-    const walk = await as(f.partner, (db) => S.saveContact(db, f.b.id, { isCustomer: true, name: 'Walk-in' }));
-    const id = await invoice(f.b, trn);
-    const e = await einvoiceOf(id);
-    expect(e).toMatchObject({ scheme: 'pint_ae', status: 'ready', device_id: null });
-    expect(e.xml).toContain('urn:peppol:pint:billing-1@ae-1');
-    expect(await einvoiceOf(await invoice(f.b, walk))).toBeUndefined();
-    expect((await as(f.partner, (db) => E.xmlOf(db, e.id))).fileName).toMatch(/-pint-ae\.xml$/);
-  });
-});
 
 describe('Advance payments on ZATCA e-invoices (0046)', () => {
   it('the advance is e-invoiced as 386; the final invoice carries the prepaid amount and the reference line; both go through', async () => {

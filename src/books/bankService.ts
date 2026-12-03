@@ -37,7 +37,7 @@ export interface BankAccountInput {
 export async function saveBankAccount(db: Db, companyId: string, b: BankAccountInput, id?: string): Promise<string> {
   const kind = b.kind === 'cash' || b.kind === 'card' ? b.kind : 'bank';
   const iban = b.iban?.trim() ? normaliseIban(b.iban) : null;
-  if (iban && !ibanValid(iban)) bad('This IBAN is not right. Check it against the bank letter (Saudi IBANs have 24 characters, UAE 23).', 'err.iban');
+  if (iban && !ibanValid(iban)) bad('This IBAN is not right. Check it against the bank letter (Saudi IBANs have 24 characters).', 'err.iban');
   const bankName = b.bankName?.trim() || (iban ? bankFromIban(iban)?.name : undefined) || null;
   const number = b.accountNumber?.replace(/\s/g, '') || null;
   const last4 = (number ?? iban ?? '').slice(-4);

@@ -90,7 +90,6 @@ export function registrationLooksReal(country: string, cr: string, vatStatus: st
   if (vatStatus !== 'registered') return true;
   if (!vat) return false;
   if (country === 'SA') return /^3\d{13}3$/.test(vat);
-  if (country === 'AE') return /^\d{15}$/.test(vat) && !PLACEHOLDER_CR.test(vat);
   return vat.trim().length >= 6 && !PLACEHOLDER_CR.test(vat);
 }
 

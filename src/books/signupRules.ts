@@ -2,7 +2,7 @@
 // spelling it differently (Gmail ignores dots and "+tag", most others ignore "+tag"). Pure rules, no database, tested in test/signup.test.ts.
 import { domainToASCII } from 'node:url';
 
-export const COUNTRIES = ['SA', 'AE'] as const;
+export const COUNTRIES = ['SA'] as const;
 export type SignupCountry = (typeof COUNTRIES)[number];
 
 /** Well-known throwaway-mailbox domains. A list never catches them all, so this is one layer: the e-mail link and the one-trial rules do the real work. */
@@ -67,10 +67,10 @@ const clean = (v: unknown, min: number, max: number): string | null => {
   return s.length >= min && s.length <= max && !/[\u0000-\u001f<>]/.test(s) ? s : null;
 };
 
-/** The registration number cleaned, or null if it is not plausible. A Saudi commercial registration is exactly 10 digits; a UAE trade licence number varies: letters, digits and slashes, 4 to 20 characters. */
+/** The registration number cleaned, or null if it is not plausible. A Saudi commercial registration is exactly 10 digits. */
 const crOf = (raw: unknown, country: SignupCountry): string | null => {
   const cr = typeof raw === 'string' ? raw.normalize('NFKC').replace(/[\s-]/g, '') : '';
-  return (country === 'SA' ? /^[0-9]{10}$/.test(cr) : /^[A-Za-z0-9/]{4,20}$/.test(cr)) ? cr : null;
+  return country === 'SA' && /^[0-9]{10}$/.test(cr) ? cr : null;
 };
 
 export interface SignupInput { fullName: string; email: string; password: string; companyName: string; country: SignupCountry; crNumber: string; city: string; lang: 'en' | 'ar' }

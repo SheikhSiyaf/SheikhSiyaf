@@ -118,7 +118,7 @@ export function BankAccountForm({ books, id, onDone }: { books: CompanyBooks; id
         {f.kind !== 'cash' && (
           <div className="row">
             <label className="f">{t('bank.iban')}
-              <input id="ba-iban" dir="ltr" value={f.iban} onChange={(e) => set('iban', e.target.value.toUpperCase())} placeholder={books.company.country === 'AE' ? 'AE07 0331 2345 6789 0123 456' : 'SA03 8000 0000 6080 1016 7519'} />
+              <input id="ba-iban" dir="ltr" value={f.iban} onChange={(e) => set('iban', e.target.value.toUpperCase())} placeholder={'SA03 8000 0000 6080 1016 7519'} />
               {!ibanOk && iban.length >= 15 && <span className="small bad">{t('bank.ibanCheck')}</span>}
               {known && <span className="small good">{t('bank.recognised', { bank: known.name })}</span>}
             </label>

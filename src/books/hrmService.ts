@@ -511,17 +511,15 @@ export async function payRun(db: Db, id: string, x: { bankAccountId?: string; da
   return entryId;
 }
 
-/** The salary transfer file: UAE WPS SIF, or the Saudi payroll file for Mudad or the bank. */
+/** The salary transfer file: the Saudi payroll file for Mudad or the bank. */
 export async function wpsFile(db: Db, id: string): Promise<{ fileName: string; contentType: string; content: string }> {
   const run = await getRun(db, id);
   if (run.status === 'draft') bad('Post the payroll before making the salary file.', 'err.payrollNotPosted');
-  const country = await companyCountry(db, run.companyId);
-  const settings = await hrSettings(db, run.companyId);
   const staff = new Map((await employees(db, run.companyId)).map((e) => [e.id, e]));
   const missing: string[] = [];
   const rows: P.WpsRow[] = (run.lines as Record<string, string>[]).map((l) => {
     const e = staff.get(l.contactId!)!;
-    if (!e.iban || (country === 'AE' && (!e.wpsPersonId || !e.bankRouting))) missing.push(e.name);
+    if (!e.iban) missing.push(e.name);
     // Variable pay is overtime and bonus; fixed pay is the rest of what is paid, so fixed + variable = net.
     const extra = toMinor(l.overtime!) + toMinor(l.bonus!), netPay = toMinor(l.net!);
     const variable = extra < netPay ? extra : netPay, fixed = netPay - variable;
@@ -530,18 +528,13 @@ export async function wpsFile(db: Db, id: string): Promise<{ fileName: string; c
       fixed, variable, deductions, net: toMinor(l.net!), leaveDays: 0,
       basic: toMinor(l.basic!), housing: toMinor(l.housing!), otherAllowances: toMinor(l.transport!) + toMinor(l.otherAllowance!) + toMinor(l.overtime!) + toMinor(l.bonus!) };
   });
-  if (country === 'AE' && (!settings.employerId || !settings.bankRouting)) missing.unshift('—');
-  if (missing.length) bad('The salary file needs bank details for everyone (and, in the UAE, the WPS IDs).', 'err.wpsMissing', missing);
+  if (missing.length) bad('The salary file needs an IBAN for everyone.', 'err.wpsMissing', missing);
   const month = run.periodEnd.slice(0, 7);
-  if (country === 'AE') {
-    return { fileName: `${settings.employerId}${new Date().toISOString().slice(2, 10).replace(/-/g, '')}${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.SIF`, contentType: 'text/plain',
-      content: P.uaeSif({ employerId: settings.employerId!, routing: settings.bankRouting!, periodEnd: run.periodEnd, createdAt: new Date(), rows }) };
-  }
   return { fileName: `payroll-${month}.csv`, contentType: 'text/csv', content: P.saudiPayrollCsv(rows) };
 }
 
 // ------------------------------------------------------------------ HR documents
-const DOC_KINDS = ['national_id', 'iqama', 'emirates_id', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'];
+const DOC_KINDS = ['national_id', 'iqama', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'];
 export async function listDocuments(db: Db, companyId: string, contactId?: string) {
   return (await db.query(
     `SELECT d.id, d.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", d.kind, d.number, d.issue_date::text AS "issueDate", d.expiry_date::text AS "expiryDate", d.notes,

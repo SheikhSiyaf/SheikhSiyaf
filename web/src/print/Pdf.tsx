@@ -1,6 +1,6 @@
 // A4 layouts for PDFs: tax invoice (ZATCA phase 1 layout and QR code in Saudi Arabia), credit note, quotation,
 // purchase bill, supplier credit, expense voucher, expense claim, goods received / delivery notes, and reports.
-// Every label is shown in English and Arabic, as tax invoices in Saudi Arabia and the UAE usually are.
+// Every label is shown in English and Arabic, as tax invoices in Saudi Arabia usually are.
 import type { ReactNode } from 'react';
 import type { CompanyBooks } from '../api.ts';
 import { translate, type Key } from '../i18n.tsx';
@@ -30,13 +30,13 @@ function Head({ seller, title, number, status, children }: { seller: Seller; tit
           <div className="pdf-company">{seller.name}</div>
           <div className="pdf-small">{seller.address}{seller.city ? `, ${seller.city}` : ''}</div>
           {seller.vatNumber && <div className="pdf-small">{en(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
-          <div className="pdf-small">{en(seller.country === 'AE' ? 'pdf.licence' : 'pdf.crNo')}: <b>{seller.crNumber}</b></div>
+          <div className="pdf-small">{en('pdf.crNo')}: <b>{seller.crNumber}</b></div>
           {(seller.phone || seller.email) && <div className="pdf-small">{[seller.phone, seller.email].filter(Boolean).join(' · ')}</div>}
         </div>
         <div className="pdf-seller ar-side" dir="rtl" lang="ar">
           <div className="pdf-company">{seller.nameAr ?? seller.name}</div>
           {seller.vatNumber && <div className="pdf-small">{ar(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
-          <div className="pdf-small">{ar(seller.country === 'AE' ? 'pdf.licence' : 'pdf.crNo')}: <b>{seller.crNumber}</b></div>
+          <div className="pdf-small">{ar('pdf.crNo')}: <b>{seller.crNumber}</b></div>
         </div>
       </header>
       <div className="pdf-title">

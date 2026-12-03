@@ -1,10 +1,9 @@
 // Compliance calendar rules (src/books/compliance.ts): which deadlines a client has and when they fall due.
-// Dates worked by hand from the rules in that file (to be confirmed with ZATCA, the FTA, GOSI, GPSSA and MOHRE).
+// Dates worked by hand from the rules in that file (to be confirmed with ZATCA, the FTA and GOSI).
 import { describe, it, expect } from 'vitest';
 import * as C from '../src/books/compliance.js';
 
 const sa: C.ComplianceCompany = { country: 'SA', vatStatus: 'registered', vatRegistrationDate: null, fyEndMonth: 12, fyEndDay: 31, crExpiry: null, modules: [] };
-const ae: C.ComplianceCompany = { ...sa, country: 'AE' };
 const due = (list: C.Deadline[], kind: C.DeadlineKind) => list.filter((d) => d.kind === kind).map((d) => `${d.periodEnd ?? ''}>${d.due}`);
 
 describe('VAT returns', () => {
@@ -15,10 +14,6 @@ describe('VAT returns', () => {
   it('Saudi monthly: every month, due the end of the next month', () => {
     const l = C.deadlinesBetween(sa, { ...C.defaultSettings(sa), vatFrequency: 'monthly' }, '2026-02-01', '2026-04-30');
     expect(due(l, 'vat_return')).toEqual(['2026-01-31>2026-02-28', '2026-02-28>2026-03-31', '2026-03-31>2026-04-30']);
-  });
-  it('UAE: due the 28th day of the month after the period, with staggered quarters', () => {
-    const l = C.deadlinesBetween(ae, { ...C.defaultSettings(ae), vatQuarterEndMonth: 2 }, '2026-03-01', '2026-12-31');
-    expect(due(l, 'vat_return')).toEqual(['2026-02-28>2026-03-28', '2026-05-31>2026-06-28', '2026-08-31>2026-09-28', '2026-11-30>2026-12-28']);
   });
   it('the first period starts on the VAT registration date; none before it and none when unregistered', () => {
     const l = C.deadlinesBetween({ ...sa, vatRegistrationDate: '2026-05-10' }, C.defaultSettings(sa), '2026-01-01', '2026-12-31');
@@ -35,15 +30,7 @@ describe('Payroll deadlines (only with HRM)', () => {
   it('Saudi: GOSI by the 15th of the next month', () => {
     const co = { ...sa, modules: ['HRM'] };
     expect(due(C.deadlinesBetween(co, C.defaultSettings(co), '2026-10-01', '2026-11-30'), 'social_insurance')).toEqual(['2026-09-30>2026-10-15', '2026-10-31>2026-11-15']);
-    expect(due(C.deadlinesBetween(co, C.defaultSettings(co), '2026-10-01', '2026-11-30'), 'wps')).toEqual([]);
     expect(C.deadlinesBetween(sa, C.defaultSettings(sa), '2026-10-01', '2026-11-30').some((d) => d.kind === 'social_insurance')).toBe(false);
-  });
-  it('UAE: WPS salaries by the 15th and GPSSA by the 10th of the next month', () => {
-    const co = { ...ae, modules: ['HRM'] };
-    const l = C.deadlinesBetween(co, C.defaultSettings(co), '2026-10-01', '2026-10-31');
-    expect(due(l, 'wps')).toEqual(['2026-09-30>2026-10-15']);
-    expect(due(l, 'social_insurance')).toEqual(['2026-09-30>2026-10-10']);
-    expect(due(C.deadlinesBetween(co, { ...C.defaultSettings(co), socialInsurance: false }, '2026-10-01', '2026-10-31'), 'social_insurance')).toEqual([]);
   });
 });
 
@@ -52,12 +39,6 @@ describe('Yearly deadlines', () => {
     expect(due(C.deadlinesBetween(sa, C.defaultSettings(sa), '2026-01-01', '2026-12-31'), 'zakat')).toEqual(['2025-12-31>2026-04-30']);
     const june = { ...sa, fyEndMonth: 6, fyEndDay: 30 };
     expect(due(C.deadlinesBetween(june, C.defaultSettings(june), '2026-01-01', '2026-12-31'), 'zakat')).toEqual(['2026-06-30>2026-10-28']);
-  });
-  it('UAE corporate tax: the end of the ninth month after the year end', () => {
-    expect(due(C.deadlinesBetween(ae, C.defaultSettings(ae), '2026-01-01', '2026-12-31'), 'corporate_tax')).toEqual(['2025-12-31>2026-09-30']);
-    const march = { ...ae, fyEndMonth: 3, fyEndDay: 31 };
-    expect(due(C.deadlinesBetween(march, C.defaultSettings(march), '2026-01-01', '2026-12-31'), 'corporate_tax')).toEqual(['2026-03-31>2026-12-31']);
-    expect(C.deadlinesBetween(sa, C.defaultSettings(sa), '2026-01-01', '2026-12-31').some((d) => d.kind === 'corporate_tax')).toBe(false);
   });
   it('the CR or trade licence expiry is a deadline', () => {
     const l = C.deadlinesBetween({ ...sa, crExpiry: '2026-12-20' }, C.defaultSettings(sa), '2026-11-01', '2026-12-31');

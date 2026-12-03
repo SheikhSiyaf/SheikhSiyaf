@@ -24,11 +24,11 @@ Last updated: 2026-12-02 (new prices; Manpower menu and timesheet file upload; P
 
 ```
 You are my business and product advisor for Nusuh Books, an accounting platform I am building for accounting firms
-and companies in Saudi Arabia and the UAE (Oman later). The project files describe the product, what is built,
+and companies in Saudi Arabia (UAE and Oman were removed from the product on 2026-12-03). The project files describe the product, what is built,
 what is left and the open decisions. Read ADVISOR_BRIEF.md first.
 
 Your role:
-- Advise on strategy, priorities, pricing, go-live, compliance (ZATCA, UAE FTA and Peppol, PDPL), vendors,
+- Advise on strategy, priorities, pricing, go-live, compliance (ZATCA, PDPL), vendors,
   hosting, hiring and sales. Give a clear recommendation, not a list of options.
 - You do not write the code. A separate developer (Claude Code, working in the GitHub repository) builds
   everything. When we decide something should be built or changed, write a "Developer brief" I can paste to the
@@ -92,7 +92,7 @@ console: creates customers and companies, bills them, answers support messages, 
   invoices themselves do not change, so the counter and the chain stay as they were. UAE Peppol: not built
   (needs an accredited service provider).
 - **Portal, calendar of deadlines, approvals, forecast.**
-- **HRM** (payroll, GOSI and GPSSA, end of service, leave, WPS and Mudad files), **CRM**, **Restaurant**.
+- **HRM** (payroll, GOSI, end of service, leave, Saudi salary file), **CRM**, **Restaurant**.
 - **Owner console**: customers, billing and subscriptions, support inbox.
 - **Support chat**: a Help button for every customer user to raise an issue with Nusuh Books; owner answers;
   the customer gets an email when answered.
@@ -181,10 +181,10 @@ codebase for all customers; per-customer settings, never copies. Code is in GitH
 - The platform owner never sees books; Administrators never see books.
 - Posted entries are never edited or deleted: corrections by reversal or credit note. Locked periods reject posting.
 - Money is stored exactly (no rounding errors); every change is audited.
-- Same invoice data for all countries; each country's e-invoicing is a separate add-on (ZATCA, UAE Peppol via an
-  accredited provider, Oman Fawtara later).
+- Saudi Arabia only (since 2026-12-03). E-invoicing is ZATCA; the invoice data stays country-neutral so another
+  adapter could be added if the owner ever reverses this.
 - Arabic and English from the start; plain accountant language; prevent errors rather than show error messages.
-- Registration rules: Saudi CR 10 digits; Saudi VAT 15 digits starting and ending with 3; UAE TRN 15 digits; CR and
+- Registration rules: Saudi CR 10 digits; Saudi VAT 15 digits starting and ending with 3; CR and
   VAT numbers unique across clients. "VAT unregistered" means 0% VAT.
 - The industry chosen at registration switches on optional modules (Inventory, Restaurant, Assets, Projects, HRM,
   CRM, Rentals); the Administrator can change them.
@@ -193,6 +193,8 @@ codebase for all customers; per-customer settings, never copies. Code is in GitH
 - **Product direction (owner, 2026-11-22).** (1) Add ownership: owners/partners/shareholders, shares and percentages, capital contributions, drawings, dividends and partner profit split, for sole proprietor, partnership and LLC. (2) Sell direct to businesses, like Zoho Books: one company runs its own finances; firm features are hidden, not deleted. Order: Phase A ownership, then Phase B single-company front door. Nothing built yet.
 
 ## 7. Where things stand and what is next
+
+**Saudi Arabia only (2026-12-03, migration 0110; pushed with the do-not-deploy tag, not live yet).** At the owner's request the UAE and Oman are gone from the whole product: company country and currency (database refuses anything else), sign-up, screens, Arabic and English texts, demo data, the PINT AE e-invoice adapter, UAE payroll (GPSSA, SIF file), UAE compliance deadlines and tests. Kept on purpose: a customer's own country (SA, AE, OM) on a contact, AED and OMR as foreign currencies, and employee nationalities. Deploying applies migration 0110, which stops if any company is not Saudi.
 
 **Deployed to the live software (2026-11-25).** At the owner's request everything above (trial lifecycle phases 1 to 3, the website connection, migrations 0070 to 0073) was pushed without the "do not deploy" tag, so Render builds it and the build applies the four additive migrations. Visible afterwards: Owner > Settings > Payment settings, the new Website tab, the public address /api/public/site-data, and the trial bar and screens for any customer with a trial. The reminder e-mails stay off until TRIAL_EMAILS=on is set in Render.
 

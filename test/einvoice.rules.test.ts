@@ -11,7 +11,6 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import * as Z from '../src/einvoice/zatca/crypto.js';
 import * as X from '../src/einvoice/zatca/xml.js';
 import type { EInvoiceData } from '../src/einvoice/invoiceData.js';
-import * as A from '../src/einvoice/pintAe.js';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'zatca-'));
 let key: string;
@@ -164,13 +163,6 @@ describe('Advance payments (XML Implementation Standard 1.2, section 9.5)', () =
     expect(X.readQr(st.qr)[4]!.toString()).toBe('1150.00');
     expect(st.xml).toContain('<cbc:PrepaidAmount currencyID="SAR">1150.00</cbc:PrepaidAmount>');
   });
-
-  it('UAE (PINT AE): an advance is 386; a final invoice carries the prepaid amount and the amount due', () => {
-    const ae = { currency: 'AED', seller: { name: 'Marina Café LLC', vatNumber: '100234567800003', city: 'Dubai', country: 'AE' }, buyer: { name: 'Jumeirah Hotels', vatNumber: '100998877600003', city: 'Dubai', country: 'AE' } };
-    expect(A.pintAeXml({ ...advance, ...ae })).toContain('<cbc:InvoiceTypeCode>386</cbc:InvoiceTypeCode>');
-    const xml = A.pintAeXml({ ...final, ...ae, prepayments: [{ ...final.prepayments![0]!, vat: '50.00', vatRate: '5.00' }] });
-    expect(xml).toContain('<cbc:PrepaidAmount currencyID="AED">1050.00</cbc:PrepaidAmount><cbc:PayableAmount currencyID="AED">1250.00</cbc:PayableAmount>');
-  });
 });
 
 describe('Hash, stamp and QR', () => {
@@ -208,29 +200,6 @@ describe('Hash, stamp and QR', () => {
     expect(s.xml).toContain(`<ds:DigestValue>${a}</ds:DigestValue>`);
     expect(s.xml).toContain(Buffer.from(createHash('sha256').update(cert.base64).digest('hex')).toString('base64'));
     expect(s.xml).toContain(`<ds:X509IssuerName>${cert.issuer}</ds:X509IssuerName>`);
-  });
-});
-
-describe('UAE: Peppol PINT AE', () => {
-  const ae = (over: Partial<EInvoiceData> = {}) => data({ currency: 'AED', seller: { name: 'Marina Café LLC', vatNumber: '100234567800003', city: 'Dubai', country: 'AE' },
-    buyer: { name: 'Jumeirah Hotels', vatNumber: '100998877600003', city: 'Dubai', country: 'AE' },
-    lines: [{ no: 1, description: 'Catering', quantity: '1.000', unitPrice: '1000.00', net: '1000.00', vat: '50.00', vatCode: 'standard', vatRate: '5.00' }],
-    netTotal: '1000.00', vatTotal: '50.00', grossTotal: '1050.00', ...over });
-  it('an invoice carries the PINT AE customization, Peppol endpoints (scheme 0235) and the VAT breakdown', () => {
-    const xml = A.pintAeXml(ae());
-    expect(xml).toContain('<cbc:CustomizationID>urn:peppol:pint:billing-1@ae-1</cbc:CustomizationID>');
-    expect(xml).toContain('<cbc:EndpointID schemeID="0235">1002345678</cbc:EndpointID>');
-    expect(xml).toContain('<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>');
-    expect(xml).toMatch(/<cbc:TaxableAmount currencyID="AED">1000.00<\/cbc:TaxableAmount><cbc:TaxAmount currencyID="AED">50.00<\/cbc:TaxAmount>/);
-    expect(execFileSync('xmllint', ['--noout', '-'], { input: xml }).toString()).toBe('');   // well formed
-  });
-  it('a credit note is a CreditNote document pointing at the invoice; only buyers with a TRN are in scope', () => {
-    const xml = A.pintAeXml(ae({ type: 'credit_note', number: 'CN-1', original: { number: 'INV-0001', issueDate: '2026-11-01' }, reason: 'Discount agreed' }));
-    expect(xml).toMatch(/^<\?xml[^>]+>\n<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"/);
-    expect(xml).toContain('<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>');
-    expect(xml).toContain('<cac:CreditNoteLine>');
-    expect(A.pintAeInScope(ae())).toBe(true);
-    expect(A.pintAeInScope(ae({ buyer: { name: 'Walk-in', country: 'AE' } }))).toBe(false);
   });
 });
 

@@ -14,7 +14,7 @@ import { ArabicHint, followArabic } from '../arabic.tsx';
 import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
 import { RAISE_ISSUE } from '../support/raise.ts';
 
-type Country = 'SA' | 'AE' | 'OM';
+type Country = 'SA';
 interface ClientRow {
   id: string; name: string; nameAr: string | null; country: Country; currency: string; crNumber: string;
   vatStatus: string; vatNumber: string | null; vatRate: string; city: string; status: string; clientUsers: number; staff: string[];
@@ -32,7 +32,7 @@ interface ClientDetail {
 
 const TABS = ['Clients', 'Staff', 'Roles', 'Activity', 'EInvoices', 'Billing', 'Settings'] as const;
 const LEGAL_FORMS = ['LLC', 'Sole establishment', 'Joint stock company', 'Partnership', 'Branch of foreign company', 'Other'] as const;
-const DERIVED = { SA: { currency: 'SAR', rate: 15 }, AE: { currency: 'AED', rate: 5 }, OM: { currency: 'OMR', rate: 5 } } as const;
+const DERIVED = { SA: { currency: 'SAR', rate: 15 } } as const;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /** Which customer this console belongs to: an accounting firm or a company that runs its own books, and whether
@@ -177,7 +177,6 @@ export function useCompanyCheck() {
     if (missing.length) return t('v.required', { fields: missing.join(', ') });
     if (country === 'SA' && !/^\d{10}$/.test(v('crNumber'))) return t('v.saCr');
     if (registered && country === 'SA' && !/^3\d{13}3$/.test(v('vatNumber'))) return t('v.saVat');
-    if (registered && country === 'AE' && !/^\d{15}$/.test(v('vatNumber'))) return t('v.aeTrn');
     if (v('email') && !EMAIL.test(v('email'))) return t('v.email');
     return undefined;
   };
@@ -205,7 +204,7 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
         <div className="row">
           <label className="f">{t('reg.country')}
             <select id="reg-country" value={country} onChange={on('country')} disabled={editing}>
-              {(['SA', 'AE', 'OM'] as const).map((c) => <option key={c} value={c}>{t(`country.${c}`)}</option>)}
+              {(['SA'] as const).map((c) => <option key={c} value={c}>{t(`country.${c}`)}</option>)}
             </select>
           </label>
           <label className="f">{t('reg.legalForm')}

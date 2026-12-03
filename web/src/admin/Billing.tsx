@@ -231,7 +231,7 @@ function SellerSettings({ s, onSaved }: { s: Settings; onSaved: () => void }) {
       <label className="f">{t('bill.sellerAddress')}<input id="bill-seller-address" maxLength={300} value={f.sellerAddress ?? ''} onChange={(e) => setF({ ...f, sellerAddress: e.target.value })} /></label>
       <label className="f">{t('bill.sellerAddressAr')}<input id="bill-seller-address-ar" dir="rtl" maxLength={300} value={f.sellerAddressAr ?? ''} onChange={(e) => setF({ ...f, sellerAddressAr: e.target.value })} /></label>
       <div className="row">
-        <label className="f">{t('bill.currency')}<select value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['SAR', 'AED', 'OMR', 'USD'].map((c) => <option key={c}>{c}</option>)}</select></label>
+        <label className="f">{t('bill.currency')}<select value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>{['SAR', 'USD'].map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className="f">{t('bill.vatRate')}<input inputMode="decimal" value={f.vatRate} onChange={(e) => setF({ ...f, vatRate: e.target.value })} /></label>
         <label className="f">{t('bill.termsDays')}<input inputMode="numeric" value={String(f.termsDays)} onChange={(e) => setF({ ...f, termsDays: Number(e.target.value.replace(/\D/g, '')) })} /></label>
       </div>

@@ -337,10 +337,10 @@ async function seedInner(adminUrl: string): Promise<'seeded' | 'exists'> {
         if (n === 0) await Hr.payRun(db, run, { bankAccountId: acct['1000'], date: daysAgo(Math.max(1, Math.round((Date.now() - Date.parse(m)) / 86400000) - 1)) });
       }
       const docs: [string, string, string, string][] = [
-        [yusuf, sa ? 'iqama' : 'emirates_id', sa ? '2398765432' : '784-1990-1234567-1', daysAgo(-25)],
+        [yusuf, 'iqama', '2398765432', daysAgo(-25)],
         [yusuf, 'passport', 'A1234567', daysAgo(-900)],
         [yusuf, 'medical_insurance', 'MED-44821', daysAgo(-50)],
-        [mona, sa ? 'national_id' : 'emirates_id', sa ? '1087654321' : '784-1985-7654321-2', daysAgo(-1400)],
+        [mona, 'national_id', '1087654321', daysAgo(-1400)],
         [mona, 'contract', 'C-2019-07', ''],
       ];
       for (const [who, kind, number, expiry] of docs) await Hr.saveDocument(db, id, { contactId: who, kind, number, expiryDate: expiry || undefined });
@@ -490,7 +490,7 @@ async function seedInner(adminUrl: string): Promise<'seeded' | 'exists'> {
       await asUser(poster);
       const overdue = (await Cal.calendar(db, id, daysAgo(0))).filter((i) => i.status === 'overdue');
       for (const [n, i] of overdue.slice(0, -1).entries()) await Cal.markDone(db, id, i.key, { reference: `${i.kind === 'vat_return' ? 'VAT' : 'REF'}-${2600 + n}` });
-      await Cal.saveCustom(db, id, { title: c.country === 'AE' ? 'Municipality permit renewal' : 'Baladiya licence renewal', titleAr: 'تجديد رخصة البلدية', firstDue: daysAgo(-20), repeat: 'yearly' });
+      await Cal.saveCustom(db, id, { title: 'Baladiya licence renewal', titleAr: 'تجديد رخصة البلدية', firstDue: daysAgo(-20), repeat: 'yearly' });
       await Cal.saveCustom(db, id, { title: 'Civil defence certificate', titleAr: 'شهادة الدفاع المدني', firstDue: daysAgo(-75), repeat: 'yearly' });
 
       // Approvals: bills from 5,000 and supplier payments from 10,000 need approval; one stock order is waiting.

@@ -38,7 +38,7 @@ export async function saveSettings(db: Db, companyId: string, s: Partial<C.Compl
     `INSERT INTO compliance_settings (company_id, vat_frequency, vat_quarter_end_month, zakat, corporate_tax, payroll, social_insurance)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      ON CONFLICT (company_id) DO UPDATE SET vat_frequency = $2, vat_quarter_end_month = $3, zakat = $4, corporate_tax = $5, payroll = $6, social_insurance = $7`,
-    [companyId, v.vatFrequency, q, Boolean(v.zakat), Boolean(v.corporateTax), Boolean(v.payroll), Boolean(v.socialInsurance)]);
+    [companyId, v.vatFrequency, q, Boolean(v.zakat), false, true, Boolean(v.socialInsurance)]);   // corporate tax and payroll deadlines were UAE rules; the columns stay, unused
 }
 
 // ------------------------------------------------------------------ the client's own deadlines

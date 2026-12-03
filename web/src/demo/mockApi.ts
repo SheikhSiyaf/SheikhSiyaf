@@ -21,7 +21,6 @@ import { bankFromIban, fingerprints, ibanValid, normaliseIban, similarity, type 
 import { averageCost, issueCost, notePrefix, receivedValue, type NoteType } from '../../../src/books/inventory.ts';
 import * as Comp from '../../../src/books/compliance.ts';
 import { FIRST_PIH, invoiceXml, kindFor } from '../../../src/einvoice/zatca/ubl.ts';
-import { pintAeInScope, pintAeXml } from '../../../src/einvoice/pintAe.ts';
 import * as Fc from '../../../src/books/forecast.ts';
 import * as Im from '../../../src/books/importRules.ts';
 import { fmtPercent, fmtUnits, ownershipKind, parsePercent, parseUnits, percentsFromShares, PERCENT_TOTAL, splitByPercent } from '../../../src/books/ownershipRules.ts';
@@ -43,7 +42,7 @@ interface User {
   status: 'active' | 'suspended'; password: string | null; inviteToken: string | null;
 }
 interface Company {
-  id: string; firmId: string; name: string; nameAr: string | null; country: 'SA' | 'AE' | 'OM'; currency: string; vatRate: string;
+  id: string; firmId: string; name: string; nameAr: string | null; country: 'SA'; currency: string; vatRate: string;
   vatStatus: 'registered' | 'unregistered'; vatNumber: string | null; crNumber: string; city: string;
   invoicePrefix: string; paymentTermsDays: number; status: 'active' | 'suspended';
   industry: string; modules: string[];
@@ -399,7 +398,6 @@ function saveContactM(companyId: string, b: Record<string, unknown>, id?: string
     fail(400, 'Another employee already has this employee number.', 'err.employeeNoTaken');
   const country = t('country')?.toUpperCase() ?? null, vat = t('vatNumber')?.replace(/\s/g, '') ?? null;
   if (vat && country === 'SA' && !/^3\d{13}3$/.test(vat)) fail(400, 'A Saudi VAT number has 15 digits, starting and ending with 3.', 'err.saVat');
-  if (vat && country === 'AE' && !/^\d{15}$/.test(vat)) fail(400, 'A UAE TRN has 15 digits.', 'err.aeTrn');
   const terms = b.paymentTermsDays === '' || b.paymentTermsDays == null ? null : Number(b.paymentTermsDays);
   const v: Omit<MContact, 'id' | 'companyId'> = { isCustomer: Boolean(b.isCustomer), isSupplier: Boolean(b.isSupplier), name: t('name')!, nameAr: t('nameAr'),
     vatNumber: vat, crNumber: t('crNumber'), email: t('email'), phone: t('phone'), address: t('address'), city: t('city'), country, paymentTermsDays: terms,
@@ -1669,10 +1667,9 @@ function applyCompany(co: Company, c: Record<string, string | undefined>) {
   if (co.country === 'SA' && !/^\d{10}$/.test(v('crNumber'))) fail(400, 'A Saudi CR number has 10 digits.', 'err.saCr');
   if (registered && !v('vatNumber')) fail(400, 'Enter the VAT number, or choose VAT unregistered.', 'err.vatNumber');
   if (registered && co.country === 'SA' && !/^3\d{13}3$/.test(v('vatNumber'))) fail(400, 'A Saudi VAT number has 15 digits, starting and ending with 3.', 'err.saVat');
-  if (registered && co.country === 'AE' && !/^\d{15}$/.test(v('vatNumber'))) fail(400, 'A UAE TRN has 15 digits.', 'err.aeTrn');
   if (db.companies.some((x) => x.id !== co.id && x.crNumber === v('crNumber'))) fail(400, 'A client with this registration number already exists.', 'err.crTaken');
   if (registered && db.companies.some((x) => x.id !== co.id && x.vatNumber === v('vatNumber'))) fail(400, 'A client with this VAT number already exists.', 'err.vatTaken');
-  const rate = { SA: '15.00', AE: '5.00', OM: '5.00' }[co.country];
+  const rate = '15.00';
   const industry = (c as Record<string, unknown>).industry;
   if (!isIndustry(industry)) fail(400, 'Choose the industry.', 'err.industry');
   const mods = (c as Record<string, unknown>).modules;
@@ -2142,7 +2139,7 @@ const routes: [string, RegExp, Handler][] = [
     if (!isOwner()) fail(403, 'Only Nusuh Books adds companies. Ask us to add one.', 'err.ownerOnly');
     const c = (b?.company ?? {}) as Record<string, string | undefined>;
     const country = (c.country ?? '').trim() as Company['country'];
-    const d = { SA: ['SAR', '15.00'], AE: ['AED', '5.00'], OM: ['OMR', '5.00'] }[country];
+    const d = { SA: ['SAR', '15.00'] }[country as 'SA'];
     if (!d) fail(400, 'Choose the country.', 'err.country');
     const fu = (b?.firstUser ?? {}) as Record<string, string | undefined>;
     if (!(fu.name ?? '').trim() || !(fu.email ?? '').trim()) fail(400, 'Add the first client user (name and email).', 'err.firstClientUser');
@@ -2519,14 +2516,12 @@ function salaryFileM(id: string) {
   const missing: string[] = [];
   const rows: Pay.WpsRow[] = r.lines.map((x) => {
     const e = empRow(sdb.contacts.find((c) => c.id === x.contactId)!);
-    if (!e.iban || (co.country === 'AE' && (!e.wpsPersonId || !e.bankRouting))) missing.push(e.name);
+    if (!e.iban) missing.push(e.name);
     const extra = x.l.overtime + x.l.bonus, variable = extra < x.l.net ? extra : x.l.net;
     return { personId: e.wpsPersonId ?? '', routing: e.bankRouting ?? '', iban: e.iban ?? '', name: e.name, employeeNo: e.employeeNo ?? '', idNumber: e.idNumber ?? '', fixed: x.l.net - variable, variable,
       deductions: x.l.absence + x.l.sick + x.l.insuranceEmployee + x.l.loan + x.l.otherDeductions, net: x.l.net, leaveDays: 0, basic: x.l.basic, housing: x.l.housing, otherAllowances: x.l.transport + x.l.other + x.l.overtime + x.l.bonus };
   });
-  if (co.country === 'AE' && (!st.employerId || !st.bankRouting)) missing.unshift('—');
   if (missing.length) fail(400, 'The salary file needs bank details for everyone.', 'err.wpsMissing', missing);
-  if (co.country === 'AE') return { fileName: `${st.employerId}.SIF`, contentType: 'text/plain', content: Pay.uaeSif({ employerId: st.employerId!, routing: st.bankRouting!, periodEnd: r.periodEnd, createdAt: new Date(), rows }) };
   return { fileName: `payroll-${r.periodEnd.slice(0, 7)}.csv`, contentType: 'text/csv', content: Pay.saudiPayrollCsv(rows) };
 }
 function settlementPreviewM(contactId: string, b: Body) {
@@ -2744,7 +2739,7 @@ function saveHrDocM(companyId: string, b: Body, id?: string) {
   canPostIn(companyId);
   if (!b?.contactId) fail(400, 'Choose the employee.', 'err.employee');
   empOf(String(b!.contactId));
-  if (!['national_id', 'iqama', 'emirates_id', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'].includes(String(b?.kind))) fail(400, 'Choose the type of document.', 'err.docKind');
+  if (!['national_id', 'iqama', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'].includes(String(b?.kind))) fail(400, 'Choose the type of document.', 'err.docKind');
   const issue = dt(b?.issueDate), expiry = dt(b?.expiryDate);
   if (issue && expiry && expiry < issue) fail(400, 'The expiry date is before the issue date.', 'err.docDates');
   const v = { contactId: String(b!.contactId), kind: String(b!.kind), number: str(b?.number), issueDate: issue, expiryDate: expiry, notes: str(b?.notes) };
@@ -2874,8 +2869,8 @@ function seedHrm(companyId: string, poster: string) {
     const id = prepareRunM(companyId, m); postRunM(id);
     if (n === 0) payRunM(id, { bankAccountId: acctBy(companyId, '1000').id, date: addD(m, 1) });
   }
-  for (const [who, kind, number, expiry] of [[yusuf, sa ? 'iqama' : 'emirates_id', sa ? '2398765432' : '784-1990-1234567-1', daysAgo(-25)], [yusuf, 'passport', 'A1234567', daysAgo(-900)],
-    [yusuf, 'medical_insurance', 'MED-44821', daysAgo(-50)], [mona, sa ? 'national_id' : 'emirates_id', sa ? '1087654321' : '784-1985-7654321-2', daysAgo(-1400)], [mona, 'contract', 'C-2019-07', '']] as const) {
+  for (const [who, kind, number, expiry] of [[yusuf, 'iqama', '2398765432', daysAgo(-25)], [yusuf, 'passport', 'A1234567', daysAgo(-900)],
+    [yusuf, 'medical_insurance', 'MED-44821', daysAgo(-50)], [mona, 'national_id', '1087654321', daysAgo(-1400)], [mona, 'contract', 'C-2019-07', '']] as const) {
     saveHrDocM(companyId, { contactId: who, kind, number, expiryDate: expiry || undefined });
   }
   // Time clock: this month so far, Yusuf absent on the first working day, and a correction to sick leave waiting for approval (as src/db/seed.ts).
@@ -4100,7 +4095,7 @@ routes.push(
     const id = inCo(m[1]!); calOnly(id);
     const v = { ...calSettings(id), ...(b ?? {}) } as Comp.ComplianceSettings;
     pdb.settings.set(id, { vatFrequency: v.vatFrequency === 'monthly' ? 'monthly' : 'quarterly', vatQuarterEndMonth: [1, 2, 3].includes(Number(v.vatQuarterEndMonth)) ? Number(v.vatQuarterEndMonth) : 3,
-      zakat: Boolean(v.zakat), corporateTax: Boolean(v.corporateTax), payroll: Boolean(v.payroll), socialInsurance: Boolean(v.socialInsurance) });
+      zakat: Boolean(v.zakat), socialInsurance: Boolean(v.socialInsurance) });
     return { ok: true };
   }],
   ['POST', /^\/api\/companies\/([\w-]+)\/calendar\/done$/, (m, b) => { markDoneM(inCo(m[1]!), b?.key, b?.reference); return { ok: true }; }],
@@ -4171,7 +4166,7 @@ function seedPortal(companyId: string, poster: string, c: { key: string; name: s
   session = poster;
   const overdue = calendarM(companyId).filter((i) => i.status === 'overdue');
   overdue.slice(0, -1).forEach((i, n) => markDoneM(companyId, i.key, `${i.kind === 'vat_return' ? 'VAT' : 'REF'}-${2600 + n}`));
-  saveCustomM(companyId, { title: c.country === 'AE' ? 'Municipality permit renewal' : 'Baladiya licence renewal', titleAr: 'تجديد رخصة البلدية', firstDue: daysAgo(-20), repeat: 'yearly' });
+  saveCustomM(companyId, { title: 'Baladiya licence renewal', titleAr: 'تجديد رخصة البلدية', firstDue: daysAgo(-20), repeat: 'yearly' });
   saveCustomM(companyId, { title: 'Civil defence certificate', titleAr: 'شهادة الدفاع المدني', firstDue: daysAgo(-75), repeat: 'yearly' });
   const client = ALL_USERS.find((u) => u.kind === 'client' && u.companies.includes(c.key));
   if (c.tenant !== 'self' && client) {
@@ -4196,7 +4191,7 @@ interface MEinvSettings { enabled: boolean; street: string | null; buildingNumbe
   zeroReasonCode: string; zeroReason: string; exemptReasonCode: string; exemptReason: string; oosReason: string }
 interface MDevice { id: string; companyId: string; environment: string; name: string; branch: string; invoiceTypes: string; status: string; checks: { type: string; outcome: string; warnings: string[]; errors: string[] }[];
   icv: number; lastHash: string; certValidTo: string; createdAt: string; activatedAt: string | null; createdBy: string }
-interface MEinv { id: string; companyId: string; documentId: string; scheme: 'zatca' | 'pint_ae'; kind: 'standard' | 'simplified'; uuid: string; icv: number | null; status: string;
+interface MEinv { id: string; companyId: string; documentId: string; scheme: 'zatca'; kind: 'standard' | 'simplified'; uuid: string; icv: number | null; status: string;
   xml: string; warnings: string[]; errors: string[]; attempts: number; submittedAt: string | null; createdAt: string }
 const edb = { settings: new Map<string, MEinvSettings>(), devices: [] as MDevice[], einvoices: [] as MEinv[] };
 const EINV_DEFAULTS: MEinvSettings = { enabled: false, street: null, buildingNumber: null, district: null, postalCode: null, zeroReasonCode: 'VATEX-SA-32', zeroReason: 'Export of goods',
@@ -4235,11 +4230,6 @@ function einvPrecheckM(d: MDoc) {
 function makeEinvM(d: MDoc) {
   const co = db.companies.find((c) => c.id === d.companyId)!;
   const data = einvData(d); const now = new Date().toISOString();
-  if (co.country === 'AE') {
-    if (!pintAeInScope(data)) return;
-    edb.einvoices.push({ id: uid(), companyId: co.id, documentId: d.id, scheme: 'pint_ae', kind: 'standard', uuid: data.uuid, icv: null, status: 'ready', xml: pintAeXml(data), warnings: [], errors: [], attempts: 0, submittedAt: null, createdAt: now });
-    return;
-  }
   if (co.country !== 'SA') return;
   const dev = edb.devices.find((x) => x.companyId === co.id && x.status === 'active')!;
   const xml = invoiceXml(data, { icv: dev.icv + 1, pih: dev.lastHash });
@@ -4329,7 +4319,7 @@ routes.push(
     return edb.einvoices.filter((x) => x.companyId === id && x.status === 'pending').map((e) => { submitEinvM(e); return { id: e.id, status: e.status, warnings: [], errors: [] }; }); }],
   ['POST', /^\/api\/einvoices\/([\w-]+)\/submit$/, (m) => { const e = einvOf(m[1]!); canPostIn(e.companyId); submitEinvM(e); return { status: e.status, warnings: e.warnings, errors: e.errors }; }],
   ['GET', /^\/api\/einvoices\/([\w-]+)\/xml$/, (m) => { const e = einvOf(m[1]!); const d = sdb.docs.find((x) => x.id === e.documentId)!;
-    return { fileName: `${String(d.number).replace(/[^\w-]+/g, '_')}${e.scheme === 'pint_ae' ? '-pint-ae' : ''}.xml`, xml: e.xml }; }],
+    return { fileName: `${String(d.number).replace(/[^\w-]+/g, '_')}.xml`, xml: e.xml }; }],
   ['GET', /^\/api\/documents\/([\w-]+)\/einvoice$/, (m) => { docOf(m[1]!); return edb.einvoices.filter((x) => x.documentId === m[1]).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(einvRow); }],
   ['POST', /^\/api\/documents\/([\w-]+)\/einvoice\/again$/, (m) => {
     const d = docOf(m[1]!); canPostIn(d.companyId);

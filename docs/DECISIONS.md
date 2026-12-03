@@ -5,7 +5,7 @@
 - Plans: Pilot (discounted setup for first 3-5 clients, in return for feedback) and Standard (full price). Managed service is a separate option on either.
 - Teal and white palette, left sidebar, top bar with search and EN | AR, light and dark mode.
 - Admin is a separate console. Clients page = total, search, add client. Add client = separate page with full registration details.
-- Build order: foundation, sales/purchases/bank, reports and review, ZATCA then UAE, portal/calendar, HRM/CRM/restaurant, pilot.
+- Build order: foundation, sales/purchases/bank, reports and review, ZATCA, portal/calendar, HRM/CRM/restaurant, pilot.
 
 - Stock is valued at weighted average cost (PRODUCT_SPEC). Goods move in with a goods received note (GRN) and out with a goods delivery note (GDN); a GRN credits 2050 Goods received not yet billed, which the supplier's bill clears.
 - Depreciation is monthly straight line, counting the month the asset starts as a full month. Missed months are caught up in the next run.
@@ -16,7 +16,7 @@
 
 - PDFs are A4 pages drawn by the browser and saved with its print window ("Save as PDF"), so Arabic is always shaped correctly. Sales documents are bilingual (English and Arabic). In Saudi Arabia an invoice is a "Tax invoice" when the buyer has a VAT number and a "Simplified tax invoice" otherwise, with the ZATCA phase 1 QR code (seller, VAT number, time, total, VAT). Phase 2 (XML, cryptographic stamp, clearance through Fatoora) comes with the ZATCA adapter.
 - Reports export to PDF and to Excel (.xlsx), numbers as numbers.
-- HRM is full payroll for Saudi Arabia and the UAE: monthly payroll with GOSI (Saudi Arabia) and GPSSA (UAE nationals), overtime, unpaid leave, absence and sick pay tiers by the labour laws, annual leave balances, loans and advances, a monthly end of service provision and final settlements, payslips, salary files (UAE WPS SIF; Saudi payroll file for Mudad or the bank) and HR documents with expiry dates. A month's pay is worked on a 30-day month. Oman (PASI) comes with Oman.
+- HRM is full payroll for Saudi Arabia: monthly payroll with GOSI, overtime, unpaid leave, absence and sick pay tiers by the labour laws, annual leave balances, loans and advances, a monthly end of service provision and final settlements, payslips, salary files (UAE WPS SIF; Saudi payroll file for Mudad or the bank) and HR documents with expiry dates. A month's pay is worked on a 30-day month. Oman (PASI) comes with Oman.
 - To confirm before the first real payroll: GOSI and GPSSA rates and caps (src/books/payroll.ts), the WPS SIF layout with the client's bank or exchange house, and the Mudad payroll file layout.
 - CRM is light and never posts to the books: leads, a deal pipeline by stage (chance 10/25/50/75%), activities and campaigns. A deal can create a Sales quotation; won and lost follow that quotation (invoiced = won, declined = lost). Sending messages from campaigns (email, SMS, WhatsApp) is not built; it needs a provider.
 - Review layer: firm staff on a client (partner, reviewer, staff accountant) run the checks, raise queries, tick the checklist and explain findings; only partners and reviewers sign off. Everyone on the client sees Review and can answer queries (Review is not part of client roles). Sign-off needs the month ended, the checklist done and no open queries; it does not lock the period (locking stays a partner's separate step).
@@ -49,14 +49,11 @@
 - Restaurant POS integration (importing sales from the restaurant's own POS instead of entering them in Nusuh Books): which POS systems.
 - Direct bank feeds (transactions sent by the bank, no files): needs an open banking provider licensed by SAMA (Saudi) or under the UAE Central Bank open finance framework. Which provider, and the cost.
 - Selling a fixed asset with VAT: today the disposal records proceeds before VAT; how the VAT on the sale is invoiced is to be agreed with the reviewer.
-- Which country signs first (Saudi or UAE): sets the e-invoicing order.
 - What the SAR 2,500 managed fee includes; pilot discount amount.
 - How clients use cost centres (branch, department, project).
 - Which POS systems restaurant clients use.
 - Developer to hire; hosting region (check Saudi and UAE data protection rules, take legal advice).
 - Before the first real client on ZATCA: run the onboarding against the ZATCA sandbox and simulation from the server (this build was tested offline: the sandbox was not reachable from the build environment), and confirm with ZATCA: VAT per category is the sum of the line VAT (the books' rounding) rather than recalculated on the total; one exemption reason per company for zero-rated and exempt lines (ZATCA may need it per line); the Fatoora SDK's validator on our XML.
-- UAE: choose the accredited service provider (Phase 1 appointment deadline was 30 October 2026; go-live 1 January 2027 for AED 50 million and above, 1 July 2027 for the rest), then check our PINT AE XML with its validator and connect its API.
-- Oman Fawtara: dates and specs with the Oman Tax Authority.
 - Confirm the calendar's deadline rules with ZATCA, the FTA, GOSI, GPSSA and MOHRE (src/books/compliance.ts), and whether Saudi Mudad/WPS salary deadlines should be added.
 - Email or SMS reminders for deadlines, portal requests and approvals: needs a sending provider.
 - Approvals: whether some clients need two levels (for example a second approver above a higher amount).
@@ -73,10 +70,12 @@
 - Client data must never mix: every row carries company_id, every query is scoped by the user's assigned companies, enforced in the database (row-level security) and tested.
 
 ### Client registration (decided)
-Required: company name, country, industry, CR (or trade licence in UAE) number, legal form, VAT status, address, city, financial year end, first client user (name, email).
+Required: company name, country, industry, CR number, legal form, VAT status, address, city, financial year end, first client user (name, email).
 The industry sets the optional modules (Inventory, Restaurant, Assets, Projects, HRM, CRM; a restaurant gets Restaurant instead of Inventory); the Administrator can change them.
 VAT number required only if VAT registered; "VAT unregistered" means VAT rate 0%.
 Optional: Arabic name, trade name, CR expiry, VAT registration date, phone, email, website, logo, compliance notes, staff assignment.
-Validation: SA CR 10 digits; SA VAT 15 digits starting and ending with 3; UAE TRN 15 digits; CR and VAT numbers unique across clients.
+Validation: SA CR 10 digits; SA VAT 15 digits starting and ending with 3; CR and VAT numbers unique across clients.
 Entry settings per client: invoice prefix, payment terms, period lock date.
 
+
+- **Saudi Arabia only (owner, 2026-12-03).** The UAE and Oman are removed from the product; earlier UAE/Oman notes above are history. Reversing it means a new migration and new adapters.

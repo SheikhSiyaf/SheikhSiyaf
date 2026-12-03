@@ -7,7 +7,7 @@ import * as P from '../src/books/payroll.js';
 import { toMinor, fromMinor } from '../src/money.js';
 
 let f: Fixture;
-let saudi: string, egyptian: string, emirati: string;
+let saudi: string, egyptian: string;
 const code = async (companyId: string, c: string) => (await owner.query('SELECT id FROM accounts WHERE company_id = $1 AND code = $2', [companyId, c])).rows[0].id as string;
 const balance = async (companyId: string, c: string) =>
   (await owner.query(`SELECT coalesce(sum(l.debit - l.credit), 0)::numeric(18,2)::text AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = $2`, [companyId, c])).rows[0].v as string;
@@ -108,7 +108,7 @@ describe('Loans and payroll', () => {
   });
 
   it('salary file needs bank details; paying clears salaries payable', async () => {
-    await expect(as(f.staff, (db) => H.wpsFile(db, run))).rejects.toThrow(/bank details/);
+    await expect(as(f.staff, (db) => H.wpsFile(db, run))).rejects.toThrow(/IBAN/);
     for (const [id, iban] of [[saudi, 'SA0380000000608010167519'], [egyptian, 'SA4420000001234567891234']]) {
       const e = await as(f.staff, (db) => H.employee(db, id!));
       await as(f.staff, (db) => H.saveProfile(db, id!, { ...e, annualLeaveDays: e.annualLeaveDays, iban }));
@@ -148,19 +148,7 @@ describe('End of service', () => {
   });
 });
 
-describe('UAE payroll and documents', () => {
-  it('UAE nationals pay GPSSA; the WPS file needs the employer and person IDs', async () => {
-    emirati = await as(f.partner, (db) => S.saveContact(db, f.b.id, { isEmployee: true, name: 'Mariam Al Mansoori', employeeNo: 'U-1', defaultCostCentreId: f.b.headOffice }));
-    await as(f.partner, (db) => H.saveProfile(db, emirati, { nationality: 'AE', joinDate: '2024-01-01', basic: '12000.00', housing: '5000.00', transport: '3000.00',
-      iban: 'AE070331234567890123456', bankRouting: '600310101', wpsPersonId: '10000123456789' }));
-    const run = await as(f.partner, (db) => H.prepareRun(db, f.b.id, '2026-10-31'));
-    expect((await as(f.partner, (db) => H.getRun(db, run))).lines[0]).toMatchObject({ insuranceEmployee: '2200.00', insuranceEmployer: '2500.00', net: '17800.00' });
-    await as(f.partner, (db) => H.postRun(db, run));
-    await expect(as(f.partner, (db) => H.wpsFile(db, run))).rejects.toThrow(/bank details/);
-    await as(f.partner, (db) => H.saveHrSettings(db, f.b.id, { employerId: '0000001234567', bankRouting: '600310101' }));
-    const sif = await as(f.partner, (db) => H.wpsFile(db, run));
-    expect(sif.content).toMatch(/^EDR,10000123456789,600310101,AE070331234567890123456,2026-10-01,2026-10-31,31,17800.00,0.00,0\r\nSCR,0000001234567,600310101,/);
-  });
+describe('Documents', () => {
 
   it('documents with expiry dates show in the overview when due within 60 days', async () => {
     const soon = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);

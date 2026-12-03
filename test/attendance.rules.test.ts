@@ -62,15 +62,6 @@ describe('Days of the month', () => {
     expect(r.days.filter((d) => d.contactId === 'e1')).toHaveLength(31);
   });
 
-  it('UAE weekend is Saturday and Sunday; public holidays are off; work on a day off is all overtime', () => {
-    const r = month([rec('E-001', '2026-10-02', 540, 780), rec('E-001', '2026-10-31', 540, 780)], { weekend: A.defaultWeekend('AE'), holidays: ['2026-10-06'] });
-    expect(day(r, 'e1', '2026-10-02')).toMatchObject({ status: 'present', overtimeMinutes: 0 });   // Friday is a working day in the UAE
-    expect(day(r, 'e1', '2026-10-04').status).toBe('off');                                       // Sunday
-    expect(day(r, 'e1', '2026-10-06').status).toBe('off');                                       // holiday
-    const r2 = month([rec('E-001', '2026-10-03', 540, 780)]);                                     // Saturday in Saudi Arabia
-    expect(day(r2, 'e1', '2026-10-03')).toMatchObject({ status: 'present', overtimeMinutes: 240 });
-  });
-
   it('approved leave wins over the clock; working on a leave day is flagged; one punch is flagged', () => {
     const r = month([rec('E-001', '2026-10-07', 480, 1000), rec('E-001', '2026-10-11', 480, null)], { leaves: [{ id: 'L1', contactId: 'e1', startDate: '2026-10-06', endDate: '2026-10-08' }] });
     expect(day(r, 'e1', '2026-10-06')).toMatchObject({ status: 'leave', leaveId: 'L1' });

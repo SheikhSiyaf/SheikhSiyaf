@@ -35,7 +35,7 @@ async function planLeave(db: Db, companyId: string, month: string, strict: boole
   for (const p of await placed(db, companyId, month)) {
     const e = await employee(db, p.workerId);
     if (!e.joinDate) continue;
-    const amount = R.leaveAccrual({ country: (e.country === 'AE' ? 'AE' : 'SA'), joinDate: e.joinDate, basic: toMinor(e.basic), housing: toMinor(e.housing), transport: toMinor(e.transport), other: toMinor(e.otherAllowance), leaveDaysPerYear: e.annualLeaveDays }, monthEnd(month)).amount;
+    const amount = R.leaveAccrual({ country: 'SA', joinDate: e.joinDate, basic: toMinor(e.basic), housing: toMinor(e.housing), transport: toMinor(e.transport), other: toMinor(e.otherAllowance), leaveDaysPerYear: e.annualLeaveDays }, monthEnd(month)).amount;
     if (amount <= 0n) continue;
     const cc = p.costCentreId ?? e.costCentreId ?? (strict ? bad(`Give ${e.name} a cost centre (on the contract or the employee) before posting.`, 'err.costCentre') : null);
     lines.push({ accountId: expense, costCentreId: cc, debit: fromMinor(amount) });

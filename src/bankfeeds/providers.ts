@@ -4,7 +4,7 @@
 //  sandbox  built in: a pretend bank that shows what a feed does. Its transactions are made up but steady (the same
 //           day always gives the same lines): card settlements, bank charges, and customers paying some open invoices
 //           by transfer, so matching can be tried.
-//  lean / tarabut  open-banking providers licensed by SAMA and the UAE Central Bank. Their adapters are written once
+//  lean / tarabut  open-banking providers licensed by SAMA. Their adapters are written once
 //           there is an agreement with keys and their API specification; until then they cannot be connected.
 import { createHash } from 'node:crypto';
 import type { StatementRow } from '../bank/statement.js';

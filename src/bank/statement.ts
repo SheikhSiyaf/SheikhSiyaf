@@ -5,7 +5,7 @@ import { fromMinor, toMinor, type Minor } from '../money.js';
 
 // ------------------------------------------------------------------ banks known to the system
 /** Banks recognised from the IBAN (bank code after the check digits). The person can always change the name. */
-export const BANKS: { country: 'SA' | 'AE'; code: string; name: string; nameAr: string }[] = [
+export const BANKS: { country: 'SA'; code: string; name: string; nameAr: string }[] = [
   { country: 'SA', code: '80', name: 'Al Rajhi Bank', nameAr: 'مصرف الراجحي' },
   { country: 'SA', code: '10', name: 'Saudi National Bank', nameAr: 'البنك الأهلي السعودي' },
   { country: 'SA', code: '20', name: 'Riyad Bank', nameAr: 'بنك الرياض' },
@@ -16,19 +16,11 @@ export const BANKS: { country: 'SA' | 'AE'; code: string; name: string; nameAr: 
   { country: 'SA', code: '60', name: 'Bank AlJazira', nameAr: 'بنك الجزيرة' },
   { country: 'SA', code: '15', name: 'Bank Albilad', nameAr: 'بنك البلاد' },
   { country: 'SA', code: '65', name: 'Saudi Investment Bank', nameAr: 'البنك السعودي للاستثمار' },
-  { country: 'AE', code: '026', name: 'Emirates NBD', nameAr: 'بنك الإمارات دبي الوطني' },
-  { country: 'AE', code: '035', name: 'First Abu Dhabi Bank', nameAr: 'بنك أبوظبي الأول' },
-  { country: 'AE', code: '030', name: 'Abu Dhabi Commercial Bank', nameAr: 'بنك أبوظبي التجاري' },
-  { country: 'AE', code: '033', name: 'Mashreq', nameAr: 'بنك المشرق' },
-  { country: 'AE', code: '024', name: 'Dubai Islamic Bank', nameAr: 'بنك دبي الإسلامي' },
-  { country: 'AE', code: '050', name: 'Abu Dhabi Islamic Bank', nameAr: 'مصرف أبوظبي الإسلامي' },
-  { country: 'AE', code: '040', name: 'RAKBANK', nameAr: 'بنك رأس الخيمة الوطني' },
-  { country: 'AE', code: '023', name: 'Commercial Bank of Dubai', nameAr: 'بنك دبي التجاري' },
 ];
 
 export const normaliseIban = (s: string) => s.replace(/[\s-]/g, '').toUpperCase();
 
-/** ISO 13616 check (mod 97). Saudi IBANs have 24 characters, UAE 23. Same rule as iban_valid() in the database. */
+/** ISO 13616 check (mod 97). Saudi IBANs have 24 characters. Same rule as iban_valid() in the database (which also knows the 23 of a UAE IBAN, for a supplier abroad). */
 export function ibanValid(raw: string): boolean {
   const p = normaliseIban(raw);
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(p)) return false;
@@ -42,7 +34,6 @@ export function ibanValid(raw: string): boolean {
 export function bankFromIban(raw: string) {
   const p = normaliseIban(raw);
   if (p.startsWith('SA')) return BANKS.find((b) => b.country === 'SA' && b.code === p.slice(4, 6));
-  if (p.startsWith('AE')) return BANKS.find((b) => b.country === 'AE' && b.code === p.slice(4, 7));
   return undefined;
 }
 

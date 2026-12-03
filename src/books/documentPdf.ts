@@ -50,7 +50,7 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: lk === 'png' ? 'png' : 'jpg' } : null,
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
-    qr, notCleared, idLabel: country === 'AE' ? 'TRN' : 'VAT',
+    qr, notCleared, idLabel: 'VAT',
   });
   const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'
     ? (await db.query(`SELECT cleared_xml, xml FROM einvoices WHERE document_id = $1 AND scheme = 'zatca' ORDER BY created_at DESC LIMIT 1`, [documentId])).rows[0] : null;

@@ -197,7 +197,6 @@ const RAISED: [RegExp, string][] = [
 const CONSTRAINTS: Record<string, [string, string]> = {
   sa_cr_format: ['A Saudi CR number has 10 digits.', 'err.saCr'],
   sa_vat_format: ['A Saudi VAT number has 15 digits, starting and ending with 3.', 'err.saVat'],
-  ae_trn_format: ['A UAE TRN has 15 digits.', 'err.aeTrn'],
   vat_number_when_registered: ['Enter the VAT number, or choose VAT unregistered.', 'err.vatNumber'],
   currency_matches_country: ['The currency does not match the country.', 'err.currency'],
   cr_number_unique: ['A client with this registration number already exists.', 'err.crTaken'],
@@ -207,7 +206,6 @@ const CONSTRAINTS: Record<string, [string, string]> = {
   employee_is_only_employee: ['An employee cannot also be a customer or supplier.', 'err.employeeOnly'],
   contacts_employee_no: ['Another employee already has this employee number.', 'err.employeeNoTaken'],
   contact_sa_vat: ['A Saudi VAT number has 15 digits, starting and ending with 3.', 'err.saVat'],
-  contact_ae_trn: ['A UAE TRN has 15 digits.', 'err.aeTrn'],
   line_net_is_qty_times_price: ['A line amount does not equal quantity x price.', 'err.lineNumbers'],
   line_vat_is_net_times_rate: ['A line VAT amount is not right.', 'err.lineNumbers'],
   // 0059 replaced line_vat_is_net_times_rate with these two: a line's VAT is now its share of the category's VAT,

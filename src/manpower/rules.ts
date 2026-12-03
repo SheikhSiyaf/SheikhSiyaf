@@ -196,7 +196,7 @@ export function splitByPeriods(rows: DayRow[], cutOffDay: number): { payrollMont
 }
 
 // ------------------------------------------------------------------ accruals (liabilities) per worker, each month
-export interface Worker { country: 'SA' | 'AE'; joinDate: string; basic: Minor; housing: Minor; transport: Minor; other: Minor; leaveDaysPerYear?: number | null }
+export interface Worker { country: 'SA'; joinDate: string; basic: Minor; housing: Minor; transport: Minor; other: Minor; leaveDaysPerYear?: number | null }
 /** The month's end-of-service accrual: the entitlement at this month end less the entitlement at the last. (Uses the payroll engine's own rule.) */
 export function eosAccrual(w: Worker, monthEndDate: string): Minor {
   const pay = { basic: w.basic, housing: w.housing, transport: w.transport, other: w.other };

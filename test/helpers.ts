@@ -64,14 +64,12 @@ async function addUser(c: pg.PoolClient, firmId: string, kind: string, name: str
   return rows[0].id;
 }
 
-async function addCompany(c: pg.PoolClient, firmId: string, country: 'SA' | 'AE', staff: [string, string][]): Promise<Company> {
-  const sa = country === 'SA';
+async function addCompany(c: pg.PoolClient, firmId: string, country: 'SA', staff: [string, string][], city = 'Riyadh'): Promise<Company> {
   const { rows } = await c.query(
     `INSERT INTO companies (firm_id, name, country, currency, cr_number, legal_form, vat_status, vat_number, vat_rate,
                             address, city, fy_end_month, fy_end_day)
      VALUES ($1, $2, $3, $4, $5, 'LLC', 'registered', $6, $7, 'Street 1', $8, 12, 31) RETURNING id`,
-    [firmId, `Test ${country} ${randomUUID().slice(0, 6)}`, country, sa ? 'SAR' : 'AED', sa ? saCr() : digits(8),
-     sa ? saVat() : aeTrn(), sa ? '15.00' : '5.00', sa ? 'Riyadh' : 'Dubai'],
+    [firmId, `Test ${country} ${randomUUID().slice(0, 6)}`, country, 'SAR', saCr(), saVat(), '15.00', city],
   );
   const id: string = rows[0].id;
   const clientAccountant = await addUser(c, firmId, 'client', `Client Accountant ${country}`);
@@ -115,7 +113,7 @@ export async function seed(): Promise<Fixture> {
     const reviewer = await addUser(c, firmId, 'firm_staff', 'Reviewer', 'reviewer');
     const staff = await addUser(c, firmId, 'firm_staff', 'Staff', 'staff_accountant');
     const a = await addCompany(c, firmId, 'SA', [[partner, 'partner'], [reviewer, 'reviewer'], [staff, 'staff_accountant']]);
-    const b = await addCompany(c, firmId, 'AE', [[partner, 'partner'], [reviewer, 'reviewer']]);
+    const b = await addCompany(c, firmId, 'SA', [[partner, 'partner'], [reviewer, 'reviewer']], 'Jeddah');
     await c.query('COMMIT');
     return { firmId, platformOwner, admin, partner, reviewer, staff, a, b };
   } catch (e) {

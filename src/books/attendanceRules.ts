@@ -9,7 +9,7 @@
 //   off (weekend or public holiday with no punch; a punch on a day off is present, and all its hours are overtime).
 // Days before the person joined or after they left are not counted, nor days after the last date in the file
 // (a month still running is imported up to the day the file was taken). Overtime is the time worked beyond the normal
-// hours of the day (8 by default: Saudi Labour Law art. 98 and UAE Labour Law art. 17), in hundredths of an hour.
+// hours of the day (8 by default: Saudi Labour Law art. 98), in hundredths of an hour.
 
 export type DayStatus = 'present' | 'absent' | 'leave' | 'off';
 
@@ -142,8 +142,8 @@ export function mapAttendance(rows: string[][]): MappedFile {
   return { layout, header, missing: [], records, problems };
 }
 
-/** Weekend days (0 Sunday … 6 Saturday): Saudi Arabia Friday and Saturday; UAE Saturday and Sunday (since 2022). */
-export const defaultWeekend = (country: string): number[] => (country === 'AE' ? [6, 0] : [5, 6]);
+/** Weekend days (0 Sunday … 6 Saturday): Saudi Arabia Friday and Saturday. */
+export const defaultWeekend = (_country: string): number[] => [5, 6];
 
 export interface DayResult { contactId: string; day: string; status: DayStatus; checkIn: number | null; checkOut: number | null; minutes: number | null; overtimeMinutes: number;
   leaveId: string | null; flags: string[] }

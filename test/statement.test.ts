@@ -89,7 +89,6 @@ describe('IBANs', () => {
     expect(ibanValid('SA038000000060801016751')).toBe(false);
     expect(ibanValid('AE07 0331 2345 6789 0123 456')).toBe(true);
     expect(bankFromIban('SA0380000000608010167519')?.name).toBe('Al Rajhi Bank');
-    expect(bankFromIban('AE070331234567890123456')?.name).toBe('Mashreq');
   });
 });
 

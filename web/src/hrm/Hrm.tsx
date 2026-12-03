@@ -18,7 +18,7 @@ export interface HrEmp {
   nationality: string | null; national: boolean; idNumber: string | null; passportNo: string | null; dateOfBirth: string | null; joinDate: string | null; contractType: string | null;
   contractEnd: string | null; basic: string; housing: string; transport: string; otherAllowance: string; wage: string; iban: string | null; bankRouting: string | null;
   wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null;
-  openingEos: string; leavingDate: string | null; leavingReason: string | null; settled: boolean; country: 'SA' | 'AE' | 'OM';
+  openingEos: string; leavingDate: string | null; leavingReason: string | null; settled: boolean; country: 'SA';
 }
 const monthEndOf = (ym: string) => { const [y, m] = ym.split('-').map(Number) as [number, number]; return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
 const lastMonth = () => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };
@@ -372,7 +372,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
         </>}
         {!draft && <>
           <button className="b" id="pr-payslips" disabled={busy} onClick={() => void payslips()}>{t('hr.payslips')}</button>
-          <button className="b" id="pr-file" disabled={busy} onClick={() => void salaryFile()}>{books.company.country === 'AE' ? t('hr.wpsFile') : t('hr.payrollFile')}</button>
+          <button className="b" id="pr-file" disabled={busy} onClick={() => void salaryFile()}>{t('hr.payrollFile')}</button>
           {d.status === 'posted' && books.canPost && !pay && <button className="b p" id="pr-pay" onClick={() => setPay({ bankAccountId: banks[0]?.id ?? '', date: today() })}>{t('hr.paySalaries')}</button>}
           <button className="b" onClick={() => go('Journal', 'entries', d.entryId!)}>{t('hr.viewEntry')}</button>
         </>}
@@ -445,7 +445,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
           <div className="actions"><button className="b p" id="pl-save" disabled={busy}>{t('hr.saveLine')}</button><button type="button" className="b" onClick={() => setLineEdit(undefined)}>{t('cancel')}</button></div>
         </form>
       )}
-      <p className="mut small">{t(books.company.country === 'SA' ? 'hr.rulesSA' : 'hr.rulesAE')}</p>
+      <p className="mut small">{t('hr.rulesSA')}</p>
     </>
   );
 }
@@ -521,7 +521,7 @@ export function EndOfService({ books }: { books: CompanyBooks }) {
   return (
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
-        <div className="mut small" style={{ flex: '1 1 300px' }}>{t(books.company.country === 'SA' ? 'hr.eosLawSA' : 'hr.eosLawAE')}</div>
+        <div className="mut small" style={{ flex: '1 1 300px' }}>{t('hr.eosLawSA')}</div>
         <label className="f">{t('asOf')}<input type="date" value={asOf} onChange={(e) => e.target.value && setAsOf(e.target.value)} /></label>
       </div>
       <div className="grid">
@@ -561,7 +561,7 @@ export function EndOfService({ books }: { books: CompanyBooks }) {
 
 // ------------------------------------------------------------------ HR documents
 export interface HrDoc { id: string; contactId: string; name: string; nameAr: string | null; kind: string; number: string | null; issueDate: string | null; expiryDate: string | null; notes: string | null; daysLeft: number | null; files: number }
-const DOC_KINDS = ['national_id', 'iqama', 'emirates_id', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'] as const;
+const DOC_KINDS = ['national_id', 'iqama', 'passport', 'visa', 'work_permit', 'contract', 'medical_insurance', 'driving_licence', 'other'] as const;
 
 export function ExpiryBadge({ daysLeft }: { daysLeft: number | null }) {
   const { t } = useI18n();
@@ -578,7 +578,7 @@ export function HrDocuments({ books, contactId }: { books: CompanyBooks; contact
   const [form, setForm] = useState<{ id?: string; contactId: string; kind: string; number: string; issueDate: string; expiryDate: string; notes: string }>();
   const [files, setFiles] = useState<string>();
   const { run, busy, notes } = useRun();
-  const defaultKind = books.company.country === 'AE' ? 'emirates_id' : 'iqama';
+  const defaultKind = 'iqama';
   const people = contactId ? [] : (staff.data ?? []).filter((e) => !e.settled);
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -633,7 +633,7 @@ export function HrDocuments({ books, contactId }: { books: CompanyBooks; contact
   );
 }
 
-/** The employer's numbers for salary files and social insurance (UAE WPS needs the establishment ID and bank routing code). */
+/** The employer's numbers for salary files and social insurance . */
 function HrSettings({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const s = useApi<{ employerId: string | null; bankRouting: string | null; insuranceNo: string | null }>(`/api/companies/${books.company.id}/hr/settings`);
@@ -641,16 +641,14 @@ function HrSettings({ books }: { books: CompanyBooks }) {
   const { run, busy, notes } = useRun();
   if (!s.data) return null;
   const v = f ?? { employerId: s.data.employerId ?? '', bankRouting: s.data.bankRouting ?? '', insuranceNo: s.data.insuranceNo ?? '' };
-  const ae = books.company.country === 'AE';
   return (
-    <details className="card" open={ae && !s.data.employerId}>
+    <details className="card" >
       <summary><b>{t('hr.settingsTitle')}</b></summary>
       {notes}
       <fieldset disabled={!books.canPost} style={{ border: 0, padding: 0, margin: '8px 0 0' }}>
         <div className="row">
-          <label className="f">{t(ae ? 'hr.employerIdAE' : 'hr.employerIdSA')}<input id="hs-employer" dir="ltr" value={v.employerId} onChange={(e) => setF({ ...v, employerId: e.target.value })} /></label>
-          {ae && <label className="f">{t('hr.employerRouting')}<input id="hs-routing" dir="ltr" value={v.bankRouting} onChange={(e) => setF({ ...v, bankRouting: e.target.value })} /></label>}
-          <label className="f">{t(ae ? 'hr.employerGpssa' : 'hr.employerGosi')}<input id="hs-ins" dir="ltr" value={v.insuranceNo} onChange={(e) => setF({ ...v, insuranceNo: e.target.value })} /></label>
+          <label className="f">{t('hr.employerIdSA')}<input id="hs-employer" dir="ltr" value={v.employerId} onChange={(e) => setF({ ...v, employerId: e.target.value })} /></label>
+          <label className="f">{t('hr.employerGosi')}<input id="hs-ins" dir="ltr" value={v.insuranceNo} onChange={(e) => setF({ ...v, insuranceNo: e.target.value })} /></label>
         </div>
         {books.canPost && <button className="b" id="hs-save" disabled={busy || !f} onClick={() => void run(async () => { await api(`/api/companies/${books.company.id}/hr/settings`, { body: v }); setF(undefined); s.reload(); }, t('admin.saved'))}>{t('hr.saveSettings')}</button>}
       </fieldset>

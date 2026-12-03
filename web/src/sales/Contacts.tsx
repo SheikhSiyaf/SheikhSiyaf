@@ -85,7 +85,6 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
     if (!form.isCustomer && !form.isSupplier) return t('err.contactRole');
     const vat = v('vatNumber').replace(/\s/g, '');
     if (vat && v('country') === 'SA' && !/^3\d{13}3$/.test(vat)) return t('v.saVat');
-    if (vat && v('country') === 'AE' && !/^\d{15}$/.test(vat)) return t('v.aeTrn');
     if (v('email').trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('email').trim())) return t('v.email');
     return undefined;
   };
@@ -147,7 +146,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                 <option value="">{t('contact.otherCountry')}</option>
               </select>
             </label>
-            <label className="f">{t('contact.vatNumber')}<input id="ct-vat" dir="ltr" value={v('vatNumber')} onChange={(e) => set('vatNumber', e.target.value)} placeholder={v('country') === 'SA' ? t('reg.vatHintSA') : v('country') === 'AE' ? t('reg.vatHintAE') : ''} /></label>
+            <label className="f">{t('contact.vatNumber')}<input id="ct-vat" dir="ltr" value={v('vatNumber')} onChange={(e) => set('vatNumber', e.target.value)} placeholder={v('country') === 'SA' ? t('reg.vatHintSA') : ''} /></label>
             <label className="f">{t('contact.crNumber')}<input id="ct-cr" dir="ltr" value={v('crNumber')} onChange={(e) => set('crNumber', e.target.value)} /></label>
           </div>
           <div className="row">

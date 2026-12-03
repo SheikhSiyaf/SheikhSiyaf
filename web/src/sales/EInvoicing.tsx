@@ -1,5 +1,5 @@
 // Sales > E-invoicing. Saudi Arabia: the seller's national address, connecting a device to ZATCA (Fatoora) with
-// the one-time password, and every invoice's e-invoice: cleared, reported, waiting or rejected. UAE: PINT AE XML
+// the one-time password, and every invoice's e-invoice: cleared, reported, waiting or rejected.
 // prepared for the accredited service provider. The books team sets it up; everyone on the client can see it.
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, useApi, type CompanyBooks } from '../api.ts';
@@ -14,8 +14,8 @@ interface Settings { enabled: boolean; street: string | null; buildingNumber: st
 interface Check { type: string; outcome: string; warnings: string[]; errors: string[] }
 interface Device { id: string; environment: string; name: string; branch: string; invoiceTypes: string; status: string; checks: Check[]; icv: number; certValidTo: string | null;
   createdAt: string; activatedAt: string | null; createdBy: string | null; renewedAt?: string | null; certDaysLeft?: number | null }
-interface Overview { country: 'SA' | 'AE' | 'OM'; vatStatus: string; settings: Settings; devices: Device[]; counts: Record<string, number>; productionAllowed?: boolean; certWarnDays?: number }
-export interface EInvoiceRow { id: string; documentId: string; docType: string; number: string; issueDate: string; total: string; customer: string | null; scheme: 'zatca' | 'pint_ae';
+interface Overview { country: 'SA'; vatStatus: string; settings: Settings; devices: Device[]; counts: Record<string, number>; productionAllowed?: boolean; certWarnDays?: number }
+export interface EInvoiceRow { id: string; documentId: string; docType: string; number: string; issueDate: string; total: string; customer: string | null; scheme: 'zatca';
   kind: 'standard' | 'simplified'; icv: number | null; status: 'pending' | 'cleared' | 'reported' | 'rejected' | 'ready'; warnings: string[]; errors: string[]; attempts: number;
   submittedAt: string | null; printQr?: string | null }
 
@@ -35,9 +35,8 @@ export function EInvoicing({ books }: { books: CompanyBooks }) {
   if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
   if (!o.data) return <Loading />;
   const d = o.data;
-  if (d.country === 'OM') return <div className="card"><h2>{t('einv.title')}</h2><p className="mut">{t('einv.omanLater')}</p></div>;
   if (d.vatStatus !== 'registered') return <div className="card"><h2>{t('einv.title')}</h2><p className="mut">{t('einv.notVat')}</p></div>;
-  return d.country === 'AE' ? <Uae books={books} o={d} reload={o.reload} /> : <Saudi books={books} o={d} reload={o.reload} />;
+  return <Saudi books={books} o={d} reload={o.reload} />;
 }
 
 function useRun(reload: () => void) {
@@ -240,7 +239,7 @@ function EInvoiceList({ books, reload }: { books: CompanyBooks; reload: () => vo
             <tr key={x.id}>
               <td><button className="link" onClick={() => go(moduleForType(x.docType), pageForType(x.docType), x.documentId)}><b>{x.number}</b></button>
                 <div className="small mut">{x.customer ?? ''} · {x.issueDate}{x.icv ? ` · ICV ${x.icv}` : ''}</div></td>
-              <td data-label={t('einv.kind')}>{x.scheme === 'pint_ae' ? 'PINT AE' : t(`einv.k.${x.kind}` as Key)}{x.docType === 'credit_note' && <div className="small mut">{t('doc.title.credit_note')}</div>}</td>
+              <td data-label={t('einv.kind')}>{t(`einv.k.${x.kind}` as Key)}{x.docType === 'credit_note' && <div className="small mut">{t('doc.title.credit_note')}</div>}</td>
               <td className="num" data-label={t('einv.total')}>{fmt(x.total)}</td>
               <td data-label={t('einv.status')}><span className={`badge ${STATUS_TONE[x.status]}`}>{t(`einv.s.${x.status}` as Key)}</span>
                 {[...x.errors, ...x.warnings].length > 0 && <div className="small mut" style={{ maxWidth: 320 }}>{[...x.errors, ...x.warnings].join('; ')}</div>}</td>
@@ -253,28 +252,6 @@ function EInvoiceList({ books, reload }: { books: CompanyBooks; reload: () => vo
           ))}</tbody></table></div>
       )}
     </div>
-  );
-}
-
-// ------------------------------------------------------------------ UAE (PINT AE)
-function Uae({ books, o, reload }: { books: CompanyBooks; o: Overview; reload: () => void }) {
-  const { t } = useI18n();
-  const { run, busy, notes } = useRun(reload);
-  return (
-    <>
-      <div className="card">
-        <h2>{t('einv.uaeTitle')}</h2>
-        <p className="small">{t('einv.uaeHint')}</p>
-        <ul className="small"><li>{t('einv.uaeDate1')}</li><li>{t('einv.uaeDate2')}</li></ul>
-        <div className="notice warn small">{t('einv.uaeAsp')}</div>
-        {notes}
-        {books.canPost && <label className="check-one"><input type="checkbox" id="einv-uae-on" disabled={busy} checked={o.settings.enabled}
-          onChange={(e) => void run(() => api(`/api/companies/${books.company.id}/einvoicing/settings`, { body: { ...o.settings, enabled: e.target.checked } }), t('einv.saved'))} />
-          <span>{t('einv.uaeOn')}</span></label>}
-        {!books.canPost && <div className="small">{t(o.settings.enabled ? 'einv.uaeIsOn' : 'einv.uaeIsOff')}</div>}
-      </div>
-      {o.settings.enabled && <EInvoiceList books={books} reload={reload} />}
-    </>
   );
 }
 
@@ -291,7 +268,7 @@ export function EInvoiceStatus({ books, documentId, onChange }: { books: Company
   return (
     <>
     <div className={`notice ${e.status === 'rejected' ? 'bad' : e.status === 'pending' ? 'warn' : ''} actions`} id="doc-einvoice">
-      <span><b>{e.scheme === 'pint_ae' ? 'PINT AE' : 'ZATCA'}:</b> {e.notCleared ? <b id="doc-not-cleared">{t('einv.notClearedYet')}</b> : t(`einv.s.${e.status}` as Key)}{e.scheme === 'zatca' && <> · {t(`einv.k.${e.kind}` as Key)}</>}
+      <span><b>ZATCA:</b> {e.notCleared ? <b id="doc-not-cleared">{t('einv.notClearedYet')}</b> : t(`einv.s.${e.status}` as Key)}{e.scheme === 'zatca' && <> · {t(`einv.k.${e.kind}` as Key)}</>}
         {[...e.errors, ...e.warnings].length > 0 && <span className="small"> · {[...e.errors, ...e.warnings].join('; ')}</span>}</span>
       <span className="spacer" />
       {books.canPost && e.status === 'pending' && <button className="b small p" disabled={busy} onClick={() => void act(() => api(`/api/einvoices/${e.id}/submit`, { body: {} }))}>{t('einv.sendNow')}</button>}

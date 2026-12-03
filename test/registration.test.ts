@@ -69,11 +69,6 @@ describe('Client registration', () => {
     await expect(reg({ ...base(), vat_number: '30000000000003' })).rejects.toThrow(/sa_vat_format/);
   });
 
-  it('UAE TRN must be 15 digits; trade licence has no fixed format', async () => {
-    const ae = { ...base(), country: 'AE', currency: 'AED', cr_number: 'TL-' + aeTrn().slice(0, 6), vat_rate: '5.00', city: 'Dubai' };
-    await expect(reg({ ...ae, vat_number: '12345' })).rejects.toThrow(/ae_trn_format/);
-    await expect(reg({ ...ae, vat_number: aeTrn() })).resolves.toBeTruthy();
-  });
 
   it('VAT number is required only if VAT registered; unregistered means 0% VAT', async () => {
     await expect(reg({ ...base(), vat_number: null })).rejects.toThrow(/vat_number_when_registered/);

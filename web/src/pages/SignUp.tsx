@@ -78,8 +78,6 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
             <label className="f">{t('signup.fullName')}<input id="gc-name" autoComplete="name" required maxLength={120} value={f.fullName} onChange={(e) => set('fullName', e.target.value)} aria-invalid={problem === 'err.signupName'} /></label>
             <label className="f">{t('signup.company')}<input id="gc-company" autoComplete="organization" required maxLength={160} value={f.companyName} onChange={(e) => set('companyName', e.target.value)} aria-invalid={problem === 'err.signupCompany'} /></label>
             <div className="auth-grid2">
-              <label className="f">{t('signup.country')}
-                <select id="gc-country" value={f.country} onChange={(e) => set('country', e.target.value)}>{(['SA', 'AE'] as const).map((c) => <option key={c} value={c}>{t(`signup.country.${c}` as Key)}</option>)}</select></label>
               <label className="f">{t('signup.city')}<input id="gc-city" autoComplete="address-level2" required maxLength={60} value={f.city} onChange={(e) => set('city', e.target.value)} aria-invalid={problem === 'err.signupCity'} /></label>
             </div>
             <label className="f">{t(`signup.cr.${f.country}` as Key)}<input id="gc-cr" inputMode={f.country === 'SA' ? 'numeric' : 'text'} dir="ltr" required maxLength={30} value={f.crNumber} onChange={(e) => set('crNumber', e.target.value)} aria-invalid={problem === 'err.signupCr'} /></label>
@@ -116,8 +114,6 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
           <h2 className="auth-sec"><span className="sn">2</span>{t('signup.sec.company')}</h2>
           <label className="f">{t('signup.company')}<input id="su-company" autoComplete="organization" required maxLength={160} value={f.companyName} onChange={(e) => set('companyName', e.target.value)} aria-invalid={problem === 'err.signupCompany'} /></label>
           <div className="auth-grid2">
-            <label className="f">{t('signup.country')}
-              <select id="su-country" value={f.country} onChange={(e) => set('country', e.target.value)}>{(['SA', 'AE'] as const).map((c) => <option key={c} value={c}>{t(`signup.country.${c}` as Key)}</option>)}</select></label>
             <label className="f">{t('signup.city')}<input id="su-city" autoComplete="address-level2" required maxLength={60} value={f.city} onChange={(e) => set('city', e.target.value)} aria-invalid={problem === 'err.signupCity'} /></label>
           </div>
           <label className="f">{t(`signup.cr.${f.country}` as Key)}<input id="su-cr" inputMode={f.country === 'SA' ? 'numeric' : 'text'} dir="ltr" required maxLength={30} value={f.crNumber} onChange={(e) => set('crNumber', e.target.value)} aria-invalid={problem === 'err.signupCr'} /></label>

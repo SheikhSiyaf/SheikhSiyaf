@@ -51,8 +51,7 @@ describe('The rules', () => {
     expect(bad({ country: 'OM' })).toBe('err.signupCountry');
     expect(bad({ crNumber: '12345' })).toBe('err.signupCr');
     expect(bad({ crNumber: '10101010AB' })).toBe('err.signupCr');
-    expect(bad({ country: 'AE', crNumber: '12-3' })).toBe('err.signupCr');
-    expect(parseSignup({ ...base, country: 'AE', crNumber: 'CN-1234567' })).toMatchObject({ ok: true });
+    expect(bad({ country: 'AE' })).toBe('err.signupCountry');
     expect(bad({ city: '' })).toBe('err.signupCity');
     expect(bad({ password: 'weak' })).toBe('err.signupPassword');
     expect(bad({ acceptTerms: 'yes' })).toBe('err.signupTerms');

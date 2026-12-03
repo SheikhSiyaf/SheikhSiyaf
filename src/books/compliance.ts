@@ -3,11 +3,11 @@
 // was done (by its key), so changing a setting moves the dates at once.
 //
 // The rules below follow the published guidance as we understand it; confirm each with the authority before a
-// client relies on it (docs/DECISIONS.md): ZATCA (VAT, zakat), FTA (VAT, corporate tax), GOSI, GPSSA, MOHRE (WPS).
+// client relies on it (docs/DECISIONS.md): ZATCA (VAT, zakat) and GOSI.
 
-export type Country = 'SA' | 'AE' | 'OM';
-export type DeadlineKind = 'vat_return' | 'social_insurance' | 'wps' | 'zakat' | 'corporate_tax' | 'cr_renewal' | 'document_expiry' | 'custom';
-export const DEADLINE_KINDS: DeadlineKind[] = ['vat_return', 'social_insurance', 'wps', 'zakat', 'corporate_tax', 'cr_renewal', 'document_expiry', 'custom'];
+export type Country = 'SA';
+export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'custom';
+export const DEADLINE_KINDS: DeadlineKind[] = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'custom'];
 export type Repeat = 'none' | 'monthly' | 'quarterly' | 'yearly';
 export const REPEATS: Repeat[] = ['none', 'monthly', 'quarterly', 'yearly'];
 export type Status = 'done' | 'overdue' | 'soon' | 'later';
@@ -20,9 +20,9 @@ export interface ComplianceSettings {
   vatFrequency: 'monthly' | 'quarterly';
   /** Quarterly VAT: the month (1, 2 or 3) the first quarter of a calendar year ends in; quarters end every 3 months from it. */
   vatQuarterEndMonth: number;
-  zakat: boolean; corporateTax: boolean;
-  /** Payroll deadlines (salaries through WPS in the UAE) and social insurance (GOSI, GPSSA); only while HRM is on. */
-  payroll: boolean; socialInsurance: boolean;
+  zakat: boolean;
+  /** Social insurance (GOSI) deadlines; only while HRM is on. */
+  socialInsurance: boolean;
 }
 export interface Deadline {
   key: string; kind: DeadlineKind; due: string;
@@ -50,7 +50,7 @@ const max = (a: string, b: string) => (a > b ? a : b);
 
 // ------------------------------------------------------------------ settings
 export function defaultSettings(co: Pick<ComplianceCompany, 'country' | 'modules'>): ComplianceSettings {
-  return { vatFrequency: 'quarterly', vatQuarterEndMonth: 3, zakat: co.country === 'SA', corporateTax: co.country === 'AE', payroll: true, socialInsurance: true };
+  return { vatFrequency: 'quarterly', vatQuarterEndMonth: 3, zakat: true, socialInsurance: true };
 }
 
 // ------------------------------------------------------------------ VAT
@@ -75,8 +75,7 @@ export function vatPeriods(s: ComplianceSettings, from: string, to: string, regi
 /** When the return for a VAT period is due (filing and payment). */
 export function vatDue(country: Country, periodEnd: string): string {
   const [y, m] = parts(periodEnd);
-  if (country === 'AE') return dayIn(y, m + 1, 28);       // FTA: 28 days after the end of the tax period
-  if (country === 'OM') return addDays(periodEnd, 30);    // Oman Tax Authority: within 30 days of the period end
+  void country;
   return endOf(y, m + 1);                                 // ZATCA: the last day of the month after the period
 }
 
@@ -96,19 +95,15 @@ export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, f
     }
   }
   // Monthly payroll deadlines for each month that has ended, for clients that run payroll here (HRM).
-  if (co.modules.includes('HRM') && (s.payroll || s.socialInsurance)) {
+  if (co.modules.includes('HRM') && s.socialInsurance) {
     let [y, m] = parts(before);
     for (;;) {
       const end = endOf(y, m);
       if (end > to) break;
       const start = `${end.slice(0, 8)}01`;
-      if (s.socialInsurance && co.country !== 'OM') {
-        const due = dayIn(y, m + 1, co.country === 'AE' ? 10 : 15);   // GPSSA by the 10th; GOSI by the 15th
+      {
+        const due = dayIn(y, m + 1, 15);   // GOSI by the 15th
         if (inside(due)) out.push({ key: `si:${end}`, kind: 'social_insurance', due, periodStart: start, periodEnd: end });
-      }
-      if (s.payroll && co.country === 'AE') {
-        const due = dayIn(y, m + 1, 15);                                // WPS: salaries paid within 15 days of the due date
-        if (inside(due)) out.push({ key: `wps:${end}`, kind: 'wps', due, periodStart: start, periodEnd: end });
       }
       m += 1; if (m > 12) { m = 1; y += 1; }
     }
@@ -117,14 +112,9 @@ export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, f
   const [ty] = parts(to);
   for (let y = fy - 2; y <= ty; y++) {
     const fyEnd = dayIn(y, co.fyEndMonth, co.fyEndDay);
-    if (s.zakat && co.country === 'SA') {
+    if (s.zakat) {
       const due = addDays(fyEnd, 120);                                  // zakat and income tax: 120 days after the year end
       if (inside(due)) out.push({ key: `zakat:${fyEnd}`, kind: 'zakat', due, periodEnd: fyEnd });
-    }
-    if (s.corporateTax && co.country === 'AE') {
-      const [ey, em] = parts(fyEnd);
-      const due = endOf(ey, em + 9);                                    // corporate tax: 9 months after the end of the tax period
-      if (inside(due)) out.push({ key: `ct:${fyEnd}`, kind: 'corporate_tax', due, periodEnd: fyEnd });
     }
   }
   if (co.crExpiry && inside(co.crExpiry)) out.push({ key: `cr:${co.crExpiry}`, kind: 'cr_renewal', due: co.crExpiry });

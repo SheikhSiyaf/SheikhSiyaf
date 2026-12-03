@@ -8,7 +8,7 @@ import { today } from '../router.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 
-export type DeadlineKind = 'vat_return' | 'social_insurance' | 'wps' | 'zakat' | 'corporate_tax' | 'cr_renewal' | 'document_expiry' | 'custom';
+export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'custom';
 export interface CalItem {
   key: string; kind: DeadlineKind; due: string; periodStart?: string; periodEnd?: string; ref?: string; docKind?: string; label?: string; labelAr?: string | null;
   status: 'done' | 'overdue' | 'soon' | 'later';
@@ -36,13 +36,13 @@ export function useDeadlineText(country: string) {
   const dt = useDates();
   return (d: Pick<CalItem, 'kind' | 'periodStart' | 'periodEnd' | 'docKind' | 'label' | 'labelAr'>) => {
     const title = d.kind === 'custom' ? local(d.label ?? '', d.labelAr ?? null)
-      : d.kind === 'social_insurance' ? t(country === 'AE' ? 'cal.k.si.AE' : 'cal.k.si.SA')
-      : d.kind === 'cr_renewal' ? t(country === 'AE' ? 'cal.k.cr.AE' : 'cal.k.cr.SA')
+      : d.kind === 'social_insurance' ? t('cal.k.si.SA')
+      : d.kind === 'cr_renewal' ? t('cal.k.cr.SA')
       : d.kind === 'document_expiry' ? t('cal.k.doc', { kind: t(`hr.doc.${d.docKind ?? 'other'}` as Key) })
       : t(`cal.k.${d.kind}` as Key);
     const quarter = d.periodStart && d.periodEnd && d.periodStart.slice(0, 7) !== d.periodEnd.slice(0, 7);
     const detail = d.kind === 'document_expiry' ? d.label ?? ''
-      : d.kind === 'zakat' || d.kind === 'corporate_tax' ? t('cal.yearEnded', { date: dt.day(d.periodEnd!) })
+      : d.kind === 'zakat' ? t('cal.yearEnded', { date: dt.day(d.periodEnd!) })
       : d.periodEnd ? (quarter ? `${dt.short(d.periodStart!)} – ${dt.month(d.periodEnd)}` : dt.month(d.periodEnd)) : '';
     return { title, detail };
   };
@@ -83,7 +83,7 @@ function Upcoming({ books }: { books: CompanyBooks }) {
   };
   const link = (i: CalItem): [string, () => void] | null =>
     i.kind === 'vat_return' ? [t('cal.openVat'), () => go('Reports', 'vat-return')]
-    : i.kind === 'social_insurance' || i.kind === 'wps' ? [t('cal.openPayroll'), () => go('HRM', 'payroll')]
+    : i.kind === 'social_insurance'  ? [t('cal.openPayroll'), () => go('HRM', 'payroll')]
     : i.kind === 'document_expiry' ? [t('cal.openDocs'), () => go('HRM', 'hr-documents')]
     : null;
   // Group the list by month of the due date.
@@ -227,13 +227,11 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
             <select id="cal-quarter" disabled={!canEdit} value={v.vatQuarterEndMonth} onChange={(e) => setEdit({ ...v, vatQuarterEndMonth: Number(e.target.value) })}>
               {[3, 1, 2].map((q) => <option key={q} value={q}>{quarters(q)}</option>)}
             </select></label>}
-          <div className="small mut" style={{ marginBottom: 10 }}>{t(`cal.vatHint.${country}` as Key)}</div>
+          <div className="small mut" style={{ marginBottom: 10 }}>{t('cal.vatHint.SA')}</div>
         </> : <div className="small mut" style={{ marginBottom: 10 }}>{t('cal.noVat')}</div>}
         <div className="checks">
-          {country === 'SA' && toggle('zakat', t('cal.k.zakat'), t('cal.zakatHint'))}
-          {country === 'AE' && toggle('corporateTax', t('cal.k.corporate_tax'), t('cal.ctHint'))}
-          {hrm && country !== 'OM' && toggle('socialInsurance', t(country === 'AE' ? 'cal.k.si.AE' : 'cal.k.si.SA'), t(`cal.siHint.${country}` as Key))}
-          {hrm && country === 'AE' && toggle('payroll', t('cal.k.wps'), t('cal.wpsHint'))}
+          {toggle('zakat', t('cal.k.zakat'), t('cal.zakatHint'))}
+          {hrm && toggle('socialInsurance', t('cal.k.si.SA'), t('cal.siHint.SA'))}
         </div>
         {!hrm && <div className="small mut">{t('cal.noHrm')}</div>}
         {canEdit && <div className="actions" style={{ marginTop: 10 }}><button className="b p" id="cal-save-settings" disabled={busy || !edit}>{t('save')}</button></div>}

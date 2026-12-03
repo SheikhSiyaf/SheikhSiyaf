@@ -24,7 +24,6 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
    post against 3000 Opening balances with no income, no expense and no VAT, and are never sent to e-invoicing. Aged
    reports, statements and payment matching are right from the client's first day.
 7. ~~**Year-end closing.**~~ Done (Journal > Year-end).
-8. **UAE service provider.** Choose the accredited service provider, validate our PINT AE XML with it, connect its API.
    Companies with AED 50 million or more go live on 1 January 2027.
 9. **Browser tests in the repository.** The page-by-page browser checks used during the build should move into the
    repository and run on every change (CI), next to the 333 automated tests.
@@ -44,7 +43,6 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 
 ## C. Larger additions
 
-- **Oman**: VAT, Fawtara e-invoicing (Peppol model) and PASI payroll, once the Oman Tax Authority confirms details.
 - **Restaurant POS import**: bring sales from the restaurant's own POS (which systems clients use is still open).
 - **Direct bank feeds**: the feed, sync job and sandbox bank are done. Next: an agreement with Lean or Tarabut (licensed by SAMA and the UAE Central Bank), their API specification and keys, then their adapter in src/bankfeeds/providers.ts.
 - ~~Online payment of invoices~~ done (sandbox and Moyasar). Next: a live Moyasar account to confirm the API and settlement; other providers (Tap, HyperPay, and for the UAE Telr or Network International) as further adapters.

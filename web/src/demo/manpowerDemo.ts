@@ -133,7 +133,7 @@ export function payrollRows(companyId: string, month: string): PayRow[] {
     const adj = store.payrollAdj.filter((x) => x.workerId === a.workerId && x.month === month).reduce((acc, x) => acc + x.amount, 0n);
     const ded = line.absence + line.sick + line.insuranceEmployee + advance + line.otherDeductions;
     const chk = R.deductionCheck(ded, wage, r.deductionWarnPct);
-    const w = { country: H0.country(companyId) as 'SA' | 'AE', joinDate: pr.joinDate, basic: pr.basic, housing: pr.housing, transport: pr.transport, other: pr.other };
+    const w = { country: 'SA' as const, joinDate: pr.joinDate, basic: pr.basic, housing: pr.housing, transport: pr.transport, other: pr.other };
     void c;
     out.push({ tsId: t.id, workerId: a.workerId, worker: H0.contactName(a.workerId)?.name ?? '', customer: H0.contactName(c.customerId)?.name ?? '', role: a.role, status: t.status, regular: b.regular, overtime: b.overtime, restDay: b.restDay,
       holiday: b.holiday, sickHours: sickH, absenceDays: unpaid, basic: line.basic, allowances: line.housing + line.transport + line.other, extra: line.overtime, gross: line.gross + adj, absence: line.absence, insuranceEmployee: line.insuranceEmployee,

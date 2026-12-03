@@ -67,9 +67,4 @@ describe('The Migration and go-live screen goes away when the move is finished',
     expect((await get(`/api/companies/${f.a.id}`)).json().hiddenPages).toContain('Ledger/go-live');
   });
 
-  it('a company outside Saudi Arabia has no ZATCA, so live is enough; another company is not affected', async () => {
-    expect(await hidden(f.b.id, f.partner)).toBe(false);
-    await owner.query(`INSERT INTO go_live (company_id, status, go_live_date) VALUES ($1, 'live', '2026-01-01')`, [f.b.id]);
-    expect(await hidden(f.b.id, f.partner)).toBe(true);
-  });
 });

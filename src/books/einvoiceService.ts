@@ -1,5 +1,5 @@
 // E-invoicing in the books: per-company settings, ZATCA onboarding of a device (EGS unit), the e-invoice made
-// when an invoice or credit note is issued, and sending it to ZATCA. UAE companies get the PINT AE XML ready for
+// when an invoice or credit note is issued, and sending it to ZATCA. Saudi companies only (ZATCA). It used to prepare
 // their accredited service provider. Runs inside withUser(); 0025_einvoicing.sql guards the chain and the rules.
 import { assertOutsideCalls } from '../outside.js';
 import { zatcaAdvice } from '../einvoice/zatca/advice.js';
@@ -14,7 +14,6 @@ import * as Z from '../einvoice/zatca/crypto.js';
 import * as X from '../einvoice/zatca/xml.js';
 import { demoCertificate } from '../einvoice/zatca/demoCert.js';
 import { ZatcaClient, type Fetch, type Result } from '../einvoice/zatca/api.js';
-import { pintAeInScope, pintAeXml } from '../einvoice/pintAe.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -40,9 +39,9 @@ export function configureEInvoicing(o: { encryptionKey?: string; fetch?: Fetch; 
 }
 // OUTSIDE_CALLS=off: refused before any request to ZATCA, with a plain message.
 const client = (env: Z.ZatcaEnv) => { assertOutsideCalls(); return new ZatcaClient(env, fetchFn); };
-/** Local date and time for the company's country (Saudi Arabia UTC+3, UAE and Oman UTC+4). */
+/** Local date and time for the company's country (Saudi Arabia, UTC+3). */
 function localParts(at: Date, country: string) {
-  const s = new Date(at.getTime() + (country === 'SA' ? 3 : 4) * 3600_000).toISOString();
+  const s = new Date(at.getTime() + 3 * 3600_000).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 19) };
 }
 
@@ -319,12 +318,6 @@ export async function afterIssue(db: Db, documentId: string): Promise<string | n
 export async function makeEInvoice(db: Db, documentId: string): Promise<string | null> {
   const uuid = randomUUID();
   const { data, companyId, country } = await invoiceData(db, documentId, uuid);
-  if (country === 'AE') {
-    if (!pintAeInScope(data)) return null;   // sales to consumers are outside UAE e-invoicing
-    return (await db.query(
-      `INSERT INTO einvoices (company_id, document_id, scheme, kind, uuid, xml, status, created_by) VALUES ($1, $2, 'pint_ae', 'standard', $3, $4, 'ready', app_user_id()) RETURNING id`,
-      [companyId, documentId, uuid, pintAeXml(data)])).rows[0].id;
-  }
   if (country !== 'SA') return null;
   const dev = (await db.query(`SELECT * FROM einvoice_devices WHERE company_id = $1 AND status = 'active' FOR UPDATE`, [companyId])).rows[0];
   if (!dev) bad('E-invoicing is on, but no device is connected to ZATCA yet. Connect one in Sales > E-invoicing.', 'err.einvNoDevice');
@@ -426,12 +419,11 @@ export async function assertShareable(db: Db, documentId: string): Promise<void>
 
 /** The XML to download: the cleared one from ZATCA when there is one.
  *  A ZATCA file is named as their XML Implementation Standard v1.2 section 14 requires (seller VAT number, issue
- *  date and time, invoice number), read out of the invoice itself so the name always matches the file. Peppol sets
- *  no such rule for the UAE, so a PINT AE file keeps the plain name. */
+ *  date and time, invoice number), read out of the invoice itself so the name always matches the file. */
 export async function xmlOf(db: Db, id: string): Promise<{ fileName: string; xml: string }> {
   const r = (await db.query(`SELECT e.xml, e.cleared_xml, e.scheme, d.number FROM einvoices e JOIN documents d ON d.id = e.document_id WHERE e.id = $1`, [id])).rows[0] ?? notFound();
   const xml = r.cleared_xml ?? r.xml;
-  const plain = `${String(r.number).replace(/[^\w-]+/g, '_')}${r.scheme === 'pint_ae' ? '-pint-ae' : ''}.xml`;
+  const plain = `${String(r.number).replace(/[^\w-]+/g, '_')}}.xml`;
   if (r.scheme !== 'zatca') return { fileName: plain, xml };
   const parts = fileNamePartsFromXml(xml);
   return { fileName: parts ? zatcaFileName(parts) : plain, xml };

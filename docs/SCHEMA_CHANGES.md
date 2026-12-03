@@ -922,3 +922,14 @@ An account can sit under a parent account of the same type, up to three levels. 
 | Function `go_live_tick(company, key, done)` (SECURITY DEFINER): posting roles only, the migration must have started, only the six manual keys | Role and order are checked in the database. |
 | No change to journal entries, periods, locks or row-level security elsewhere | The checklist records progress only. |
 
+
+## 0110 Saudi Arabia only
+
+| Change | Why |
+|---|---|
+| A guard that stops the migration if any company is outside Saudi Arabia (country other than SA) or any e-invoice uses a scheme other than ZATCA | The owner removed the UAE and Oman from the product; nothing is converted or deleted silently. |
+| `companies`: CHECK `companies_country_check` (country = 'SA') and `currency_matches_country` now requires SAR; `ae_trn_format` dropped | The database refuses a company outside Saudi Arabia. |
+| `contacts`: constraint `contact_ae_trn` dropped | A customer abroad may carry any tax number; only Saudi VAT numbers are checked. |
+| `signup_requests`: CHECK `signup_requests_country_check` (country = 'SA'), NOT VALID | New sign-ups must be Saudi; old rows are left as they are. |
+| `einvoices`: CHECK `einvoices_scheme_check` (scheme = 'zatca') | The UAE PINT AE adapter is gone. |
+| Not removed: columns `wps_person_id`, `bank_routing`, `compliance_settings.corporate_tax` and `.payroll`, the `emirates_id` document kind, the AE length rule in `iban_valid()` | Dropping them risks data loss for no gain; the screens no longer use them. |

@@ -13,7 +13,7 @@ type Title = (typeof TITLES)[number] | 'Administrator';   // 'Administrator' is 
 const ALL_TITLES: Title[] = ['Administrator', ...TITLES];
 interface Person { name: string; email: string; jobTitle: Title }
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const CURRENCY = { SA: 'SAR', AE: 'AED', OM: 'OMR' } as const;
+const CURRENCY = { SA: 'SAR' } as const;
 
 export interface Created { id: string; name: string; companyId: string }
 

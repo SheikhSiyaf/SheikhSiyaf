@@ -197,7 +197,7 @@ export async function ownerSummary(db: Db, companyId: string, asOf: string) {
 // ------------------------------------------------------------------ VAT return worksheet
 type VatCodeKey = 'standard' | 'zero' | 'exempt' | 'out_of_scope';
 /** Sales and purchases in the period by VAT treatment, from issued documents (credit notes and supplier credits
- *  reduce them), next to the VAT accounts in the books. A worksheet to prepare the ZATCA or FTA return. */
+ *  reduce them), next to the VAT accounts in the books. A worksheet to prepare the ZATCA return. */
 export async function vatReturn(db: Db, companyId: string, from: string, to: string) {
   const { rows } = await db.query(
     `SELECT CASE WHEN d.type IN ('invoice', 'credit_note') THEN 'sales' ELSE 'purchases' END AS side, l.vat_code AS code,

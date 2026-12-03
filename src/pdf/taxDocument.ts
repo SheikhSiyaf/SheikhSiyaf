@@ -15,9 +15,9 @@ export interface TaxDocInput {
   showMadeWith: boolean;
   bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null } | null;
   notesEn: string | null; notesAr: string | null; paymentTermsDays: number | null;
-  qr: string | null;                                // the base64 QR text to print (none: no code, e.g. a UAE company)
+  qr: string | null;                                // the base64 QR text to print (none: no code)
   notCleared: boolean;                              // a standard invoice ZATCA has not cleared yet
-  idLabel: 'VAT' | 'TRN';                           // the tax number's name: VAT number in Saudi Arabia, TRN in the UAE
+  idLabel: 'VAT' | 'TRN';                           // the tax number's name (always VAT in Saudi Arabia)
 }
 
 export const TITLES: Record<TaxKind, [string, string]> = {

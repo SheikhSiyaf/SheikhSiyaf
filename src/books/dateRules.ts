@@ -17,7 +17,7 @@ export const configureDateRules = (o: { allowHistorical: boolean }) => { histori
 /** True only for the seed, tests and imports: a typed issue date is then kept. */
 export const historicalDatesAllowed = (): boolean => historical;
 
-/** The company's local date and time (Saudi Arabia is UTC+3, the UAE and Oman UTC+4). */
+/** The company's local date and time (Saudi Arabia is UTC+3). */
 export function localNow(country: string, at: Date = new Date()): { date: string; time: string } {
   const s = new Date(at.getTime() + (country === 'SA' ? 3 : 4) * 3600_000).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 19) };

@@ -298,7 +298,6 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
   const r = useApi<VatReturn>(`/api/companies/${books.company.id}/reports/vat-return?from=${from}&to=${to}`);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   const d = r.data;
-  const sa = books.company.country === 'SA';
   const row = (box: string, k: Key, x: VatRow | undefined, showVat = true): ReactNode => (
     <tr><td className="ltr small mut">{box}</td><td>{t(k)}</td><td className="num"><Amt v={x?.net ?? '0.00'} /></td><td className="num"><Amt v={x?.adjust ?? '0.00'} /></td><td className="num">{showVat ? <Amt v={x?.vat ?? '0.00'} /> : '—'}</td></tr>
   );
@@ -307,7 +306,7 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
   return (
     <div className="card">
       <div className="actions" style={{ marginBottom: 8 }}>
-        <h2 style={{ margin: 0 }}>{t(sa ? 'rep.vatReturnSA' : 'rep.vatReturnAE')}</h2><span className="spacer" />
+        <h2 style={{ margin: 0 }}>{t('rep.vatReturnSA')}</h2><span className="spacer" />
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
       </div>
@@ -316,22 +315,22 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
           <thead><tr><th>{t('rep.box')}</th><th>{t('reports.particulars')}</th><th className="num">{t('rep.amountExVat')}</th><th className="num">{t('rep.adjustments')}</th><th className="num">{t('rep.vatAmount')}</th></tr></thead>
           <tbody>
             <tr className="section"><td colSpan={5}><b>{t('rep.vatOnSales')}</b></td></tr>
-            {row(sa ? '1' : '1a–1g', sa ? 'rep.saStandardSales' : 'rep.aeStandardSales', d.sales.standard)}
-            {row(sa ? '3 / 4' : '4', 'rep.zeroRatedSales', d.sales.zero, false)}
+            {row('1', 'rep.saStandardSales', d.sales.standard)}
+            {row('3 / 4', 'rep.zeroRatedSales', d.sales.zero, false)}
             {row('5', 'rep.exemptSales', d.sales.exempt, false)}
-            <tr className="subtotal"><td className="ltr small mut">{sa ? '6' : '8'}</td><td>{t('rep.totalSales')}</td><td className="num"><Amt v={sum(d.sales).net} /></td><td className="num"><Amt v={sum(d.sales).adjust} /></td><td className="num"><Amt v={d.outputVat} /></td></tr>
+            <tr className="subtotal"><td className="ltr small mut">{'6'}</td><td>{t('rep.totalSales')}</td><td className="num"><Amt v={sum(d.sales).net} /></td><td className="num"><Amt v={sum(d.sales).adjust} /></td><td className="num"><Amt v={d.outputVat} /></td></tr>
             <tr className="section"><td colSpan={5}><b>{t('rep.vatOnPurchases')}</b></td></tr>
-            {row(sa ? '7' : '9', 'rep.standardPurchases', d.purchases.standard)}
-            {row(sa ? '10' : '—', 'rep.zeroRatedPurchases', d.purchases.zero, false)}
-            {row(sa ? '11' : '—', 'rep.exemptPurchases', d.purchases.exempt, false)}
-            <tr className="subtotal"><td className="ltr small mut">{sa ? '12' : '11'}</td><td>{t('rep.totalPurchases')}</td><td className="num"><Amt v={sum(d.purchases).net} /></td><td className="num"><Amt v={sum(d.purchases).adjust} /></td><td className="num"><Amt v={d.inputVat} /></td></tr>
-            <tr className="total grand"><td className="ltr small">{sa ? '13 / 16' : '14'}</td><td>{t('rep.netVatDue')}</td><td /><td /><td className="num"><Amt v={d.netVat} strong /></td></tr>
+            {row('7', 'rep.standardPurchases', d.purchases.standard)}
+            {row('10', 'rep.zeroRatedPurchases', d.purchases.zero, false)}
+            {row('11', 'rep.exemptPurchases', d.purchases.exempt, false)}
+            <tr className="subtotal"><td className="ltr small mut">{'12'}</td><td>{t('rep.totalPurchases')}</td><td className="num"><Amt v={sum(d.purchases).net} /></td><td className="num"><Amt v={sum(d.purchases).adjust} /></td><td className="num"><Amt v={d.inputVat} /></td></tr>
+            <tr className="total grand"><td className="ltr small">{'13 / 16'}</td><td>{t('rep.netVatDue')}</td><td /><td /><td className="num"><Amt v={d.netVat} strong /></td></tr>
           </tbody>
         </table></div>
         <div className={`notice small ${d.agreesWithBooks ? '' : 'warn'}`} style={{ marginTop: 10 }}>
           {d.agreesWithBooks ? t('rep.vatAgrees') : t('rep.vatDiffers', { output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
         </div>
-        <p className="mut small">{t(sa ? 'rep.vatNoteSA' : 'rep.vatNoteAE')}</p>
+        <p className="mut small">{t('rep.vatNoteSA')}</p>
       </>}
     </div>
   );

@@ -57,7 +57,7 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           <div className="row">
             <label className="f">{t('hr.nationality')}<select id="hr-nationality" value={form.nationality} onChange={(ev) => set('nationality', ev.target.value)}>
               {NATIONALITIES.map((c) => <option key={c} value={c}>{names.of(c)}</option>)}</select></label>
-            <label className="f">{t(country === 'AE' ? 'hr.idAE' : national ? 'hr.idSA' : 'hr.iqamaNo')}<input id="hr-id" dir="ltr" value={form.idNumber} onChange={(ev) => set('idNumber', ev.target.value)} /></label>
+            <label className="f">{t(national ? 'hr.idSA' : 'hr.iqamaNo')}<input id="hr-id" dir="ltr" value={form.idNumber} onChange={(ev) => set('idNumber', ev.target.value)} /></label>
             <label className="f">{t('hr.passportNo')}<input id="hr-passport" dir="ltr" value={form.passportNo} onChange={(ev) => set('passportNo', ev.target.value)} /></label>
             <label className="f">{t('hr.dateOfBirth')}<input id="hr-dob" type="date" value={form.dateOfBirth} onChange={(ev) => set('dateOfBirth', ev.target.value)} /></label>
           </div>
@@ -75,16 +75,12 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           <h3>{t('hr.bankTitle')}</h3>
           <div className="row">
             <label className="f">{t('hr.iban')}<input id="hr-iban" dir="ltr" value={form.iban} onChange={(ev) => set('iban', ev.target.value.toUpperCase())} /></label>
-            {country === 'AE' && <>
-              <label className="f">{t('hr.bankRouting')}<input id="hr-routing" dir="ltr" value={form.bankRouting} onChange={(ev) => set('bankRouting', ev.target.value)} /></label>
-              <label className="f">{t('hr.wpsPersonId')}<input id="hr-wps" dir="ltr" value={form.wpsPersonId} onChange={(ev) => set('wpsPersonId', ev.target.value)} /></label>
-            </>}
           </div>
-          <h3>{t(country === 'SA' ? 'hr.gosiTitle' : 'hr.pensionTitle')}</h3>
-          <div className="small mut" style={{ marginBottom: 6 }}>{t(country === 'SA' ? (national ? 'hr.gosiSaudi' : 'hr.gosiOther') : national ? 'hr.gpssaNational' : 'hr.gpssaOther')}</div>
+          <h3>{t('hr.gosiTitle')}</h3>
+          <div className="small mut" style={{ marginBottom: 6 }}>{t(national ? 'hr.gosiSaudi' : 'hr.gosiOther')}</div>
           <div className="row">
             <label className="f">{t('hr.insuranceNo')}<input id="hr-ins-no" dir="ltr" value={form.insuranceNo} onChange={(ev) => set('insuranceNo', ev.target.value)} /></label>
-            {country === 'SA' && national && <label className="f">{t('hr.insuranceRegistered')}<input id="hr-ins-date" type="date" value={form.insuranceRegistered} onChange={(ev) => set('insuranceRegistered', ev.target.value)} /></label>}
+            {national && <label className="f">{t('hr.insuranceRegistered')}<input id="hr-ins-date" type="date" value={form.insuranceRegistered} onChange={(ev) => set('insuranceRegistered', ev.target.value)} /></label>}
           </div>
           <details style={{ margin: '8px 0 12px' }}>
             <summary className="small">{t('hr.openingTitle')}</summary>

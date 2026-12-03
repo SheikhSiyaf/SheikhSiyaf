@@ -14,7 +14,7 @@ import { invitation } from '../email/templates.js';
 const STAFF_ROLES = ['partner', 'reviewer', 'staff_accountant'];
 const CLIENT_ROLES = ['client_accountant', 'client_viewer'];
 const COUNTRY_DEFAULTS: Record<string, { currency: string; vatRate: string }> = {
-  SA: { currency: 'SAR', vatRate: '15.00' }, AE: { currency: 'AED', vatRate: '5.00' }, OM: { currency: 'OMR', vatRate: '5.00' },
+  SA: { currency: 'SAR', vatRate: '15.00' },
 };
 const INVITE_DAYS = 7;
 

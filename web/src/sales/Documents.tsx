@@ -653,7 +653,6 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
         {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: x.fxRate ?? '', base: cur, total: fmt(x.grossTotal) })}</p>}
         {x.notes && <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{x.notes}</p>}
         {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}
-        {x.type === 'invoice' && x.status === 'issued' && books.company.country === 'OM' && <p className="mut small">{t('doc.einvoiceLater', { einv: t(`einv.${books.company.country}`) })}</p>}
       </div>
 
       <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={false} hint={side === 'purchases' ? t('att.billHint') : undefined} />

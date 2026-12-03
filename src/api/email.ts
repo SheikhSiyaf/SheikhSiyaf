@@ -26,7 +26,11 @@ export function registerEmailRoutes(app: FastifyInstance, { as, pool, opts }: Ct
     return { emails: await E.list(db, await companyOfDoc(db, id), id), links: await E.links(db, id) };
   }));
   app.post<{ Params: P }>('/api/documents/:id/links/revoke', async (req) => as(req, async (db) => { await E.revokeLinks(db, uuidParam(req.params.id)); return { ok: true }; }));
-  app.get<{ Params: P }>('/api/companies/:id/emails', async (req) => as(req, async (db) => ({ provider: emailConfig().provider, emails: await E.list(db, uuidParam(req.params.id)) })));
+  app.get<{ Params: P }>('/api/companies/:id/emails', async (req) => as(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [id])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');   // not a member: not found, like the other company routes
+    return { provider: emailConfig().provider, emails: await E.list(db, id) };
+  }));
   app.post<{ Params: P }>('/api/emails/:id/retry', async (req) => as(req, async (db) => { await E.retry(db, uuidParam(req.params.id)); return { ok: true }; }));
 
   // Public: the document behind a link.

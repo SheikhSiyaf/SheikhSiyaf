@@ -1,7 +1,7 @@
 # Decisions and open questions
 
 ## Decided
-- One all-in-one package. Setup fee SAR 14,999 (40% at signing, 30% at configuration, 30% after go-live). Subscription SAR 1,200/year (software only). Managed service SAR 2,500/month.
+- Prices, all before VAT (owner's decision of 2026-12-02, migration 0103): basic package SAR 6,000 once; each extra module SAR 2,000 once (not yearly); optional accounts clean-up and setup SAR 5,000 once; maintenance fee SAR 1,500 a year. Managed service SAR 2,500/month (what it includes is still open). The earlier setup fee of SAR 14,999 and subscription of SAR 1,200/year no longer apply.
 - Plans: Pilot (discounted setup for first 3-5 clients, in return for feedback) and Standard (full price). Managed service is a separate option on either.
 - Teal and white palette, left sidebar, top bar with search and EN | AR, light and dark mode.
 - Admin is a separate console. Clients page = total, search, add client. Add client = separate page with full registration details.

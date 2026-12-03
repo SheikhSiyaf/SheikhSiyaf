@@ -41,6 +41,15 @@ export const LIMITS: [RegExp, number][] = [
   [/^\/health$/, 120],
 ];
 
+/** True when any text inside the value (at any depth, including object keys) holds a NUL character. Bounded, so a hostile shape cannot make it loop. */
+export function hasNul(v: unknown, depth = 0): boolean {
+  if (typeof v === 'string') return v.includes('\u0000');
+  if (depth > 12 || v === null || typeof v !== 'object') return false;
+  if (Array.isArray(v)) return v.some((x) => hasNul(x, depth + 1));
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k.includes('\u0000') || hasNul(x, depth + 1)) return true;
+  return false;
+}
+
 class Window {
   private hits = new Map<string, { start: number; n: number }>();
   take(key: string, max: number, now = Date.now()): boolean {
@@ -72,6 +81,12 @@ export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; http
       try { host = new URL(String(req.headers.origin)).host; } catch { /* not a URL */ }
       if (!host || (host !== req.headers.host && host !== publicHost)) throw new HttpError(403, 'This request did not come from this site.', 'err.crossSite');
     }
+  });
+
+  // A NUL character (0x00) cannot be stored in PostgreSQL text: it used to reach the database and come back as an unhandled error (HTTP 500) on any
+  // route that saves or looks up text, including sign-in and password reset, for anyone. It is refused here with a plain 400, whatever the route.
+  app.addHook('preValidation', async (req: FastifyRequest) => {
+    if (hasNul(req.body) || hasNul(req.query) || hasNul(req.params)) throw new HttpError(400, 'Text cannot contain a null character.', 'err.badText');
   });
 
   app.addHook('onSend', async (req, reply, payload) => {

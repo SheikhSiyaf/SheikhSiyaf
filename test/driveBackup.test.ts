@@ -260,15 +260,22 @@ describe('what the backup job really sends', () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD']).toString().trim();
     const versions = r.live('per_version');
-    expect(versions).toHaveLength(1);
-    expect(versions[0]!.name).toMatch(new RegExp(`^nusuh-books-source-\\d{4}-\\d{2}-\\d{2}-${sha}\\.zip$`));
+    // The source zip is now larger than one upload chunk (3 MB), so the job sends it in numbered parts (.zip.part00, .part01, ...). One file for a
+    // small repository, several for a big one: either way the parts, joined in order, are the zip.
+    const parts = [...versions].sort((x, y) => x.name.localeCompare(y.name));
+    expect(parts.length).toBeGreaterThanOrEqual(1);
+    const stem = new RegExp(`^nusuh-books-source-\\d{4}-\\d{2}-\\d{2}-${sha}\\.zip(\\.part\\d{2})?$`);
+    for (const p of parts) expect(p.name).toMatch(stem);
+    if (parts.length > 1) parts.forEach((p, i) => expect(p.name.endsWith(`.part${String(i).padStart(2, '0')}`)).toBe(true));
     const zip = join(work, 'source.zip');
-    writeFileSync(zip, versions[0]!.bytes);
+    writeFileSync(zip, Buffer.concat(parts.map((p) => Buffer.from(p.bytes))));
     const names = execFileSync('unzip', ['-Z1', zip], { maxBuffer: 1 << 26 }).toString().split('\n').filter(Boolean);
     expect(names).toContain('package.json');
     expect(names).toContain('src/config.ts');
     expect(names.filter((n) => n === '.env' || n.startsWith('node_modules/') || n.startsWith('dist/') || n.endsWith('.pem') || n.startsWith('marketing-screens/'))).toEqual([]);
-    expect(r.live('software').map((f) => f.name)).toEqual(['nusuh-books-source-latest.zip']);
+    // A zip in several pieces cannot be replaced in place, so the job reports "skipped" for the fixed-name copy and carries on (the per-commit zip is kept).
+    expect(r.live('software').map((f) => f.name)).toEqual(parts.length > 1 ? [] : ['nusuh-books-source-latest.zip']);
+    if (parts.length > 1) expect(lines.some((l) => l.startsWith('skipped') && l.includes('too big to replace in place'))).toBe(true);
     expect(r.live('documents').map((f) => f.name)).toEqual(expect.arrayContaining(['ADVISOR_BRIEF.md', 'DECISIONS.md', 'SCHEMA_CHANGES.md']));
     for (const f of r.files) expect(f.bytes.includes(SECRET)).toBe(false);
   }, 60_000);

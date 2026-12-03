@@ -2593,10 +2593,14 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
     await page.locator('#doc-contact').selectOption(customer);
     await fillLine(page, 'Date rule check', '1', '10.00');
     await page.getByRole('button', { name: /^Save/i }).first().click();
-    await page.waitForTimeout(2000);
-    const id = await newestDoc('invoice');
-    const r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE id = $1`, [id])).rows[0];
-    expect(r.s).toBe('2026-01-15');
-    expect(r.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
+    // Wait for THIS invoice to be saved (it is the one with this supply date), not a fixed two seconds: on a slow machine the save
+    // can take longer, and the newest invoice was then an earlier one, which made this check fail without any fault in the product.
+    let r: { i: string; s: string } | undefined;
+    for (let i = 0; i < 40 && !r; i++) {
+      await page.waitForTimeout(500);
+      r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE supply_date = '2026-01-15' AND kind = 'invoice' ORDER BY created_at DESC LIMIT 1`)).rows[0];
+    }
+    expect(r?.s).toBe('2026-01-15');
+    expect(r!.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
   });
 });

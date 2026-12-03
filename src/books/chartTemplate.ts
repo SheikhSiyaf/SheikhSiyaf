@@ -71,6 +71,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '4951', name: 'Realised exchange gains and losses', nameAr: 'أرباح وخسائر فروقات العملة المحققة', type: 'income' },
   { code: '5000', name: 'Cost of sales', nameAr: 'تكلفة المبيعات', type: 'expense' },
   { code: '5050', name: 'Depreciation', nameAr: 'مصروف الإهلاك', type: 'expense' },
+  { code: '5070', name: 'Stock adjustments', nameAr: 'تسويات المخزون', type: 'expense' },   // gains and losses found when stock is counted
   { code: '5100', name: 'Rent', nameAr: 'الإيجار', type: 'expense', costCentreRequired: true },
   { code: '5200', name: 'Salaries', nameAr: 'الرواتب', type: 'expense', costCentreRequired: true },
   { code: '5210', name: 'Social insurance', nameAr: 'التأمينات الاجتماعية', type: 'expense' },

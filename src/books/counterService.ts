@@ -29,7 +29,7 @@ async function termsDays(db: Db, companyId: string, contactId: string): Promise<
 }
 
 export interface CounterSaleInput {
-  date?: string; contactId?: string | null; reference?: string;
+  date?: string; contactId?: string | null; reference?: string; warehouseId?: string | null;
   lines?: { itemId?: string; quantity?: string; unitPrice?: string | null }[];
   /** The customer paid at the counter: the cash or bank account the money went to, and how. */
   paidToAccountId?: string | null; method?: string;
@@ -48,7 +48,7 @@ export async function counterSale(db: Db, companyId: string, x: CounterSaleInput
     if (!ok) bad(`Enter the selling price of ${it.name} (${it.sku}).`, 'err.counterPrice');
     return { ...l, it, price };
   });
-  const note = await quickNote(db, companyId, { type: 'gdn', date: x.date, contactId: x.contactId, reference: x.reference,
+  const note = await quickNote(db, companyId, { type: 'gdn', date: x.date, contactId: x.contactId, reference: x.reference, warehouseId: x.warehouseId,
     lines: priced.map((l) => ({ itemId: l.itemId!, quantity: String(l.quantity ?? '') })) });
   const date = x.date!;
   const sales = await accountByCode(db, companyId, SYSTEM_ACCOUNTS.sales);
@@ -70,7 +70,7 @@ export async function counterSale(db: Db, companyId: string, x: CounterSaleInput
 }
 
 export interface CounterReceiveInput {
-  date?: string; contactId?: string | null; reference?: string;
+  date?: string; contactId?: string | null; reference?: string; warehouseId?: string | null;
   lines?: { itemId?: string; quantity?: string; unitCost?: string | null }[];
   /** The purchase order these goods were ordered on (sent or received, same supplier): it is marked billed. */
   purchaseOrderId?: string | null;
@@ -85,7 +85,7 @@ export async function counterReceive(db: Db, companyId: string, x: CounterReceiv
       FOR UPDATE`, [x.purchaseOrderId, companyId, x.contactId])).rows[0] ?? bad('Choose an open purchase order of this supplier.', 'err.counterPo');
   }
   const lines = listOf<NonNullable<CounterReceiveInput['lines']>[number]>(x.lines, 'lines').filter((l) => l.itemId);
-  const note = await quickNote(db, companyId, { type: 'grn', date: x.date, contactId: x.contactId, reference: x.reference,
+  const note = await quickNote(db, companyId, { type: 'grn', date: x.date, contactId: x.contactId, reference: x.reference, warehouseId: x.warehouseId,
     lines: lines.map((l) => ({ itemId: l.itemId!, quantity: String(l.quantity ?? ''), unitCost: l.unitCost ?? null })) });
   const info = await items(db, companyId, lines.map((l) => l.itemId!));
   const grni = await accountByCode(db, companyId, SYSTEM_ACCOUNTS.goodsReceived);

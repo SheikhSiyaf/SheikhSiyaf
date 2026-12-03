@@ -209,7 +209,7 @@ describe('Erasing does not get in the way of everyone else', () => {
       const t0 = Date.now();
       const r = await erase(x.firmId, x.name);
       expect(r.statusCode, r.body).toBe(200);
-      expect(Date.now() - t0).toBeLessThan(5000);   // it did not sit waiting behind the reader
+      expect(Date.now() - t0).toBeLessThan(8000);   // it did not sit waiting behind the reader (that would be the 10 s lock timeout); the erase itself takes about 6 s since it walks every foreign key
       for (const tbl of ['firms', 'documents', 'accounts']) await reader.query(`SELECT count(*) FROM ${tbl}`);   // and the reader can carry on and finish
       await reader.query('COMMIT');
     } finally { await reader.query('ROLLBACK').catch(() => undefined); reader.release(); }

@@ -21,6 +21,7 @@ import { registerExpenseRoutes } from './expenses.js';
 import { registerLedgerRoutes } from './ledger.js';
 import { registerBankRoutes } from './bank.js';
 import { registerStockRoutes } from './stock.js';
+import { registerStockDepthRoutes } from './stockDepth.js';
 import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
@@ -300,6 +301,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerLedgerRoutes(app, ctx);
   registerBankRoutes(app, ctx);
   registerStockRoutes(app, ctx);
+  registerStockDepthRoutes(app, ctx);
   registerHrmRoutes(app, ctx);
   registerCrmRoutes(app, ctx);
   registerReviewRoutes(app, ctx);

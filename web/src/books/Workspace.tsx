@@ -41,6 +41,7 @@ import { Review } from '../review/Review.tsx';
 import { Attendance, EndOfService, HrDocuments, HrOverview, Leave, Loans, Payroll } from '../hrm/Hrm.tsx';
 import { BankAccountForm, BankAccountList, BankAccountPage, ImportStatement, Reconcile, Rules } from '../bank/Bank.tsx';
 import { ItemList, ItemPage, NoteEditor, NoteList, StockValue } from '../inventory/Inventory.tsx';
+import { CountEditor, CountList, PriceListEditor, PriceLists, TransferEditor, TransferList, Warehouses } from '../inventory/StockDepth.tsx';
 import { AssetPage, AssetRegister, Depreciation } from '../assets/Assets.tsx';
 import { FoodSale, FoodSales, MenuList, RecipePage } from '../restaurant/Restaurant.tsx';
 import { WarehouseDesk } from '../inventory/Warehouse.tsx';
@@ -231,6 +232,12 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
         return item ? <DocView key={item} books={books} id={item} /> : <FoodSales books={books} />;
       }
       if (sub === 'menu') return item ? <RecipePage key={item} books={books} id={item} /> : <MenuList books={books} />;
+      if (module === 'Inventory') {
+        if (sub === 'warehouses') return <Warehouses books={books} />;
+        if (sub === 'stock-transfers') return item ? <TransferEditor key={item} books={books} id={item === 'new' ? undefined : item} /> : <TransferList books={books} />;
+        if (sub === 'stock-counts') return item ? <CountEditor key={item} books={books} id={item === 'new' ? undefined : item} /> : <CountList books={books} />;
+        if (sub === 'price-lists') return item ? <PriceListEditor key={item} books={books} id={item === 'new' ? undefined : item} /> : <PriceLists books={books} />;
+      }
       const type = sub === 'grn' || sub === 'materials-in' ? 'grn' : sub === 'gdn' || sub === 'wastage' ? 'gdn' : null;
       if (type) {
         if (item === 'new') return <NoteEditor key={`new-${sub}-${extra ?? ''}`} books={books} type={type} presetItemId={extra} mod={mod} />;

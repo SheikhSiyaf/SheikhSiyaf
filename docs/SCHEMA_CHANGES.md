@@ -933,3 +933,17 @@ An account can sit under a parent account of the same type, up to three levels. 
 | `signup_requests`: CHECK `signup_requests_country_check` (country = 'SA'), NOT VALID | New sign-ups must be Saudi; old rows are left as they are. |
 | `einvoices`: CHECK `einvoices_scheme_check` (scheme = 'zatca') | The UAE PINT AE adapter is gone. |
 | Not removed: columns `wps_person_id`, `bank_routing`, `compliance_settings.corporate_tax` and `.payroll`, the `emirates_id` document kind, the AE length rule in `iban_valid()` | Dropping them risks data loss for no gain; the screens no longer use them. |
+
+## 0111 Inventory depth: warehouses, stock counts, transfers, price lists
+
+| Change | Why |
+|---|---|
+| New tables `warehouses`, `item_stock` (quantity of each item in each warehouse), `stock_counts` and `stock_count_lines`, `stock_transfers` and `stock_transfer_lines`, `price_lists` and `price_list_items`, each with `company_id`, row-level security and (except `item_stock`) audit triggers | Several warehouses, counting stock, moving stock between warehouses, and a customer's own prices. |
+| `stock_notes`: new columns `warehouse_id` (required), `adjustment` and `count_id`; existing notes and items are moved into one default warehouse per company | Every goods note says which warehouse it moves stock in or out of. Notes made by a stock count are marked and cannot be edited by hand. |
+| `item_stock` is changed only by the posting triggers (never by a screen or a direct write); the quantities of an item's warehouses always add up to `items.qty_on_hand`; goods delivered refuse more than the warehouse holds | Stock cannot go negative in one warehouse while another has plenty. |
+| One default warehouse per company (unique partial index); the default one and any warehouse that still holds stock cannot be archived | A company always has somewhere to put goods. |
+| Posted stock counts and posted transfers cannot be changed or deleted; a transfer posts no journal entry and changes no value; a count posts its gains and losses as ordinary goods notes | Corrections stay by new documents, as with every other posted record. |
+| `contacts.price_list_id` with a trigger that checks the list belongs to the same company | A customer's price list. |
+| New account 5070 "Stock adjustments" (expense) for every existing company; also added to the chart template | Where count gains and losses go. |
+| `default_warehouse(company)` (security definer, checks the caller belongs to the company) | Used when a note or the counter does not name a warehouse. |
+

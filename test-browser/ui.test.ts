@@ -2607,3 +2607,109 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
     expect(r.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
   });
 });
+
+describe('Inventory depth (warehouses, transfers, stock counts, price lists)', () => {
+  const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+    const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+  }, [url, body] as const);
+  let item: string;
+  beforeAll(async () => {   // an earlier test (ownership) leaves this user with the Owner role, which can only view Inventory: put the accountant role back
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+  });
+
+  it('a second warehouse is added from its screen; goods go into it; a transfer moves some stock and posts no entry', async () => {
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await page.goto(`${BASE}/c/${company}/Inventory/warehouses`, { waitUntil: 'networkidle' });
+    await page.locator('#wh-new').waitFor({ timeout: 15000 });
+    await page.locator('#wh-new').click();
+    await page.locator('#wh-name').fill('Shop floor');
+    await page.locator('#wh-save').click();
+    await page.waitForTimeout(1200);
+    expect(await page.locator('table').first().innerText()).toContain('Shop floor');
+    expect((await db.query(`SELECT count(*)::int AS n FROM warehouses WHERE company_id = $1`, [company])).rows[0].n).toBe(2);
+
+    const stamp = Date.now();
+    item = (await post(`/api/companies/${company}/items`, { sku: `DP-${stamp}`, name: `Depth item ${stamp}`, unit: 'pcs', salePrice: '50.00' })).json.id!;
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id;
+    expect(other, 'the company has account 2050').toBeTruthy();
+    const q = await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-03', otherAccountId: other, lines: [{ itemId: item, quantity: '10', unitCost: '20.00' }] });
+    expect(q.status, JSON.stringify(q.json)).toBe(200);
+
+    const entries = (await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`, [company])).rows[0].n;
+    await page.goto(`${BASE}/c/${company}/Inventory/stock-transfers/new`, { waitUntil: 'networkidle' });
+    await page.locator('#tr-to').waitFor({ timeout: 15000 });
+    await page.locator('#tr-to').selectOption({ index: 1 });
+    await page.locator('.dl-desc select').first().selectOption(item);
+    await page.locator('.dl-qty input').first().fill('4');
+    await page.waitForTimeout(500);
+    await page.locator('#tr-post').click();
+    await page.getByRole('button', { name: /Yes, continue/ }).click();
+    await page.waitForTimeout(1800);
+    expect(await page.locator('body').innerText()).toContain('TRF-');
+    const rows = (await db.query(`SELECT w.name, s.qty_on_hand::text AS q FROM item_stock s JOIN warehouses w ON w.id = s.warehouse_id WHERE s.item_id = $1 ORDER BY w.name`, [item])).rows;
+    expect(rows.map((r) => r.q).sort()).toEqual(['4.000', '6.000']);
+    expect((await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`, [company])).rows[0].n).toBe(entries);
+    await screenshotTo(page, 'inventory-transfer-posted');
+  });
+
+  it('a stock count posts the shortage as goods missing at average cost; the screen warns before posting', async () => {
+    await page.goto(`${BASE}/c/${company}/Inventory/stock-counts/new`, { waitUntil: 'networkidle' });
+    await page.locator('#ct-all').waitFor({ timeout: 15000 });
+    await page.waitForTimeout(800);
+    await page.locator('#ct-all').click();
+    await page.waitForTimeout(500);
+    const mine = await db.query(`SELECT w.id FROM warehouses w WHERE w.company_id = $1 AND w.is_default`, [company]);
+    expect(mine.rows).toHaveLength(1);
+    const lines = await page.locator('.dl-qty input').count();
+    expect(lines).toBeGreaterThan(0);
+    for (let i = 0; i < lines; i++) await page.locator('.dl-qty input').nth(i).fill('0');
+    expect(await page.locator('body').innerText()).toContain('Difference');
+    await screenshotTo(page, 'inventory-count-draft');
+    await page.locator('#ct-post').click();
+    await page.getByRole('button', { name: /Yes, continue/ }).click();
+    await page.waitForTimeout(2200);
+    expect(await page.locator('body').innerText()).toContain('CNT-');
+    expect((await db.query(`SELECT s.qty_on_hand::text AS q FROM item_stock s WHERE s.item_id = $1 AND s.warehouse_id = $2`, [item, mine.rows[0].id])).rows[0].q).toBe('0.000');
+    const note = (await db.query(`SELECT n.type, n.adjustment, n.total_value::text AS v FROM stock_notes n JOIN stock_counts c ON c.id = n.count_id WHERE c.company_id = $1 ORDER BY n.created_at DESC LIMIT 1`, [company])).rows[0];
+    expect(note.type).toBe('gdn'); expect(note.adjustment).toBe(true);
+    const bad = await db.query(`SELECT i.sku FROM items i WHERE i.company_id = $1 AND i.qty_on_hand <> coalesce((SELECT sum(s.qty_on_hand) FROM item_stock s WHERE s.item_id = i.id), 0)`, [company]);
+    expect(bad.rows).toEqual([]);
+  });
+
+  it('a price list holds a customer\'s own price and shows who is on it', async () => {
+    await page.goto(`${BASE}/c/${company}/Inventory/price-lists/new`, { waitUntil: 'networkidle' });
+    await page.locator('#pl-name').waitFor({ timeout: 15000 });
+    await page.locator('#pl-name').fill('VIP customers');
+    await page.locator('.dl-desc select').first().selectOption(item);
+    await page.locator('.dl-price input').first().fill('45.00');
+    await page.locator('#pl-save').click();
+    await page.waitForTimeout(1500);
+    await page.locator('#pl-customer').waitFor({ timeout: 10000 });
+    await page.locator('#pl-customer').selectOption({ index: 1 });
+    await page.locator('#pl-add').click();
+    await page.waitForTimeout(1200);
+    const r = (await db.query(`SELECT p.name, x.price::text AS price, (SELECT count(*)::int FROM contacts c WHERE c.price_list_id = p.id) AS customers FROM price_lists p JOIN price_list_items x ON x.price_list_id = p.id WHERE p.company_id = $1`, [company])).rows[0];
+    expect(r).toEqual({ name: 'VIP customers', price: '45.00', customers: 1 });
+  });
+
+  it('on a phone nothing scrolls sideways, and in Arabic the new screens read right to left', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    for (const sub of ['warehouses', 'stock-transfers', 'stock-counts', 'price-lists']) {
+      await ph.goto(`${BASE}/c/${company}/Inventory/${sub}`, { waitUntil: 'networkidle' });
+      await ph.waitForTimeout(1000);
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), sub).toBeLessThanOrEqual(1);
+    }
+    await screenshotTo(ph, 'inventory-warehouses-phone');
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${company}/Inventory/stock-counts`, { waitUntil: 'networkidle' });
+    await ph.waitForTimeout(1000);
+    expect(await ph.locator('body').innerText()).toContain('جرد المخزون');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+});

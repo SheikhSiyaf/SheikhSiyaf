@@ -14,6 +14,9 @@ import { cleanBarcode } from '../../../src/books/barcode.ts';
 import { accessTo } from '../../../src/books/modules.ts';
 import { CameraScan, canScanWithCamera, usePrintLabels, type LabelItem } from './Barcode.tsx';
 import { qty, type Item, type StockModule } from './Inventory.tsx';
+import { useWarehouses } from './StockDepth.tsx';
+
+const DEMO = import.meta.env.VITE_DEMO === '1';
 
 type Way = 'in' | 'out';
 interface Line { itemId: string; quantity: string; unitCost: string; price: string }
@@ -37,6 +40,12 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const [scan, setScan] = useState('');
   const [find, setFind] = useState('');
   const [contactId, setContactId] = useState('');
+  const whs = useWarehouses(books, DEMO || mod !== 'Inventory');
+  const [whId, setWhId] = useState('');
+  const activeWh = (whs.data ?? []).filter((x) => x.status === 'active');
+  // A customer on a price list gets their own prices (live software only).
+  const own = useApi<{ id: string; price: string | null; fromPriceList: boolean }[]>(!DEMO && mod === 'Inventory' && way === 'out' && contactId ? `/api/companies/${books.company.id}/items-priced?contactId=${contactId}` : null);
+  const ownPrice = useMemo(() => new Map((own.data ?? []).filter((x) => x.fromPriceList && x.price).map((x) => [x.id, x.price!])), [own.data]);
   const [reference, setReference] = useState('');
   const [date, setDate] = useState(today());
   const [camera, setCamera] = useState(false);
@@ -64,7 +73,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
     setDone(undefined);
     setBasket((b) => {
       const at = b.findIndex((l) => l.itemId === i.id);
-      if (at < 0) return [{ itemId: i.id, quantity: String(n), unitCost: unitCostOf(i), price: i.salePrice && toMinor(i.salePrice) > 0n ? i.salePrice : '' }, ...b];
+      if (at < 0) return [{ itemId: i.id, quantity: String(n), unitCost: unitCostOf(i), price: ownPrice.get(i.id) ?? (i.salePrice && toMinor(i.salePrice) > 0n ? i.salePrice : '') }, ...b];
       return b.map((l, k) => (k === at ? { ...l, quantity: plus(l.quantity, n) } : l));
     });
     setMsg({ added: local(i.name, i.nameAr) });
@@ -121,7 +130,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
     setBusy(true); setMsg({});
     try {
       const labels = rows.map((x) => ({ item: x.i as LabelItem, copies: Math.ceil(Number(x.l.quantity)) }));
-      const base = { date, contactId: contactId || null, reference: reference.trim() || undefined };
+      const base = { date, contactId: contactId || null, reference: reference.trim() || undefined, warehouseId: whId || undefined };
       if (linked && way === 'out') {
         const r = await api<{ note: { id: string; number: string; totalValue: string }; invoice: { id: string; number: string; total: string }; paymentId: string | null }>(
           `/api/companies/${books.company.id}/counter/sale`, { body: { ...base, paidToAccountId: paidTo || null, method,
@@ -284,6 +293,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
               </select></label>
           )}
           <div className="row">
+            {activeWh.length > 1 && <label className="f">{t('sd.warehouse')}<select id="wh-warehouse" value={whId || activeWh.find((x) => x.isDefault)?.id || ''} onChange={(e) => setWhId(e.target.value)}>
+              {activeWh.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}</select></label>}
             <label className="f">{t('doc.date')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} />{locked && <span className="small bad">{t('err.periodLocked')}</span>}</label>
             <label className="f">{t('wh.reference')}<input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t(`wh.refHint.${way}` as never)} /></label>
           </div>

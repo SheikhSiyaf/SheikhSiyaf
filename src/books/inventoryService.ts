@@ -28,12 +28,18 @@ const withAverage = <T extends { qtyOnHand: string; valueOnHand: string; reorder
 /** "12.500" -> thousandths (zero allowed, for stock on hand). */
 const toMilli = (q: string) => { const [w, f = ''] = q.split('.'); return BigInt(w!) * 1000n + BigInt(f.padEnd(3, '0').slice(0, 3)); };
 
-export async function listItems(db: Db, companyId: string, q = '') {
+export async function listItems(db: Db, companyId: string, q = '', contactId?: string | null) {
   const { rows } = await db.query(
     `SELECT ${ITEM_COLS} FROM items i WHERE i.company_id = $1
        AND ($2 = '' OR i.name ILIKE '%' || $2 || '%' OR i.sku ILIKE '%' || $2 || '%' OR i.barcode = $2 OR coalesce(i.name_ar, '') ILIKE '%' || $2 || '%')
      ORDER BY i.status, i.name`, [companyId, q.trim()]);
-  return rows.map(withAverage);
+  const items = rows.map(withAverage);
+  if (!contactId) return items;
+  // A customer on a price list gets their own price where the list has one (the screen can still change it on the line).
+  const own = new Map((await db.query(
+    `SELECT x.item_id AS "itemId", x.price::text AS price FROM contacts c JOIN price_lists p ON p.id = c.price_list_id AND p.status = 'active'
+     JOIN price_list_items x ON x.price_list_id = p.id WHERE c.id = $1 AND c.company_id = $2`, [contactId, companyId])).rows.map((r) => [r.itemId as string, r.price as string]));
+  return items.map((i) => ({ ...i, price: own.get(i.id) ?? i.salePrice, fromPriceList: own.has(i.id) }));
 }
 
 export async function getItem(db: Db, id: string) {
@@ -49,7 +55,10 @@ export async function getItem(db: Db, id: string) {
     q += sign * toMilli(m.quantity); v += sign * toMinor(m.value);
     return { ...m, qtyAfter: milliToString(q), valueAfter: fromMinor(v) };
   });
-  return { ...withAverage(item), movements };
+  const warehouses = (await db.query(
+    `SELECT w.id AS "warehouseId", w.name, w.name_ar AS "nameAr", s.qty_on_hand::text AS qty FROM item_stock s JOIN warehouses w ON w.id = s.warehouse_id
+     WHERE s.item_id = $1 AND s.qty_on_hand > 0 ORDER BY w.is_default DESC, w.name`, [id])).rows;
+  return { ...withAverage(item), movements, warehouses };
 }
 
 export interface ItemInput { sku?: string; barcode?: string | null; name?: string; nameAr?: string; unit?: string; salePrice?: string | null; reorderLevel?: string | null; status?: 'active' | 'archived' }
@@ -81,12 +90,13 @@ export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: str
 
 // ------------------------------------------------------------------ goods notes
 export interface NoteLineInput { itemId?: string; quantity?: string; unitCost?: string | null; costCentreId?: string | null }
-export interface NoteInput { type?: NoteType; date?: string; contactId?: string | null; reference?: string; notes?: string; otherAccountId?: string | null; lines?: NoteLineInput[] }
+export interface NoteInput { type?: NoteType; warehouseId?: string | null; date?: string; contactId?: string | null; reference?: string; notes?: string; otherAccountId?: string | null; lines?: NoteLineInput[] }
 
 const NOTE_COLS = `n.id, n.company_id AS "companyId", n.type, n.status, n.number, n.note_date::text AS date, n.contact_id AS "contactId",
   c.name AS "contactName", c.name_ar AS "contactNameAr", n.reference, n.notes, n.other_account_id AS "otherAccountId",
   a.code AS "otherAccountCode", a.name AS "otherAccountName", a.name_ar AS "otherAccountNameAr", n.total_value::text AS "totalValue",
-  n.journal_entry_id AS "journalEntryId", n.created_at AS "createdAt",
+  n.journal_entry_id AS "journalEntryId", n.created_at AS "createdAt", n.warehouse_id AS "warehouseId", n.adjustment, n.count_id AS "countId",
+  (SELECT w.name FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseName", (SELECT w.name_ar FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseNameAr",
   (SELECT count(*) FROM stock_note_lines l WHERE l.note_id = n.id)::int AS "lineCount"`;
 
 /** Goods notes of one type. `manualOnly` leaves out the notes made by restaurant food sales. */
@@ -113,7 +123,7 @@ export async function getNote(db: Db, id: string) {
 }
 
 async function lockNote(db: Db, id: string) {
-  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId"
+  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId"
     FROM stock_notes WHERE id = $1 FOR UPDATE`, [id]);
   return rows[0] ?? notFound();
 }
@@ -121,6 +131,7 @@ async function lockNote(db: Db, id: string) {
 export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?: string): Promise<string> {
   const existing = id ? await lockNote(db, id) : null;
   if (existing && existing.status !== 'draft') bad('Posted goods notes are never changed. Record a new note to correct one.', 'err.notePosted');
+  if (existing?.adjustment) bad('A stock adjustment is made by posting a stock count.', 'err.noteAdjustment');
   const type: NoteType = existing?.type ?? (n.type === 'gdn' ? 'gdn' : n.type === 'grn' ? 'grn' : bad('Choose goods received or goods delivered.', 'err.format'));
   if (!n.date || !DATE.test(n.date)) bad('Enter the date.', 'err.date');
   const other = n.otherAccountId || await accountByCode(db, companyId, type === 'grn' ? SYSTEM_ACCOUNTS.goodsReceived : SYSTEM_ACCOUNTS.costOfSales);
@@ -136,14 +147,15 @@ export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?
     }
     return { itemId: l.itemId!, qty: q, cost, costCentreId: l.costCentreId || null };
   });
-  const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other];
+  const warehouseId = n.warehouseId || (await db.query('SELECT default_warehouse($1) AS id', [companyId])).rows[0].id as string;
+  const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other, warehouseId];
   let noteId = id;
   if (existing) {
-    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6 WHERE id = $1`, [id, ...head]);
+    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6, warehouse_id=$7 WHERE id = $1`, [id, ...head]);
     await db.query('DELETE FROM stock_note_lines WHERE note_id = $1', [id]);
   } else {
     noteId = (await db.query(
-      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7, app_user_id()) RETURNING id`,
+      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, warehouse_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, app_user_id()) RETURNING id`,
       [companyId, type, ...head])).rows[0].id;
   }
   for (const [i, l] of priced.entries()) {

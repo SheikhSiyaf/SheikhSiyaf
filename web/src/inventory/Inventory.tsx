@@ -13,6 +13,9 @@ import { AttachmentsCard, PdfButton, printNote } from '../print/Attachments.tsx'
 import { issueCost, quantityToMilli, receivedValue } from '../../../src/books/inventory.ts';
 import { badCheckDigit, cleanBarcode, validBarcode } from '../../../src/books/barcode.ts';
 import { BarcodeSvg, usePrintLabels } from './Barcode.tsx';
+import { useWarehouses } from './StockDepth.tsx';
+
+const DEMO = import.meta.env.VITE_DEMO === '1';
 
 export interface Item {
   id: string; sku: string; barcode: string; name: string; nameAr: string | null; unit: string; salePrice: string | null; reorderLevel: string | null;
@@ -23,6 +26,7 @@ interface NoteRow {
   id: string; type: NoteType; status: 'draft' | 'posted'; number: string | null; date: string; contactId: string | null; contactName: string | null; contactNameAr: string | null;
   reference: string | null; notes: string | null; otherAccountId: string; otherAccountCode: string; otherAccountName: string; otherAccountNameAr: string | null;
   totalValue: string; journalEntryId: string | null; lineCount: number;
+  warehouseId?: string; warehouseName?: string | null; warehouseNameAr?: string | null; adjustment?: boolean; countId?: string | null;
 }
 interface NoteLine { id: string; itemId: string; sku: string; name: string; nameAr: string | null; unit: string; quantity: string; unitCost: string | null; value: string;
   costCentreId: string | null; costCentre: string | null; costCentreAr: string | null }
@@ -88,7 +92,7 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
   const local = useLocalName();
   const go = useGo(books.company.id);
   const isNew = id === 'new';
-  const item = useApi<Item & { movements: { noteId: string; type: NoteType; number: string; date: string; contactName: string | null; quantity: string; value: string; qtyAfter: string; valueAfter: string }[] }>(
+  const item = useApi<Item & { warehouses?: { warehouseId: string; name: string; nameAr: string | null; qty: string }[]; movements: { noteId: string; type: NoteType; number: string; date: string; contactName: string | null; quantity: string; value: string; qtyAfter: string; valueAfter: string }[] }>(
     isNew ? null : `/api/items/${id}`);
   const [f, setF] = useState<Record<string, string>>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
@@ -173,6 +177,14 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
           </div>
         </div>
       )}
+      {x && (x.warehouses?.length ?? 0) > 1 && (
+        <div className="card">
+          <h3>{t('sd.inWarehouses')}</h3>
+          <div className="wrap"><table className="stack"><tbody>{x.warehouses!.map((r) => (
+            <tr key={r.warehouseId}><td>{local(r.name, r.nameAr)}</td><td className="num ltr">{qty(r.qty)} {x.unit}</td></tr>
+          ))}</tbody></table></div>
+        </div>
+      )}
       {x && (
         <div className="card">
           <h3>{w('inv.movements')}</h3>
@@ -246,7 +258,9 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const items = useApi<Item[]>(`/api/companies/${books.company.id}/items`);
   const contacts = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${type === 'grn' ? 'supplier' : 'customer'}`);
   const blankLine = (itemId = ''): FormLine => ({ itemId, quantity: '', unitCost: '', costCentreId: '' });
-  const [f, setF] = useState<{ date: string; contactId: string; reference: string; notes: string; otherAccountId: string; lines: FormLine[] }>();
+  const whs = useWarehouses(books, DEMO || mod !== 'Inventory');
+  const stockBy = useApi<{ itemId: string; warehouseId: string; qty: string }[]>(DEMO || mod !== 'Inventory' || type !== 'gdn' ? null : `/api/companies/${books.company.id}/stock-by-warehouse`);
+  const [f, setF] = useState<{ date: string; contactId: string; reference: string; notes: string; otherAccountId: string; warehouseId: string; lines: FormLine[] }>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -254,7 +268,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const defaultOther = others.find((a) => a.code === (type === 'grn' ? '2050' : '5000'))?.id ?? others[0]?.id ?? '';
   if (!f && (!id || note.data)) {
     const n = note.data;
-    setF({ date: n?.date ?? today(), contactId: n?.contactId ?? '', reference: n?.reference ?? '', notes: n?.notes ?? '', otherAccountId: n?.otherAccountId ?? defaultOther,
+    setF({ date: n?.date ?? today(), contactId: n?.contactId ?? '', reference: n?.reference ?? '', notes: n?.notes ?? '', otherAccountId: n?.otherAccountId ?? defaultOther, warehouseId: n?.warehouseId ?? '',
       lines: n ? n.lines.map((l) => ({ itemId: l.itemId, quantity: qty(l.quantity), unitCost: l.unitCost ?? '', costCentreId: l.costCentreId ?? '' })) : [blankLine(presetItemId), blankLine()] });
   }
   if (note.error) return <ErrorNote error={note.error} onRetry={note.reload} />;
@@ -262,9 +276,14 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   if (note.data && note.data.status === 'posted') return <NoteView books={books} note={note.data} mod={mod} />;
 
   const byId = new Map(items.data.map((i) => [i.id, i]));
+  const activeWh = (whs.data ?? []).filter((x) => x.status === 'active');
+  const chosenWh = f.warehouseId || activeWh.find((x) => x.isDefault)?.id || '';
+  // Goods delivered can only take what the chosen warehouse holds.
+  const inWh = (itemId: string) => { const r = stockBy.data?.find((s) => s.itemId === itemId && s.warehouseId === chosenWh); return r ? stockMilli(r.qty) : 0n; };
   const setLine = (i: number, p: Partial<FormLine>) => setF({ ...f, lines: f.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   // Work out each line's value as the database will: cost x quantity in, average cost out (following the stock line by line).
   const left = new Map(items.data.map((i) => [i.id, { q: stockMilli(i.qtyOnHand), v: toMinor(i.valueOnHand) }]));
+  const usedWh = new Map<string, bigint>();
   const priced = f.lines.map((l) => {
     if (!l.itemId) return { empty: !l.quantity.trim(), problem: l.quantity.trim() ? 'item' : null, value: null as bigint | null };
     const q = milli(l.quantity);
@@ -274,7 +293,9 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
       return { empty: false, problem: null, value: receivedValue(q, toMinor(normalise(l.unitCost))) };
     }
     const s = left.get(l.itemId)!;
-    if (q > s.q) return { empty: false, problem: 'stock', value: null, have: s.q };
+    const room = stockBy.data ? (() => { const h = inWh(l.itemId) - (usedWh.get(l.itemId) ?? 0n); return h < s.q ? h : s.q; })() : s.q;
+    if (q > room) return { empty: false, problem: 'stock', value: null, have: room };
+    usedWh.set(l.itemId, (usedWh.get(l.itemId) ?? 0n) + q);
     const v = issueCost(s.q, s.v, q);
     s.q -= q; s.v -= v;
     return { empty: false, problem: null, value: v };
@@ -287,7 +308,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const save = async (andPost: boolean) => {
     setBusy(true); setErr(undefined);
     try {
-      const body = { type, ...f, contactId: f.contactId || null, lines: f.lines.filter((l) => l.itemId).map((l) => ({ ...l, unitCost: type === 'grn' ? normalise(l.unitCost) : null, costCentreId: l.costCentreId || null })) };
+      const body = { type, ...f, warehouseId: f.warehouseId || null, contactId: f.contactId || null, lines: f.lines.filter((l) => l.itemId).map((l) => ({ ...l, unitCost: type === 'grn' ? normalise(l.unitCost) : null, costCentreId: l.costCentreId || null })) };
       const r = await api<{ id: string }>(id ? `/api/stock-notes/${id}` : `/api/companies/${books.company.id}/stock-notes`, { body });
       if (andPost) await api(`/api/stock-notes/${r.id}/post`, { body: {} });
       go(mod, subOf(type, mod), r.id);
@@ -316,6 +337,9 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
             </select>
           </label>
           <label className="f">{w('inv.reference')}<input value={f.reference} placeholder={w(type === 'grn' ? 'inv.refGrn' : 'inv.refGdn')} onChange={(e) => setF({ ...f, reference: e.target.value })} /></label>
+          {activeWh.length > 1 && <label className="f">{t('sd.warehouse')}
+            <select id="nt-warehouse" value={chosenWh} onChange={(e) => setF({ ...f, warehouseId: e.target.value })}>
+              {activeWh.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}</select></label>}
         </div>
         <label className="f">{w(type === 'grn' ? 'inv.creditTo' : 'inv.chargeTo')}
           <select id="nt-other" value={f.otherAccountId} onChange={(e) => setF({ ...f, otherAccountId: e.target.value })}>
@@ -340,7 +364,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
                       </select>
                     </td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={w('inv.qty')} placeholder={it?.unit ?? w('inv.qty')} />
-                      {p.problem === 'stock' && <span className="small bad">{w('inv.onlyInStock', { n: qty(it!.qtyOnHand) })}</span>}</td>
+                      {p.problem === 'stock' && <span className="small bad">{w('inv.onlyInStock', { n: qty(String(Number((p as { have?: bigint }).have ?? 0n) / 1000)) })}</span>}</td>
                     {type === 'grn' && <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitCost} onChange={(e) => setLine(i, { unitCost: e.target.value })} aria-label={w('inv.unitCost')} placeholder={w('inv.unitCost')} /></td>}
                     <td className="dl-cc">
                       <select value={l.costCentreId} onChange={(e) => setLine(i, { costCentreId: e.target.value })} aria-label={t('journal.costCentre')}>
@@ -400,6 +424,8 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
           <div>{t('doc.date')}: <b className="ltr">{note.date}</b></div>
           {note.contactName && <div>{t(type === 'grn' ? 'contact.supplier' : 'contact.customer')}: <b>{local(note.contactName, note.contactNameAr)}</b></div>}
           {note.reference && <div>{w('inv.reference')}: <b>{note.reference}</b></div>}
+          {note.warehouseName && !DEMO && <div>{t('sd.warehouse')}: <b>{local(note.warehouseName, note.warehouseNameAr ?? null)}</b></div>}
+          {note.adjustment && note.countId && <div><button className="link" onClick={() => go('Inventory', 'stock-counts', note.countId!)}>{t('sd.adjustmentNote', { n: note.reference ?? '' })}</button></div>}
         </div>
         <div className="wrap"><table className="stack">
           <thead><tr><th>{w('inv.sku')}</th><th>{w('inv.item')}</th><th className="num">{w('inv.qty')}</th>{type === 'grn' && <th className="num">{w('inv.unitCost')}</th>}<th className="num">{w('inv.value')}</th></tr></thead>

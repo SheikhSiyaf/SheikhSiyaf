@@ -145,8 +145,11 @@ export async function decideLeave(db: Db, id: string, status: string): Promise<v
   if (!rowCount) notFound();
 }
 
-/** Annual leave: earned to the date (by law or the person's own days a year), plus the opening balance, less approved annual leave. */
-export async function leaveBalance(db: Db, e: Emp, asOf: string): Promise<{ earned: number; opening: number; taken: number; balance: number }> {
+/** What the leave balance needs of a person: the same fields whether it is read in HR or on the employee's own page. */
+export interface LeaveBasis { joinDate: string | null; leavingDate: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; country: P.Country }
+const dayNo = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
+/** Annual leave: earned to the date (by law or the person's own days a year), plus the opening balance, less approved annual leave. `approved` are the days of approved annual leave, each a first and last day. */
+export function leaveBalanceFrom(e: LeaveBasis, asOf: string, approved: { start: string; end: string }[]): { earned: number; opening: number; taken: number; balance: number } {
   if (!e.joinDate) return { earned: 0, opening: 0, taken: 0, balance: 0 };
   const from = e.openingAsOf && e.openingAsOf > e.joinDate ? addDays(e.openingAsOf, 1) : e.joinDate;
   const until = e.leavingDate && e.leavingDate < asOf ? e.leavingDate : asOf;
@@ -154,10 +157,15 @@ export async function leaveBalance(db: Db, e: Emp, asOf: string): Promise<{ earn
   const earnedBefore = from > e.joinDate ? P.leaveEarnedHundredths(e.country, e.joinDate, prevDay(from), e.annualLeaveDays) : 0;
   const earned = Math.max(earnedAll - earnedBefore, 0);
   const opening = Math.round(Number(e.openingLeaveDays) * 100);
-  const taken = (await db.query(
-    `SELECT coalesce(sum(least(end_date, $3::date) - greatest(start_date, $2::date) + 1), 0)::int AS d FROM leave_requests
-     WHERE contact_id = $1 AND kind = 'annual' AND status = 'approved' AND end_date >= $2 AND start_date <= $3`, [e.id, from, until])).rows[0].d * 100;
+  let days = 0;
+  for (const r of approved) if (r.end >= from && r.start <= until) days += dayNo(r.end < until ? r.end : until) - dayNo(r.start > from ? r.start : from) + 1;
+  const taken = days * 100;
   return { earned: earned / 100, opening: opening / 100, taken: taken / 100, balance: (earned + opening - taken) / 100 };
+}
+export async function leaveBalance(db: Db, e: Emp, asOf: string): Promise<{ earned: number; opening: number; taken: number; balance: number }> {
+  const approved = (await db.query<{ start: string; end: string }>(
+    `SELECT start_date::text AS start, end_date::text AS "end" FROM leave_requests WHERE contact_id = $1 AND kind = 'annual' AND status = 'approved'`, [e.id])).rows;
+  return leaveBalanceFrom(e, asOf, approved);
 }
 export async function leaveBalances(db: Db, companyId: string, asOf = today()) {
   const out = [];

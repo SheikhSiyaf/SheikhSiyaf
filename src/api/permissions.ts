@@ -67,6 +67,8 @@ const RULES: Rule[] = [
   // expenses
   ['*', new RegExp(`^/api/companies/${UUID}/(recurring|expense-categories|expense-overview)(/.*)?$`), c(['Expenses'])],
   ['*', new RegExp(`^/api/recurring/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recurring_expenses', m[1]!, ['Expenses'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/employee-claims$`), c(['Expenses'])],
+  ['*', new RegExp(`^/api/employee-claims/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'employee_claim_submissions', m[1]!, ['Expenses'])],
   // journal, ledger, reports
   ['*', new RegExp(`^/api/companies/${UUID}/(entries|periods)(/.*)?$`), c(['Journal'])],
   ['POST', new RegExp(`^/api/entries/${UUID}/reverse$`), (db, m) => companyOf(db, 'journal_entries', m[1]!, ['Journal'])],
@@ -107,7 +109,7 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/recipes/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recipes', m[1]!, ['Restaurant'])],
   // HRM (salaries and personal details: HRM only)
   ['*', new RegExp(`^/api/companies/${UUID}/(hr|payroll)(/.*)?$`), c(['HRM'])],
-  ['*', new RegExp(`^/api/employees/${UUID}/(hr|settlement|settlement-preview)$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['HRM'])],
+  ['*', new RegExp(`^/api/employees/${UUID}/(hr|settlement|settlement-preview|link|link/revoke)$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['HRM'])],
   ['POST', new RegExp(`^/api/leave/${UUID}/status$`), async (db, m, req) => {
     const n = await companyOf(db, 'leave_requests', m[1]!, ['HRM']);
     return n && { ...n, approve: body(req).status === 'approved' || body(req).status === 'rejected' };

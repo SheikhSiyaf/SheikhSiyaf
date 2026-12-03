@@ -1,5 +1,6 @@
 // A client's books: left sidebar of modules (the open one shows its sub-pages), top bar, and the page.
 // Address: /c/<company>/<Module>/<sub-page>/<item>/<extra>
+import { SentClaims } from '../expenses/SentClaims.tsx';
 import { BalanceSheet, CashFlow, OwnerSummary, VatReturnSheet } from './Statements.tsx';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useApi, type CompanyBooks, type Me } from '../api.ts';
@@ -281,7 +282,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'claims') {
         if (item === 'new') return <DocEditor key={`new-claim-${extra ?? ''}`} books={books} type="claim" presetContactId={extra} />;
         if (item) return <DocView key={item} books={books} id={item} />;
-        return <DocList key={`claim-${extra ?? ''}`} books={books} type="claim" filter={extra} />;
+        return <><SentClaims books={books} /><DocList key={`claim-${extra ?? ''}`} books={books} type="claim" filter={extra} /></>;
       }
       if (sub === 'expenses') {
         if (item === 'new') return <DocEditor key="new-expense" books={books} type="expense" presetContactId={extra} />;

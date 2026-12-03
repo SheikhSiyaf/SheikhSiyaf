@@ -36,6 +36,7 @@ export const LIMITS: [RegExp, number][] = [
   [/^\/api\/me\/two-factor\//, 30],
   [/^\/api\/public\/order-intent/, 20],   // the website's hand-over: the database also allows 20 an hour per address
   [/^\/api\/public\/manpower-approval/, 20],   // the customer's approval page: no login, so it is limited like the other public routes
+  [/^\/api\/public\/employee\/[\w-]+\/(claim|leave)/, 20],   // the employee's own page: sending a claim or a leave request
   [/^\/api\/public\//, 120],
   [/^\/api\/demo\//, 60],
   [/^\/health$/, 120],

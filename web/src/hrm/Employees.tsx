@@ -7,6 +7,7 @@ import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { HrDetails } from './HrDetails.tsx';
+import { EmployeeLink } from './EmployeeLink.tsx';
 import type { HrEmp } from './Hrm.tsx';
 
 type Emp = Contact & { isEmployee: boolean; employeeNo: string | null; jobTitle: string | null; defaultCostCentreId: string | null };
@@ -119,6 +120,7 @@ export function EmployeePage({ books, id, extra }: { books: CompanyBooks; id: st
           {books.canPost && <button className="b p" type="submit" disabled={busy}>{isNew ? t('contact.create') : t('admin.saveDetails')}</button>}
         </fieldset>
       </form>
+      {!isNew && extra !== 'settlement' && <EmployeeLink books={books} id={id} />}
       {!isNew && <HrDetails books={books} id={id} settling={extra === 'settlement'} />}
     </>
   );

@@ -2761,3 +2761,109 @@ describe('Inventory depth (warehouses, transfers, stock counts, price lists)', (
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 });
+
+// Employee self-service (db/migrations/0113): the employee's private link page without any sign-in, claims and leave sent from it, and staff dealing with them.
+describe('Employee claim form and annual leave by private link', () => {
+  let emp: string, url: string;
+  const iso = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT r.id FROM client_roles r JOIN users u ON u.firm_id = r.firm_id WHERE u.email = $1 AND r.name = 'Client accountant') WHERE user_id = (SELECT id FROM users WHERE email = $1) AND company_id = $2`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    emp = (await db.query(`INSERT INTO contacts (company_id, is_employee, name, employee_no, job_title) VALUES ($1, true, 'Sara Link Employee', 'LNK-1', 'Clerk') RETURNING id`, [company])).rows[0].id;
+    await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic) VALUES ($1,$2,'SA','2022-01-01',6000)`, [emp, company]);
+  });
+
+  it('staff make the link on the employee\'s page; the address is shown once and only its fingerprint is kept', async () => {
+    await page.goto(`${BASE}/c/${company}/HRM/employees/${emp}`, { waitUntil: 'networkidle' });
+    await page.locator('#emp-link-make').waitFor({ timeout: 15000 });
+    await page.locator('#emp-link-make').click();
+    await page.locator('#emp-link-url').waitFor({ timeout: 10000 });
+    url = await page.locator('#emp-link-url').inputValue();
+    expect(url).toMatch(/\/e\/[\w-]{43}$/);
+    const row = (await db.query(`SELECT token_hash FROM employee_links WHERE contact_id = $1 AND revoked_at IS NULL`, [emp])).rows[0];
+    expect(row.token_hash).toHaveLength(43);
+    expect(url).not.toContain(row.token_hash);
+    await screenshotTo(page, 'employee-link-made');
+  });
+
+  it('the employee opens it with no sign-in on a phone, sends a claim with a receipt, and asks for leave', async () => {
+    const { page: ph } = await newPage(390);
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.locator('#esl-page').waitFor({ timeout: 15000 });
+    expect(await ph.locator('body').innerText()).toContain('Sara Link Employee');
+    await ph.locator('.esl-reason').first().fill('Taxi to the client');
+    await ph.locator('.esl-amount').first().fill('45.50');
+    const cat = await ph.locator('.esl-cat').first().locator('option').count();
+    expect(cat).toBeGreaterThan(1);
+    await ph.locator('.esl-cat').first().selectOption({ index: 1 });
+    await ph.locator('#esl-file').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(30, 1)]) });
+    await ph.waitForTimeout(400);
+    await screenshotTo(ph, 'employee-claim-form-phone');
+    await ph.locator('#esl-send').click();
+    await ph.locator('#esl-ok').waitFor({ timeout: 10000 });
+    expect(await ph.locator('#esl-claims').innerText()).toContain('45.50');
+    const s = (await db.query(`SELECT s.status, (SELECT count(*)::int FROM employee_claim_receipts r WHERE r.submission_id = s.id) AS receipts FROM employee_claim_submissions s WHERE s.contact_id = $1`, [emp])).rows;
+    expect(s).toEqual([{ status: 'new', receipts: 1 }]);
+
+    await ph.locator('#esl-tab-leave').click();
+    await ph.locator('#esl-balance').waitFor({ timeout: 5000 });
+    await ph.locator('#esl-from').fill(iso(30));
+    await ph.locator('#esl-to').fill(iso(32));
+    await ph.locator('#esl-lreason').fill('Family trip');
+    await ph.locator('#esl-leave-send').click();
+    await ph.locator('#esl-lok').waitFor({ timeout: 10000 });
+    expect((await db.query(`SELECT kind, status, days FROM leave_requests WHERE contact_id = $1`, [emp])).rows).toEqual([{ kind: 'annual', status: 'requested', days: 3 }]);
+    // The same days again are refused with a plain message.
+    await ph.locator('#esl-leave-send').click();
+    await ph.locator('#esl-lbad').waitFor({ timeout: 10000 });
+    expect(await ph.locator('#esl-lbad').innerText()).toContain('already');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await screenshotTo(ph, 'employee-leave-phone');
+  });
+
+  it('a wrong address shows a plain "not valid" page', async () => {
+    const { page: ph } = await newPage(390);
+    await ph.goto(`${BASE}/e/${'a'.repeat(43)}`, { waitUntil: 'networkidle' });
+    await ph.locator('#esl-gone').waitFor({ timeout: 10000 });
+  });
+
+  it('staff see the sent claim above the claims list, make it into a draft claim, and the employee sees it was received', async () => {
+    await page.goto(`${BASE}/c/${company}/Expenses/claims`, { waitUntil: 'networkidle' });
+    await page.locator('#sent-claims').waitFor({ timeout: 15000 });
+    expect(await page.locator('#sent-claims').innerText()).toContain('Sara Link Employee');
+    await page.locator('.make-claim').first().click();
+    await page.waitForTimeout(2000);
+    const c = (await db.query(`SELECT d.status, d.gross_total::text AS g FROM employee_claim_submissions s JOIN documents d ON d.id = s.document_id WHERE s.contact_id = $1 AND s.status = 'converted'`, [emp])).rows;
+    expect(c).toEqual([{ status: 'draft', g: '45.50' }]);
+    const { page: ph } = await newPage(390);
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.locator('#esl-claims').waitFor({ timeout: 10000 });
+    expect(await ph.locator('#esl-claims').innerText()).toContain('Received');
+  });
+
+  it('HR approves the leave and the balance on the employee\'s page changes; Arabic reads right to left', async () => {
+    await db.query(`UPDATE leave_requests SET status = 'approved' WHERE contact_id = $1`, [emp]);
+    const { page: ph } = await newPage(390);
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.locator('#esl-page').waitFor({ timeout: 10000 });
+    expect(await ph.locator('body').innerText()).toContain('مطالباتي');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    await ph.locator('#esl-tab-leave').click();
+    expect(await ph.locator('#esl-leaves').innerText()).toContain('معتمدة');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await screenshotTo(ph, 'employee-leave-arabic');
+  });
+
+  it('stopping the link makes the page stop working', async () => {
+    await page.goto(`${BASE}/c/${company}/HRM/employees/${emp}`, { waitUntil: 'networkidle' });
+    await page.locator('#emp-link-stop').waitFor({ timeout: 15000 });
+    await page.locator('#emp-link-stop').click();
+    await page.waitForTimeout(1200);
+    const { page: ph } = await newPage(390);
+    await ph.goto(url, { waitUntil: 'networkidle' });
+    await ph.locator('#esl-gone').waitFor({ timeout: 10000 });
+  });
+});

@@ -1,5 +1,6 @@
 import { OrderLanding } from './pages/OrderLanding.tsx';
 import { CustomerApproval } from './pages/CustomerApproval.tsx';
+import { EmployeeSelf } from './pages/EmployeeSelf.tsx';
 import { clearIntentToken, getIntentToken } from './orderIntent.ts';
 import { OwnerConsole } from './admin/OwnerConsole.tsx';
 import { BillingInvoicePage } from './admin/Billing.tsx';
@@ -58,7 +59,7 @@ function Screens() {
   useEffect(() => {
     if (!user) return;
     if (path === '/demo') return;   // the demo site's client-type picker is reachable while signed in
-    if (path.startsWith('/order') || path.startsWith('/approve/') || path.startsWith('/invite/') || path.startsWith('/confirm-email/') || path.startsWith('/i/') || path.startsWith('/pay/') || path === '/security') return;
+    if (path.startsWith('/order') || path.startsWith('/approve/') || path.startsWith('/e/') || path.startsWith('/invite/') || path.startsWith('/confirm-email/') || path.startsWith('/i/') || path.startsWith('/pay/') || path === '/security') return;
     if (user.kind === 'owner') {
       if (path.startsWith('/admin') && !getActingTenant()) navigate('/owner');
       else if (!path.startsWith('/owner') && !path.startsWith('/admin')) navigate(me.data?.access && !me.data.access.full ? '/owner' : '/owner/dashboard');
@@ -95,6 +96,8 @@ function Screens() {
   if (path === '/order' || path.startsWith('/order?')) return <OrderLanding key="order" />;
   const approval = /^\/approve\/([\w-]{43})$/.exec(path);
   if (approval) return <CustomerApproval key={path} token={approval[1]!} />;   // the customer's page: no sign-in
+  const selfService = /^\/e\/([\w-]{43})$/.exec(path);
+  if (selfService) return <EmployeeSelf key={path} token={selfService[1]!} />;   // the employee's own page: no sign-in
   const shared = /^\/i\/([\w-]+)(?:\?paid=([\w-]+))?$/.exec(path);
   if (shared) return <PublicDocument key={path} token={shared[1]!} paid={shared[2] ?? new URLSearchParams(window.location.search).get('paid')} />;
   const sandboxPay = /^\/pay\/sandbox\/([\w-]+)$/.exec(path);

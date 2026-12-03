@@ -2637,6 +2637,13 @@ describe('Tax document PDFs (server-made)', () => {
 });
 
 describe('Date rules on a tax invoice (master prompt phase 1)', () => {
+  beforeAll(async () => {   // an earlier test (ownership) leaves this user with the Owner role, which cannot save invoices: put the accountant role back
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+  });
+
   it('the invoice date is read-only and set when issued; the supply date is separate; a long-past supply month shows the reminder; the saved invoice carries today\'s date', async () => {
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(1200);

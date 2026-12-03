@@ -29,11 +29,17 @@ describe('Who may look', () => {
 
 describe('Owner dashboard', () => {
   it('counts customers, companies and users from the real rows', async () => {
-    const o = await as(f.platformOwner, (db) => D.overview(db));
+    // Other test files add rows at the same time, so compare two reads taken back to back and try again if a row arrived between them.
     const n = async (sql: string) => Number((await owner.query(sql)).rows[0].n);
-    expect(o.customers.active).toBe(await n(`SELECT count(*) AS n FROM firms WHERE status = 'active' AND removed_at IS NULL AND kind <> 'platform'`));
-    expect(o.customers.companies).toBe(await n(`SELECT count(*) AS n FROM companies WHERE status = 'active'`));
-    expect(o.customers.users).toBe(await n(`SELECT count(*) AS n FROM users WHERE status = 'active' AND kind <> 'owner'`));
+    const read = async () => {
+      const o = await as(f.platformOwner, (db) => D.overview(db));
+      return [[o.customers.active, await n(`SELECT count(*) AS n FROM firms WHERE status = 'active' AND removed_at IS NULL AND kind <> 'platform'`)],
+        [o.customers.companies, await n(`SELECT count(*) AS n FROM companies WHERE status = 'active'`)],
+        [o.customers.users, await n(`SELECT count(*) AS n FROM users WHERE status = 'active' AND kind <> 'owner'`)]];
+    };
+    let pairs = await read();
+    for (let i = 0; i < 6 && pairs.some(([a, b]) => a !== b); i++) pairs = await read();
+    for (const [shown, real] of pairs) expect(shown).toBe(real);
   });
   it('money is exact per currency: paid this month, paid this year, open and overdue', async () => {
     // Other test files add invoices to the same database, so check against an independent sum of every row, and that this file's rows are in it.

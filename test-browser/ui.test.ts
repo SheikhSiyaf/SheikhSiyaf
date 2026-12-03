@@ -421,7 +421,7 @@ describe('Ownership', () => {
     expect(of('Browser Owner', cc)).toBe('250.00'); expect(of('Second Owner', cc)).toBe('750.00');   // the branch's own 25 / 75
     expect(of('Browser Owner', null)).toBe('120.00'); expect(of('Second Owner', null)).toBe('80.00');  // the rest by the company's 60 / 40
     await page.locator('#own-history').waitFor({ timeout: 15000 });
-    expect(await page.locator('#own-history').innerText()).toContain('Browser Branch');
+    await expect.poll(async () => page.locator('#own-history').innerText(), { timeout: 15000 }).toContain('Browser Branch');
 
     await page.goto(`${BASE}/c/${company}/Ownership/equity-statement`, { waitUntil: 'networkidle' });
     await page.locator('#own-statement-cc').waitFor({ timeout: 15000 });

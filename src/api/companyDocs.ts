@@ -13,6 +13,7 @@ export function registerCompanyDocsRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: D.BrandingInput }>('/api/companies/:id/branding', async (req) => as(req, async (db) => { await D.saveBranding(db, id(req), req.body ?? {}); return ok; }));
   app.post<{ Params: P; Body: D.BankInput }>('/api/companies/:id/bank-details', async (req) => as(req, async (db) => { await D.saveBank(db, id(req), req.body ?? {}); return ok; }));
   app.post<{ Params: P & { type: string }; Body: D.DocSettingInput }>('/api/companies/:id/document-settings/:type', async (req) => as(req, async (db) => { await D.saveDocSetting(db, id(req), String(req.params.type), req.body ?? {}); return ok; }));
+  app.post<{ Params: P; Body: { hiddenModules?: unknown } }>('/api/companies/:id/menu', async (req) => as(req, async (db) => { await D.saveMenu(db, id(req), req.body ?? {}); return ok; }));
   // the logo: a PNG or JPG sent as base64 (up to 2 MB), kept privately and shown only to the company's own signed-in people
   app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/companies/:id/logo', { bodyLimit: 3.5 * 1024 * 1024 }, async (req) => as(req, (db) => D.saveLogo(db, id(req), req.body ?? {})));
   app.post<{ Params: P }>('/api/companies/:id/logo/remove', async (req) => as(req, async (db) => { await D.removeLogo(db, id(req)); return ok; }));

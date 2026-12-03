@@ -7,6 +7,8 @@ import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import { requireAdmin } from './roomContractService.js';
 import * as R from './companyDocsRules.js';
+import { ROLE_MODULES } from './modules.js';
+import { VAT_CODES } from './documents.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const txt = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -79,11 +81,12 @@ export async function getLogo(db: Db, companyId: string): Promise<{ contentType:
 }
 
 // ------------------------------------------------------------------ defaults per document type
-export interface DocSettingInput { paymentTermsDays?: number | string | null; notesEn?: string | null; notesAr?: string | null; paper?: string }
+export interface DocSettingInput { paymentTermsDays?: number | string | null; notesEn?: string | null; notesAr?: string | null; paper?: string;
+  defaultAccountId?: string | null; defaultCostCentreId?: string | null; defaultVatCode?: string | null }
 export async function getDocSettings(db: Db, companyId: string) {
-  const rows = (await db.query(`SELECT doc_type AS "docType", payment_terms_days AS "paymentTermsDays", notes_en AS "notesEn", notes_ar AS "notesAr", paper FROM company_document_settings WHERE company_id = $1`, [companyId])).rows;
+  const rows = (await db.query(`SELECT doc_type AS "docType", payment_terms_days AS "paymentTermsDays", notes_en AS "notesEn", notes_ar AS "notesAr", paper, default_account_id AS "defaultAccountId", default_cost_centre_id AS "defaultCostCentreId", default_vat_code AS "defaultVatCode" FROM company_document_settings WHERE company_id = $1`, [companyId])).rows;
   const co = (await db.query('SELECT payment_terms_days AS terms FROM companies WHERE id = $1', [companyId])).rows[0];
-  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', ...(rows.find((r) => r.docType === t) ?? {}) })) };
+  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', defaultAccountId: null as string | null, defaultCostCentreId: null as string | null, defaultVatCode: null as string | null, ...(rows.find((r) => r.docType === t) ?? {}) })) };
 }
 export async function saveDocSetting(db: Db, companyId: string, docType: string, x: DocSettingInput): Promise<void> {
   await requireAdmin(db, companyId);
@@ -96,9 +99,14 @@ export async function saveDocSetting(db: Db, companyId: string, docType: string,
     days = Number(x.paymentTermsDays);
     if (!Number.isInteger(days) || days < 0 || days > 365) bad('Payment terms are a whole number of days from 0 to 365.', 'err.docTerms');
   }
-  await db.query(`INSERT INTO company_document_settings (company_id, doc_type, payment_terms_days, notes_en, notes_ar, paper, updated_at) VALUES ($1,$2,$3,$4,$5,$6, now())
-    ON CONFLICT (company_id, doc_type) DO UPDATE SET payment_terms_days = $3, notes_en = $4, notes_ar = $5, paper = $6, updated_at = now()`,
-    [companyId, t, days, txt(x.notesEn, 2000), txt(x.notesAr, 2000), paper]);
+  const cur = (await getDocSettings(db, companyId)).types.find((r) => r.docType === t)!;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const pickId = (v: unknown, keep: string | null): string | null => (v === undefined ? keep : v === null || v === '' ? null : typeof v === 'string' && uuid.test(v) ? v : bad('Choose from the list.', 'err.invalid'));
+  const account = pickId(x.defaultAccountId, cur.defaultAccountId), cc = pickId(x.defaultCostCentreId, cur.defaultCostCentreId);
+  const vat = x.defaultVatCode === undefined ? cur.defaultVatCode : x.defaultVatCode === null || x.defaultVatCode === '' ? null : (VAT_CODES as string[]).includes(String(x.defaultVatCode)) ? String(x.defaultVatCode) : bad('Choose the VAT treatment from the list.', 'err.invalid');
+  await db.query(`INSERT INTO company_document_settings (company_id, doc_type, payment_terms_days, notes_en, notes_ar, paper, default_account_id, default_cost_centre_id, default_vat_code, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
+    ON CONFLICT (company_id, doc_type) DO UPDATE SET payment_terms_days = $3, notes_en = $4, notes_ar = $5, paper = $6, default_account_id = $7, default_cost_centre_id = $8, default_vat_code = $9, updated_at = now()`,
+    [companyId, t, days, txt(x.notesEn, 2000), txt(x.notesAr, 2000), paper, account, cc, vat]);
 }
 
 // ------------------------------------------------------------------ the company's own bank details
@@ -123,7 +131,7 @@ export async function saveBank(db: Db, companyId: string, x: BankInput): Promise
 /** Everything the settings screen shows, in one answer. */
 export async function getAll(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');   // not a company of this person
-  return { branding: await getBranding(db, companyId), documents: await getDocSettings(db, companyId), bank: await getBank(db, companyId),
+  return { branding: await getBranding(db, companyId), documents: await getDocSettings(db, companyId), bank: await getBank(db, companyId), menu: await getMenu(db, companyId),
     canEdit: (await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok === true };
 }
 
@@ -131,4 +139,20 @@ export async function getAll(db: Db, companyId: string) {
 export async function getBrandingChecked(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
   return getBranding(db, companyId);
+}
+
+// ------------------------------------------------------------------ the company's menu: modules left out (db/migrations/0114)
+/** Modules the administrator can leave out of the menu: every module of a job title (Home and Settings are not among them). */
+export const HIDEABLE_MODULES: readonly string[] = ROLE_MODULES.filter((m) => m !== 'OwnerReports');
+export async function getMenu(db: Db, companyId: string): Promise<{ hiddenModules: string[]; hideable: readonly string[] }> {
+  const r = (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [companyId])).rows[0];
+  return { hiddenModules: (r?.h as string[] | undefined) ?? [], hideable: HIDEABLE_MODULES };
+}
+export async function saveMenu(db: Db, companyId: string, x: { hiddenModules?: unknown }): Promise<void> {
+  await requireAdmin(db, companyId);
+  const list = Array.isArray(x.hiddenModules) ? x.hiddenModules : bad('Choose from the list.', 'err.invalid');
+  const clean = [...new Set((list as unknown[]).map(String))];
+  if (clean.some((m) => !HIDEABLE_MODULES.includes(m))) bad('Choose from the list.', 'err.invalid');
+  await db.query(`INSERT INTO company_menu (company_id, hidden_modules, updated_at) VALUES ($1,$2, now())
+    ON CONFLICT (company_id) DO UPDATE SET hidden_modules = $2, updated_at = now()`, [companyId, clean]);
 }

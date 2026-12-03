@@ -962,3 +962,10 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New tables `employee_claim_submissions`, `employee_claim_lines`, `employee_claim_receipts` with `company_id`, row-level security, audit triggers (not on the receipt picture); triggers: a sent claim changes only from new to converted or declined, lines and receipts are insert-only, categories must be expense accounts of the company, cost centres and the receipt (PDF or PNG/JPG/WebP, up to 5 MB) are checked | What an employee sends. Staff turn it into an ordinary draft claim (`documents` type claim) or decline it with a reason; nothing is posted until the usual claim approval. |
 | Public functions `employee_link_peek`, `employee_link_send_claim`, `employee_link_request_leave`, `employee_link_cancel_leave` (security definer, granted to the app role, secret fingerprint in); a wrong, unknown, stopped or expired link returns nothing; limits per link per day (20 claims, 10 leave requests); one lock per employee so two sends at once cannot get past the daily limit or the overlap check | The employee's own page. It sees only that employee's claims, leave, the company's expense categories and cost centres; never pay. Annual leave goes straight into `leave_requests` as requested, for HR to approve. |
 
+## 0114 Company customisation: line defaults and the menu
+
+| Change | Why |
+|---|---|
+| `company_document_settings`: new columns `default_account_id`, `default_cost_centre_id`, `default_vat_code` (standard, zero, exempt, out of scope), with a trigger that checks the account and the cost centre belong to the company | A company chooses what a new line on its invoice, quotation, credit note, debit note or purchase order starts with. The person writing the document can still change it. |
+| New table `company_menu` (`hidden_modules`) with `company_id`, row-level security (everyone in the company reads, only the administrator writes), audit trigger, and a check that Home and Settings are never in the list | A company leaves modules it does not use out of its menu. This tidies the menu only; it grants and removes no access. |
+

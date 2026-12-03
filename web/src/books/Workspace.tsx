@@ -128,7 +128,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
       {b && me.user.kind !== 'owner' && <SetupGate books={b} onChanged={books.reload} />}
       <Sidebar subtitle={b ? local(b.company.name, b.company.nameAr) : ''} user={me.user} roleLabel={b ? (b.access ? local(b.access.name, b.access.nameAr ?? null) : t(`role.${b.role}`)) : undefined} onSignOut={onSignOut}>
         {b && <QuickSearch books={b} />}
-        {(b ? navFor(b.company.modules, b.access?.permissions, hiddenFor(b.portal?.tenantKind)) : NAV.filter((m) => m.key === 'Home')).map((m, i, all) => (
+        {(b ? navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])]) : NAV.filter((m) => m.key === 'Home')).map((m, i, all) => (
           <div key={m.key}>
             {(i === 0 || groupOf(all[i - 1]!.key) !== groupOf(m.key)) && <div className="side-group">{t(`navg.${groupOf(m.key)}` as Key)}</div>}
             <button className={`${m.key === mod.key ? 'on' : ''} ${isModuleBuilt(m) ? '' : 'soon'}`} aria-current={m.key === mod.key && !sub ? 'page' : undefined}
@@ -252,7 +252,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       return item ? <AssetPage key={item} books={books} id={item} /> : <AssetRegister books={books} />;
     case 'Rentals': return <Rentals books={books} sub={sub} item={item} />;
     case 'Rooms': return <Rooms books={books} sub={sub} item={item} />;
-    case 'Settings': return <Settings books={books} sub={sub} />;
+    case 'Settings': return <Settings books={books} sub={sub} onChanged={reloadBooks} />;
     case 'Ownership': return <Ownership books={books} sub={sub} />;
     case 'Review': return <Review books={books} sub={sub} item={item} />;
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;

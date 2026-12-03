@@ -128,6 +128,8 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
 }
 
 // ------------------------------------------------------------------ editor
+/** The printed-document setting that holds a document type's starting values (db/migrations/0114). */
+const PRINT_TYPE: Partial<Record<DocType, string>> = { invoice: 'tax_invoice', quotation: 'quotation', credit_note: 'credit_note', debit_note: 'debit_note', purchase_order: 'purchase_order' };
 interface EditLine { description: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode }
 
 export function DocEditor({ books, type, id, presetContactId, onChanged }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void }) {
@@ -152,7 +154,12 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const accounts = lineAccounts(books, side);
   const defaultAccount = accounts.find((a) => a.code === (side === 'sales' ? '4000' : '5400'))?.id ?? accounts[0]?.id ?? '';
   const registered = books.company.vatStatus !== 'unregistered';
-  const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: defaultAccount, costCentreId: '', vatCode: registered ? 'standard' : 'out_of_scope' });
+  // The company's own starting values for a new line (Settings > Company), used only when they still fit this document: an account of the right kind, a VAT treatment that fits the registration.
+  const mine = books.docDefaults?.find((x) => x.docType === PRINT_TYPE[type]);
+  const startAccount = mine?.accountId && accounts.some((a) => a.id === mine.accountId) ? mine.accountId : defaultAccount;
+  const startCc = mine?.costCentreId && books.costCentres.some((c) => c.id === mine.costCentreId) ? mine.costCentreId : '';
+  const startVat = (mine?.vatCode as VatCode | null | undefined) && (registered || mine!.vatCode === 'out_of_scope') ? (mine!.vatCode as VatCode) : registered ? 'standard' : 'out_of_scope';
+  const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat });
 
   const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
   const [busy, setBusy] = useState(false);

@@ -2873,3 +2873,54 @@ describe('Employee claim form and annual leave by private link', () => {
     await ph.locator('#esl-gone').waitFor({ timeout: 10000 });
   });
 });
+
+// Customising a company (db/migrations/0114): starting values for new document lines and modules left out of the menu, from Settings > Company.
+describe('Company customisation: line defaults and the menu', () => {
+  let solo: { email: string; firm: string; company: string };
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    await db.query(`UPDATE client_roles SET can_manage_users = true WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query('DELETE FROM company_menu WHERE company_id = $1', [solo.company]);
+    await db.query(`DELETE FROM company_document_settings WHERE company_id = $1 AND doc_type = 'tax_invoice'`, [solo.company]);
+  });
+
+  it('the administrator sets what a new invoice line starts with and leaves Reports out of the menu; a new invoice and the menu follow at once', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-def-account-tax_invoice').waitFor({ timeout: 15000 });
+    const acct = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' ORDER BY code DESC LIMIT 1`, [solo.company])).rows[0].id;
+    await p.locator('#cs-def-account-tax_invoice').selectOption(acct);
+    await p.locator('#cs-def-vat-tax_invoice').selectOption('zero');
+    await p.locator('#cs-doc-save-tax_invoice').click();
+    await p.waitForTimeout(1200);
+    expect((await db.query(`SELECT default_account_id AS a, default_vat_code AS v FROM company_document_settings WHERE company_id = $1 AND doc_type = 'tax_invoice'`, [solo.company])).rows[0]).toEqual({ a: acct, v: 'zero' });
+    expect(await p.locator('.side-label', { hasText: 'Reports' }).count()).toBeGreaterThan(0);
+    await p.locator('#cs-menu-Reports').uncheck();
+    await p.locator('#cs-menu-save').click();
+    await p.waitForTimeout(1500);
+    expect((await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [solo.company])).rows[0].h).toEqual(['Reports']);
+    await screenshotTo(p, 'company-customisation');
+    await p.goto(`${BASE}/c/${solo.company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await p.waitForTimeout(1500);
+    const values = await p.evaluate(() => [...document.querySelectorAll('select')].map((s) => (s as HTMLSelectElement).value));
+    expect(values).toContain(acct);
+    expect(values).toContain('zero');
+    expect(await p.locator('.side-label', { hasText: 'Reports' }).count()).toBe(0);
+    expect(await p.locator('.side-label', { hasText: 'Sales' }).count()).toBeGreaterThan(0);
+  });
+
+  it('on a phone nothing scrolls sideways, and in Arabic the new settings read right to left', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await ph.locator('#cs-menu').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#cs-menu').innerText()).toContain('القائمة');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+});

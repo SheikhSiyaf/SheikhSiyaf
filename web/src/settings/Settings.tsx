@@ -2,7 +2,8 @@
 // Only the company administrator changes them (the server and the database both refuse anyone else); everyone on the company sees them.
 import { useRef, useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
-import { useI18n, type Key } from '../i18n.tsx';
+import { useI18n, useLocalName, type Key } from '../i18n.tsx';
+import { lineAccounts } from '../sales/common.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { DEFAULT_ACCENT, LOGO_MAX_BYTES, accentReadable, isHexColour, isValidSaIban, type Paper } from '../../../src/books/companyDocsRules.ts';
 
@@ -10,7 +11,8 @@ interface All {
   canEdit: boolean;
   branding: { accentColor: string; showMadeWith: boolean; buildingNumber: string | null; street: string | null; district: string | null; postalCode: string | null; additionalNumber: string | null;
     logo: { contentType: string; width: number; height: number; size: number; sha256: string } | null; country: string | null };
-  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper }[] };
+  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper; defaultAccountId: string | null; defaultCostCentreId: string | null; defaultVatCode: string | null }[] };
+  menu: { hiddenModules: string[]; hideable: string[] };
   bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null; showOnDocuments: boolean };
 }
 
@@ -25,7 +27,7 @@ function useAction() {
   return { run, busy, note: <>{msg.ok && <div className="notice">{msg.ok}</div>}{msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}</> };
 }
 
-export function Settings({ books, sub }: { books: CompanyBooks; sub?: string }) {
+export function Settings({ books, sub, onChanged }: { books: CompanyBooks; sub?: string; onChanged?: () => void }) {
   void sub;
   const { t } = useI18n();
   const all = useApi<All>(`/api/companies/${books.company.id}/document-settings`);
@@ -38,6 +40,7 @@ export function Settings({ books, sub }: { books: CompanyBooks; sub?: string }) 
       <LogoCard books={books} d={d} reload={all.reload} />
       <BrandCard books={books} d={d} reload={all.reload} />
       <DocsCard books={books} d={d} reload={all.reload} />
+      <MenuCard books={books} d={d} reload={all.reload} onChanged={onChanged} />
       <BankCard books={books} d={d} reload={all.reload} />
     </>
   );
@@ -126,6 +129,8 @@ function BrandCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: 
 }
 
 // ------------------------------------------------------------------ defaults for each document type
+/** The printed documents that have lines, so a default account, cost centre and VAT treatment make sense for them. */
+const LINE_TYPES = ['tax_invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'];
 const TYPE_KEYS: Record<string, Key> = { tax_invoice: 'cs.t.tax_invoice', quotation: 'cs.t.quotation', simplified_invoice: 'cs.t.simplified_invoice', credit_note: 'cs.t.credit_note',
   debit_note: 'cs.t.debit_note', payment_receipt: 'cs.t.payment_receipt', statement: 'cs.t.statement', purchase_order: 'cs.t.purchase_order' };
 function DocsCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
@@ -142,7 +147,11 @@ function DocsCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
 }
 function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks; x: All['documents']['types'][number]; canEdit: boolean; busy: boolean; run: ReturnType<typeof useAction>['run']; reload: () => void }) {
   const { t } = useI18n();
-  const [f, setF] = useState({ paymentTermsDays: x.paymentTermsDays === null ? '' : String(x.paymentTermsDays), notesEn: x.notesEn ?? '', notesAr: x.notesAr ?? '', paper: x.paper });
+  const [f, setF] = useState({ paymentTermsDays: x.paymentTermsDays === null ? '' : String(x.paymentTermsDays), notesEn: x.notesEn ?? '', notesAr: x.notesAr ?? '', paper: x.paper,
+    defaultAccountId: x.defaultAccountId ?? '', defaultCostCentreId: x.defaultCostCentreId ?? '', defaultVatCode: x.defaultVatCode ?? '' });
+  const local = useLocalName();
+  const hasLines = LINE_TYPES.includes(x.docType);
+  const accts = lineAccounts(books, x.docType === 'purchase_order' ? 'purchases' : 'sales');
   const ro = !canEdit;
   return (
     <form className="inset cs-doc" id={`cs-doc-${x.docType}`} style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/document-settings/${x.docType}`, { body: f }), t('cs.saved'), reload); }}>
@@ -156,6 +165,15 @@ function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks;
         <label className="f">{t('cs.notesEn')}<textarea rows={2} disabled={ro} id={`cs-notes-en-${x.docType}`} value={f.notesEn} onChange={(e) => setF({ ...f, notesEn: e.target.value })} /></label>
         <label className="f">{t('cs.notesAr')}<textarea rows={2} dir="rtl" disabled={ro} id={`cs-notes-ar-${x.docType}`} value={f.notesAr} onChange={(e) => setF({ ...f, notesAr: e.target.value })} /></label>
       </div>
+      {hasLines && (
+        <div className="row">
+          <label className="f">{t('cs.defAccount')}<select id={`cs-def-account-${x.docType}`} disabled={ro} value={f.defaultAccountId} onChange={(e) => setF({ ...f, defaultAccountId: e.target.value })}>
+            <option value="">{t('cs.defNone')}</option>{accts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr ?? '')}</option>)}</select></label>
+          <label className="f">{t('cs.defCostCentre')}<select id={`cs-def-cc-${x.docType}`} disabled={ro} value={f.defaultCostCentreId} onChange={(e) => setF({ ...f, defaultCostCentreId: e.target.value })}>
+            <option value="">{t('cs.defNone')}</option>{books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr ?? '')}</option>)}</select></label>
+          <label className="f">{t('cs.defVat')}<select id={`cs-def-vat-${x.docType}`} disabled={ro} value={f.defaultVatCode} onChange={(e) => setF({ ...f, defaultVatCode: e.target.value })}>
+            <option value="">{t('cs.defNone')}</option>{(['standard', 'zero', 'exempt', 'out_of_scope'] as const).map((v) => <option key={v} value={v}>{t(`vat.${v}` as Key, { rate: 15 })}</option>)}</select></label>
+        </div>)}
       {canEdit && <div className="actions"><button className="b small p" id={`cs-doc-save-${x.docType}`} disabled={busy}>{t('save')}</button></div>}
     </form>
   );
@@ -184,5 +202,27 @@ function BankCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
       <label className="check"><input type="checkbox" id="cs-bank-show" disabled={ro} checked={f.showOnDocuments} onChange={(e) => setF({ ...f, showOnDocuments: e.target.checked })} />{t('cs.bankShow')}</label>
       {d.canEdit && <div className="actions"><button className="b p" id="cs-bank-save" disabled={busy || ibanBad}>{t('save')}</button></div>}
     </form>
+  );
+}
+
+// ------------------------------------------------------------------ the menu: modules this company does not want to see
+function MenuCard({ books, d, reload, onChanged }: { books: CompanyBooks; d: All; reload: () => void; onChanged?: () => void }) {
+  const { t, has } = useI18n();
+  const { run, busy, note } = useAction();
+  const [hidden, setHidden] = useState<string[]>(d.menu.hiddenModules);
+  const ro = !d.canEdit;
+  const name = (m: string) => (has(`mod.${m}`) ? t(`mod.${m}` as Key) : m);
+  const toggle = (m: string) => setHidden(hidden.includes(m) ? hidden.filter((x) => x !== m) : [...hidden, m]);
+  return (
+    <div className="card" id="cs-menu">
+      <h2>{t('cs.menu')}</h2>
+      <div className="small mut">{t('cs.menuHint')}</div>
+      {note}
+      <div className="wiz-goals" style={{ marginTop: 8 }}>
+        {d.menu.hideable.map((m) => (
+          <label key={m} className="check"><input type="checkbox" id={`cs-menu-${m}`} disabled={ro} checked={!hidden.includes(m)} onChange={() => toggle(m)} />{name(m)}</label>))}
+      </div>
+      {d.canEdit && <div className="actions"><button className="b small p" id="cs-menu-save" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/menu`, { body: { hiddenModules: hidden } }), t('cs.saved'), () => { reload(); onChanged?.(); })}>{t('save')}</button></div>}
+    </div>
   );
 }

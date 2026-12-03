@@ -84,6 +84,7 @@ export interface CompanyBooks {
   review?: { canReview: boolean; canSignOff: boolean };
   /** Pages ("Module/page") left out of the menu for this company, and whether unfinished features (bank feeds, online payments) are shown. */
   hiddenPages?: string[]; unfinishedShown?: boolean;
+  hiddenModules?: string[]; docDefaults?: { docType: string; accountId: string | null; costCentreId: string | null; vatCode: string | null }[];
   /** Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind. */
   portal?: { firm: boolean; calendarEdit: boolean; tenantKind: 'firm' | 'company' | 'platform' | null };
   accounts: Account[]; costCentres: CostCentre[]; periods: Period[];

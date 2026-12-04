@@ -982,3 +982,10 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New table `company_document_fields` (label, Arabic label, document types, active or archived) with `company_id`, row-level security (members read, administrator writes), audit trigger; at most 5 active per company; never deleted, only archived | A company defines its own fields (PO number, project, contract number). |
 | `documents.custom_values` (jsonb) with a trigger: keys must be this company's field ids, values text up to 200 characters, and frozen once the document is not a draft ("A posted document is never changed.") | The values print at the top of the PDF; they never touch amounts or the ZATCA invoice data. |
 
+## 0117 Onboarding and offboarding checklists (HRM)
+
+| Change | Why |
+|---|---|
+| New tables `hr_checklist_templates` (the company's standard tasks, never deleted, archived instead), `hr_checklists` (one per employee and kind: onboarding or offboarding), `hr_checklist_items` (the employee's copy of the tasks) with `company_id`, row-level security (company members read; the roles that post write), audit triggers | When someone joins or leaves, staff start a checklist from the standard list and tick tasks off. Tasks only: nothing posts to the ledger or changes pay. |
+| Trigger: the employee must be an employee of the same company; a checklist stays with its employee; a task stays on its checklist; who ticked a task and when are set by the database, never taken from the caller | Separation between companies and an honest record of who did what. |
+

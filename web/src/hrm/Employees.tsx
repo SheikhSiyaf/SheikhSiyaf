@@ -8,6 +8,7 @@ import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { HrDetails } from './HrDetails.tsx';
 import { EmployeeLink } from './EmployeeLink.tsx';
+import { EmployeeChecklists } from './Checklists.tsx';
 import type { HrEmp } from './Hrm.tsx';
 
 type Emp = Contact & { isEmployee: boolean; employeeNo: string | null; jobTitle: string | null; defaultCostCentreId: string | null };
@@ -121,6 +122,7 @@ export function EmployeePage({ books, id, extra }: { books: CompanyBooks; id: st
         </fieldset>
       </form>
       {!isNew && extra !== 'settlement' && <EmployeeLink books={books} id={id} />}
+      {!isNew && extra !== 'settlement' && <EmployeeChecklists books={books} id={id} />}
       {!isNew && <HrDetails books={books} id={id} settling={extra === 'settlement'} />}
     </>
   );

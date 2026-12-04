@@ -1587,7 +1587,7 @@ describe('Signing in and signing up with Google (a stand-in for Google; the real
     await p.locator('#gc-cr').fill(cr());
     await p.locator('#gc-terms').check();
     await p.locator('#gc-submit').click();
-    await p.locator('#wiz').waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\nThe page showed: ${(await p.locator('body').innerText()).slice(0, 700)}`); });
+    await p.locator('#wiz').waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\nThe page showed: ${(await p.locator('body').innerText()).replace(/\n+/g, ' | ').slice(0, 1500)}`); });
     expect((await db.query(`SELECT s.status FROM subscriptions s JOIN firms f ON f.id = s.firm_id WHERE f.name = $1`, [companyName])).rows[0].status).toBe('trial');
     expect((await db.query(`SELECT count(*)::int AS n FROM google_identities g JOIN users u ON u.id = g.user_id WHERE lower(u.email) = $1`, [email])).rows[0].n).toBe(1);
     await p.locator('#trial-bar').waitFor({ timeout: 15000 });
@@ -2920,6 +2920,54 @@ describe('Company customisation: line defaults and the menu', () => {
     await ph.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
     await ph.locator('#cs-menu').waitFor({ timeout: 15000 });
     expect(await ph.locator('#cs-menu').innerText()).toContain('القائمة');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  });
+});
+
+// Onboarding and offboarding (db/migrations/0117): start a checklist from the standard list, tick a task on the employee's page, offboard; Arabic and phone fit.
+describe('HRM: joiners and leavers checklists', () => {
+  let solo: { email: string; company: string }, empId: string;
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT r.id FROM client_roles r JOIN users u ON u.firm_id = r.firm_id WHERE u.email = $1 AND r.name = 'Client accountant') WHERE user_id = (SELECT id FROM users WHERE email = $1) AND company_id = $2`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    solo = { email: accountant, company };
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'HRM') WHERE id = $1 AND NOT ('HRM' = ANY (modules))`, [company]);
+    empId = (await db.query(`INSERT INTO contacts (company_id, name, is_employee) VALUES ($1, 'Checklist Hire', true) RETURNING id`, [company])).rows[0].id;
+    await db.query('DELETE FROM hr_checklist_items WHERE company_id = $1', [company]);
+    await db.query('DELETE FROM hr_checklists WHERE company_id = $1', [company]);
+  });
+
+  it('starts onboarding in one click, ticks a task on the employee page, then starts offboarding', async () => {
+    const p = page;
+    await p.goto(`${BASE}/c/${solo.company}/HRM/joiners`, { waitUntil: 'networkidle' });
+    await p.locator('#ck-start-emp').waitFor({ timeout: 15000 });
+    await p.locator('#ck-start-emp').selectOption(empId);
+    await p.locator('#ck-start').click();
+    await p.locator('#ck-list').waitFor({ timeout: 15000 });
+    expect(await p.locator('#ck-list').innerText()).toContain('Checklist Hire');
+    expect(await p.locator('#ck-list').innerText()).toMatch(/0 of \d+ done/);
+    await screenshotTo(p, 'hrm-joiners');
+    await p.goto(`${BASE}/c/${solo.company}/HRM/employees/${empId}`, { waitUntil: 'networkidle' });
+    await p.locator('#emp-ck-onboarding').waitFor({ timeout: 15000 });
+    await p.locator('#emp-ck-onboarding .ck-task').first().click();
+    await p.waitForTimeout(1200);
+    expect((await db.query(`SELECT count(*)::int AS n FROM hr_checklist_items WHERE company_id = $1 AND done_at IS NOT NULL AND done_by IS NOT NULL`, [solo.company])).rows[0].n).toBe(1);
+    await p.locator('#hck-start-offboarding').click();
+    await p.locator('#emp-ck-offboarding').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM hr_checklists WHERE company_id = $1`, [solo.company])).rows[0].n).toBe(2);
+    await screenshotTo(p, 'hrm-employee-checklists');
+  });
+
+  it('on a phone in Arabic the page reads right to left and nothing scrolls sideways', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${solo.company}/HRM/joiners`, { waitUntil: 'networkidle' });
+    await ph.locator('#ck-standard').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#ck-standard').innerText()).toContain('القائمة القياسية');
+    expect(await ph.locator('#ck-standard').innerText()).toContain('عقد العمل الموقّع');
     expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });

@@ -5,6 +5,7 @@ import { HttpError } from './errors.js';
 import { uuidParam, today, type Ctx } from './context.js';
 import * as H from '../books/hrmService.js';
 import * as AT from '../books/attendanceService.js';
+import * as CL from '../books/hrChecklists.js';
 
 type P = { id: string };
 async function member(db: Db, companyId: string) {
@@ -30,6 +31,14 @@ export function registerHrmRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: Record<string, string> }>('/api/companies/:id/hr/settings', async (req) => inCompany(req, req.params.id, async (db, c) => { await H.saveHrSettings(db, c, req.body ?? {}); return ok; }));
   app.get<Q>('/api/employees/:id/hr', async (req) => as(req, (db) => H.employee(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: H.ProfileInput }>('/api/employees/:id/hr', async (req) => as(req, async (db) => { await H.saveProfile(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
+
+  // onboarding and offboarding checklists
+  app.get<Q>('/api/companies/:id/hr/checklist-templates', async (req) => inCompany(req, req.params.id, (db, c) => CL.templates(db, c, req.query.kind)));
+  app.post<{ Params: P; Body: Parameters<typeof CL.saveTemplate>[2] }>('/api/companies/:id/hr/checklist-templates', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await CL.saveTemplate(db, c, req.body ?? {}) })));
+  app.get<Q>('/api/companies/:id/hr/checklists', async (req) => inCompany(req, req.params.id, (db, c) => req.query.employeeId ? CL.ofEmployee(db, c, uuidParam(req.query.employeeId)) : CL.list(db, c, req.query.kind)));
+  app.post<{ Params: P; Body: Parameters<typeof CL.start>[2] }>('/api/companies/:id/hr/checklists', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await CL.start(db, c, req.body ?? {}) })));
+  app.post<{ Params: P; Body: Parameters<typeof CL.addItem>[2] }>('/api/companies/:id/hr/checklist-tasks', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await CL.addItem(db, c, req.body ?? {}) })));
+  app.post<{ Params: P; Body: Parameters<typeof CL.setItem>[2] }>('/api/companies/:id/hr/checklist-tasks/tick', async (req) => inCompany(req, req.params.id, async (db, c) => { await CL.setItem(db, c, req.body ?? {}); return ok; }));
 
   // attendance
   app.get<Q>('/api/companies/:id/hr/attendance', async (req) => inCompany(req, req.params.id, (db, c) => H.attendance(db, c, String(req.query.month ?? ''))));

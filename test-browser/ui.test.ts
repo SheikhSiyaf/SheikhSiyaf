@@ -2282,12 +2282,14 @@ describe('Settings: the company logo', () => {
     const { page: p } = await newPage(390);
     await signIn(p, solo.email);
     await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-fields').waitFor({ timeout: 15000 });
+    await p.waitForLoadState('networkidle');   // every card has loaded before the colour and width are checked
     await p.locator('#cs-accent').fill('#FFFF00');
     await p.locator('#cs-accent-warn').waitFor();
-    expect(await p.locator('#cs-brand-save').isDisabled()).toBe(true);
+    await expect.poll(() => p.locator('#cs-brand-save').isDisabled(), { timeout: 10000 }).toBe(true);
     await p.locator('#cs-accent').fill('#1D4ED8');
-    expect(await p.locator('#cs-brand-save').isDisabled()).toBe(false);
-    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await expect.poll(() => p.locator('#cs-brand-save').isDisabled(), { timeout: 10000 }).toBe(false);
+    await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), { timeout: 10000 }).toBe(true);
     await p.getByRole('button', { name: 'EN | AR' }).click();
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
@@ -3025,7 +3027,7 @@ describe('Owner Settings: ZATCA Production for all companies', () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM einvoice_settings WHERE production_allowed`)).rows[0].n).toBe(0);   // nothing until confirmed
     await p.locator('#zp-yes').click();
     await p.locator('#zp-ok').waitFor({ timeout: 10000 });
-    expect(await p.locator('#zp-count').innerText()).toContain(`${total} of ${total}`);
+    await expect.poll(() => p.locator('#zp-count').innerText(), { timeout: 10000 }).toContain(`${total} of ${total}`);
     expect((await db.query(`SELECT count(*)::int AS n FROM einvoice_settings WHERE production_allowed`)).rows[0].n).toBe(total);
     await screenshotTo(p, 'owner-zatca-production');
     await p.locator('#zp-stop').click();

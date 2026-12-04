@@ -128,27 +128,42 @@ export async function openInvoices(db: Db, companyId: string, contactId: string 
   });
 }
 
-/** A customer's statement: every movement in the period with the running balance, the open invoices and how old they are. */
+/** Bills still owed to one supplier, oldest first, with how many days past due (the supplier's statement lists these). */
+export async function openBills(db: Db, companyId: string, contactId: string, asOf = today()) {
+  const rows = (await db.query(
+    `SELECT d.id, d.number, d.contact_id AS "contactId", c.name AS customer, c.name_ar AS "customerAr", c.email, d.issue_date::text AS "issueDate", d.due_date::text AS "dueDate",
+            d.gross_total::text AS "grossTotal", document_amount_due(d.id)::numeric(18,2)::text AS "amountDue"
+     FROM documents d JOIN contacts c ON c.id = d.contact_id
+     WHERE d.company_id = $1 AND d.type = 'bill' AND d.status = 'issued' AND d.contact_id = $2 AND document_amount_due(d.id) > 0
+     ORDER BY d.due_date NULLS LAST, d.issue_date`, [companyId, contactId])).rows;
+  return rows.map((r) => {
+    const overdue = r.dueDate && r.dueDate < asOf ? daysBetween(r.dueDate, asOf) : 0;
+    return { ...r, lastReminder: null, lastLevel: 0, daysOverdue: overdue, bucket: BUCKETS.find(([, max]) => overdue <= max)![0] };
+  });
+}
+
+/** A customer's or supplier's statement: every movement in the period with the running balance, what is still open (invoices or bills) and how old it is. */
 export async function statement(db: Db, companyId: string, contactId: string, from: string, to: string) {
   if (!DATE.test(from) || !DATE.test(to) || to < from) bad('Choose the dates.', 'err.date');
   const ledger = await contactLedger(db, companyId, contactId, from, to);
-  const open = await openInvoices(db, companyId, contactId, to);
+  const party: 'customer' | 'supplier' = ledger.contact.isCustomer && !ledger.contact.isEmployee ? 'customer' : 'supplier';
+  const open = party === 'customer' ? await openInvoices(db, companyId, contactId, to) : await openBills(db, companyId, contactId, to);
   const aging = Object.fromEntries(BUCKETS.map(([k]) => [k, fromMinor(open.filter((o) => o.bucket === k).reduce((t, o) => t + toMinor(o.amountDue), 0n))]));
   const co = (await db.query('SELECT name, name_ar AS "nameAr", currency, email FROM companies WHERE id = $1', [companyId])).rows[0];
   const c = (await db.query('SELECT name, name_ar AS "nameAr", email, vat_number AS "vatNumber" FROM contacts WHERE id = $1', [contactId])).rows[0];
-  return { company: co, customer: c, from, to, ledger, open, aging };
+  return { company: co, customer: c, party, from, to, ledger, open, aging };
 }
 
 const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
-export async function emailStatement(db: Db, companyId: string, contactId: string, x: { from: string; to: string; email?: string; message?: string }) {
+export async function emailStatement(db: Db, companyId: string, contactId: string, x: { from: string; to: string; email?: string; message?: string; pdf?: { fileName: string; bytes: Uint8Array } }) {
   const s = await statement(db, companyId, contactId, x.from, x.to);
-  const to = String(x.email ?? s.customer.email ?? '').trim() || bad("Enter the customer's email address.", 'err.emailMissing');
+  const to = String(x.email ?? s.customer.email ?? '').trim() || bad(s.party === 'customer' ? "Enter the customer's email address." : "Enter the supplier's email address.", 'err.emailMissing');
   const l = s.ledger as unknown as { opening: string; closing: string; rows: { date: string; memo: string | null; number: string | null; debit: string; credit: string; balance: string }[] };
   const lines = l.rows.map((r) => `${r.date}  ${r.number ?? ''}  ${r.memo ?? ''}  ${r.debit !== '0.00' ? r.debit : ''}  ${r.credit !== '0.00' ? `-${r.credit}` : ''}  = ${r.balance}`);
   const mail = bilingual(`Statement of account ${x.from} – ${x.to} · كشف حساب`,
-    [`Dear ${s.customer.name},`, ...(x.message ? [x.message] : []), `Your statement of account with ${s.company.name} from ${x.from} to ${x.to} (${s.company.currency}):`,
-      `Opening balance: ${l.opening}`, ...lines, `Balance due: ${l.closing}`,
-      ...(s.open.length ? ['Open invoices:', ...s.open.map((o) => `${o.number}  due ${o.dueDate ?? '-'}  ${o.amountDue}${o.daysOverdue ? `  (${o.daysOverdue} days overdue)` : ''}`)] : [])],
+    [`Dear ${s.customer.name},`, ...(x.message ? [x.message] : []), s.party === 'customer' ? `Your statement of account with ${s.company.name} from ${x.from} to ${x.to} (${s.company.currency}):` : `Our statement of your account with ${s.company.name} from ${x.from} to ${x.to} (${s.company.currency}):`,
+      `Opening balance: ${l.opening}`, ...lines, s.party === 'customer' ? `Balance due: ${l.closing}` : `Balance we owe you: ${l.closing}`,
+      ...(s.open.length ? [s.party === 'customer' ? 'Open invoices:' : 'Open bills:', ...s.open.map((o) => `${o.number}  due ${o.dueDate ?? '-'}  ${o.amountDue}${o.daysOverdue ? `  (${o.daysOverdue} days overdue)` : ''}`)] : [])],
     [`السادة ${s.customer.nameAr ?? s.customer.name}،`, `كشف حسابكم لدى ${s.company.nameAr ?? s.company.name} من ${x.from} إلى ${x.to} (${s.company.currency}):`,
       `الرصيد الافتتاحي: ${l.opening}`, `الرصيد المستحق: ${l.closing}`, ...(s.open.length ? [`الفواتير المفتوحة: ${s.open.length}`] : [])], s.company.name);
   const table = `<table style="border-collapse:collapse;font-size:13px">${l.rows.map((r) => `<tr><td style="padding:2px 8px">${esc(r.date)}</td><td style="padding:2px 8px">${esc(r.number ?? '')}</td>`
@@ -157,7 +172,8 @@ export async function emailStatement(db: Db, companyId: string, contactId: strin
   mail.html = mail.html.replace(`<p style="margin:0 0 12px">Opening balance`, `${table}<p style="margin:0 0 12px">Opening balance`);
   const csv = ['Date,Number,Description,Debit,Credit,Balance', ...l.rows.map((r) => [r.date, csvCell(r.number ?? ''), csvCell(String(r.memo ?? '')), r.debit, r.credit, r.balance].join(','))].join('\n');
   return Mail.queue(db, { companyId, kind: 'statement', to, toName: s.customer.name, replyTo: s.company.email, mail, contactId,
-    attachments: [{ fileName: `statement-${x.to}.csv`, contentType: 'text/csv', base64: Buffer.from(`﻿${csv}`, 'utf8').toString('base64') }] });
+    attachments: [...(x.pdf ? [{ fileName: x.pdf.fileName, contentType: 'application/pdf', base64: Buffer.from(x.pdf.bytes).toString('base64') }] : []),
+      { fileName: `statement-${x.to}.csv`, contentType: 'text/csv', base64: Buffer.from(`﻿${csv}`, 'utf8').toString('base64') }] });
 }
 
 export async function reminderSettings(db: Db, companyId: string) {

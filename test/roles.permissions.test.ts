@@ -131,6 +131,28 @@ describe('Roles and permissions', () => {
     expect((await post(a, `/api/admin/companies/${f.a.id}/users/${f.a.clientAccountant}/role`, { clientRoleId: cashier })).statusCode).toBe(200);
   });
 
+  // A statement of account belongs to the module of the person it is about: a customer's to Sales, a supplier's to Purchases.
+  it('a customer statement needs Sales and a supplier statement needs Purchases', async () => {
+    const a = await signIn('admin');
+    const salesOnly = (await post(a, '/api/admin/roles', { name: 'Sales stmt', permissions: { Sales: 'edit' } })).json().id;
+    const buyOnly = (await post(a, '/api/admin/roles', { name: 'Purchases stmt', permissions: { Purchases: 'edit' } })).json().id;
+    const customer = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Stmt Customer' }));
+    const supplier = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isSupplier: true, name: 'Stmt Supplier' }));
+    const url = (id: string) => `/api/companies/${f.a.id}/statement?contact=${id}&from=2026-01-01&to=2026-12-31`;
+    const setRole = (id: string) => post(a, `/api/admin/companies/${f.a.id}/users/${f.a.clientAccountant}/role`, { clientRoleId: id });
+    expect((await setRole(salesOnly)).statusCode).toBe(200);
+    const sales = await signIn('clientA');
+    expect((await get(sales, url(customer))).statusCode).toBe(200);
+    expect((await get(sales, url(supplier))).statusCode).toBe(403);
+    expect((await get(sales, url(supplier).replace('/statement?', '/statement/pdf?'))).statusCode).toBe(403);
+    expect((await post(sales, `/api/companies/${f.a.id}/statement/email`, { contactId: supplier, from: '2026-01-01', to: '2026-12-31' })).statusCode).toBe(403);
+    expect((await setRole(buyOnly)).statusCode).toBe(200);
+    const buy = await signIn('clientA');
+    expect((await get(buy, url(supplier))).statusCode).toBe(200);
+    expect((await get(buy, url(customer))).statusCode).toBe(403);
+    expect((await get(buy, url(supplier).replace('/statement?', '/statement/pdf?'))).statusCode).toBe(200);
+  });
+
   // The import kinds brought in with opening documents (0056) carry a hyphen in their name. The permission rule
   // matched [a-z]+ only, so those two paths matched NO rule, and a rule that does not match is not checked at all:
   // any role could have imported them.

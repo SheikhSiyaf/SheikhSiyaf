@@ -143,6 +143,7 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
 // ------------------------------------------------------------------ the statement
 export interface StatementInput extends Brand {
   currency: string; from: string; to: string; printedOn: string;
+  party?: 'customer' | 'supplier';   // a supplier's statement says what we owe them and lists open bills
   customer: { name: string; nameAr: string | null; vatNumber: string | null };
   opening: string; closing: string;
   rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[];
@@ -161,7 +162,11 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
   const ch = 16 + doc.textHeight(i.customer.name, { w: W - 16, size: 10.5, weight: 600 }) + (i.customer.nameAr ? doc.textHeight(i.customer.nameAr, { w: W - 16, size: 10.5, weight: 600, dir: 'rtl' }) : 0) + (i.customer.vatNumber ? 14 : 0) + 10;
   doc.rect(X, doc.y, W, ch, { stroke: RULE });
   let y = doc.y + 8;
-  doc.line(`${AL.customer[0]} / ${AL.customer[1]}`, { x: X + 8, y, w: W - 16, size: 8.5, weight: 600, color: i.accent }); y += 14;
+  const sup = i.party === 'supplier';
+  const who: Pair = sup ? ['Supplier', 'المورد'] : AL.customer;
+  const closeLab: Pair = sup ? ['Balance we owe', 'الرصيد المستحق للمورد'] : AL.closing;
+  const openLab: Pair = sup ? ['Open bills', 'فواتير الشراء المفتوحة'] : AL.openInv;
+  doc.line(`${who[0]} / ${who[1]}`, { x: X + 8, y, w: W - 16, size: 8.5, weight: 600, color: i.accent }); y += 14;
   y += doc.text(i.customer.name, { x: X + 8, y, w: W - 16, size: 10.5, weight: 600 });
   if (i.customer.nameAr) y += doc.text(i.customer.nameAr, { x: X + 8, y, w: W - 16, size: 10.5, weight: 600, dir: 'rtl', align: 'start' });
   if (i.customer.vatNumber) doc.line(`${AL.vat[0]} / ${AL.vat[1]}: ${i.customer.vatNumber}`, { x: X + 8, y, w: W - 16, size: 9, color: GREY });
@@ -169,7 +174,7 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
   // four figures
   const tot = (k: 'debit' | 'credit') => i.rows.reduce((a, r) => a + toCents(r[k]), 0n);
   const cents = (c: bigint) => `${c < 0n ? '-' : ''}${(c < 0n ? -c : c) / 100n}.${String((c < 0n ? -c : c) % 100n).padStart(2, '0')}`;
-  const cells: [Pair, string, boolean][] = [[AL.opening, i.opening, false], [AL.debits, cents(tot('debit')), false], [AL.credits, cents(tot('credit')), false], [AL.closing, i.closing, true]];
+  const cells: [Pair, string, boolean][] = [[AL.opening, i.opening, false], [AL.debits, cents(tot('debit')), false], [AL.credits, cents(tot('credit')), false], [closeLab, i.closing, true]];
   const cw = (W - 3 * 8) / 4;
   doc.ensure(52);
   cells.forEach(([lab, v, strong], n) => {
@@ -188,7 +193,7 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
     rows: i.rows.map((r) => [r.date, r.number ?? '', clean(r.memo ?? ''), toCents(r.debit) ? money(r.debit) : '', toCents(r.credit) ? money(r.credit) : '', money(r.balance)]) });
   // what is open and how old
   doc.y += 14; doc.ensure(60);
-  doc.line(`${AL.openInv[0]} / ${AL.openInv[1]}`, { x: X, y: doc.y, w: W, size: 9.5, weight: 700, color: i.accent }); doc.y += 16;
+  doc.line(`${openLab[0]} / ${openLab[1]}`, { x: X, y: doc.y, w: W, size: 9.5, weight: 700, color: i.accent }); doc.y += 16;
   if (!i.open.length) doc.y += doc.text(`${AL.none[0]} / ${AL.none[1]}`, { x: X, y: doc.y, w: W, size: 9, color: GREY });
   else {
     doc.table({ x: X, w: W, dir: 'ltr', size: 8.5, headFill: i.accent, headColor: '#ffffff', zebra: '#f7f8fa',

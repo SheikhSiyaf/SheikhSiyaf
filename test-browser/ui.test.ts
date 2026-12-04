@@ -3060,6 +3060,40 @@ describe('Reports: Big-4 style sheet', () => {
   });
 });
 
+// Statement of account for one customer or one supplier: opens from the contact, with a PDF link for that party only.
+describe('Statement of account per customer and supplier', () => {
+  let cust: string, supp: string;
+  beforeAll(async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, 'SOA Customer One') RETURNING id`, [company])).rows[0].id;
+    supp = (await db.query(`INSERT INTO contacts (company_id, is_supplier, name) VALUES ($1, true, 'SOA Supplier One') RETURNING id`, [company])).rows[0].id;
+  });
+  it('the customer page has a Statement of account button that opens that customer with a PDF link', async () => {
+    await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+    await page.locator('#contact-statement').click();
+    await page.locator('#st-pdf').waitFor({ timeout: 15000 });
+    expect(await page.locator('#st-customer').inputValue()).toBe(cust);
+    expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`/statement/pdf?contact=${cust}`);
+  });
+  it('the supplier statement opens from Purchases and links the PDF for the supplier', async () => {
+    await page.goto(`${BASE}/c/${company}/Purchases/statements/${supp}`, { waitUntil: 'networkidle' });
+    await page.locator('#st-pdf').waitFor({ timeout: 15000 });
+    expect(await page.locator('#st-customer').inputValue()).toBe(supp);
+    expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`contact=${supp}`);
+  });
+  it('in Arabic on a phone the statement page has no sideways scroll and the PDF link shows', async () => {
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${BASE}/c/${company}/Sales/statements/${cust}`, { waitUntil: 'networkidle' });
+    await page.locator('#st-pdf').waitFor({ timeout: 15000 });
+    expect(await page.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'en'); });
+  });
+});
+
 // Extra fields on documents (db/migrations/0116): defined in Settings > Company, filled on a new invoice.
 describe('Company customisation: extra document fields', () => {
   let solo: { email: string; company: string };

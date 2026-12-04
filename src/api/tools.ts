@@ -57,8 +57,11 @@ export function registerToolRoutes(app: FastifyInstance, { as, opts }: Ctx) {
       .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
   });
   app.post<{ Params: P; Body: { contactId?: string; from?: string; to?: string; email?: string; message?: string } }>('/api/companies/:id/statement/email', async (req) =>
-    inCompany(req, req.params.id, async (db, c) => ({ id: await T.emailStatement(db, c, uuidParam(String(req.body?.contactId ?? '')),
-      { from: dateParam(req.body?.from, ''), to: dateParam(req.body?.to, today()), email: req.body?.email, message: req.body?.message }) })));
+    inCompany(req, req.params.id, async (db, c) => {
+      const contact = uuidParam(String(req.body?.contactId ?? '')), from = dateParam(req.body?.from, `${today().slice(0, 4)}-01-01`), to = dateParam(req.body?.to, today());
+      const pdf = await statementPdf(db, c, contact, from, to);   // the statement itself goes with the email as a PDF
+      return { id: await T.emailStatement(db, c, contact, { from, to, email: req.body?.email, message: req.body?.message, pdf }) };
+    }));
   app.get<Q>('/api/companies/:id/reminders', async (req) => inCompany(req, req.params.id, async (db, c) => ({ settings: await T.reminderSettings(db, c), open: await T.openInvoices(db, c, null) })));
   app.post<{ Params: P; Body: { auto?: boolean; days?: number[]; message?: string } }>('/api/companies/:id/reminders/settings', async (req) =>
     inCompany(req, req.params.id, async (db, c) => { await T.saveReminderSettings(db, c, req.body ?? {}); return { ok: true }; }));

@@ -238,11 +238,12 @@ export function Reminders({ books }: { books: CompanyBooks }) {
 interface Stmt { company: { name: string; currency: string }; customer: { name: string; nameAr: string | null; email: string | null }; from: string; to: string;
   ledger: { opening: string; closing: string; rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[] };
   open: Open[]; aging: Record<string, string> }
-export function Statements({ books }: { books: CompanyBooks }) {
+export function Statements({ books, side = 'sales', id }: { books: CompanyBooks; side?: 'sales' | 'purchases'; id?: string }) {
   const { t, has } = useI18n();
   const local = useLocalName();
-  const customers = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=customer`);
-  const [contactId, setContactId] = useState('');
+  const sales = side === 'sales';
+  const customers = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${sales ? 'customer' : 'supplier'}`);
+  const [contactId, setContactId] = useState(id ?? '');
   const [from, setFrom] = useState(`${today().slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today());
   const s = useApi<Stmt>(contactId ? `/api/companies/${books.company.id}/statement?contact=${contactId}&from=${from}&to=${to}` : null);
@@ -251,14 +252,14 @@ export function Statements({ books }: { books: CompanyBooks }) {
   return (
     <>
       <div className="row">
-        <label className="f">{t('contact.customer')}<select id="st-customer" value={contactId} onChange={(e) => { setContactId(e.target.value); setMsg({}); setEmail(''); }}>
+        <label className="f">{t(sales ? 'contact.customer' : 'contact.supplier')}<select id="st-customer" value={contactId} onChange={(e) => { setContactId(e.target.value); setMsg({}); setEmail(''); }}>
           <option value="">—</option>{(customers.data ?? []).map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}</select></label>
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
       </div>
       {msg.ok && <div className="notice" role="status" id="st-msg">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
-      {!contactId ? <p className="mut">{t('st.pick')}</p> : s.error ? <ErrorNote error={s.error} /> : !s.data ? <Loading /> : (
+      {!contactId ? <p className="mut">{t(sales ? 'st.pick' : 'st.pickSupplier')}</p> : s.error ? <ErrorNote error={s.error} /> : !s.data ? <Loading /> : (
         <div className="card" id="st-view">
           <h3>{t('st.title', { name: local(s.data.customer.name, s.data.customer.nameAr), from, to })}</h3>
           <table className="mini">
@@ -267,10 +268,13 @@ export function Statements({ books }: { books: CompanyBooks }) {
               <tr><td colSpan={5}>{t('st.opening')}</td><td className="num ltr">{fmt(s.data.ledger.opening)}</td></tr>
               {s.data.ledger.rows.map((r, i) => <tr key={i}><td className="ltr">{r.date}</td><td>{r.number}</td><td className="small">{r.memo}</td>
                 <td className="num ltr">{toMinor(r.debit) ? fmt(r.debit) : ''}</td><td className="num ltr">{toMinor(r.credit) ? fmt(r.credit) : ''}</td><td className="num ltr">{fmt(r.balance)}</td></tr>)}
-              <tr className="total"><td colSpan={5}>{t('st.closing')} ({s.data.company.currency})</td><td className="num ltr"><b id="st-closing">{fmt(s.data.ledger.closing)}</b></td></tr>
+              <tr className="total"><td colSpan={5}>{t(sales ? 'st.closing' : 'st.closingSupplier')} ({s.data.company.currency})</td><td className="num ltr"><b id="st-closing">{fmt(s.data.ledger.closing)}</b></td></tr>
             </tbody>
           </table>
           <div className="grid" style={{ marginTop: 10 }}>{Object.entries(s.data.aging).map(([k, v]) => <div key={k} className="card fig"><small>{t(`st.age.${k}` as Key)}</small><b className="ltr">{fmt(v)}</b></div>)}</div>
+          <div className="actions" style={{ marginTop: 10 }}>
+            <a className="b" id="st-pdf" href={`/api/companies/${books.company.id}/statement/pdf?contact=${contactId}&from=${from}&to=${to}`} target="_blank" rel="noopener">{t('st.pdf')}</a>
+          </div>
           {books.canPost && <div className="actions" style={{ marginTop: 10 }}>
             <input type="email" dir="ltr" placeholder={s.data.customer.email ?? t('mail.toHint')} value={email} onChange={(e) => setEmail(e.target.value)} aria-label={t('mail.to')} />
             <button className="b p" id="st-email" onClick={() => { setMsg({}); void api(`/api/companies/${books.company.id}/statement/email`, { body: { contactId, from, to, email: email.trim() || undefined } })

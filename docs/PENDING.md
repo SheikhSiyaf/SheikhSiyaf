@@ -31,7 +31,7 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 ## B. Features accountants will ask for soon
 
 - ~~Recurring sales invoices~~ done.
-- ~~Customer statements and payment reminders~~ done.
+- ~~Customer statements and payment reminders~~ done. Per-customer and per-supplier statements with PDF and email done (2026-12-04); bulk 'send all statements' not built.
 - **Multi-currency documents**: ledger accounts in other currencies, daily rates and the month-end revaluation are done; invoices, bills, payments and bank accounts in other currencies are next.
 - ~~Budgets~~ done (Reports > Budgets).
 - **Receipt capture**: photos from the phone camera are attached (done); reading the amount and date from the photo (OCR) needs a provider.

@@ -303,7 +303,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
       if (sub === 'reminders') return <Reminders books={books} />;
-      if (sub === 'statements') return <Statements books={books} />;
+      if (sub === 'statements') return <Statements key={`${side}${item ?? ''}`} books={books} side={side} id={item} />;
       if ((sub === 'customers' || sub === 'suppliers') && item === 'import') return <ImportData key={sub} books={books} initial={sub} only />;
       if (sub === 'customers' || sub === 'suppliers') {
         return item ? <ContactPage key={item} books={books} side={side} id={item} /> : <ContactList books={books} side={side} />;

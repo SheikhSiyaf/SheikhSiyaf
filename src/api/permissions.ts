@@ -123,7 +123,13 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/year-end(/.*)?$`), c(['Journal'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/emails$`), c(['Sales'])],
   ['*', new RegExp(`^/api/companies/${UUID}/online-payments$`), c(['Sales'])],
-  ['*', new RegExp(`^/api/companies/${UUID}/(recurring-invoices|statement|reminders)(/.*)?$`), c(['Sales'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/(recurring-invoices|reminders)(/.*)?$`), c(['Sales'])],
+  // a statement belongs to the module of the person it is about: customers to Sales, suppliers to Purchases
+  ['*', new RegExp(`^/api/companies/${UUID}/statement(/.*)?$`), async (db, m, req) => {
+    const id = String(query(req).contact ?? body(req).contactId ?? '');
+    const r = /^[0-9a-f-]{36}$/.test(id) ? (await db.query('SELECT is_customer, is_supplier FROM contacts WHERE id = $1 AND company_id = $2', [id, m[1]!])).rows[0] : null;
+    return { companyId: m[1]!, modules: r && !r.is_customer && r.is_supplier ? ['Purchases'] : ['Sales'] };
+  }],
   ['*', new RegExp(`^/api/recurring-invoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recurring_invoices', m[1]!, ['Sales'])],
   ['*', new RegExp(`^/api/companies/${UUID}/budgets$`), c(['Ledger', 'Reports'])],
   ['*', new RegExp(`^/api/budgets/${UUID}$`), (db, m) => companyOf(db, 'budgets', m[1]!, ['Ledger', 'Reports'])],

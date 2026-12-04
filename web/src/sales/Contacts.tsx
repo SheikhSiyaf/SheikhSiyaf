@@ -108,6 +108,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
         <span className="spacer" />
         {!isNew && books.canPost && (
           <>
+            <button className="b" id="contact-statement" onClick={() => go(m, 'statements', id)}>{t('st.openStatement')}</button>
             <button className="b p" onClick={() => go(m, side === 'sales' ? 'invoices' : 'bills', 'new', id)}>{t(side === 'sales' ? 'ov.newInvoice' : 'ov.newBill')}</button>
             <button className="b" onClick={() => go(m, side === 'sales' ? 'payments-received' : 'payments-made', 'new', id)}>{t(side === 'sales' ? 'ov.recordReceipt' : 'ov.recordPayment')}</button>
             {/* In credit: we are holding money that belongs to them, so offer to pay it back (0055). */}

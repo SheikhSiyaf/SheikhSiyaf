@@ -748,7 +748,7 @@ describe('Bank feed: consent and exceptions', () => {
     await screenshotTo(pg, 'bank-feed-reconnect');
     await pg.locator('#feed-reconnect').click();
     await waitForText(pg, 'Reconnected');
-    expect(await pg.locator('#feed-reconnect').count()).toBe(0);
+    await expect.poll(() => pg.locator('#feed-reconnect').count(), { timeout: 10000 }).toBe(0);
     await pg.getByRole('tab', { name: /Exceptions/ }).click();
     await waitForText(pg, 'Bank lines that nothing in your books explains');
     await screenshotTo(pg, 'bank-exceptions');

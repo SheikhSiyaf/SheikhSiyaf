@@ -1,6 +1,7 @@
 // A client's books: left sidebar of modules (the open one shows its sub-pages), top bar, and the page.
 // Address: /c/<company>/<Module>/<sub-page>/<item>/<extra>
 import { Checklists } from '../hrm/Checklists.tsx';
+import { StaffOverview } from '../hrm/StaffCosts.tsx';
 import { SentClaims } from '../expenses/SentClaims.tsx';
 import { BalanceSheet, CashFlow, OwnerSummary, VatReturnSheet } from './Statements.tsx';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
@@ -275,6 +276,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'end-of-service') return <EndOfService books={books} />;
       if (sub === 'hr-documents') return <HrDocuments books={books} />;
       if (sub === 'joiners') return <Checklists books={books} />;
+      if (sub === 'staff-costs') return <StaffOverview books={books} />;
       return null;
     case 'Expenses':
       if (sub === 'overview') return <ExpensesOverview books={books} />;

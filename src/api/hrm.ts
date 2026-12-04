@@ -6,6 +6,7 @@ import { uuidParam, today, type Ctx } from './context.js';
 import * as H from '../books/hrmService.js';
 import * as AT from '../books/attendanceService.js';
 import * as CL from '../books/hrChecklists.js';
+import * as SC from '../books/staffCosts.js';
 
 type P = { id: string };
 async function member(db: Db, companyId: string) {
@@ -39,6 +40,15 @@ export function registerHrmRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: Parameters<typeof CL.start>[2] }>('/api/companies/:id/hr/checklists', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await CL.start(db, c, req.body ?? {}) })));
   app.post<{ Params: P; Body: Parameters<typeof CL.addItem>[2] }>('/api/companies/:id/hr/checklist-tasks', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await CL.addItem(db, c, req.body ?? {}) })));
   app.post<{ Params: P; Body: Parameters<typeof CL.setItem>[2] }>('/api/companies/:id/hr/checklist-tasks/tick', async (req) => inCompany(req, req.params.id, async (db, c) => { await CL.setItem(db, c, req.body ?? {}); return ok; }));
+
+  // staff assets and costs
+  app.get<Q>('/api/companies/:id/hr/staff-assets', async (req) => inCompany(req, req.params.id, (db, c) => SC.listAssets(db, c, req.query.employeeId ? uuidParam(req.query.employeeId) : undefined)));
+  app.post<{ Params: P; Body: Parameters<typeof SC.saveAsset>[2] }>('/api/companies/:id/hr/staff-assets', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await SC.saveAsset(db, c, req.body ?? {}) })));
+  app.post<{ Params: P; Body: Parameters<typeof SC.returnAsset>[2] }>('/api/companies/:id/hr/staff-assets/return', async (req) => inCompany(req, req.params.id, async (db, c) => { await SC.returnAsset(db, c, req.body ?? {}); return ok; }));
+  app.get<Q>('/api/companies/:id/hr/staff-costs', async (req) => inCompany(req, req.params.id, (db, c) => SC.listCosts(db, c, req.query.employeeId ? uuidParam(req.query.employeeId) : undefined)));
+  app.post<{ Params: P; Body: Parameters<typeof SC.saveCost>[2] }>('/api/companies/:id/hr/staff-costs', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await SC.saveCost(db, c, req.body ?? {}) })));
+  app.post<{ Params: P; Body: Parameters<typeof SC.voidCost>[2] }>('/api/companies/:id/hr/staff-costs/void', async (req) => inCompany(req, req.params.id, async (db, c) => { await SC.voidCost(db, c, req.body ?? {}); return ok; }));
+  app.get<Q>('/api/companies/:id/hr/staff-liability', async (req) => inCompany(req, req.params.id, async (db, c): Promise<unknown> => (req.query.employeeId ? SC.liability(db, c, uuidParam(req.query.employeeId), req.query.asOf) : SC.overview(db, c, req.query.asOf))));
 
   // attendance
   app.get<Q>('/api/companies/:id/hr/attendance', async (req) => inCompany(req, req.params.id, (db, c) => H.attendance(db, c, String(req.query.month ?? ''))));

@@ -2975,6 +2975,54 @@ describe('HRM: joiners and leavers checklists', () => {
   });
 });
 
+// Staff assets and costs (db/migrations/0118): hand out an item, record the Iqama fee, see what could be claimed back, return the item; the overview adds up.
+describe('HRM: staff assets and employment costs', () => {
+  let empId: string;
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT r.id FROM client_roles r JOIN users u ON u.firm_id = r.firm_id WHERE u.email = $1 AND r.name = 'Client accountant') WHERE user_id = (SELECT id FROM users WHERE email = $1) AND company_id = $2`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'HRM') WHERE id = $1 AND NOT ('HRM' = ANY (modules))`, [company]);
+    empId = (await db.query(`INSERT INTO contacts (company_id, name, is_employee) VALUES ($1, 'Asset Person', true) RETURNING id`, [company])).rows[0].id;
+  });
+
+  it('records a laptop and the Iqama fee and shows exactly what could be claimed back; returning the laptop lowers it; the overview agrees', async () => {
+    await page.goto(`${BASE}/c/${company}/HRM/employees/${empId}`, { waitUntil: 'networkidle' });
+    await page.locator('#sc-a-name').waitFor({ timeout: 15000 });
+    await page.locator('#sc-a-name').fill('Laptop Pro');
+    await page.locator('#sc-a-value').fill('3000.00');
+    await page.locator('#sc-a-add').click();
+    await page.locator('#sc-assets', { hasText: 'Laptop Pro' }).waitFor({ timeout: 10000 });
+    await page.locator('#sc-c-amount').fill('1200.00');
+    await page.locator('#sc-c-months').fill('12');
+    await page.locator('#sc-c-add').click();
+    await page.locator('#sc-costs', { hasText: '1,200.00' }).waitFor({ timeout: 10000 });
+    await expect.poll(() => page.locator('#sc-total').innerText(), { timeout: 10000 }).toContain('4,200.00');   // the whole fee (nothing served yet) + the laptop
+    await screenshotTo(page, 'hrm-staff-costs');
+    await page.locator('#sc-assets button.link').first().click();
+    await expect.poll(() => page.locator('#sc-total').innerText(), { timeout: 10000 }).toContain('1,200.00');
+    expect((await db.query(`SELECT count(*)::int AS n FROM hr_assets WHERE employee_id = $1 AND returned_on IS NOT NULL`, [empId])).rows[0].n).toBe(1);
+    await page.goto(`${BASE}/c/${company}/HRM/staff-costs`, { waitUntil: 'networkidle' });
+    await page.locator('#sc-overview').waitFor({ timeout: 15000 });
+    expect(await page.locator('#sc-overview').innerText()).toContain('Asset Person');
+    await expect.poll(() => page.locator('#sc-ov-total').innerText(), { timeout: 10000 }).toMatch(/\d/);
+  });
+
+  it('on a phone in Arabic the page reads right to left and nothing scrolls sideways', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await ph.goto(`${BASE}/c/${company}/HRM/staff-costs`, { waitUntil: 'networkidle' });
+    await ph.locator('#sc-overview').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#sc-overview').innerText()).toContain('أصول الموظفين');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    await expect.poll(() => ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { timeout: 10000 }).toBeLessThanOrEqual(1);
+    await ph.goto(`${BASE}/c/${company}/HRM/employees/${empId}`, { waitUntil: 'networkidle' });
+    await ph.locator('#emp-staff-records').waitFor({ timeout: 15000 });
+    await expect.poll(() => ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), { timeout: 10000 }).toBeLessThanOrEqual(1);
+  });
+});
+
 // Extra fields on documents (db/migrations/0116): defined in Settings > Company, filled on a new invoice.
 describe('Company customisation: extra document fields', () => {
   let solo: { email: string; company: string };

@@ -989,3 +989,10 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New tables `hr_checklist_templates` (the company's standard tasks, never deleted, archived instead), `hr_checklists` (one per employee and kind: onboarding or offboarding), `hr_checklist_items` (the employee's copy of the tasks) with `company_id`, row-level security (company members read; the roles that post write), audit triggers | When someone joins or leaves, staff start a checklist from the standard list and tick tasks off. Tasks only: nothing posts to the ledger or changes pay. |
 | Trigger: the employee must be an employee of the same company; a checklist stays with its employee; a task stays on its checklist; who ticked a task and when are set by the database, never taken from the caller | Separation between companies and an honest record of who did what. |
 
+## 0118 Staff assets and employment costs (HRM)
+
+| Change | Why |
+|---|---|
+| New tables `hr_assets` (items handed to an employee: kind, serial, value, handed out, returned) and `hr_staff_costs` (Iqama fee, work permit, visa, ticket, insurance, training, relocation; amount; months over which it could be claimed back) with `company_id`, row-level security (members read, posting roles write), audit triggers | HR keeps what each person holds and what the company paid to employ them. Records only: nothing posts, nothing is deducted. |
+| Trigger: the person must be an employee of the same company; a cost's kind, date and amount are never edited and a voided cost never changes (void it with a reason and enter it again); nothing is deleted | Same care as posted entries, for records people may later rely on. |
+

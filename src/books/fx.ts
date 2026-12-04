@@ -35,9 +35,9 @@ export const toBase = (fxMinor: bigint, rate: bigint): bigint => (fxMinor < 0n ?
 export const invert = (rate: bigint): bigint => divRoundHalfUp(RATE_SCALE * RATE_SCALE, rate);
 
 /** Units of each GCC currency for 1 US dollar (central bank pegs). */
-export const USD_PEGS: Record<string, string> = { USD: '1', SAR: '3.75', AED: '3.6725', OMR: '0.3845', BHD: '0.376', QAR: '3.64' };
+export const USD_PEGS: Record<string, string> = { USD: '1', SAR: '3.75', BHD: '0.376', QAR: '3.64' };
 
-/** Rates into `base` from the pegs (only when `base` is pegged): e.g. base SAR -> USD 3.75, AED 1.02110279, ... */
+/** Rates into `base` from the pegs (only when `base` is pegged): e.g. base SAR -> USD 3.75, QAR 1.03021978, ... */
 export function pegRates(base: string): Record<string, bigint> {
   if (!USD_PEGS[base]) return {};
   const perUsd = (c: string) => parseRate(USD_PEGS[c]!);
@@ -107,7 +107,7 @@ export function revalue(balances: FxBalance[], rates: Record<string, bigint | un
 /** Currencies offered for accounts and rates (ISO 4217), with Arabic names. */
 export const CURRENCIES: { code: string; en: string; ar: string }[] = [
   { code: 'USD', en: 'US dollar', ar: 'دولار أمريكي' }, { code: 'EUR', en: 'Euro', ar: 'يورو' }, { code: 'GBP', en: 'Pound sterling', ar: 'جنيه إسترليني' },
-  { code: 'SAR', en: 'Saudi riyal', ar: 'ريال سعودي' }, { code: 'AED', en: 'UAE dirham', ar: 'درهم إماراتي' }, { code: 'OMR', en: 'Omani rial', ar: 'ريال عماني' },
+  { code: 'SAR', en: 'Saudi riyal', ar: 'ريال سعودي' },
   { code: 'KWD', en: 'Kuwaiti dinar', ar: 'دينار كويتي' }, { code: 'BHD', en: 'Bahraini dinar', ar: 'دينار بحريني' }, { code: 'QAR', en: 'Qatari riyal', ar: 'ريال قطري' },
   { code: 'EGP', en: 'Egyptian pound', ar: 'جنيه مصري' }, { code: 'JOD', en: 'Jordanian dinar', ar: 'دينار أردني' }, { code: 'INR', en: 'Indian rupee', ar: 'روبية هندية' },
   { code: 'PKR', en: 'Pakistani rupee', ar: 'روبية باكستانية' }, { code: 'PHP', en: 'Philippine peso', ar: 'بيزو فلبيني' }, { code: 'BDT', en: 'Bangladeshi taka', ar: 'تاكا بنغلاديشية' },

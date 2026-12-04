@@ -107,7 +107,7 @@ export function mapRows(kind: ImportKind, rows: string[][]): Mapped {
 
 /** An amount as written in a spreadsheet: commas, spaces, brackets for negatives; at most 2 decimals. Returns minor units. */
 export function amount(raw: string): bigint | null {
-  let s = raw.replace(/[\s,]/g, '').replace(/(SAR|AED|OMR|ر\.س|د\.إ)/gi, '');
+  let s = raw.replace(/[\s,]/g, '').replace(/(SAR|ر\.س)/gi, '');
   if (s === '' || s === '-') return 0n;
   let neg = false;
   if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }

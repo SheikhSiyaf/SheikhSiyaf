@@ -50,7 +50,7 @@ export const BUILT_IN: BuiltIn[] = [
   { key: 'opening', area: 'setup', scope: 'company', period: 'once', modules: ['Ledger'], go: { module: 'Ledger', sub: 'import-data', item: 'opening' }, auto: (f) => f.entries },
   { key: 'bank', area: 'setup', scope: 'company', period: 'once', modules: ['Bank'], go: { module: 'Bank', sub: 'accounts', item: 'new' }, auto: (f) => f.bankAccounts },
   { key: 'invoice', area: 'setup', scope: 'company', period: 'once', modules: ['Sales'], go: { module: 'Sales', sub: 'invoices', item: 'new' }, auto: (f) => f.invoice },
-  { key: 'einvoicing', area: 'setup', scope: 'company', period: 'once', modules: ['Sales'], go: { module: 'Sales', sub: 'e-invoicing' }, applies: (f) => vatRegistered(f) && f.country !== 'OM', auto: (f) => f.einvoicing },
+  { key: 'einvoicing', area: 'setup', scope: 'company', period: 'once', modules: ['Sales'], go: { module: 'Sales', sub: 'e-invoicing' }, applies: (f) => vatRegistered(f), auto: (f) => f.einvoicing },
   { key: 'approvals', area: 'setup', scope: 'company', period: 'once', needs: 'approve', go: { module: 'Approvals', sub: 'approval-rules' }, auto: (f) => f.approvalRules },
   { key: 'team', area: 'setup', scope: 'company', period: 'once', adminOnly: true, go: { page: 'company' }, auto: (f) => f.members > 1 },
   { key: 'twofa', area: 'setup', scope: 'user', period: 'once', go: { page: 'security' }, auto: (f) => f.twofa },

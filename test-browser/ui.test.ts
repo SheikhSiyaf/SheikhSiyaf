@@ -3082,6 +3082,14 @@ describe('Statement of account per customer and supplier', () => {
     expect(await page.locator('#st-customer').inputValue()).toBe(supp);
     expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`contact=${supp}`);
   });
+  it('the customer country list is Saudi first, has other countries, and offers neither the UAE nor Oman', async () => {
+    await page.goto(`${BASE}/c/${company}/Sales/customers/new`, { waitUntil: 'networkidle' });
+    await page.locator('#ct-country').waitFor({ timeout: 15000 });
+    const codes = await page.locator('#ct-country option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    expect(codes[0]).toBe('SA');
+    expect(codes).toContain('IN'); expect(codes).toContain('GB');
+    expect(codes).not.toContain('AE'); expect(codes).not.toContain('OM');
+  });
   it('in Arabic on a phone the statement page has no sideways scroll and the PDF link shows', async () => {
     await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
     await page.setViewportSize({ width: 390, height: 800 });

@@ -38,8 +38,6 @@ const en = {
   'role.client_viewer': 'Client management (view only)',
 
   'country.SA': 'Saudi Arabia',
-  'country.AE': 'UAE (Dubai)',
-  'country.OM': 'Oman',
 
   'clients.title': 'My clients',
   'clients.hint': 'You only see the clients assigned to you. Open one to work in its books.',
@@ -6579,8 +6577,6 @@ const ar: Record<Key, string> = {
   'role.client_viewer': 'إدارة العميل (عرض فقط)',
 
   'country.SA': 'المملكة العربية السعودية',
-  'country.AE': 'الإمارات (دبي)',
-  'country.OM': 'عُمان',
 
   'clients.title': 'عملائي',
   'clients.hint': 'ترى فقط العملاء المسندين إليك. افتح عميلاً للعمل في دفاتره.',

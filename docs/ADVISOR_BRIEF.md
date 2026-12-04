@@ -194,6 +194,8 @@ codebase for all customers; per-customer settings, never copies. Code is in GitH
 
 ## 7. Where things stand and what is next
 
+**UAE and Oman removed completely (2026-12-04; no database change, 0110 already made it Saudi only; not deployed).** Left-over traces are gone: the UAE and Oman from the customer and supplier country list (it now offers Saudi Arabia first and about 55 other countries, so customers and suppliers abroad still work; an older record keeps its saved country), AED and Omani rial from the currency list and the peg rates, the UAE and Oman rules in the IBAN check, the import cleaner and the setup checklist, and the README and CLAUDE.md. Deliberately kept: UAE and Omani as employee nationalities (people from there can work in Saudi Arabia), the old migrations (history), and Arabic place-name spellings. Documents already in AED, if any exist, would no longer be offered that currency.
+
 **Statement of account per customer and per supplier (2026-12-04; no database change; not deployed).** A statement now covers one party, not everyone combined: pick a customer (Sales > Statements) or a supplier (Purchases > Statements), or press Statement of account on their contact page. It shows the movements, the open bills or invoices with days late, and the closing balance; supplier wording reads 'Balance we owe you'. Share it directly: PDF download for that party only, or Email, which queues the message to the party's own email with the PDF and a CSV attached (no real emails are sent until the mail host is switched on). Access follows the module: Sales roles reach customer statements, Purchases roles supplier statements. Not built: sending every party's statement in one go; a contact that is both customer and supplier uses the customer ledger.
 
 **Reports in a Big-4 style, first part (2026-12-04; screens only, no database change; not deployed).** Every page of the Reports module shares one PDF sheet and one Excel export, so those were restyled in one place: a title block (company, report, period, 'Amounts in SAR', VAT number), plain column headings, double-ruled totals, an 'Unaudited: prepared from the company's accounting records, for management use' note, and Prepared by / Reviewed by / Approved by boxes with a date line, in English and Arabic. No figure or calculation changed: a browser test checks the sheet's totals equal the screen's. Not done yet: the on-screen look of each report (still plain cards), comparatives (previous period or year), notes to the statements, page numbers, and the sheets of the other modules (sales, HRM, inventory lists). The 'Unaudited' wording is mine; confirm you want it.
@@ -340,29 +342,27 @@ takes more readings and compares middles. **Still not covered by automated check
 provider, subscription billing, and the background jobs — each needs a live account to exercise properly.
 
 **Going live needs** (none of these are code-heavy; they are accounts and decisions):
-- A PostgreSQL host (Supabase as a plain database, Neon, AWS RDS, or a Saudi/UAE region for data-residency law). Needs: PostgreSQL 16, the btree_gist extension, a login that can create the nusuh_app role, 11+ connections, daily backups with point-in-time restore.
+- A PostgreSQL host (Supabase as a plain database, Neon, AWS RDS, or a Saudi region for data-residency law). Needs: PostgreSQL 16, the btree_gist extension, a login that can create the nusuh_app role, 11+ connections, daily backups with point-in-time restore.
 - A server that keeps running (Render, Railway, Fly.io, DigitalOcean, AWS). Not Cloudflare Pages.
 - A domain with Cloudflare (DNS, HTTPS, firewall).
 - An email provider (Resend recommended) with the sending domain verified (SPF, DKIM).
 - Backups with a tested restore; monitoring (e.g. Sentry and an uptime check).
 - Later, per feature: Moyasar account (online payment), ZATCA onboarding per company (one-time code from the
-  Fatoora portal), Lean or Tarabut agreement (bank feeds), an accredited UAE Peppol provider.
+  Fatoora portal), Lean or Tarabut agreement (bank feeds).
 
 **Go-live blockers** (from PENDING.md): ZATCA Stage 2 (simulation with the resort's real one-time code: waiting for your go-ahead); hosting and a security review; legal
-advice on Saudi and UAE data protection (PDPL); confirm GOSI/GPSSA rates, WPS and Mudad layouts and VAT return
-boxes with the authorities; opening balances as open invoices; choose the UAE provider (companies with AED 50
-million or more go live on 1 January 2027); move the browser checks into automated CI.
+advice on Saudi data protection (PDPL); confirm GOSI rates, the Mudad layout and VAT return
+boxes with the authorities; opening balances as open invoices; move the browser checks into automated CI.
 
 **Known gaps** (reported by the developer, not yet fixed):
 - Online payment confirmation fails if the person who switched on payments later loses access.
 - Year-end close and reopen are blocked when the last month is signed off.
 - Withdrawing a sign-off also unlocks months the partner had locked.
-- UAE annual leave in the first year of service is not modelled.
 - No email to the owner when a customer raises a new support issue; no attachments in the support chat.
 
 **Open decisions** (the advisor can help with these): which country signs first; what the SAR 2,500 managed fee
 includes and the pilot discount; how clients use cost centres; which POS systems restaurants use; the hosting
-region; the UAE service provider.
+region.
 
 ## 8. Handing work to the developer
 

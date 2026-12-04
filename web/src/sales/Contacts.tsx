@@ -9,6 +9,16 @@ import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { StateBadge, moduleOfSide, useGo, type Contact, type DocRow, type PaymentRow, type Side } from './common.tsx';
 
+// Where a customer or supplier is based (they may be abroad). Saudi Arabia first, the rest by name. The UAE and Oman are not offered (the product is Saudi only).
+const CONTACT_COUNTRIES = ['BH', 'KW', 'QA', 'EG', 'JO', 'LB', 'IQ', 'YE', 'SD', 'MA', 'TN', 'DZ', 'TR', 'IR', 'IN', 'PK', 'BD', 'LK', 'NP', 'PH', 'ID', 'MY', 'SG', 'TH', 'VN', 'CN', 'JP', 'KR', 'AU', 'NZ', 'ZA', 'KE', 'ET', 'NG', 'GB', 'IE', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'CH', 'AT', 'SE', 'NO', 'DK', 'FI', 'PL', 'GR', 'CY', 'US', 'CA', 'MX', 'BR'];
+function countryOptions(lang: string, current: string): [string, string][] {
+  const names = new Intl.DisplayNames([lang], { type: 'region' });
+  const name = (c: string) => names.of(c) ?? c;
+  const rest = CONTACT_COUNTRIES.map((c): [string, string] => [c, name(c)]).sort((a, b) => a[1].localeCompare(b[1], lang));
+  const out: [string, string][] = [['SA', name('SA')], ...rest];
+  if (current && !out.some(([c]) => c === current)) out.push([current, name(current)]);   // an older record keeps the country it was saved with
+  return out;
+}
 const pageOf = (side: Side) => (side === 'sales' ? 'customers' : 'suppliers');
 
 export function ContactList({ books, side }: { books: CompanyBooks; side: Side }) {
@@ -59,7 +69,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
 type Form = Record<string, string | boolean>;
 
 export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Side; id: string }) {
-  const { t, has } = useI18n();
+  const { t, lang, has } = useI18n();
   const go = useGo(books.company.id);
   const isNew = id === 'new';
   const c = useApi<Contact>(isNew ? null : `/api/contacts/${id}`);
@@ -143,7 +153,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
           <div className="row">
             <label className="f">{t('col.country')}
               <select id="ct-country" value={v('country')} onChange={(e) => set('country', e.target.value)}>
-                {['SA', 'AE', 'OM'].map((x) => <option key={x} value={x}>{t(`country.${x}` as 'country.SA')}</option>)}
+                {countryOptions(lang, v('country')).map(([x, name]) => <option key={x} value={x}>{name}</option>)}
                 <option value="">{t('contact.otherCountry')}</option>
               </select>
             </label>

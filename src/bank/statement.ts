@@ -20,11 +20,11 @@ export const BANKS: { country: 'SA'; code: string; name: string; nameAr: string 
 
 export const normaliseIban = (s: string) => s.replace(/[\s-]/g, '').toUpperCase();
 
-/** ISO 13616 check (mod 97). Saudi IBANs have 24 characters. Same rule as iban_valid() in the database (which also knows the 23 of a UAE IBAN, for a supplier abroad). */
+/** ISO 13616 check (mod 97). Saudi IBANs have 24 characters. Same rule as iban_valid() in the database. */
 export function ibanValid(raw: string): boolean {
   const p = normaliseIban(raw);
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(p)) return false;
-  if ((p.startsWith('SA') && p.length !== 24) || (p.startsWith('AE') && p.length !== 23)) return false;
+  if (p.startsWith('SA') && p.length !== 24) return false;
   const s = p.slice(4) + p.slice(0, 4);
   let r = 0;
   for (const ch of s) r = Number(`${r}${/\d/.test(ch) ? ch : ch.charCodeAt(0) - 55}`) % 97;

@@ -1,6 +1,6 @@
 # Nusuh Books
 
-Accounting platform for accounting firms and their clients in Saudi Arabia and the UAE (Oman later).
+Accounting platform for accounting firms and their clients in Saudi Arabia only (UAE and Oman removed by the owner, 2026-12).
 Stack: PostgreSQL 16, TypeScript (Node, Fastify) API, React (Vite) web, Vitest. One codebase; per-client settings.
 
 ## STANDING RULES (the owner's; they override everything else)
@@ -36,7 +36,7 @@ At the end of every phase, run docs/DEEP_CHECK.md before reporting.
 - Every UI string in web/src/i18n.tsx, English and Arabic (right to left). Plain accountant language; prevent errors
   rather than show them.
 - Schema changes: a new file in db/migrations/ (never edit an applied one), logged in docs/SCHEMA_CHANGES.md.
-- Invoice data is the same for all countries; each e-invoicing system (ZATCA, UAE Peppol, Oman) is a separate adapter.
+- Invoice data is the same for all countries; each e-invoicing system (ZATCA) is its own adapter.
   Confirm e-invoicing specs with the authority before building.
 - After each feature or fix, update docs/ADVISOR_BRIEF.md ("What is built", "Where things stand", date) in a few
   lines and say so.

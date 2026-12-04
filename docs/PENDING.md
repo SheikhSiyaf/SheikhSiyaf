@@ -8,14 +8,14 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 1. **Run ZATCA from a real server.** Onboard a device in the ZATCA sandbox, then the simulation portal, with real
    company data, and pass ZATCA's checks. The build environment could not reach ZATCA. Confirm with ZATCA: VAT per
    category as the sum of line VAT (the books' rounding); one exemption reason per company (they may want it per line).
-2. **Hosting and security.** Production server in a Saudi or UAE region, HTTPS, daily backups with a tested restore,
+2. **Hosting and security.** Production server in a Saudi region, HTTPS, daily backups with a tested restore,
    monitoring and alerts, the encryption key kept outside the database, an independent security review (penetration
-   test), and legal advice on the Saudi and UAE personal data laws (PDPL).
+   test), and legal advice on the Saudi personal data law (PDPL).
 3. **Sending email.** Done: the outbox, providers, invitations, password reset, documents, approvals. Still to choose: the provider account and a sending domain (SPF, DKIM). Old text: Today sign-in links are copied by hand. Needed: invitations and password reset, invoices and
    credit notes to customers (PDF and XML attached), portal requests, approvals waiting, deadline reminders, monthly
    reports. Needs an email provider (and SMS or WhatsApp later).
-4. **Confirm with the authorities.** GOSI and GPSSA rates and caps; the UAE WPS SIF and Saudi Mudad file layouts with a
-   bank; the VAT return box layout (ZATCA, FTA); the calendar's dates.
+4. **Confirm with the authorities.** GOSI rates and caps; the Saudi Mudad file layout with a
+   bank; the VAT return box layout (ZATCA); the calendar's dates.
 5. ~~**Refunds.**~~ Done (0055): money can be paid back to a customer and received back from a supplier. A credit
    note on an invoice already paid leaves the amount owed to them, and a Refund button on the invoice or the contact
    pays it out; the rights follow the ledger side, so refunding a customer needs Sales, not Purchases.
@@ -24,7 +24,6 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
    post against 3000 Opening balances with no income, no expense and no VAT, and are never sent to e-invoicing. Aged
    reports, statements and payment matching are right from the client's first day.
 7. ~~**Year-end closing.**~~ Done (Journal > Year-end).
-   Companies with AED 50 million or more go live on 1 January 2027.
 9. **Browser tests in the repository.** The page-by-page browser checks used during the build should move into the
    repository and run on every change (CI), next to the 333 automated tests.
 
@@ -48,8 +47,8 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 - **Big-4 style client reports, remaining (2026-12-04):** done: the shared PDF and Excel sheet. To do: on-screen statement look, comparatives (previous period or year), notes to the statements, page numbers, other modules' sheets. Money reports need tests that figures do not change.
 - **HRM after onboarding (suggested):** probation end date with a reminder (confirm the legal limit first), Iqama and passport expiry alerts if the documents page does not already warn, policies the employee confirms they read.
 - **Restaurant POS import**: bring sales from the restaurant's own POS (which systems clients use is still open).
-- **Direct bank feeds**: the feed, sync job and sandbox bank are done. Next: an agreement with Lean or Tarabut (licensed by SAMA and the UAE Central Bank), their API specification and keys, then their adapter in src/bankfeeds/providers.ts.
-- ~~Online payment of invoices~~ done (sandbox and Moyasar). Next: a live Moyasar account to confirm the API and settlement; other providers (Tap, HyperPay, and for the UAE Telr or Network International) as further adapters.
+- **Direct bank feeds**: the feed, sync job and sandbox bank are done. Next: an agreement with Lean or Tarabut (licensed by SAMA), their API specification and keys, then their adapter in src/bankfeeds/providers.ts.
+- ~~Online payment of invoices~~ done (sandbox and Moyasar). Next: a live Moyasar account to confirm the API and settlement; other providers (Tap, HyperPay) as further adapters.
 - ~~Inventory depth~~ done (2026-12-03: stock counts, several warehouses with transfers, price lists). Left: a separate cost per warehouse, price lists on sales invoices (they have no item lines), and the new pages in the browser demo.
 - **Approvals depth**: two levels above a higher amount; approvals for expenses and journal entries.
 - **CRM depth**: drag-and-drop pipeline; sending campaigns by email, SMS or WhatsApp.
@@ -67,4 +66,4 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 ## Decisions still open (docs/DECISIONS.md)
 
 Which country signs first; what the SAR 2,500 managed fee includes and the pilot discount; how clients use cost
-centres; which POS systems restaurants use; the hosting region; the UAE service provider.
+centres; which POS systems restaurants use; the hosting region.

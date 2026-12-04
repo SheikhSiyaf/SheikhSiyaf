@@ -24,23 +24,23 @@ describe('GCC pegs', () => {
   it('give every GCC rate into a pegged currency, through the US dollar', () => {
     const sar = F.pegRates('SAR');
     expect(F.rateText(sar.USD!)).toBe('3.75');
-    expect(F.rateText(sar.AED!)).toBe('1.02110279');   // 3.75 / 3.6725
-    expect(F.rateText(sar.OMR!)).toBe('9.75292588');   // 3.75 / 0.3845
-    expect(F.rateText(F.pegRates('AED').USD!)).toBe('3.6725');
+    expect(F.rateText(sar.QAR!)).toBe('1.03021978');   // 3.75 / 3.64
+    expect(F.rateText(sar.BHD!)).toBe('9.97340426');   // 3.75 / 0.376
+    expect(F.rateText(F.pegRates('QAR').USD!)).toBe('3.64');
     expect(F.pegRates('EUR')).toEqual({});
   });
 });
 
 describe('Rate provider answers', () => {
   it('reads rates against any base and turns them into the company currency', () => {
-    const answer = { result: 'success', base_code: 'USD', rates: { USD: 1, SAR: 3.75, AED: 3.6725, EUR: 0.9213, JPY: 151.62, INR: 83.4 } };
+    const answer = { result: 'success', base_code: 'USD', rates: { USD: 1, SAR: 3.75, QAR: 3.64, EUR: 0.9213, JPY: 151.62, INR: 83.4 } };
     const out = F.ratesFromProvider(answer, 'SAR', ['USD', 'EUR', 'JPY', 'SAR', 'XXX']);
     expect(F.rateText(out.USD!)).toBe('3.75');
     expect(F.rateText(out.EUR!)).toBe('4.0703354');
     expect(F.rateText(out.JPY!)).toBe('0.02473288');
     expect(out.SAR).toBeUndefined();
     expect(out.XXX).toBeUndefined();
-    expect(F.rateText(F.ratesFromProvider({ base: 'EUR', rates: { USD: 1.0854, AED: 3.986 } }, 'AED', ['USD', 'EUR']).EUR!)).toBe('3.986');
+    expect(F.rateText(F.ratesFromProvider({ base: 'EUR', rates: { USD: 1.0854, QAR: 3.986 } }, 'QAR', ['USD', 'EUR']).EUR!)).toBe('3.986');
   });
   it('refuses answers it cannot read', () => {
     expect(() => F.ratesFromProvider({ error: 'quota' }, 'SAR', ['USD'])).toThrow();

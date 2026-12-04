@@ -34,7 +34,7 @@ export const NAV: Module[] = [
     : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-outputs'), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'), s('mp-reports'),
       h('mp-approvals'), h('mp-reminders'), h('mp-rules')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
-  { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), s('staff-costs')])] },
+  { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), s('staff-costs'), s('saudization')])] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
   { key: 'Journal', subs: [s('entries'), s('new'), h('periods'), h('year-end')] },
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data'), DEMO ? h('go-live') : s('go-live')] },

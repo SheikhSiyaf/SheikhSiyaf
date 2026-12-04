@@ -996,3 +996,9 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New tables `hr_assets` (items handed to an employee: kind, serial, value, handed out, returned) and `hr_staff_costs` (Iqama fee, work permit, visa, ticket, insurance, training, relocation; amount; months over which it could be claimed back) with `company_id`, row-level security (members read, posting roles write), audit triggers | HR keeps what each person holds and what the company paid to employ them. Records only: nothing posts, nothing is deducted. |
 | Trigger: the person must be an employee of the same company; a cost's kind, date and amount are never edited and a voided cost never changes (void it with a reason and enter it again); nothing is deleted | Same care as posted entries, for records people may later rely on. |
 
+## 0119 Saudization target (HRM)
+
+| Change | Why |
+|---|---|
+| New table `company_saudization` (one row per company: required Saudi percentage 0 to 100 with up to 2 decimals, band name, certificate date, note) with row-level security (members read, the roles that post write) and an audit trigger. | The company types its own required share from its Qiwa / Nitaqat certificate; the app holds no Ministry table. The counts are worked out from employees' nationality when the page opens, so they cannot drift. |
+| Trigger: who changed it and when are set by the database; the company never moves. | The caller cannot name another user or company. |

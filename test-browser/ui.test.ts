@@ -3027,6 +3027,59 @@ describe('HRM: staff assets and employment costs', () => {
   });
 });
 
+// HRM > Saudization: the company types its own required share; the page counts active staff by nationality and shows Saudis extra or short.
+describe('HRM: Saudization', () => {
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT r.id FROM client_roles r JOIN users u ON u.firm_id = r.firm_id WHERE u.email = $1 AND r.name = 'Client accountant') WHERE user_id = (SELECT id FROM users WHERE email = $1) AND company_id = $2`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'HRM') WHERE id = $1 AND NOT ('HRM' = ANY (modules))`, [company]);
+    for (const [name, nat] of [['Sz Saudi', 'SA'], ['Sz Indian A', 'IN'], ['Sz Indian B', 'IN']]) {
+      const id = (await db.query(`INSERT INTO contacts (company_id, name, is_employee) VALUES ($1, $2, true) RETURNING id`, [company, name])).rows[0].id;
+      await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic) VALUES ($1, $2, $3, '2024-01-01', 4000)`, [id, company, nat]);
+    }
+  });
+
+  it('typing the required share shows the counts and the Saudis extra or short, matching the database', async () => {
+    await page.goto(`${BASE}/c/${company}/HRM/saudization`, { waitUntil: 'networkidle' });
+    await page.locator('#sz-percent').waitFor({ timeout: 15000 });
+    await page.locator('#sz-percent').fill('50');
+    await page.locator('#sz-band').fill('Test band');
+    await page.locator('#sz-save').click();
+    await page.locator('#sz-ok').waitFor({ timeout: 10000 });
+    const n = (await db.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE p.nationality = 'SA')::int AS saudi FROM contacts c LEFT JOIN employee_profiles p ON p.contact_id = c.id
+      WHERE c.company_id = $1 AND c.is_employee AND c.status = 'active' AND (p.leaving_date IS NULL OR p.leaving_date > current_date)`, [company])).rows[0];
+    await expect.poll(() => page.locator('#sz-total').innerText(), { timeout: 10000 }).toBe(String(n.total));
+    expect(await page.locator('#sz-saudi').innerText()).toBe(String(n.saudi));
+    const need = Math.ceil(n.total / 2);
+    const diff = n.saudi - need;
+    expect(await page.locator('#sz-requiredn').innerText()).toBe(String(need));
+    expect(await page.locator('#sz-diff').innerText()).toBe(diff > 0 ? `+${diff}` : String(diff));
+    expect(await page.locator('#sz-staff').innerText()).toContain('Sz Saudi');
+    expect((await db.query(`SELECT required_percent::text AS p FROM company_saudization WHERE company_id = $1`, [company])).rows[0].p).toBe('50.00');
+  });
+
+  it('refuses a wrong percentage with a plain message and keeps the saved one', async () => {
+    await page.locator('#sz-percent').fill('150');
+    await page.locator('#sz-save').click();
+    await page.locator('#sz-err').waitFor({ timeout: 10000 });
+    expect(await page.locator('#sz-err').innerText()).toContain('0 to 100');
+    expect((await db.query(`SELECT required_percent::text AS p FROM company_saudization WHERE company_id = $1`, [company])).rows[0].p).toBe('50.00');
+  });
+
+  it('in Arabic on a phone it reads right to left with no sideways scroll', async () => {
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${BASE}/c/${company}/HRM/saudization`, { waitUntil: 'networkidle' });
+    await page.locator('#sz-result').waitFor({ timeout: 15000 });
+    expect(await page.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await page.locator('#sz-result').innerText()).toContain('السعوديين');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'en'); });
+  });
+});
+
 // Reports in a Big-4 style (presentation only): the PDF sheet has a title block, amounts-in line, unaudited note and sign-off; figures equal the screen.
 describe('Reports: Big-4 style sheet', () => {
   it('the trial balance PDF shows the title block, the same total as the screen, the unaudited note and the sign-off boxes', async () => {

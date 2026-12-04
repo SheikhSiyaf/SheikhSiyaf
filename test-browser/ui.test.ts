@@ -2284,6 +2284,10 @@ describe('Settings: the company logo', () => {
     await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
     await p.locator('#cs-fields').waitFor({ timeout: 15000 });
     await p.waitForLoadState('networkidle');   // every card has loaded before the colour and width are checked
+    await p.addStyleTag({ content: '* { font-family: "DejaVu Sans Mono", monospace !important; letter-spacing: 0.04em; }' });
+    await p.waitForTimeout(500);
+    // a wider font than the test machine's (the automatic checks run with other fonts) must not push the page wider than the phone
+    await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), { timeout: 10000 }).toBe(true);
     await p.locator('#cs-accent').fill('#FFFF00');
     await p.locator('#cs-accent-warn').waitFor();
     await expect.poll(() => p.locator('#cs-brand-save').isDisabled(), { timeout: 10000 }).toBe(true);

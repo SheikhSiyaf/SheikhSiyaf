@@ -92,7 +92,7 @@ export function ExportBar({ books, title, period: fixed, target }: { books: Comp
     const el = target.current; if (!el) return;
     const period = periodOf(el); const name = `${title} ${period} - ${company}`;
     const { header, rows } = readTables(el);
-    void download(writeXlsx({ title: [company, `${title} · ${period}`, `${t('pdf.printedOn')} ${new Date().toISOString().slice(0, 10)}`], header, rows,
+    void download(writeXlsx({ title: [company, `${title} · ${period}`, `${t('rs.amountsIn', { cur: books.company.currency })}`, t('rs.basis'), `${t('pdf.printedOn')} ${new Date().toISOString().slice(0, 10)}`], header, rows,
       rightToLeft: lang === 'ar', sheetName: title }), `${name}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   };
   return (

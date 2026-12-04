@@ -296,16 +296,19 @@ export function NotePdf({ n, seller, attachments, restaurant }: { n: NotePrint; 
 export function ReportSheet({ books, title, period, html }: { books: CompanyBooks; title: string; period: string; html: string }) {
   const c = books.company;
   return (
-    <div className="pdf report" dir={document.documentElement.dir || 'ltr'}>
+    <div className="pdf report big4" dir={document.documentElement.dir || 'ltr'}>
       <header className="pdf-report-head">
-        <div>
-          <div className="pdf-company">{document.documentElement.lang === 'ar' && c.nameAr ? c.nameAr : c.name}</div>
-          <div className="pdf-report-title">{title}</div>
-          <div className="pdf-small">{period} · {c.currency}</div>
-        </div>
-        <div className="pdf-small">{c.vatNumber && <>{en(c.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{c.vatNumber}</b></>}</div>
+        <div className="pdf-company">{document.documentElement.lang === 'ar' && c.nameAr ? c.nameAr : c.name}</div>
+        <div className="pdf-report-title">{title}</div>
+        <div className="pdf-report-period">{period}</div>
+        <div className="pdf-small"><Bi k="rs.amountsIn" v={{ cur: c.currency }} />{c.vatNumber && <> · {en(c.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{c.vatNumber}</b></>}</div>
       </header>
       <div className="pdf-report-body" dangerouslySetInnerHTML={{ __html: html }} />
+      <p className="pdf-small pdf-report-basis"><Bi k="rs.basis" /></p>
+      <section className="pdf-report-sign" aria-label="Sign-off">
+        {(['rs.preparedBy', 'rs.reviewedBy', 'rs.approvedBy'] as const).map((k) => (
+          <div key={k} className="pdf-sign-box"><div className="pdf-sign-line" /><div className="pdf-small"><Bi k={k} /></div><div className="pdf-small mut"><Bi k="rs.date" /></div></div>))}
+      </section>
       <Footer number={null} />
     </div>
   );

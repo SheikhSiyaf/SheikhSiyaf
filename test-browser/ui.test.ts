@@ -3027,6 +3027,39 @@ describe('HRM: staff assets and employment costs', () => {
   });
 });
 
+// Reports in a Big-4 style (presentation only): the PDF sheet has a title block, amounts-in line, unaudited note and sign-off; figures equal the screen.
+describe('Reports: Big-4 style sheet', () => {
+  it('the trial balance PDF shows the title block, the same total as the screen, the unaudited note and the sign-off boxes', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await page.goto(`${BASE}/c/${company}/Reports/trial-balance`, { waitUntil: 'networkidle' });
+    await page.locator('table tr.total').first().waitFor({ timeout: 15000 });
+    const amounts = (v: string | null) => (v ?? '').match(/[\d,]+\.\d\d/g) ?? [];
+    const screenTotal = amounts(await page.locator('table tr.total').first().innerText());
+    expect(screenTotal.length).toBeGreaterThanOrEqual(2);
+    await page.locator('.export-bar button', { hasText: 'PDF' }).click();
+    const sheet = page.locator('.pdf.report.big4');
+    await sheet.waitFor({ state: 'attached', timeout: 10000 });
+    const text = ((await sheet.textContent()) ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('Amounts in SAR');
+    expect(text).toContain('Not audited');
+    expect(text).toContain('Prepared by'); expect(text).toContain('Reviewed by'); expect(text).toContain('Approved by');
+    expect(await sheet.locator('.pdf-sign-box').count()).toBe(3);
+    expect(amounts(await sheet.locator('tr.total').first().textContent())).toEqual(screenTotal);
+  });
+
+  it('in Arabic the same sheet carries the Arabic notes', async () => {
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await page.goto(`${BASE}/c/${company}/Reports/trial-balance`, { waitUntil: 'networkidle' });
+    await page.locator('table tr.total').first().waitFor({ timeout: 15000 });
+    await page.locator('.export-bar button').first().click();
+    const sheet = page.locator('.pdf.report.big4');
+    await sheet.waitFor({ state: 'attached', timeout: 10000 });
+    expect((await sheet.textContent()) ?? '').toContain('غير مدقق');
+    await page.evaluate(() => { localStorage.setItem('nb.lang', 'en'); });
+  });
+});
+
 // Extra fields on documents (db/migrations/0116): defined in Settings > Company, filled on a new invoice.
 describe('Company customisation: extra document fields', () => {
   let solo: { email: string; company: string };

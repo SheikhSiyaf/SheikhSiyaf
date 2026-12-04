@@ -45,7 +45,7 @@ portal, calendar, approvals and forecast) plus HRM, CRM and restaurant. Grouped 
 
 - **Asked for by the owner (2026-12-03), not started:** simplify the main flows so they need fewer steps (no colour or style change); Rooms and Restaurant depth; hide features that are not available yet, such as online payments.
 - **Company customisation, later**: layout and language options for non-tax documents (quotation, purchase order, statement) only; tax documents stay fixed for ZATCA. Extra fields on the 80 mm simplified receipt.
-- **Big-4 style client reports (asked for 2026-12-04, all client reports):** consistent statement layout (title block, as-at date, comparatives, totals, notes, signature line) for every report, with PDF and Excel. Needs a look at each report first; money reports need tests that figures do not change.
+- **Big-4 style client reports, remaining (2026-12-04):** done: the shared PDF and Excel sheet. To do: on-screen statement look, comparatives (previous period or year), notes to the statements, page numbers, other modules' sheets. Money reports need tests that figures do not change.
 - **HRM after onboarding (suggested):** probation end date with a reminder (confirm the legal limit first), Iqama and passport expiry alerts if the documents page does not already warn, policies the employee confirms they read.
 - **Restaurant POS import**: bring sales from the restaurant's own POS (which systems clients use is still open).
 - **Direct bank feeds**: the feed, sync job and sandbox bank are done. Next: an agreement with Lean or Tarabut (licensed by SAMA and the UAE Central Bank), their API specification and keys, then their adapter in src/bankfeeds/providers.ts.

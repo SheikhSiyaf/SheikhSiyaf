@@ -12,13 +12,15 @@ import { HttpError } from './errors.js';
 import { routePath } from './context.js';
 import { JOBS } from '../jobs/runJob.js';
 
-const csp = (google: boolean) => {
+const csp = (google: boolean, turnstile = false) => {
   // Sign in with Google loads Google's button script, frame and style from these exact addresses, and nothing else of Google's.
   const g = (extra: string) => (google ? ` ${extra}` : '');
+  // The bot check on the sign-up loads Cloudflare's script and frame from this one address.
+  const t = () => (turnstile ? ' https://challenges.cloudflare.com' : '');
   return [
-    "default-src 'self'", `script-src 'self'${g('https://accounts.google.com/gsi/client')}`, `style-src 'self' 'unsafe-inline'${g('https://accounts.google.com/gsi/style')}`,
-    "img-src 'self' data: blob:", "font-src 'self' data:", `connect-src 'self'${g('https://accounts.google.com/gsi/')}`, "media-src 'self' blob:", "worker-src 'self' blob:",
-    `frame-src 'self' blob:${g('https://accounts.google.com/gsi/')}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
+    "default-src 'self'", `script-src 'self'${g('https://accounts.google.com/gsi/client')}${t()}`, `style-src 'self' 'unsafe-inline'${g('https://accounts.google.com/gsi/style')}`,
+    "img-src 'self' data: blob:", "font-src 'self' data:", `connect-src 'self'${g('https://accounts.google.com/gsi/')}${t()}`, "media-src 'self' blob:", "worker-src 'self' blob:",
+    `frame-src 'self' blob:${g('https://accounts.google.com/gsi/')}${t()}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 };
 export const CSP = csp(false);
@@ -60,8 +62,8 @@ class Window {
   }
 }
 
-export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; https: boolean; publicUrl?: string; redirectOldAddress?: boolean; google?: boolean }) {
-  const policy = csp(Boolean(o.google));
+export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; https: boolean; publicUrl?: string; redirectOldAddress?: boolean; google?: boolean; turnstile?: boolean }) {
+  const policy = csp(Boolean(o.google), Boolean(o.turnstile));
   const limits = new Window();
   const publicHost = (() => { try { return o.publicUrl ? new URL(o.publicUrl).host : ''; } catch { return ''; } })();
 

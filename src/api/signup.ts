@@ -5,6 +5,7 @@ import { HttpError } from './errors.js';
 import { baseUrl, type Ctx } from './context.js';
 import { sessionCookie, signSession } from '../auth/session.js';
 import { googleAvailable } from './google.js';
+import { requireTurnstile, turnstileOn } from '../auth/turnstile.js';
 import { beginSignup, signupConfig, verifySignup } from '../books/signupService.js';
 
 export function registerSignupRoutes(app: FastifyInstance, { pool, opts, as }: Ctx) {
@@ -12,11 +13,13 @@ export function registerSignupRoutes(app: FastifyInstance, { pool, opts, as }: C
   const off = () => { if (!cfg.enabled) throw new HttpError(403, 'Sign-up is not open yet. Write to us and we will set you up.', 'err.signupOff'); };
 
   /** What the sign-up page needs to know: is it open, and is Google sign-in available. */
-  app.get('/api/signup/config', async () => ({ enabled: cfg.enabled, google: googleAvailable(opts.google), googleClientId: googleAvailable(opts.google) ? opts.google!.clientId : undefined }));
+  app.get('/api/signup/config', async () => ({ enabled: cfg.enabled, google: googleAvailable(opts.google), googleClientId: googleAvailable(opts.google) ? opts.google!.clientId : undefined, turnstileSiteKey: turnstileOn(opts.turnstile) ? opts.turnstile!.siteKey : undefined }));
 
   app.post<{ Body: Record<string, unknown> }>('/api/signup', async (req) => {
     off();
-    return beginSignup(pool, cfg, (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>, req.ip, baseUrl(req, opts));
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    await requireTurnstile(opts.turnstile, body.turnstileToken, req.ip);
+    return beginSignup(pool, cfg, body, req.ip, baseUrl(req, opts));
   });
 
   /** The link in the e-mail. A separate POST (not the page load) so a mail scanner that only opens links cannot use the link up. */

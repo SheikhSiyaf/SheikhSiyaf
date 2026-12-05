@@ -57,6 +57,7 @@ import { profitAndLoss } from '../books/reportsService.js';
 import { registerPermissionCheck } from './permissions.js';
 import { registerTrialRoutes } from './trial.js';
 import { registerGuidedSetupRoutes } from './guidedSetup.js';
+import { turnstileOn } from '../auth/turnstile.js';
 import { registerSignupRoutes } from './signup.js';
 import { registerWebsiteRoutes } from './website.js';
 
@@ -77,7 +78,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   const { pool } = opts;
   app.decorateRequest('userId', null);
   app.decorateRequest('sessionVersion', null);
-  registerHardening(app, { pool, https: Boolean(opts.cookieSecure || opts.production), publicUrl: opts.publicUrl, redirectOldAddress: opts.redirectOldAddress, google: googleAvailable(opts.google) });
+  registerHardening(app, { pool, https: Boolean(opts.cookieSecure || opts.production), publicUrl: opts.publicUrl, redirectOldAddress: opts.redirectOldAddress, google: googleAvailable(opts.google), turnstile: turnstileOn(opts.turnstile) });
 
   app.addHook('onRequest', async (req) => {
     const s = verifySession(opts.sessionSecret, readCookie(req.headers.cookie, SESSION_COOKIE));

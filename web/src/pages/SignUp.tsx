@@ -1,12 +1,13 @@
 // Self-service sign-up. Two ways in: Google (when switched on), and e-mail with a password.
 // The e-mail way creates nothing until the person opens the e-mailed link; the Google way has Google's word for the e-mail, so it asks only for the company (src/books/signupService.ts).
 import { getIntentToken } from '../orderIntent.ts';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { ErrorNote, PasswordInput } from '../ui.tsx';
 import { AuthShell, StrengthMeter } from './AuthShell.tsx';
+import { Turnstile, type TurnstileHandle } from '../Turnstile.tsx';
 import { GoogleButton, pendingGoogle } from './GoogleButton.tsx';
 
 const SITE = 'https://nusuhbooks.com';
@@ -15,7 +16,9 @@ const Shell = ({ children }: { children: React.ReactNode }) => <AuthShell varian
 
 export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
   const { t, lang } = useI18n();
-  const cfg = useApi<{ enabled: boolean; google: boolean; googleClientId?: string }>('/api/signup/config');
+  const cfg = useApi<{ enabled: boolean; google: boolean; googleClientId?: string; turnstileSiteKey?: string }>('/api/signup/config');
+  const [ts, setTs] = useState('');
+  const tsRef = useRef<TurnstileHandle>(null);
   const [f, setF] = useState({ fullName: '', email: '', password: '', companyName: '', country: 'SA', crNumber: '', city: '', acceptTerms: false, website: '' });
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -24,9 +27,10 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
   const set = (k: keyof typeof f, v: string | boolean) => { setError(undefined); setF({ ...f, [k]: v }); };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (cfg.data?.turnstileSiteKey && !ts) { setError(new ApiError(0, t('err.captchaWait'), 'err.captchaWait')); return; }
     setBusy(true); setError(undefined);
-    try { await api('/api/signup', { body: { ...f, lang, intent: getIntentToken() ?? undefined } }); setSent(f.email); }
-    catch (err) { setError(err); } finally { setBusy(false); }
+    try { await api('/api/signup', { body: { ...f, lang, intent: getIntentToken() ?? undefined, turnstileToken: ts || undefined } }); setSent(f.email); }
+    catch (err) { setError(err); tsRef.current?.reset(); } finally { setBusy(false); }
   };
 
   /** Google's answer: signed in (the page changes), or the company step for a new person, or the code step of an existing one (the sign-in page). */
@@ -128,6 +132,7 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
             <input id="su-terms" type="checkbox" checked={f.acceptTerms} onChange={(e) => set('acceptTerms', e.target.checked)} />
             <span>{t('signup.terms')} <a href={`${SITE}/legal/terms/`} target="_blank" rel="noopener noreferrer">{t('signup.termsLink')}</a> · <a href={`${SITE}/legal/privacy/`} target="_blank" rel="noopener noreferrer">{t('signup.privacyLink')}</a></span>
           </label>
+          <Turnstile ref={tsRef} siteKey={cfg.data?.turnstileSiteKey} onToken={setTs} />
           <button className="b p" id="su-submit" type="submit" disabled={busy || !f.fullName || !f.email || !f.password || !f.companyName || !f.crNumber || !f.city || !f.acceptTerms}>{t('signup.submit')}</button>
         </form>
         <p className="small auth-foot auth-switch">{t('signup.haveAccount')} <button className="link" id="su-login" onClick={() => navigate('/')}>{t('signup.signIn')}</button></p>

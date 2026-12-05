@@ -26,6 +26,8 @@ export interface Report {
   assets: { count: number; cost: { register: string; ledger: string; agrees: boolean }; depreciation: { register: string; ledger: string; agrees: boolean } };
   /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
   zatca: { required: boolean; connected: boolean };
+  /** The old system's closing trial balance, when one was brought in: the accounts where the books differ from it. */
+  reference: { provided: boolean; differences: { code: string; name: string; ledger: string; reference: string }[] };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   problems: string[];
   ok: boolean;
@@ -69,7 +71,7 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     trial: { debit: fromMinor(debit), credit: fromMinor(credit), balanced: debit === credit, accounts: tb.length },
     receivables: { ledger: fromMinor(recv), customers: fromMinor(customers), agrees: recv === customers },
     payables: { ledger: fromMinor(pay), suppliers: fromMinor(suppliers), agrees: pay === suppliers },
-    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false,
+    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false, reference: { provided: false, differences: [] },
     assets: { count: 0, cost: { register: '0.00', ledger: '0.00', agrees: true }, depreciation: { register: '0.00', ledger: '0.00', agrees: true } },
   };
   {
@@ -87,6 +89,23 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     const rc = toMinor(reg.cost), ra = toMinor(reg.acc);
     r.assets = { count: reg.n, cost: { register: fromMinor(rc), ledger: fromMinor(ledgerCost), agrees: rc === ledgerCost }, depreciation: { register: fromMinor(ra), ledger: fromMinor(ledgerAcc), agrees: ra === ledgerAcc } };
   }
+  {
+    // The old closing trial balance against ours, account by account, in net terms (debit less credit).
+    const ref = (await db.query('SELECT code, (debit - credit)::numeric(18,2)::text AS net FROM go_live_reference WHERE company_id = $1', [companyId])).rows;
+    if (ref.length) {
+      const names = new Map((await db.query('SELECT code, name FROM accounts WHERE company_id = $1', [companyId])).rows.map((x) => [x.code as string, x.name as string]));
+      const mine = new Map<string, bigint>();
+      for (const x of tb) mine.set(String(x.code), (mine.get(String(x.code)) ?? 0n) + toMinor(String(x.debit)) - toMinor(String(x.credit)));
+      const theirs = new Map(ref.map((x) => [x.code as string, toMinor(x.net)]));
+      const diffs: Report['reference']['differences'] = [];
+      for (const code of [...new Set([...mine.keys(), ...theirs.keys()])].sort()) {
+        const a = mine.get(code) ?? 0n, b = theirs.get(code) ?? 0n;
+        if (a !== b) diffs.push({ code, name: names.get(code) ?? '', ledger: fromMinor(a), reference: fromMinor(b) });
+      }
+      r.reference = { provided: true, differences: diffs };
+    }
+  }
+  if (r.reference.differences.length) r.problems.push('golive.p.reference');
   if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');
   if (!r.receivables.agrees) r.problems.push('golive.p.receivables');

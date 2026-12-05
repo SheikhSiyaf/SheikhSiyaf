@@ -6,12 +6,12 @@ import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import { fromMinor } from '../money.js';
 import { postEntry } from '../ledger/ledger.js';
-import { addOpeningDocument, saveContact } from './documentsService.js';
+import { addHistoryDocument, addOpeningDocument, recordPayment, saveContact } from './documentsService.js';
 import { saveItem } from './inventoryService.js';
 import { saveAccount } from './setupService.js';
 import { saveAsset } from './assetsService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
-import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, isYes, mapRows, rowProblems, type ImportKind } from './importRules.js';
+import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, paymentDirection, rowProblems, type ImportKind } from './importRules.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
@@ -35,6 +35,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
   const accounts = kind === 'opening' ? new Map((await db.query(
     `SELECT code, id, name, cost_centre_required AS ccr FROM accounts WHERE company_id = $1`, [companyId])).rows.map((r) => [r.code as string, r])) : new Map();
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
+  const hist = isHistory(kind) ? await historyContext(db, companyId, kind) : null;
   for (const r of m.records) {
     const problems = rowProblems(kind, r.values, co.country);
     const key = keyOf(kind, r.values);
@@ -52,6 +53,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     }
     // The customer or supplier must already be in the books: import them first, so nothing is created by guesswork.
     if (isOpenDocs(kind) && r.values.contact && !contacts.has(r.values.contact.trim().toLowerCase())) problems.push('imp.p.noContact');
+    if (hist) problems.push(...historyProblems(hist, kind, r.values));
     const exists = kind !== 'opening' && !problems.length && (existing.has(key) || (r.values.vatNumber && existing.has(`vat:${r.values.vatNumber.replace(/\s/g, '')}`)));
     out.push({ line: r.line, values: r.values, status: problems.length ? 'error' : exists ? 'exists' : 'new', problems });
   }
@@ -74,6 +76,8 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
 }
 
 function keyOf(kind: ImportKind, v: Record<string, string>): string {
+  if (kind === 'history-invoices' || kind === 'history-bills' || kind === 'history-expenses') return `hist:${historyType(kind, v.docType ?? '')}:${(v.number ?? '').trim().toLowerCase()}`;
+  if (kind === 'history-payments') return `pay:${paymentDirection(v.type ?? '')}:${(v.number ?? '').trim().toLowerCase()}`;
   if (kind === 'customers' || kind === 'suppliers') return `name:${(v.name ?? '').trim().toLowerCase()}`;
   if (kind === 'items') return `sku:${(v.sku ?? '').trim().toLowerCase()}`;
   // An open document is known by its number: the same number twice is the same document.
@@ -82,6 +86,7 @@ function keyOf(kind: ImportKind, v: Record<string, string>): string {
   if (kind === 'assets') return `asset:${(v.name ?? '').trim().toLowerCase()}|${(v.purchaseDate ?? '').trim()}`;
   return `code:${(v.code ?? '').trim()}`;
 }
+const isHistory = (k: ImportKind): k is 'history-invoices' | 'history-bills' | 'history-expenses' | 'history-payments' => k.startsWith('history-');
 const isOpenDocs = (k: ImportKind): k is 'open-invoices' | 'open-bills' => k === 'open-invoices' || k === 'open-bills';
 async function existingKeys(db: Db, companyId: string, kind: ImportKind): Promise<Set<string>> {
   if (kind === 'customers' || kind === 'suppliers') {
@@ -90,6 +95,14 @@ async function existingKeys(db: Db, companyId: string, kind: ImportKind): Promis
   }
   if (kind === 'items') return new Set((await db.query('SELECT lower(sku) AS s FROM items WHERE company_id = $1', [companyId])).rows.map((r) => `sku:${r.s}`));
   if (kind === 'assets') return new Set((await db.query('SELECT lower(name) AS n, purchase_date::text AS d FROM fixed_assets WHERE company_id = $1', [companyId])).rows.map((r) => `asset:${r.n}|${r.d}`));
+  if (isHistory(kind)) {
+    if (kind === 'history-payments') {
+      return new Set((await db.query(`SELECT direction, lower(reference) AS r FROM payments WHERE company_id = $1 AND reference LIKE 'Imported · %'`, [companyId])).rows
+        .map((r) => `pay:${r.direction}:${String(r.r).slice('imported · '.length)}`));
+    }
+    return new Set((await db.query(`SELECT type, lower(number) AS n FROM documents WHERE company_id = $1 AND number IS NOT NULL AND type = ANY($2)`,
+      [companyId, kind === 'history-invoices' ? ['invoice', 'credit_note'] : kind === 'history-bills' ? ['bill', 'supplier_credit'] : ['expense']])).rows.map((r) => `hist:${r.type}:${r.n}`));
+  }
   if (kind === 'accounts') return new Set((await db.query('SELECT code FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => `code:${r.code}`));
   if (isOpenDocs(kind)) {
     // A document number already in the books is left alone, never brought in twice.
@@ -107,6 +120,79 @@ async function contactsByName(db: Db, companyId: string, kind: 'open-invoices' |
     [companyId]);
   return new Map(rows.map((r) => [r.n as string, r.id as string]));
 }
+
+
+// ------------------------------------------------------------------ past documents and payments (0111)
+interface HistoryContext {
+  open: boolean; goLiveDate: string | null;
+  accounts: Map<string, { id: string; type: string }>;
+  customers: Map<string, string>; suppliers: Map<string, string>;
+  /** Issued invoices and bills by lower-case number: who they belong to and what is still due. */
+  docs: Map<string, { id: string; type: string; contactId: string; due: bigint }>;
+  inFile: Set<string>;
+}
+async function historyContext(db: Db, companyId: string, kind: ImportKind): Promise<HistoryContext> {
+  const g = (await db.query(`SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1`, [companyId])).rows[0];
+  const accounts = new Map((await db.query('SELECT code, id, type FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.code as string, { id: r.id as string, type: r.type as string }]));
+  const people = async (col: string) => new Map((await db.query(`SELECT id, lower(name) AS n FROM contacts WHERE company_id = $1 AND status = 'active' AND ${col}`, [companyId])).rows.map((r) => [r.n as string, r.id as string]));
+  const docs = new Map<string, { id: string; type: string; contactId: string; due: bigint }>();
+  if (kind === 'history-payments') {
+    for (const r of (await db.query(
+      `SELECT id, type, lower(number) AS n, contact_id, document_amount_due(id)::numeric(18,2)::text AS due FROM documents
+       WHERE company_id = $1 AND status = 'issued' AND type IN ('invoice', 'bill')`, [companyId])).rows) {
+      docs.set(`${r.type}:${r.n}`, { id: r.id, type: r.type, contactId: r.contact_id, due: amount(r.due) ?? 0n });
+    }
+  } else if (kind === 'history-invoices' || kind === 'history-bills') {
+    for (const r of (await db.query(`SELECT id, type, lower(number) AS n, contact_id FROM documents WHERE company_id = $1 AND status = 'issued' AND type IN ('invoice', 'bill')`, [companyId])).rows) {
+      docs.set(`${r.type}:${r.n}`, { id: r.id, type: r.type, contactId: r.contact_id, due: 0n });
+    }
+  }
+  return { open: g?.status === 'migrating', goLiveDate: g?.d ?? null, accounts, customers: await people('is_customer'), suppliers: await people('is_supplier'), docs, inFile: new Set() };
+}
+
+/** Checks against the books for one history row. Rows are read in file order, so what an earlier row brings in counts for a later one. */
+function historyProblems(h: HistoryContext, kind: ImportKind, v: Record<string, string>): string[] {
+  const out: string[] = [];
+  if (!h.open) out.push('imp.p.notMigrating');
+  const dateOf = (kind === 'history-payments' ? v.date : v.issueDate)?.trim() ?? '';
+  if (h.goLiveDate && /^\d{4}-\d{2}-\d{2}$/.test(dateOf) && dateOf >= h.goLiveDate) out.push('imp.p.afterGoLive');
+  const acct = (code: string | undefined, ok: (t: string) => boolean) => {
+    if (!code || !/^[1-9]\d{3}$/.test(code)) return;
+    const a = h.accounts.get(code);
+    if (!a) out.push('imp.p.noAccount'); else if (!ok(a.type)) out.push('imp.p.wrongAccountType');
+  };
+  if (kind === 'history-invoices') acct(v.accountCode, (t) => t === 'income');
+  if (kind === 'history-bills') acct(v.accountCode, (t) => t === 'expense' || t === 'asset');
+  if (kind === 'history-expenses') { acct(v.accountCode, (t) => t === 'expense' || t === 'asset'); acct(v.paidFromCode, (t) => t === 'asset'); }
+  if (kind === 'history-payments') acct(v.bankCode, (t) => t === 'asset');
+  if (kind === 'history-invoices' || kind === 'history-bills') {
+    const sales = kind === 'history-invoices';
+    const contactId = (sales ? h.customers : h.suppliers).get((v.contact ?? '').trim().toLowerCase());
+    if (v.contact && !contactId) out.push('imp.p.noContact');
+    const t = historyType(kind, v.docType ?? '');
+    const num = (v.number ?? '').trim().toLowerCase();
+    if (t === 'credit_note' || t === 'supplier_credit') {
+      const o = h.docs.get(`${sales ? 'invoice' : 'bill'}:${(v.originalNumber ?? '').trim().toLowerCase()}`);
+      if ((v.originalNumber ?? '').trim() && (!o || (contactId && o.contactId !== contactId))) out.push('imp.p.noOriginal');
+    } else if (num) h.docs.set(`${sales ? 'invoice' : 'bill'}:${num}`, { id: '', type: sales ? 'invoice' : 'bill', contactId: contactId ?? '', due: 0n });
+  }
+  if (kind === 'history-payments') {
+    const received = paymentDirection(v.type ?? '') === 'received';
+    const contactId = (received ? h.customers : h.suppliers).get((v.contact ?? '').trim().toLowerCase());
+    if (v.contact && !contactId) out.push('imp.p.noContact');
+    const dn = (v.documentNumber ?? '').trim().toLowerCase();
+    if (dn) {
+      const d = h.docs.get(`${received ? 'invoice' : 'bill'}:${dn}`);
+      const a = amount(v.amount ?? '');
+      if (!d || (contactId && d.contactId !== contactId)) out.push('imp.p.noDocument');
+      else if (a !== null && a > d.due) out.push('imp.p.overSettles');
+      else if (a !== null) d.due -= a;
+    }
+  }
+  return out;
+}
+
+const METHODS: Record<string, string> = { banktransfer: 'bank_transfer', cash: 'cash', cheque: 'cheque', check: 'cheque', card: 'card', other: 'other' };
 
 export async function run(db: Db, companyId: string, kind: ImportKind, rows: unknown, o: Options = {}) {
   const p = await preview(db, companyId, kind, rows, o);
@@ -126,7 +212,16 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
     const entryId = await postEntry(db, { companyId, entryDate: p.opening!.date!, memo: 'Opening balances (imported)', lines });
     return { imported: lines.length, skipped: 0, entryId };
   }
+  if (kind === 'reference-tb') {
+    if (p.counts.error) bad('Fix the rows with problems first; the reference trial balance is imported all together.', 'err.importRows');
+    if (!p.rows.length) bad('There is nothing new to import.', 'err.importNothing');
+    const rows = p.rows.map((r) => ({ code: r.values.code, debit: fromMinor(amount(r.values.debit ?? '') ?? 0n), credit: fromMinor(amount(r.values.credit ?? '') ?? 0n) }));
+    try { await db.query('SELECT go_live_set_reference($1, $2)', [companyId, JSON.stringify(rows)]); }
+    catch (e) { throw new HttpError(400, e instanceof Error ? e.message.replace(/^error: /i, '') : 'The migration is not open for changes.', 'err.goLiveClosed'); }
+    return { imported: rows.length, skipped: 0, entryId: null };
+  }
   const todo = p.rows.filter((r) => r.status === 'new');
+  const hist = isHistory(kind) ? await historyContext(db, companyId, kind) : null;
   if (!todo.length) bad('There is nothing new to import.', 'err.importNothing');
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
   for (const r of todo) {
@@ -140,6 +235,24 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
       await addOpeningDocument(db, companyId, { type: kind === 'open-invoices' ? 'invoice' : 'bill',
         contactId: contacts.get(v.contact!.trim().toLowerCase())!, number: v.number!.trim(),
         issueDate: v.issueDate!.trim(), dueDate: v.dueDate?.trim() || undefined, amount: fromMinor(amount(v.amount!)!) });
+    } else if (kind === 'history-invoices' || kind === 'history-bills' || kind === 'history-expenses') {
+      const t = historyType(kind, v.docType ?? '')!;
+      const a = hist!.accounts;
+      const contactId = kind === 'history-expenses' ? undefined : (kind === 'history-invoices' ? hist!.customers : hist!.suppliers).get(v.contact!.trim().toLowerCase())!;
+      await addHistoryDocument(db, companyId, { type: t, contactId, payee: v.payee, number: v.number!.trim(), issueDate: v.issueDate!.trim(),
+        dueDate: v.dueDate?.trim() || undefined, net: fromMinor(amount(v.net!)!), vat: fromMinor(amount(v.vat ?? '') ?? 0n), accountId: a.get(v.accountCode!)!.id,
+        paidFromAccountId: kind === 'history-expenses' ? a.get(v.paidFromCode!)!.id : undefined, originalNumber: v.originalNumber?.trim() });
+    } else if (kind === 'history-payments') {
+      const received = paymentDirection(v.type!) === 'received';
+      const contactId = (received ? hist!.customers : hist!.suppliers).get(v.contact!.trim().toLowerCase())!;
+      const doc = v.documentNumber?.trim()
+        ? (await db.query(`SELECT id FROM documents WHERE company_id = $1 AND type = $2 AND lower(number) = lower($3) AND status = 'issued' AND contact_id = $4`,
+            [companyId, received ? 'invoice' : 'bill', v.documentNumber.trim(), contactId])).rows[0]?.id ?? bad('That invoice or bill is not in the books.', 'err.historyOriginal')
+        : null;
+      const amt = fromMinor(amount(v.amount!)!);
+      await recordPayment(db, companyId, { direction: received ? 'received' : 'made', contactId, date: v.date!.trim(), amount: amt, accountId: hist!.accounts.get(v.bankCode!)!.id,
+        method: METHODS[(v.method ?? 'bank_transfer').toLowerCase().replace(/[\s_-]/g, '')] ?? 'bank_transfer', reference: `Imported · ${v.number!.trim()}`,
+        allocations: doc ? [{ documentId: doc, amount: amt }] : [] });
     } else if (kind === 'assets') {
       // The old purchase date and ONE accumulated figure: depreciation after go-live carries on from where it stands (depreciation_due in 0012).
       const acct = (await db.query('SELECT id FROM accounts WHERE company_id = $1 AND code = $2', [companyId, v.accountCode])).rows[0] ?? bad('That account is not in the chart.', 'err.chart');

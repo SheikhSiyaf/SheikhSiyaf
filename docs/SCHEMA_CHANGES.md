@@ -927,3 +927,19 @@ An account can sit under a parent account of the same type, up to three levels. 
 |---|---|
 | `einvoice_settings.production_allowed` now defaults to true, and every existing row is set to true; the trigger `before_einvoice_settings_change` now refuses a company's own people only when they try to INSERT a stopped row or to change the value; `owner_einvoice_companies()` treats a company with no row as open | The owner decided Production is open for every company. The host switch `ZATCA_PRODUCTION` is the one gate; the owner's per-company switch (0105) is now a way to stop one company. |
 | No change to journal entries, row-level security or the audit trigger | Changes to the switch are still in the audit log. |
+
+## 0111 history documents
+
+| Change | Why |
+|---|---|
+| `documents.is_history` (default false), cannot change after insert, cannot be combined with `is_opening` or a foreign currency; only invoice, credit note, bill, supplier credit and expense | Past documents from the old books, kept with their own numbers and dates. |
+| Trigger `einvoices_assert_not_history` refuses any e-invoice row for a history document | They were invoiced and reported in the old system; they are never sent to ZATCA or any other scheme. |
+| `check_document_complete` skips the category VAT rounding rule for history documents (the line check of 0059, within one halala of its own share, stays) | Their VAT is what the old system declared. |
+| No change to journal entries, row-level security or the audit trigger | History documents post through the normal ledger. |
+
+## 0112 reference closing trial balance
+
+| Change | Why |
+|---|---|
+| New table `go_live_reference` (company, account code, debit, credit): row-level security read for the company's people, audited, written only through `go_live_set_reference()` (SECURITY DEFINER, posting roles, only while the migration is open) | The old system's closing trial balance, kept so the Migration Report can list the accounts where the books differ from it. Nothing is posted from it. |
+| No change to journal entries or the audit trigger | |

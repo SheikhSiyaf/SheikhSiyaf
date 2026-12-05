@@ -138,7 +138,7 @@ const RULES: Rule[] = [
   // reading a PDF or picture into import rows: the same module as the kind being imported; the guided setup's accounts belong to the Ledger
   ['POST', new RegExp(`^/api/companies/${UUID}/import/extract$`), (_db, m, req) => ({ companyId: m[1]!,
     modules: ({ customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
-      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'] } as Record<string, string[]>)[String(body(req).kind)] ?? ['Ledger'] })],
+      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[String(body(req).kind)] ?? ['Ledger'] })],
   ['POST', new RegExp(`^/api/companies/${UUID}/setup/chart$`), c(['Ledger'])],
   // bulk import: each kind to its module (view to preview, view and enter to import)
   // The kind can carry a hyphen (open-invoices, open-bills), so the pattern must allow one: with [a-z]+ those two
@@ -146,7 +146,7 @@ const RULES: Rule[] = [
   ['POST', new RegExp(`^/api/companies/${UUID}/import/([a-z-]+)/(preview|run)$`), (_db, m) => ({ companyId: m[1]!,
     modules: ({ customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
       // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
-      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],
+      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],
   // e-invoicing belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), c(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],

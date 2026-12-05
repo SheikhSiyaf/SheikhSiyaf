@@ -4532,6 +4532,7 @@ function seedApprovals() {
 // ---------------------------------------------------------------- bulk import (same rules as src/books/importService.ts)
 function importPreviewM(companyId: string, kind: Im.ImportKind, rows: unknown, o: Body) {
   member(companyId);
+  if (kind.startsWith('history-') || kind === 'reference-tb') fail(400, 'Bringing in past documents is not available in the demo.', 'err.demoHistory');
   if (kind === 'assets') fail(400, 'Bringing in the fixed asset register is not available in the demo.', 'err.demoAssets');
   const co = db.companies.find((c) => c.id === companyId)!;
   const cells = (Array.isArray(rows) ? rows : []).map((r) => (Array.isArray(r) ? r.map((c) => (c == null ? '' : String(c))) : []));

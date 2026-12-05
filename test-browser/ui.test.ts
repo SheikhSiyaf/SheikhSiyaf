@@ -2585,6 +2585,11 @@ describe('Tax document PDFs (server-made)', () => {
 
 describe('Date rules on a tax invoice (master prompt phase 1)', () => {
   it('the invoice date is read-only and set when issued; the supply date is separate; a long-past supply month shows the reminder; the saved invoice carries today\'s date', async () => {
+    // Earlier checks can leave this person with a limited job title (view only in Sales), and then Save is refused: start from the person's own full access,
+    // and give back whatever job title they had when done.
+    const role = (await db.query('SELECT m.client_role_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = $1 AND u.email = $2', [company, accountant])).rows[0]?.client_role_id ?? null;
+    await db.query('UPDATE memberships m SET client_role_id = NULL FROM users u WHERE u.id = m.user_id AND m.company_id = $1 AND u.email = $2', [company, accountant]);
+    try {
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(1200);
     expect(await page.locator('#doc-date').getAttribute('readonly')).not.toBeNull();
@@ -2603,5 +2608,8 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
     }
     expect(r?.s).toBe('2026-01-15');
     expect(r!.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
+    } finally {
+      await db.query('UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND m.company_id = $1 AND u.email = $2', [company, accountant, role]);
+    }
   });
 });

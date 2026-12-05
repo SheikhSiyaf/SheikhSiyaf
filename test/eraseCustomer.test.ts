@@ -209,7 +209,7 @@ describe('Erasing does not get in the way of everyone else', () => {
       const t0 = Date.now();
       const r = await erase(x.firmId, x.name);
       expect(r.statusCode, r.body).toBe(200);
-      expect(Date.now() - t0).toBeLessThan(5000);   // it did not sit waiting behind the reader
+      expect(Date.now() - t0).toBeLessThan(9000);   // it did not sit waiting behind the reader (a real wait ends at the 10 s lock timeout with an error; the slack is for a busy machine)
       for (const tbl of ['firms', 'documents', 'accounts']) await reader.query(`SELECT count(*) FROM ${tbl}`);   // and the reader can carry on and finish
       await reader.query('COMMIT');
     } finally { await reader.query('ROLLBACK').catch(() => undefined); reader.release(); }

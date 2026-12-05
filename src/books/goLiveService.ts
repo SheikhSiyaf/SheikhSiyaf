@@ -27,6 +27,8 @@ export interface Report {
   /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
   zatca: { required: boolean; connected: boolean };
   /** The old system's closing trial balance, when one was brought in: the accounts where the books differ from it. */
+  /** Bank accounts whose last statement balance at the day before go-live differs from the books. */
+  banks: { code: string; name: string; statement: string; ledger: string }[];
   reference: { provided: boolean; differences: { code: string; name: string; ledger: string; reference: string }[] };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   problems: string[];
@@ -71,7 +73,7 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     trial: { debit: fromMinor(debit), credit: fromMinor(credit), balanced: debit === credit, accounts: tb.length },
     receivables: { ledger: fromMinor(recv), customers: fromMinor(customers), agrees: recv === customers },
     payables: { ledger: fromMinor(pay), suppliers: fromMinor(suppliers), agrees: pay === suppliers },
-    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false, reference: { provided: false, differences: [] },
+    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false, reference: { provided: false, differences: [] }, banks: [],
     assets: { count: 0, cost: { register: '0.00', ledger: '0.00', agrees: true }, depreciation: { register: '0.00', ledger: '0.00', agrees: true } },
   };
   {
@@ -105,6 +107,19 @@ export async function report(db: Db, companyId: string): Promise<Report> {
       r.reference = { provided: true, differences: diffs };
     }
   }
+  {
+    // The bank statement history: the balance on the bank's last line up to the day before go-live against the bank account in the books.
+    const last = (await db.query(
+      `SELECT DISTINCT ON (s.bank_account_id) a.code, a.name, s.balance::numeric(18,2)::text AS bal
+       FROM bank_statement_lines s JOIN bank_accounts b ON b.id = s.bank_account_id JOIN accounts a ON a.id = b.account_id
+       WHERE s.company_id = $1 AND s.txn_date <= $2 AND s.balance IS NOT NULL
+       ORDER BY s.bank_account_id, s.txn_date DESC, s.created_at DESC, s.id DESC`, [companyId, asOf])).rows;
+    for (const x of last) {
+      const l = net(x.code), st = toMinor(x.bal);
+      if (l !== st) r.banks.push({ code: x.code, name: x.name, statement: fromMinor(st), ledger: fromMinor(l) });
+    }
+  }
+  if (r.banks.length) r.problems.push('golive.p.bank');
   if (r.reference.differences.length) r.problems.push('golive.p.reference');
   if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');

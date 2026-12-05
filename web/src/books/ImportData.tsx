@@ -19,7 +19,7 @@ const TONE = { new: 'good', exists: '', error: 'bad' } as const;
 const WHERE: Record<ImportKind, [string, string]> = { customers: ['Sales', 'customers'], suppliers: ['Purchases', 'suppliers'], items: ['Inventory', 'items'],
   accounts: ['Ledger', 'chart-of-accounts'], opening: ['Reports', 'trial-balance'],
   'open-invoices': ['Sales', 'invoices'], 'open-bills': ['Purchases', 'bills'], assets: ['Assets', 'register'],
-  'history-invoices': ['Sales', 'invoices'], 'history-bills': ['Purchases', 'bills'], 'history-expenses': ['Purchases', 'bills'], 'history-payments': ['Sales', 'payments-received'], 'reference-tb': ['Reports', 'trial-balance'] };
+  'history-invoices': ['Sales', 'invoices'], 'history-bills': ['Purchases', 'bills'], 'history-expenses': ['Purchases', 'bills'], 'history-payments': ['Sales', 'payments-received'], 'history-journals': ['Journal', 'entries'], 'history-bank': ['Bank', 'accounts'], 'reference-tb': ['Reports', 'trial-balance'] };
 
 function save(name: string, text: string, type: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));

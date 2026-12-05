@@ -175,3 +175,52 @@ describe('The books stay in agreement', () => {
   });
   afterAll(() => configureDateRules({ allowHistorical: process.env.NUSUH_HISTORICAL_DATES === 'on' }));
 });
+
+describe('Past journals', () => {
+  const J = ['Journal number', 'Date', 'Account code', 'Debit', 'Credit', 'Description'];
+  it('posts each journal whole, on its own date, and keeps the books balanced', async () => {
+    const r = await run('history-journals', [J,
+      ['JV-1', '2025-09-30', '5000', '12000.00', '', 'September payroll'], ['JV-1', '2025-09-30', '1000', '', '12000.00', 'September payroll']]);
+    expect(r.imported).toBe(1);
+    const e = (await owner.query(`SELECT entry_date::text AS d, memo, id FROM journal_entries WHERE company_id = $1 AND memo LIKE 'JV-1 · %'`, [f.a.id])).rows[0];
+    expect(e).toMatchObject({ d: '2025-09-30', memo: 'JV-1 · September payroll' });
+  });
+  it('refuses unbalanced journals, receivables and payables, a date on or after go-live, and a repeat', async () => {
+    const p = await preview('history-journals', [J,
+      ['JV-2', '2025-10-31', '5000', '10.00', '', ''], ['JV-2', '2025-10-31', '1000', '', '9.00', ''],
+      ['JV-3', '2025-10-31', '1100', '10.00', '', ''], ['JV-3', '2025-10-31', '4000', '', '10.00', ''],
+      ['JV-4', '2026-02-01', '5000', '10.00', '', ''], ['JV-4', '2026-02-01', '1000', '', '10.00', ''],
+      ['JV-1', '2025-09-30', '5000', '12000.00', '', ''], ['JV-1', '2025-09-30', '1000', '', '12000.00', ''],
+      ['JV-5', '2025-10-31', '5000', '10.00', '', '']]);
+    const s = p.rows.map((x) => `${x.status}:${x.problems.join(',')}`);
+    expect(s[0]).toContain('imp.p.groupUnbalanced');
+    expect(s[2]).toContain('imp.p.controlAccount');
+    expect(s[4]).toContain('imp.p.afterGoLive');
+    expect(s[6]).toBe('exists:');
+    expect(s[8]).toContain('imp.p.groupOneLine');
+    await expect(run('history-journals', [J, ['JV-2', '2025-10-31', '5000', '10.00', '', ''], ['JV-2', '2025-10-31', '1000', '', '9.00', '']])).rejects.toThrow();
+  });
+});
+
+describe('Past bank statement lines', () => {
+  const B = ['Bank or cash account code', 'Date', 'Description', 'Reference', 'Amount (money in positive, out negative)', 'Balance after'];
+  it('are stored for reference as already reconciled, and posts nothing', async () => {
+    const before = (await owner.query('SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1', [f.a.id])).rows[0].n;
+    const r = await run('history-bank', [B, ['1000', '2025-09-12', 'Transfer in', 'F1', '1150.00', '1150.00'], ['1000', '2025-09-13', 'Payment out', '', '-460.00', '690.00']]);
+    expect(r.imported).toBe(2);
+    expect((await owner.query('SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1', [f.a.id])).rows[0].n).toBe(before);
+    expect((await owner.query(`SELECT status, count(*)::int AS n FROM bank_statement_lines WHERE company_id = $1 GROUP BY status`, [f.a.id])).rows).toEqual([{ status: 'ignored', n: 2 }]);
+  });
+  it('a repeat is skipped, and a bad account or a date after go-live is refused', async () => {
+    const again = await run('history-bank', [B, ['1000', '2025-09-12', 'Transfer in', 'F1', '1150.00', '1150.00'], ['1000', '2025-09-14', 'Another', '', '5.00', '695.00']]);
+    expect(again).toMatchObject({ imported: 1, skipped: 1 });
+    const p = await preview('history-bank', [B, ['5000', '2025-09-12', 'x', '', '1.00', ''], ['1000', '2026-03-01', 'x', '', '1.00', '']]);
+    expect(p.rows[0]!.problems).toContain('imp.p.noBankAccount');
+    expect(p.rows[1]!.problems).toContain('imp.p.afterGoLive');
+  });
+  it('the Migration Report compares the last statement balance with the bank account in the books', async () => {
+    const r = await as(f.staff, (db) => G.report(db, f.a.id));
+    expect(r.banks.map((b) => b.code)).toContain('1000');
+    expect(r.problems).toContain('golive.p.bank');
+  });
+});

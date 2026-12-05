@@ -2,7 +2,7 @@
 // reading the header row (English or Arabic, any order, extra columns ignored), and the checks a row must pass
 // on its own. Checks against the books (duplicates, account codes) are in importService.ts.
 
-export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets', 'history-invoices', 'history-bills', 'history-expenses', 'history-payments', 'reference-tb'] as const;
+export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets', 'history-invoices', 'history-bills', 'history-expenses', 'history-payments', 'history-journals', 'history-bank', 'reference-tb'] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 export interface Column { key: string; en: string; ar: string; required?: boolean; example: string; aliases?: string[] }
 
@@ -73,6 +73,24 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
     { key: 'vat', en: 'VAT', ar: 'ضريبة القيمة المضافة', example: '150.00', aliases: ['vat amount', 'tax', 'الضريبة'] },
     { key: 'accountCode', en: 'Expense account code', ar: 'رمز حساب المصروف', required: true, example: '5400', aliases: ['account', 'account code', 'code', 'الحساب'] },
     { key: 'paidFromCode', en: 'Paid from (bank or cash account code)', ar: 'المدفوع من (رمز حساب البنك أو الصندوق)', required: true, example: '1010', aliases: ['paid from', 'bank', 'bank account', 'bank code'] },
+  ],
+  // General journals of the past (payroll, depreciation, accruals, anything not an invoice, bill or payment): one row per journal line, lines grouped by journal number.
+  'history-journals': [
+    { key: 'number', en: 'Journal number', ar: 'رقم القيد', required: true, example: 'JV-2025-0031', aliases: ['number', 'journal', 'voucher', 'journal no', 'الرقم'] },
+    { key: 'date', en: 'Date', ar: 'التاريخ', required: true, example: '2025-09-30', aliases: ['journal date', 'entry date', 'التاريخ'] },
+    { key: 'code', en: 'Account code', ar: 'رمز الحساب', required: true, example: '5200', aliases: ['account', 'account code', 'الحساب'] },
+    { key: 'debit', en: 'Debit', ar: 'مدين', example: '12000.00', aliases: ['dr'] },
+    { key: 'credit', en: 'Credit', ar: 'دائن', example: '0.00', aliases: ['cr'] },
+    { key: 'description', en: 'Description', ar: 'البيان', example: 'September payroll', aliases: ['memo', 'narration', 'details', 'البيان'] },
+  ],
+  // Bank statement lines of the past, kept for reference: nothing is posted, and they start as already reconciled.
+  'history-bank': [
+    { key: 'bankCode', en: 'Bank or cash account code', ar: 'رمز حساب البنك أو الصندوق', required: true, example: '1010', aliases: ['bank', 'bank account', 'account', 'account code'] },
+    { key: 'date', en: 'Date', ar: 'التاريخ', required: true, example: '2025-09-12', aliases: ['transaction date', 'txn date', 'التاريخ'] },
+    { key: 'description', en: 'Description', ar: 'البيان', required: true, example: 'Transfer from Gulf Steel', aliases: ['details', 'narration', 'memo', 'البيان'] },
+    { key: 'reference', en: 'Reference', ar: 'المرجع', example: 'FT25255', aliases: ['ref'] },
+    { key: 'amount', en: 'Amount (money in positive, out negative)', ar: 'المبلغ (الداخل موجب والخارج سالب)', required: true, example: '-1150.00', aliases: ['amount', 'المبلغ'] },
+    { key: 'balance', en: 'Balance after', ar: 'الرصيد بعد العملية', example: '48850.00', aliases: ['running balance', 'balance', 'الرصيد'] },
   ],
   // The old system's trial balance at the day before go-live: kept only to be compared with, never posted.
   'reference-tb': [
@@ -233,6 +251,22 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
     else if (vat < 0n) out.push('imp.p.negative');
     if (!/^[1-9]\d{3}$/.test(v.accountCode ?? '')) out.push('imp.p.code');
     if (kind === 'history-expenses' && !/^[1-9]\d{3}$/.test(v.paidFromCode ?? '')) out.push('imp.p.code');
+  } else if (kind === 'history-journals') {
+    if (!(v.number ?? '').trim()) out.push('imp.p.number');
+    if (!DATE.test((v.date ?? '').trim())) out.push('imp.p.date');
+    if (!/^[1-9]\d{3}$/.test(v.code ?? '')) out.push('imp.p.code');
+    const d = amount(v.debit ?? ''), c = amount(v.credit ?? '');
+    if (d === null || c === null) out.push('imp.p.amount');
+    else if (d < 0n || c < 0n) out.push('imp.p.negative');
+    else if (d > 0n && c > 0n) out.push('imp.p.both');
+    else if (d === 0n && c === 0n) out.push('imp.p.amountPositive');
+  } else if (kind === 'history-bank') {
+    if (!/^[1-9]\d{3}$/.test(v.bankCode ?? '')) out.push('imp.p.code');
+    if (!DATE.test((v.date ?? '').trim())) out.push('imp.p.date');
+    if (!(v.description ?? '').trim()) out.push('imp.p.description');
+    const a = amount(v.amount ?? ''), b = v.balance ? amount(v.balance) : 0n;
+    if (a === null || b === null) out.push('imp.p.amount');
+    else if (a === 0n) out.push('imp.p.amountPositive');
   } else if (kind === 'history-payments') {
     if (!/^(receipt|payment)$/i.test((v.type ?? '').trim()) && !['قبض', 'دفع'].includes((v.type ?? '').trim())) out.push('imp.p.payType');
     if (!v.contact) out.push('imp.p.contact');

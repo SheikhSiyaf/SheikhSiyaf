@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { as, owner, seed, type Fixture, type Company } from './helpers.js';
+import { app as appPool, as, owner, seed, type Fixture, type Company } from './helpers.js';
+import { buildServer } from '../src/api/server.js';
+import { hashPassword } from '../src/auth/password.js';
 import * as S from '../src/books/documentsService.js';
 import * as E from '../src/books/einvoiceService.js';
 import * as Adv from '../src/books/advanceService.js';
@@ -471,5 +473,33 @@ describe('Production is allowed per company', () => {
     await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
     const n = (await owner.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'einvoice_settings'`, [f.a.id])).rows[0].n;
     expect(n).toBeGreaterThan(1);
+  });
+});
+
+describe('The owner switch for ZATCA Production (list and button)', () => {
+  it('the owner sees the Saudi companies and flips the switch; nobody else can see or use it; the change is in the audit log', async () => {
+    const app = buildServer({ pool: appPool, sessionSecret: 'prod-switch-secret', trustProxy: 1 });
+    try {
+      const login = async (userId: string) => { const email = (await owner.query('SELECT email FROM users WHERE id = $1', [userId])).rows[0].email; await owner.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPassword('pw-123456'), userId]);
+        const r = await app.inject({ method: 'POST', url: '/api/login', payload: { email, password: 'pw-123456' }, headers: { 'x-forwarded-for': `10.99.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` } });
+        return String(r.headers['set-cookie']).split(';')[0]!; };
+      const ownerCookie = await login(f.platformOwner), staffCookie = await login(f.staff);
+      for (const c of [staffCookie, '']) {
+        expect((await app.inject({ method: 'GET', url: '/api/owner/einvoicing', headers: { cookie: c } })).statusCode).toBeGreaterThanOrEqual(401);
+        expect((await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: true }, headers: { cookie: c } })).statusCode).toBeGreaterThanOrEqual(401);
+      }
+      const list = (await app.inject({ method: 'GET', url: '/api/owner/einvoicing', headers: { cookie: ownerCookie } })).json();
+      expect(list.hostSwitchOn).toBe(false);
+      const mine = list.companies.find((c: { companyId: string }) => c.companyId === f.a.id);
+      expect(mine).toBeTruthy(); expect(mine.productionAllowed).toBe(false);
+      const bad = await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: 'yes' }, headers: { cookie: ownerCookie } });
+      expect(bad.statusCode).toBe(400);
+      expect((await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: true }, headers: { cookie: ownerCookie } })).statusCode).toBe(200);
+      const after = (await app.inject({ method: 'GET', url: '/api/owner/einvoicing', headers: { cookie: ownerCookie } })).json().companies.find((c: { companyId: string }) => c.companyId === f.a.id);
+      expect(after.productionAllowed).toBe(true);
+      expect(Number((await owner.query(`SELECT count(*) AS n FROM audit_log WHERE table_name = 'einvoice_settings' AND company_id = $1`, [f.a.id])).rows[0].n)).toBeGreaterThan(0);
+      await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: false }, headers: { cookie: ownerCookie } });
+      expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(false);
+    } finally { await app.close(); }
   });
 });

@@ -13,6 +13,7 @@ import { emailConfig } from '../email/transport.js';
 import { sendQueued } from '../email/mailer.js';
 import { testEmail } from '../email/templates.js';
 import * as OD from '../books/ownerDashboard.js';
+import { productionOverview, setProductionAllowed } from '../books/einvoiceService.js';
 
 /** The job titles every customer starts with (db/migrations/0062_department_roles.sql); a new company's people are given one. */
 /** The one kind of person in a company's people list who is not a job title: the separate Administrator login. */
@@ -35,6 +36,14 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     const jobs = OD.jobStates(facts.jobs);
     const flags = OD.runtimeFlags();
     return { time: new Date().toISOString(), facts, jobs, flags, checks: OD.checksFrom(facts, { jobs, flags }) };
+  }));
+
+  /** ZATCA Production per company: the list, and the owner's switch for one company. Production also needs the host setting ZATCA_PRODUCTION=on. */
+  app.get('/api/owner/einvoicing', async (req) => owner(req, (db) => productionOverview(db)));
+  app.post<{ Params: { id: string }; Body: { allowed?: unknown } }>('/api/owner/einvoicing/:id/production', async (req) => owner(req, async (db) => {
+    if (typeof req.body?.allowed !== 'boolean') throw new HttpError(400, 'Say whether to allow or stop Production.', 'err.format');
+    await setProductionAllowed(db, uuidParam(req.params.id), req.body.allowed);
+    return { ok: true };
   }));
 
   app.get('/api/owner/tenants', async (req) => owner(req, async (db) => (await db.query(

@@ -183,7 +183,7 @@ describe('Migration and go-live', () => {
     await page.locator('#golive-target').fill('2026-12-20');
     await page.locator('#golive-start').click();
     await waitForText(page, 'Migration in progress');
-    expect(await page.locator('#golive-steps li').count()).toBe(7);
+    expect(await page.locator('#golive-steps li').count()).toBe(8);
     const rep = await page.locator('#golive-report').innerText();
     expect(rep).toContain('Migration Report');
     expect((await db.query('SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1', [company])).rows[0]).toEqual({ status: 'migrating', d: '2027-01-01' });

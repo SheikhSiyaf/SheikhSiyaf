@@ -2,7 +2,7 @@
 // reading the header row (English or Arabic, any order, extra columns ignored), and the checks a row must pass
 // on its own. Checks against the books (duplicates, account codes) are in importService.ts.
 
-export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills'] as const;
+export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets'] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 export interface Column { key: string; en: string; ar: string; required?: boolean; example: string; aliases?: string[] }
 
@@ -48,6 +48,20 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
   // The unpaid invoices and bills a client arrives with, each kept as its own open document (0056).
   'open-invoices': openDoc('customer'),
   'open-bills': openDoc('supplier'),
+  // The fixed asset register the client arrives with: each asset with its cost and ONE accumulated depreciation figure up to the day before go-live.
+  assets: [
+    { key: 'name', en: 'Asset name', ar: 'اسم الأصل', required: true, example: 'Delivery van', aliases: ['name', 'asset', 'description', 'الأصل'] },
+    { key: 'nameAr', en: 'Arabic name', ar: 'الاسم بالعربية', example: 'سيارة توصيل' },
+    { key: 'accountCode', en: 'Asset account code', ar: 'رمز حساب الأصل', required: true, example: '1500', aliases: ['account', 'account code', 'code', 'الحساب'] },
+    { key: 'purchaseDate', en: 'Purchase date', ar: 'تاريخ الشراء', required: true, example: '2024-03-15', aliases: ['date', 'bought', 'تاريخ'] },
+    { key: 'cost', en: 'Cost', ar: 'التكلفة', required: true, example: '60000.00', aliases: ['purchase price', 'original cost', 'سعر الشراء'] },
+    { key: 'residualValue', en: 'Value at end of life', ar: 'القيمة في نهاية العمر', example: '5000.00', aliases: ['residual', 'residual value', 'salvage', 'scrap value'] },
+    { key: 'usefulLifeMonths', en: 'Useful life (months)', ar: 'العمر الإنتاجي (بالأشهر)', required: true, example: '60', aliases: ['life', 'useful life', 'months', 'العمر'] },
+    { key: 'accumulated', en: 'Accumulated depreciation to the day before go-live', ar: 'مجمع الإهلاك حتى اليوم السابق للانطلاق', required: true, example: '27500.00',
+      aliases: ['accumulated depreciation', 'accumulated', 'depreciation to date', 'مجمع الإهلاك'] },
+    { key: 'serialNo', en: 'Serial number', ar: 'الرقم التسلسلي', example: 'VAN-001', aliases: ['serial'] },
+    { key: 'location', en: 'Location', ar: 'الموقع', example: 'Riyadh' },
+  ],
 };
 function openDoc(who: 'customer' | 'supplier'): Column[] {
   const sales = who === 'customer';
@@ -154,6 +168,18 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
     const a = amount(v.amount ?? '');
     if (a === null) out.push('imp.p.amount');
     else if (a <= 0n) out.push('imp.p.amountPositive');
+  } else if (kind === 'assets') {
+    if (!(v.name ?? '').trim()) out.push('imp.p.name');
+    if (!/^[1-9]\d{3}$/.test(v.accountCode ?? '')) out.push('imp.p.code');
+    if (!DATE.test((v.purchaseDate ?? '').trim())) out.push('imp.p.date');
+    const cost = amount(v.cost ?? ''), res = amount(v.residualValue ?? ''), acc = amount(v.accumulated ?? '');
+    if (cost === null || res === null || acc === null) out.push('imp.p.amount');
+    else {
+      if (cost <= 0n) out.push('imp.p.amountPositive');
+      else if (res < 0n || res >= cost) out.push('imp.p.residual');
+      else if (acc < 0n || acc > cost - res) out.push('imp.p.accumulated');
+    }
+    if (!/^\d+$/.test(v.usefulLifeMonths ?? '') || Number(v.usefulLifeMonths) < 1 || Number(v.usefulLifeMonths) > 1200) out.push('imp.p.life');
   } else {
     if (!v.code) out.push('imp.p.code');
     const d = amount(v.debit ?? ''), c = amount(v.credit ?? '');

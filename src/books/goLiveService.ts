@@ -22,6 +22,8 @@ export interface Report {
   trial: { debit: string; credit: string; balanced: boolean; accounts: number };
   receivables: { ledger: string; customers: string; agrees: boolean };
   payables: { ledger: string; suppliers: string; agrees: boolean };
+  /** The fixed asset register must agree with the books: cost against the asset accounts, accumulated depreciation against account 1590. */
+  assets: { count: number; cost: { register: string; ledger: string; agrees: boolean }; depreciation: { register: string; ledger: string; agrees: boolean } };
   /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
   zatca: { required: boolean; connected: boolean };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
@@ -68,11 +70,29 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     receivables: { ledger: fromMinor(recv), customers: fromMinor(customers), agrees: recv === customers },
     payables: { ledger: fromMinor(pay), suppliers: fromMinor(suppliers), agrees: pay === suppliers },
     counts, zatca: await zatcaState(db, companyId), problems: [], ok: false,
+    assets: { count: 0, cost: { register: '0.00', ledger: '0.00', agrees: true }, depreciation: { register: '0.00', ledger: '0.00', agrees: true } },
   };
+  {
+    // The register (each asset's cost and its one accumulated figure) against the ledger at the day before go-live.
+    const reg = (await db.query(
+      `SELECT count(*)::int AS n, coalesce(sum(f.cost), 0)::text AS cost,
+              coalesce(sum(f.opening_depreciation + coalesce((SELECT sum(l.amount) FROM depreciation_lines l JOIN depreciation_runs r ON r.id = l.run_id WHERE l.asset_id = f.id AND r.period_end <= $2), 0)), 0)::text AS acc,
+              coalesce(array_agg(DISTINCT a.code), '{}') AS codes
+       FROM fixed_assets f JOIN accounts a ON a.id = f.asset_account_id WHERE f.company_id = $1 AND f.status = 'active' AND f.purchase_date <= $2`, [companyId, asOf])).rows[0];
+    // Cost in the books: every fixed asset account of the standard chart (1500 to 1589) and any other account the register uses.
+    const codes = new Set<string>(reg.codes as string[]);
+    const ledgerCost = tb.filter((x) => (String(x.code) >= SYSTEM_ACCOUNTS.equipment && String(x.code) < SYSTEM_ACCOUNTS.accumulatedDepreciation) || codes.has(String(x.code)))
+      .reduce((a, x) => a + toMinor(String(x.debit)) - toMinor(String(x.credit)), 0n);
+    const ledgerAcc = -net(SYSTEM_ACCOUNTS.accumulatedDepreciation);
+    const rc = toMinor(reg.cost), ra = toMinor(reg.acc);
+    r.assets = { count: reg.n, cost: { register: fromMinor(rc), ledger: fromMinor(ledgerCost), agrees: rc === ledgerCost }, depreciation: { register: fromMinor(ra), ledger: fromMinor(ledgerAcc), agrees: ra === ledgerAcc } };
+  }
   if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');
   if (!r.receivables.agrees) r.problems.push('golive.p.receivables');
   if (!r.payables.agrees) r.problems.push('golive.p.payables');
+  if (!r.assets.cost.agrees) r.problems.push('golive.p.assetsCost');
+  if (!r.assets.depreciation.agrees) r.problems.push('golive.p.assetsDep');
   if (r.zatca.required && !r.zatca.connected) r.problems.push('golive.p.zatca');
   r.ok = r.problems.length === 0;
   return r;
@@ -96,6 +116,7 @@ export async function status(db: Db, companyId: string) {
   steps.push({ key: 'opening', done: Boolean(facts.opening), where: ['Ledger', 'import-data'] });
   steps.push({ key: 'open_documents', done: Boolean(facts.docs), where: ['Ledger', 'import-data'] });
   if (rep?.zatca?.required || (live && (g?.report as Report | null)?.zatca?.required)) steps.push({ key: 'zatca', done: Boolean(rep?.zatca?.connected), where: ['Sales', 'e-invoicing'] });
+  steps.push({ key: 'assets', done: Boolean(rep?.assets ? rep.assets.cost.agrees && rep.assets.depreciation.agrees : live), where: ['Ledger', 'import-data'] });
   steps.push({ key: 'report', done: Boolean(rep?.ok) || submitted, where: null });
   steps.push({ key: 'signoff', done: live, where: null });
   const target = day(g?.target_date);

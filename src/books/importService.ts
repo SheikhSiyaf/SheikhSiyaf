@@ -9,6 +9,7 @@ import { postEntry } from '../ledger/ledger.js';
 import { addOpeningDocument, saveContact } from './documentsService.js';
 import { saveItem } from './inventoryService.js';
 import { saveAccount } from './setupService.js';
+import { saveAsset } from './assetsService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, isYes, mapRows, rowProblems, type ImportKind } from './importRules.js';
 
@@ -30,6 +31,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
   const out: PreviewRow[] = [];
   const seen = new Set<string>();
   const existing = await existingKeys(db, companyId, kind);
+  const assetAccounts = kind === 'assets' ? new Map((await db.query(`SELECT code, type FROM accounts WHERE company_id = $1`, [companyId])).rows.map((r) => [r.code as string, r.type as string])) : new Map<string, string>();
   const accounts = kind === 'opening' ? new Map((await db.query(
     `SELECT code, id, name, cost_centre_required AS ccr FROM accounts WHERE company_id = $1`, [companyId])).rows.map((r) => [r.code as string, r])) : new Map();
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
@@ -42,6 +44,11 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
       const a = accounts.get(r.values.code);
       if (!a) problems.push('imp.p.noAccount');
       else if (a.ccr) problems.push('imp.p.costCentre');
+    }
+    if (kind === 'assets' && r.values.accountCode && /^[1-9]\d{3}$/.test(r.values.accountCode)) {
+      const t = assetAccounts.get(r.values.accountCode);
+      if (!t) problems.push('imp.p.noAccount');
+      else if (t !== 'asset') problems.push('imp.p.notAssetAccount');
     }
     // The customer or supplier must already be in the books: import them first, so nothing is created by guesswork.
     if (isOpenDocs(kind) && r.values.contact && !contacts.has(r.values.contact.trim().toLowerCase())) problems.push('imp.p.noContact');
@@ -71,6 +78,8 @@ function keyOf(kind: ImportKind, v: Record<string, string>): string {
   if (kind === 'items') return `sku:${(v.sku ?? '').trim().toLowerCase()}`;
   // An open document is known by its number: the same number twice is the same document.
   if (kind === 'open-invoices' || kind === 'open-bills') return `number:${(v.number ?? '').trim().toLowerCase()}`;
+  // An asset is known by its name and purchase date: the same two twice is the same asset.
+  if (kind === 'assets') return `asset:${(v.name ?? '').trim().toLowerCase()}|${(v.purchaseDate ?? '').trim()}`;
   return `code:${(v.code ?? '').trim()}`;
 }
 const isOpenDocs = (k: ImportKind): k is 'open-invoices' | 'open-bills' => k === 'open-invoices' || k === 'open-bills';
@@ -80,6 +89,7 @@ async function existingKeys(db: Db, companyId: string, kind: ImportKind): Promis
     return new Set(rows.flatMap((r) => [`name:${r.n}`, ...(r.v ? [`vat:${r.v}`] : [])]));
   }
   if (kind === 'items') return new Set((await db.query('SELECT lower(sku) AS s FROM items WHERE company_id = $1', [companyId])).rows.map((r) => `sku:${r.s}`));
+  if (kind === 'assets') return new Set((await db.query('SELECT lower(name) AS n, purchase_date::text AS d FROM fixed_assets WHERE company_id = $1', [companyId])).rows.map((r) => `asset:${r.n}|${r.d}`));
   if (kind === 'accounts') return new Set((await db.query('SELECT code FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => `code:${r.code}`));
   if (isOpenDocs(kind)) {
     // A document number already in the books is left alone, never brought in twice.
@@ -130,6 +140,12 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
       await addOpeningDocument(db, companyId, { type: kind === 'open-invoices' ? 'invoice' : 'bill',
         contactId: contacts.get(v.contact!.trim().toLowerCase())!, number: v.number!.trim(),
         issueDate: v.issueDate!.trim(), dueDate: v.dueDate?.trim() || undefined, amount: fromMinor(amount(v.amount!)!) });
+    } else if (kind === 'assets') {
+      // The old purchase date and ONE accumulated figure: depreciation after go-live carries on from where it stands (depreciation_due in 0012).
+      const acct = (await db.query('SELECT id FROM accounts WHERE company_id = $1 AND code = $2', [companyId, v.accountCode])).rows[0] ?? bad('That account is not in the chart.', 'err.chart');
+      await saveAsset(db, companyId, { name: v.name, nameAr: v.nameAr, assetAccountId: acct.id, purchaseDate: v.purchaseDate!.trim(), cost: fromMinor(amount(v.cost!)!),
+        residualValue: fromMinor(amount(v.residualValue ?? '') ?? 0n), usefulLifeMonths: Number(v.usefulLifeMonths), openingDepreciation: fromMinor(amount(v.accumulated!)!),
+        serialNo: v.serialNo, location: v.location, reference: 'Imported at migration' });
     } else if (kind === 'items') {
       const price = v.salePrice ? fromMinor(amount(v.salePrice)!) : null;
       await saveItem(db, companyId, { sku: v.sku, name: v.name, nameAr: v.nameAr, unit: v.unit || 'pcs', salePrice: price, reorderLevel: v.reorderLevel || null });

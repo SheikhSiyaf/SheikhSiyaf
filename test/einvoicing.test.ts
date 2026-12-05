@@ -423,54 +423,52 @@ describe('Renewing the certificate and the warning before it ends (0054)', () =>
   });
 });
 
-// Production is allowed per company: the host switch (ZATCA_PRODUCTION) AND the platform owner's allowance for that one company.
-describe('Production is allowed per company', () => {
+// Production is open for every company once the host switch (ZATCA_PRODUCTION) is on; the platform owner can STOP one company (0105, 0110).
+describe('Production is open for every company, and the owner can stop one', () => {
   const connect = (co: Company, who: string) => as(who, (db) => E.onboard(db, co.id, { environment: 'production', otp: '123345', name: 'EGS-Prod' }));
   const prodCalls = () => calls.filter((c) => /compliance/.test(c.url)).length;
   const allowedFor = (co: Company, who: string) => as(who, async (db) => (await E.overview(db, co.id)).productionAllowed);
 
-  it('is off for every company by default, even with the host switch on, and nothing is sent to ZATCA', async () => {
+  it('is open for every company by default; the host switch is still the gate, and with no migration started nothing is sent to ZATCA', async () => {
+    expect((await as(f.staff, (db) => E.getSettings(db, f.a.id))).productionAllowed).toBe(true);
+    expect(await allowedFor(f.a, f.staff)).toBe(false);                      // host switch off: still closed
     E.configureEInvoicing({ allowProduction: true });
     try {
-      expect((await as(f.staff, (db) => E.getSettings(db, f.a.id))).productionAllowed).toBe(false);
-      expect(await allowedFor(f.a, f.staff)).toBe(false);
+      expect(await allowedFor(f.a, f.staff)).toBe(true);
+      expect(await allowedFor(f.b, f.partner)).toBe(true);
       const before = prodCalls();
-      await expect(connect(f.a, f.staff)).rejects.toThrow(/switched off/);
+      await expect(connect(f.a, f.staff)).rejects.toThrow(/Start the data migration first/);   // the onboarding order: the migration comes first
       expect(prodCalls()).toBe(before);
     } finally { E.configureEInvoicing({ allowProduction: false }); }
   });
 
-  it('only the platform owner can allow it; a partner, staff and a client cannot', async () => {
-    for (const who of [f.partner, f.staff, f.a.clientViewer]) await expect(as(who, (db) => E.setProductionAllowed(db, f.a.id, true))).rejects.toThrow();
-    expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0]?.production_allowed ?? false).toBe(false);
+  it('only the platform owner can stop or reopen it; a partner, staff and a client cannot', async () => {
+    for (const who of [f.partner, f.staff, f.a.clientViewer]) await expect(as(who, (db) => E.setProductionAllowed(db, f.a.id, false))).rejects.toThrow();
     // saving the ordinary settings never changes it, whatever the request says
-    await as(f.staff, (db) => E.saveSettings(db, f.a.id, { district: 'Al Olaya', productionAllowed: true } as never));
-    expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(false);
+    await as(f.staff, (db) => E.saveSettings(db, f.a.id, { district: 'Al Olaya', productionAllowed: false } as never));
+    expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(true);
     // and a direct write from a company user is refused by the database
-    await expect(as(f.staff, (db) => db.query('UPDATE einvoice_settings SET production_allowed = true WHERE company_id = $1', [f.a.id]))).rejects.toThrow(/platform owner/);
+    await expect(as(f.staff, (db) => db.query('UPDATE einvoice_settings SET production_allowed = false WHERE company_id = $1', [f.a.id]))).rejects.toThrow(/platform owner/);
   });
 
-  it('allowing it for one company does not allow it for another, and the host switch still has to be on', async () => {
-    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
+  it('stopping one company stops only that one, and the host switch still has to be on', async () => {
+    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
     try {
-      expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(true);
-      expect(await allowedFor(f.a, f.staff)).toBe(false);                    // host switch off: still refused
-      await expect(connect(f.a, f.staff)).rejects.toThrow(/switched off/);
       E.configureEInvoicing({ allowProduction: true });
-      expect(await allowedFor(f.a, f.staff)).toBe(true);
-      expect(await allowedFor(f.b, f.partner)).toBe(false);                  // the other company stays off
-      await expect(connect(f.b, f.partner)).rejects.toThrow();
-      expect((await owner.query('SELECT 1 FROM einvoice_settings WHERE company_id = $1 AND production_allowed', [f.b.id])).rows).toHaveLength(0);
+      expect(await allowedFor(f.a, f.staff)).toBe(false);
+      expect(await allowedFor(f.b, f.partner)).toBe(true);                   // the other company stays open
+      const before = prodCalls();
+      await expect(connect(f.a, f.staff)).rejects.toThrow(/switched off/);
+      expect(prodCalls()).toBe(before);
     } finally {
       E.configureEInvoicing({ allowProduction: false });
-      await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
+      await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
     }
-    expect(await allowedFor(f.a, f.staff)).toBe(false);
   });
 
   it('the change is in the audit log', async () => {
-    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
     await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
+    await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, true));
     const n = (await owner.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'einvoice_settings'`, [f.a.id])).rows[0].n;
     expect(n).toBeGreaterThan(1);
   });
@@ -491,15 +489,15 @@ describe('The owner switch for ZATCA Production (list and button)', () => {
       const list = (await app.inject({ method: 'GET', url: '/api/owner/einvoicing', headers: { cookie: ownerCookie } })).json();
       expect(list.hostSwitchOn).toBe(false);
       const mine = list.companies.find((c: { companyId: string }) => c.companyId === f.a.id);
-      expect(mine).toBeTruthy(); expect(mine.productionAllowed).toBe(false);
+      expect(mine).toBeTruthy(); expect(mine.productionAllowed).toBe(true);
       const bad = await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: 'yes' }, headers: { cookie: ownerCookie } });
       expect(bad.statusCode).toBe(400);
-      expect((await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: true }, headers: { cookie: ownerCookie } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: false }, headers: { cookie: ownerCookie } })).statusCode).toBe(200);
       const after = (await app.inject({ method: 'GET', url: '/api/owner/einvoicing', headers: { cookie: ownerCookie } })).json().companies.find((c: { companyId: string }) => c.companyId === f.a.id);
-      expect(after.productionAllowed).toBe(true);
+      expect(after.productionAllowed).toBe(false);
       expect(Number((await owner.query(`SELECT count(*) AS n FROM audit_log WHERE table_name = 'einvoice_settings' AND company_id = $1`, [f.a.id])).rows[0].n)).toBeGreaterThan(0);
-      await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: false }, headers: { cookie: ownerCookie } });
-      expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(false);
+      await app.inject({ method: 'POST', url: `/api/owner/einvoicing/${f.a.id}/production`, payload: { allowed: true }, headers: { cookie: ownerCookie } });
+      expect((await owner.query('SELECT production_allowed FROM einvoice_settings WHERE company_id = $1', [f.a.id])).rows[0].production_allowed).toBe(true);
     } finally { await app.close(); }
   });
 });

@@ -51,7 +51,7 @@ export interface Settings { enabled: boolean; productionAllowed: boolean; street
   zeroReasonCode: string; zeroReason: string; exemptReasonCode: string; exemptReason: string; oosReason: string }
 const SETTINGS_COLS = `enabled, production_allowed AS "productionAllowed", street, building_number AS "buildingNumber", district, postal_code AS "postalCode", zero_reason_code AS "zeroReasonCode",
   zero_reason AS "zeroReason", exempt_reason_code AS "exemptReasonCode", exempt_reason AS "exemptReason", oos_reason AS "oosReason"`;
-const DEFAULTS: Settings = { enabled: false, productionAllowed: false, street: null, buildingNumber: null, district: null, postalCode: null, zeroReasonCode: 'VATEX-SA-32', zeroReason: 'Export of goods',
+const DEFAULTS: Settings = { enabled: false, productionAllowed: true, street: null, buildingNumber: null, district: null, postalCode: null, zeroReasonCode: 'VATEX-SA-32', zeroReason: 'Export of goods',
   exemptReasonCode: 'VATEX-SA-29', exemptReason: 'Financial services mentioned in Article 29 of the VAT Regulations', oosReason: 'Not subject to VAT' };
 
 export async function getSettings(db: Db, companyId: string): Promise<Settings> {
@@ -158,6 +158,12 @@ export interface OnboardInput { environment?: string; otp?: string; name?: strin
 export async function onboard(db: Db, companyId: string, b: OnboardInput): Promise<string> {
   const env = (['sandbox', 'simulation', 'production'] as const).find((e) => e === b.environment) ?? bad('Choose where to connect.', 'err.format');
   if (env === 'production' && !(await productionAllowedFor(db, companyId))) bad('Connecting to ZATCA Production is switched off on this site. Use Simulation to test.', 'err.einvProdOff');
+  // The onboarding order: the data migration first, then ZATCA, then the final report and go-live. A company that has not started its migration
+  // cannot open a Production connection (its opening figures and invoice numbers would not be settled yet).
+  if (env === 'production') {
+    const g = (await db.query('SELECT status FROM go_live WHERE company_id = $1', [companyId])).rows[0];
+    if (!g) bad('Start the data migration first (Ledger > Migration and go-live). ZATCA Production is connected after the data is in and before the final Migration Report.', 'err.einvNeedMigration');
+  }
   const otp = text(b.otp, 10) ?? bad('Enter the one-time password from the Fatoora portal.', 'err.einvOtp');
   if (!/^\d{6}$/.test(otp)) bad('The one-time password has 6 digits.', 'err.einvOtp');
   const co = await company(db, companyId);

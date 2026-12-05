@@ -107,7 +107,7 @@ function ProductionAccess() {
   if (p.error) return <ErrorNote error={p.error} onRetry={p.reload} />;
   if (!p.data) return <Loading />;
   const set = async (c: ProdRow, allowed: boolean) => {
-    if (allowed && !window.confirm(t('od.prodSure', { name: c.companyName }))) return;
+    if (!allowed && !window.confirm(t('od.prodSure', { name: c.companyName }))) return;
     setBusy(true); setErr(undefined);
     try { await api(`/api/owner/einvoicing/${c.companyId}/production`, { body: { allowed } }); p.reload(); } catch (e) { setErr(e); } finally { setBusy(false); }
   };

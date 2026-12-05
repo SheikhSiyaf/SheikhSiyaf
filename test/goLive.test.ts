@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { as, owner, seed, sale, type Fixture } from './helpers.js';
 import * as G from '../src/books/goLiveService.js';
+import * as E from '../src/books/einvoiceService.js';
 import * as Imp from '../src/books/importService.js';
 import { postEntry, reverseEntry } from '../src/ledger/ledger.js';
 
@@ -102,5 +103,32 @@ describe('Sign-off and going live', () => {
     expect((await as(f.partner, (db) => G.status(db, f.b.id))).state).toBe('not_started');
     expect((await owner.query('SELECT count(*)::int AS n FROM periods WHERE company_id = $1 AND locked_at IS NOT NULL', [f.b.id])).rows[0].n).toBe(0);
     expect((await as(f.staff, (db) => db.query('SELECT 1 FROM go_live WHERE company_id = $1', [f.b.id]))).rows).toHaveLength(0);
+  });
+});
+
+describe('ZATCA is part of the onboarding order (data first, then ZATCA, then the final report)', () => {
+  it('where Production is available, a Saudi VAT-registered company cannot pass the Migration Report without an active Production device; elsewhere the report is as before', async () => {
+    const co = (await owner.query(`SELECT country, vat_status::text AS vs FROM companies WHERE id = $1`, [f.a.id])).rows[0];
+    expect(co).toMatchObject({ country: 'SA', vs: 'registered' });
+    // (this company's migration already exists from the tests above; the report is worked out from the books and the devices at any time)
+    // host switch off (a demo or test site): ZATCA is not asked for
+    let r = await as(f.partner, (db) => G.report(db, f.a.id));
+    expect(r.zatca).toEqual({ required: false, connected: false });
+    expect(r.problems).not.toContain('golive.p.zatca');
+    E.configureEInvoicing({ allowProduction: true });
+    try {
+      r = await as(f.partner, (db) => G.report(db, f.a.id));
+      expect(r.zatca).toEqual({ required: true, connected: false });
+      expect(r.problems).toContain('golive.p.zatca');
+      await owner.query(`INSERT INTO einvoice_devices (company_id, environment, name, serial, branch, status, private_key_enc, csr, created_by)
+        VALUES ($1, 'production', 'EGS-Test', 'serial-1', 'Main', 'compliance', 'x', 'x', $2)`, [f.a.id, f.partner]);   // a new device always starts as 'compliance'
+      await owner.query(`UPDATE einvoice_devices SET status = 'active', production_token = 't', production_secret_enc = 's' WHERE company_id = $1 AND name = 'EGS-Test'`, [f.a.id]);
+      r = await as(f.partner, (db) => G.report(db, f.a.id));
+      expect(r.zatca).toEqual({ required: true, connected: true });
+      expect(r.problems).not.toContain('golive.p.zatca');
+    } finally {
+      E.configureEInvoicing({ allowProduction: false });
+      await owner.query(`DELETE FROM einvoice_devices WHERE company_id = $1`, [f.a.id]).catch(() => undefined);
+    }
   });
 });

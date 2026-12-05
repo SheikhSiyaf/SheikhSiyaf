@@ -7,6 +7,7 @@ import { fromMinor, toMinor } from '../money.js';
 import { trialBalance } from '../ledger/ledger.js';
 import { contactBalances } from './ledgerService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { productionAllowed } from './einvoiceService.js';
 
 const bad = (message: string, key: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -21,6 +22,8 @@ export interface Report {
   trial: { debit: string; credit: string; balanced: boolean; accounts: number };
   receivables: { ledger: string; customers: string; agrees: boolean };
   payables: { ledger: string; suppliers: string; agrees: boolean };
+  /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
+  zatca: { required: boolean; connected: boolean };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   problems: string[];
   ok: boolean;
@@ -28,6 +31,14 @@ export interface Report {
 
 async function row(db: Db, companyId: string) {
   return (await db.query('SELECT * FROM go_live WHERE company_id = $1', [companyId])).rows[0] ?? null;
+}
+
+/** The onboarding order is: migrate the data, connect ZATCA Production, then the final Migration Report and sign-off. Where Production is available on
+ *  this site, a Saudi VAT-registered company is not ready to go live without an active Production device. */
+async function zatcaState(db: Db, companyId: string): Promise<{ required: boolean; connected: boolean }> {
+  const c = (await db.query(`SELECT country, vat_status::text AS vs FROM companies WHERE id = $1`, [companyId])).rows[0];
+  const connected = (await db.query(`SELECT 1 FROM einvoice_devices WHERE company_id = $1 AND environment = 'production' AND status = 'active' LIMIT 1`, [companyId])).rows.length > 0;
+  return { required: Boolean(productionAllowed() && c?.country === 'SA' && c?.vs === 'registered'), connected };
 }
 
 export async function report(db: Db, companyId: string): Promise<Report> {
@@ -56,12 +67,13 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     trial: { debit: fromMinor(debit), credit: fromMinor(credit), balanced: debit === credit, accounts: tb.length },
     receivables: { ledger: fromMinor(recv), customers: fromMinor(customers), agrees: recv === customers },
     payables: { ledger: fromMinor(pay), suppliers: fromMinor(suppliers), agrees: pay === suppliers },
-    counts, problems: [], ok: false,
+    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false,
   };
   if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');
   if (!r.receivables.agrees) r.problems.push('golive.p.receivables');
   if (!r.payables.agrees) r.problems.push('golive.p.payables');
+  if (r.zatca.required && !r.zatca.connected) r.problems.push('golive.p.zatca');
   r.ok = r.problems.length === 0;
   return r;
 }
@@ -83,6 +95,7 @@ export async function status(db: Db, companyId: string) {
   steps.push({ key: 'contacts', done: Boolean(facts.contacts), where: ['Ledger', 'import-data'] });
   steps.push({ key: 'opening', done: Boolean(facts.opening), where: ['Ledger', 'import-data'] });
   steps.push({ key: 'open_documents', done: Boolean(facts.docs), where: ['Ledger', 'import-data'] });
+  if (rep?.zatca?.required || (live && (g?.report as Report | null)?.zatca?.required)) steps.push({ key: 'zatca', done: Boolean(rep?.zatca?.connected), where: ['Sales', 'e-invoicing'] });
   steps.push({ key: 'report', done: Boolean(rep?.ok) || submitted, where: null });
   steps.push({ key: 'signoff', done: live, where: null });
   const target = day(g?.target_date);

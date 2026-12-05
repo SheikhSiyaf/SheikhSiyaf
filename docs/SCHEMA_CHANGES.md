@@ -920,3 +920,10 @@ An account can sit under a parent account of the same type, up to three levels. 
 |---|---|
 | Function `owner_einvoice_companies()` (SECURITY DEFINER, owner only, read only) lists active Saudi companies with their firm, whether e-invoicing is on, whether the owner has allowed Production, and the count of active devices in Simulation and in Production | 0105 added the per-company switch (`set_einvoice_production_allowed`) but nothing in the app let the owner use it. This is the list behind the new owner screen. |
 | No table or column change; no change to row-level security, journal entries or the audit trigger | The change of the switch itself is written to the audit log by the existing trigger on `einvoice_settings`. |
+
+## 0110 ZATCA Production open by default
+
+| Change | Why |
+|---|---|
+| `einvoice_settings.production_allowed` now defaults to true, and every existing row is set to true; the trigger `before_einvoice_settings_change` now refuses a company's own people only when they try to INSERT a stopped row or to change the value; `owner_einvoice_companies()` treats a company with no row as open | The owner decided Production is open for every company. The host switch `ZATCA_PRODUCTION` is the one gate; the owner's per-company switch (0105) is now a way to stop one company. |
+| No change to journal entries, row-level security or the audit trigger | Changes to the switch are still in the audit log. |

@@ -101,6 +101,30 @@ describe('Issuing an invoice through the screens', () => {
   });
 });
 
+describe('A discount on an invoice', () => {
+  it('a line discount and a document discount come off before VAT, and the ledger posts the discounted figures', async () => {
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, 'Browser check, discounted plate', '2', '150.00');
+    await page.locator('.dl-disc input').first().fill('10%');       // 300.00 less 10% = 270.00
+    await page.locator('#doc-discount').fill('20');                  // and 20.00 off the document = 250.00
+    await page.waitForTimeout(700);
+    const totals = await page.locator('.totals').innerText();
+    expect(totals).toContain('250.00');     // net
+    expect(totals).toContain('37.50');      // 15% VAT on the discounted net
+    expect(totals).toContain('287.50');
+    expect(await page.locator('#doc-discount-total').innerText()).toContain('50.00');
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    await page.waitForTimeout(2000);
+    const id = await newestDoc('invoice');
+    expect((await call(page, `/api/documents/${id}/issue`, {})).status).toBe(200);
+    const ls = await entryLines(id);
+    expect(ls.find((l) => l.code === '1100')?.d).toBe('287.50');
+    expect(ls.find((l) => l.code === '4000')?.c).toBe('250.00');
+  });
+});
+
 describe('An invoice written in another currency', () => {
   it('shows what it will post in the company currency before it is issued, and says so once issued', async () => {
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });

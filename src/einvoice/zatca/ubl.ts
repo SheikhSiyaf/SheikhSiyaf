@@ -106,6 +106,8 @@ export function invoiceXml(d: EInvoiceData, chain: Chain, qr?: string, signature
       el('cbc:ID', null, String(l.no)),
       el('cbc:InvoicedQuantity', { unitCode: 'PCE' }, l.quantity),
       el('cbc:LineExtensionAmount', amt(cur), l.net),
+      // A discount is a line allowance (BG-27): the price stays the full price and the allowance is taken off it, so quantity x price - allowance = the line net (BR-CO-04 arithmetic).
+      l.discount && Number(l.discount) > 0 && el('cac:AllowanceCharge', null, el('cbc:ChargeIndicator', null, 'false'), el('cbc:AllowanceChargeReason', null, 'Discount'), el('cbc:Amount', amt(cur), l.discount)),
       el('cac:TaxTotal', null, el('cbc:TaxAmount', amt(cur), l.vat), el('cbc:RoundingAmount', amt(cur), addMoney(l.net, l.vat))),
       el('cac:Item', null, el('cbc:Name', null, text(l.description)), category(l.vatCode, l.vatRate, 'cac:ClassifiedTaxCategory')),
       el('cac:Price', null, el('cbc:PriceAmount', amt(cur), l.unitPrice)))),

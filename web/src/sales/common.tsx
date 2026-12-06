@@ -17,6 +17,7 @@ export interface DocRow {
   id: string; type: DocType; status: string; state: string; number: string | null; einvoiceFlag?: 'not_cleared' | 'rejected' | null; contactId: string; contactName: string; contactNameAr: string | null;
   issueDate: string; supplyDate?: string | null; supplyFrom?: string | null; supplyTo?: string | null; dueDate: string | null; reference: string | null; notes: string | null; originalId: string | null; journalEntryId: string | null;
   netTotal: string; vatTotal: string; grossTotal: string; amountDue: string;
+  discountPct?: string | null; discountAmount?: string | null;
   /** Written in another currency (0058): the code, the rate, and the totals as written. The totals above are always
    *  in the company's own currency, which is what the ledger and every report hold. */
   currency?: string | null; fxRate?: string | null; fxNetTotal?: string | null; fxVatTotal?: string | null;
@@ -28,6 +29,8 @@ export interface DocLine {
   accountNameAr: string | null; costCentreId: string | null; costCentre: string | null; costCentreAr: string | null; vatCode: string; vatRate: string; net: string; vat: string;
   /** The price and amounts as written, when the document is in another currency (0058). */
   fxUnitPrice?: string | null; fxNet?: string | null; fxVat?: string | null;
+  /** Discounts (0125): the line's own (a percentage when one was typed, and its amount) and its share of the document discount. */
+  discountPct?: string | null; discountAmount?: string | null; docDiscount?: string | null;
 }
 export interface DocDetail extends DocRow {
   lines: DocLine[];

@@ -8,7 +8,9 @@ export interface EParty {
   street?: string | null; building?: string | null; district?: string | null; city?: string | null; postalCode?: string | null; country: string;
   email?: string | null;
 }
-export interface ELine { no: number; description: string; quantity: string; unitPrice: string; net: string; vat: string; vatCode: VatCode; vatRate: string }
+export interface ELine { no: number; description: string; quantity: string; unitPrice: string; net: string; vat: string; vatCode: VatCode; vatRate: string;
+  /** The whole discount taken off this line (its own plus its share of the document discount), written as an allowance; absent or 0 when there is none. */
+  discount?: string }
 export interface EInvoiceData {
   number: string;
   uuid: string;

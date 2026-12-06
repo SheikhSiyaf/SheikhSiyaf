@@ -9,7 +9,7 @@ import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
-  addDays, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
+  addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
   numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
   type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine, type VatCode,
 } from './documents.js';
@@ -133,6 +133,8 @@ export interface DocumentInput {
    *  it is worth. Line unit prices are then read in that currency. Empty, or the company's own code, means an
    *  ordinary document and nothing changes. */
   currency?: string | null; fxRate?: string | null;
+  /** A discount on the whole document (0125): a percentage ("5") or an amount ("50.00"), shared over the lines before VAT. */
+  discountPct?: string | null; discountAmount?: string | null;
 }
 
 /** The currency a document or payment is written in, or null for the company's own (0058). */
@@ -161,7 +163,8 @@ function priceAll(lines: LineInput[] | undefined, vatRate: string): PricedLine[]
     if (!VAT_CODES.includes(l.vatCode)) bad(`Line ${i + 1}: choose the VAT treatment.`, 'err.lineVat');
     try {
       return priceLine({ ...l, description: String(l.description).trim() }, vatRate);
-    } catch {
+    } catch (e) {
+      if ((e as Error).message === 'discount') return bad(`Line ${i + 1}: the discount must be between 0 and the value of the line, as a percentage or an amount, not both.`, 'err.lineDiscount');
       return bad(`Line ${i + 1}: quantity must be more than 0 and the price a number with up to 2 decimals.`, 'err.lineNumbers');
     }
   });
@@ -195,7 +198,17 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   const rateScaled = currency ? ratePart(d.fxRate) : null;
   // Each set of figures is a document in its own right, so each gets ZATCA's rounding: the VAT of a category is
   // worked out on that category's net total, not added up from rounded line amounts (0059).
-  const written = roundVatByCategory(priceAll(d.lines, company.vatRate));
+  let priced = priceAll(d.lines, company.vatRate);
+  try {
+    priced = applyDocumentDiscount(priced, { pct: d.discountPct, amount: d.discountAmount }, company.vatRate);
+  } catch {
+    bad('The discount on the document must be between 0 and the value of the document, as a percentage or an amount, not both.', 'err.docDiscount');
+  }
+  const docDiscountTotal = priced.reduce((a, l) => a + l.docDiscount, 0n);
+  const hasDiscount = docDiscountTotal > 0n || priced.some((l) => l.lineDiscount > 0n);
+  if (currency && hasDiscount) bad('Discounts are not available on a document in another currency yet.', 'err.discountFx');
+  if (isExpense && hasDiscount) bad('An expense is recorded as paid: enter the amount actually paid.', 'err.discountExpense');
+  const written = roundVatByCategory(priced);
   const lines = rateScaled ? roundVatByCategory(written.map((l) => convertLine(l, rateScaled, company.vatRate))) : written;
   const totals = documentTotals(lines);
   const fxTotals = currency ? documentTotals(written) : null;
@@ -204,22 +217,23 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
     isExpense ? d.payee?.trim() || null : null, isExpense ? d.paidFromAccountId || null : null,
     currency, rateScaled ? rateToString(rateScaled) : null,
     fxTotals ? fromMinor(fxTotals.net) : null, fxTotals ? fromMinor(fxTotals.vat) : null, fxTotals ? fromMinor(fxTotals.gross) : null,
-    isZatcaType(type) ? d.supplyDate || null : null, isZatcaType(type) ? d.supplyFrom || null : null, isZatcaType(type) ? d.supplyTo || null : null];
+    isZatcaType(type) ? d.supplyDate || null : null, isZatcaType(type) ? d.supplyFrom || null : null, isZatcaType(type) ? d.supplyTo || null : null,
+    documentDiscountPct(d.discountPct), fromMinor(docDiscountTotal)];
   let docId = id;
   if (docId) {
     const { rowCount } = await db.query(
       `UPDATE documents SET contact_id=$2, issue_date=$3, due_date=$4, reference=$5, notes=$6, net_total=$7, vat_total=$8, gross_total=$9,
          payee=$10, paid_from_account_id=$11, currency=$12, fx_rate=$13, fx_net_total=$14, fx_vat_total=$15, fx_gross_total=$16,
-         supply_date=$17, supply_from=$18, supply_to=$19
-       WHERE id = $1 AND company_id = $20 AND status = 'draft'`, [docId, ...head, companyId]);
+         supply_date=$17, supply_from=$18, supply_to=$19, discount_pct=$20, discount_amount=$21
+       WHERE id = $1 AND company_id = $22 AND status = 'draft'`, [docId, ...head, companyId]);
     if (!rowCount) bad('Only drafts can be changed.', 'err.notDraft');
     await db.query('DELETE FROM document_lines WHERE document_id = $1', [docId]);
   } else {
     if (!d.type || !['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'expense', 'claim', 'purchase_order'].includes(d.type)) bad('Choose the document type.', 'err.format');
     const { rows } = await db.query(
       `INSERT INTO documents (company_id, type, contact_id, issue_date, due_date, reference, notes, net_total, vat_total, gross_total,
-         payee, paid_from_account_id, currency, fx_rate, fx_net_total, fx_vat_total, fx_gross_total, supply_date, supply_from, supply_to, original_id, recurring_id, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, app_user_id()) RETURNING id`,
+         payee, paid_from_account_id, currency, fx_rate, fx_net_total, fx_vat_total, fx_gross_total, supply_date, supply_from, supply_to, discount_pct, discount_amount, original_id, recurring_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, app_user_id()) RETURNING id`,
       [companyId, d.type, ...head, d.originalId || null, isExpense ? d.recurringId || null : null]);
     docId = rows[0].id as string;
   }
@@ -228,9 +242,10 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
     const w = currency ? written[i]! : null;
     await db.query(
       `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate,
-         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount, discount_pct, discount_amount, doc_discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [docId, n++, l.description, l.quantity, l.unitPrice, l.accountId, l.costCentreId || null, l.vatCode, l.vatRate, fromMinor(l.net), fromMinor(l.vat),
-       w ? w.unitPrice : null, w ? fromMinor(w.net) : null, w ? fromMinor(w.vat) : null]);
+       w ? w.unitPrice : null, w ? fromMinor(w.net) : null, w ? fromMinor(w.vat) : null,
+       l.discountPct ?? null, fromMinor(l.lineDiscount), fromMinor(l.docDiscount)]);
   }
   return docId!;
 }
@@ -241,12 +256,26 @@ async function lockDoc(db: Db, id: string) {
   return rows[0] ?? notFound();
 }
 
+/** A stored line as the input for a copy of its document: the same prices AND the same line discount (the percentage when one was typed). */
+function copyLine(l: PricedLine): LineInput {
+  const { description, quantity, unitPrice, accountId, costCentreId, vatCode } = l;
+  return { description, quantity, unitPrice, accountId, costCentreId, vatCode,
+    discountPct: l.discountPct && Number(l.discountPct) > 0 ? l.discountPct : null, discountAmount: l.discountPct && Number(l.discountPct) > 0 ? null : fromMinor(l.lineDiscount) };
+}
+/** The discount on a whole document, as input for a copy of it. */
+const copyDiscount = (q: { discount_pct: string | null; discount_amount: string }) =>
+  q.discount_pct && Number(q.discount_pct) > 0 ? { discountPct: q.discount_pct, discountAmount: null } : { discountPct: null, discountAmount: q.discount_amount };
+
 async function storedLines(db: Db, docId: string): Promise<PricedLine[]> {
   const { rows } = await db.query(
     `SELECT description, quantity::text, unit_price::text AS "unitPrice", account_id AS "accountId", cost_centre_id AS "costCentreId",
-            vat_code AS "vatCode", vat_rate::text AS "vatRate", net_amount::text AS net, vat_amount::text AS vat
+            vat_code AS "vatCode", vat_rate::text AS "vatRate", net_amount::text AS net, vat_amount::text AS vat,
+            discount_pct::text AS "discountPct", discount_amount::text AS "discountAmount", doc_discount::text AS "docDiscount"
      FROM document_lines WHERE document_id = $1 ORDER BY line_no`, [docId]);
-  return rows.map((r) => ({ ...r, net: toMinor(r.net), vat: toMinor(r.vat) }));
+  return rows.map((r) => {
+    const net = toMinor(r.net), lineDiscount = toMinor(r.discountAmount), docDiscount = toMinor(r.docDiscount);
+    return { ...r, net, vat: toMinor(r.vat), lineDiscount, docDiscount, gross: net + lineDiscount + docDiscount };
+  });
 }
 
 /**
@@ -264,7 +293,7 @@ async function fixVatRounding(db: Db, docId: string, lines: PricedLine[]): Promi
     `SELECT l.line_no AS "lineNo", l.fx_net_amount::text AS net, l.fx_vat_amount::text AS vat, l.vat_code AS "vatCode", l.vat_rate::text AS "vatRate"
      FROM document_lines l WHERE l.document_id = $1 AND l.fx_net_amount IS NOT NULL ORDER BY l.line_no`, [docId])).rows;
   const fxFixed = fx.length
-    ? roundVatByCategory(fx.map((r) => ({ description: '', quantity: '1', unitPrice: '0', accountId: '', vatCode: r.vatCode, vatRate: r.vatRate, net: toMinor(r.net), vat: toMinor(r.vat) })))
+    ? roundVatByCategory(fx.map((r) => ({ description: '', quantity: '1', unitPrice: '0', accountId: '', vatCode: r.vatCode, vatRate: r.vatRate, net: toMinor(r.net), vat: toMinor(r.vat), gross: toMinor(r.net), lineDiscount: 0n, docDiscount: 0n })))
     : [];
   const fxChanged = fxFixed.some((l, i) => l.vat !== toMinor(fx[i]!.vat));
   if (!changed && !fxChanged) return lines;
@@ -349,11 +378,10 @@ export async function convertQuotation(db: Db, id: string): Promise<string> {
   if (q.type !== 'quotation' || !['sent', 'accepted'].includes(q.status)) bad('Send or accept the quotation first.', 'err.quoteNotSent');
   const company = await companyInfo(db, q.company_id);
   const terms = (await getContact(db, q.contact_id)).paymentTermsDays ?? company.paymentTermsDays;
-  const lines = (await storedLines(db, id)).map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode }) =>
-    ({ description, quantity, unitPrice, accountId, costCentreId, vatCode }));
+  const lines = (await storedLines(db, id)).map(copyLine);
   const newId = await saveDraft(db, q.company_id, {
     type: 'invoice', contactId: q.contact_id, issueDate: today(), dueDate: addDays(today(), terms), reference: q.number, notes: q.notes,
-    originalId: q.id, lines,
+    originalId: q.id, lines, ...copyDiscount(q),
   });
   await db.query(`UPDATE documents SET status = 'invoiced' WHERE id = $1`, [id]);
   return newId;
@@ -365,10 +393,9 @@ export async function convertPurchaseOrder(db: Db, id: string): Promise<string> 
   if (o.type !== 'purchase_order' || !['sent', 'received'].includes(o.status)) bad('Send the purchase order first.', 'err.poNotSent');
   const company = await companyInfo(db, o.company_id);
   const terms = (await getContact(db, o.contact_id)).paymentTermsDays ?? company.paymentTermsDays;
-  const lines = (await storedLines(db, id)).map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode }) =>
-    ({ description, quantity, unitPrice, accountId, costCentreId, vatCode }));
+  const lines = (await storedLines(db, id)).map(copyLine);
   const newId = await saveDraft(db, o.company_id, {
-    type: 'bill', contactId: o.contact_id, issueDate: today(), dueDate: addDays(today(), terms), reference: o.number, notes: o.notes, originalId: o.id, lines,
+    type: 'bill', contactId: o.contact_id, issueDate: today(), dueDate: addDays(today(), terms), reference: o.number, notes: o.notes, originalId: o.id, lines, ...copyDiscount(o),
   });
   await db.query(`UPDATE documents SET status = 'billed' WHERE id = $1`, [id]);
   return newId;
@@ -390,11 +417,10 @@ export async function createDebit(db: Db, id: string): Promise<string> {
 export async function createCredit(db: Db, id: string): Promise<string> {
   const o = await lockDoc(db, id);
   if (!['invoice', 'bill'].includes(o.type) || o.status !== 'issued') bad('Only issued invoices and bills can be credited.', 'err.notIssued');
-  const lines = (await storedLines(db, id)).map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode }) =>
-    ({ description, quantity, unitPrice, accountId, costCentreId, vatCode }));
+  const lines = (await storedLines(db, id)).map(copyLine);
   return saveDraft(db, o.company_id, {
     type: o.type === 'invoice' ? 'credit_note' : 'supplier_credit', contactId: o.contact_id, issueDate: today(), dueDate: null,
-    reference: o.number, originalId: o.id, lines,
+    reference: o.number, originalId: o.id, lines, ...copyDiscount(o),
   });
 }
 
@@ -412,6 +438,7 @@ const DOC_COLS = `d.id, d.company_id AS "companyId", d.type, d.status, d.number,
   person_name(d.submitted_by) AS "submittedByName", person_name(d.decided_by) AS "decidedByName", d.issue_date::text AS "issueDate", d.due_date::text AS "dueDate", d.supply_date::text AS "supplyDate", d.supply_from::text AS "supplyFrom", d.supply_to::text AS "supplyTo", d.reference, d.notes,
   d.original_id AS "originalId", d.journal_entry_id AS "journalEntryId",
   d.net_total::text AS "netTotal", d.vat_total::text AS "vatTotal", d.gross_total::text AS "grossTotal",
+  d.discount_pct::text AS "discountPct", d.discount_amount::text AS "discountAmount",
   d.currency, d.fx_rate::text AS "fxRate", d.fx_net_total::text AS "fxNetTotal", d.fx_vat_total::text AS "fxVatTotal",
   d.fx_gross_total::text AS "fxGrossTotal", document_fx_due(d.id)::numeric(18,2)::text AS "fxAmountDue",
   document_amount_due(d.id)::numeric(18,2)::text AS "amountDue", d.created_at AS "createdAt", d.issued_at AS "issuedAt"`;
@@ -448,6 +475,7 @@ export async function getDocument(db: Db, id: string) {
             a.code AS "accountCode", a.name AS "accountName", a.name_ar AS "accountNameAr", l.cost_centre_id AS "costCentreId",
             cc.name AS "costCentre", cc.name_ar AS "costCentreAr", l.vat_code AS "vatCode", l.vat_rate::text AS "vatRate",
             l.net_amount::text AS net, l.vat_amount::text AS vat, l.fx_unit_price::text AS "fxUnitPrice",
+            l.discount_pct::text AS "discountPct", l.discount_amount::text AS "discountAmount", l.doc_discount::text AS "docDiscount",
             l.fx_net_amount::text AS "fxNet", l.fx_vat_amount::text AS "fxVat"
      FROM document_lines l JOIN accounts a ON a.id = l.account_id LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
      WHERE l.document_id = $1 ORDER BY l.line_no`, [id]);
@@ -797,7 +825,7 @@ export async function addHistoryDocument(db: Db, companyId: string, o: HistoryDo
     `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, vat_code, vat_rate, net_amount, vat_amount)
      VALUES ($1, 1, $2, '1', $3, $4, $5, $6, $3, $7)`,
     [id, description, fromMinor(net), o.accountId, code, vat > 0n ? company.vatRate : '0', fromMinor(vat)]);
-  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, vatCode: code, vatRate: vat > 0n ? company.vatRate : '0', net, vat };
+  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, vatCode: code, vatRate: vat > 0n ? company.vatRate : '0', net, vat, gross: net, lineDiscount: 0n, docDiscount: 0n };
   const who = o.contactId ? (await getContact(db, o.contactId)).name : String(o.payee ?? '').trim();
   const entryId = await postEntry(db, {
     companyId, entryDate: o.issueDate, memo: `${number} · ${who}`, sourceType: type, sourceId: id,

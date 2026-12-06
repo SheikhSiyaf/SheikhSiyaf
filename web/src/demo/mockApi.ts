@@ -13,7 +13,7 @@ import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import {
-  addDays, AGE_BUCKETS, ageBucket, nextOccurrence, type Frequency, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit, numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf,
+  addDays, AGE_BUCKETS, ageBucket, nextOccurrence, type Frequency, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit, numberPrefix, postingFor, postingForPayment, applyDocumentDiscount, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf,
   type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine,
 } from '../../../src/books/documents.ts';
 import { autoAllocate, netFromGross, milliToString, quantityToMilli } from '../../../src/books/documents.ts';
@@ -443,7 +443,11 @@ function saveDraftM(companyId: string, b: Record<string, unknown>, id?: string):
   if (dueDate && dueDate < issueDate) fail(400, 'The due date cannot be before the document date.', 'err.dueDate');
   // ZATCA rounding (0059): a VAT category's tax amount is rounded once on the document, not added up from rounded
   // line amounts. roundVatByCategory copies each line, so the mock's own line id survives.
-  const written = roundVatByCategory(priceLinesM(companyId, sideOf(type), b.lines as LineInput[])) as (PricedLine & { id: string })[];
+  let priced0 = priceLinesM(companyId, sideOf(type), b.lines as LineInput[]);
+  // A discount on the whole document (0125) is shared over the lines before VAT, as the server does.
+  try { priced0 = applyDocumentDiscount(priced0, { pct: b.discountPct as string | null, amount: b.discountAmount as string | null }, db.companies.find((c) => c.id === companyId)!.vatRate) as typeof priced0; }
+  catch { fail(400, 'The discount on the document must be between 0 and the value of the document, as a percentage or an amount, not both.', 'err.docDiscount'); }
+  const written = roundVatByCategory(priced0) as (PricedLine & { id: string })[];
   // Another currency (0058): the prices were typed in that currency, so the lines that post are the converted ones.
   const company = db.companies.find((c) => c.id === companyId)!;
   let currency: string | null = null;
@@ -518,7 +522,7 @@ function openingDocM(companyId: string, type: 'invoice' | 'bill', v: Record<stri
   const sys = sysAccts(companyId);
   const id = uid();
   const line = { id: uid(), description: `Opening balance · ${number}`, quantity: '1', unitPrice: s(amount!),
-    accountId: equity.id, costCentreId: null, vatCode: 'out_of_scope' as const, vatRate: '0', net: amount!, vat: 0n };
+    accountId: equity.id, costCentreId: null, vatCode: 'out_of_scope' as const, vatRate: '0', net: amount!, vat: 0n, gross: amount!, lineDiscount: 0n, docDiscount: 0n };
   const entry = type === 'invoice'
     ? [{ accountId: sys.receivables, costCentreId: null, debit: amount!, credit: 0n }, { accountId: equity.id, costCentreId: null, debit: 0n, credit: amount! }]
     : [{ accountId: equity.id, costCentreId: null, debit: amount!, credit: 0n }, { accountId: sys.payables, costCentreId: null, debit: 0n, credit: amount! }];
@@ -543,7 +547,7 @@ function quoteStatusM(id: string, status: string) {
   d.status = status;
   crmQuoteSync(d.id, status);
 }
-const copyLines = (d: MDoc) => d.lines.map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode }) => ({ description, quantity, unitPrice, accountId, costCentreId, vatCode }));
+const copyLines = (d: MDoc) => d.lines.map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode, lineDiscount, docDiscount }) => ({ description, quantity, unitPrice, accountId, costCentreId, vatCode, discountAmount: s(lineDiscount + docDiscount) }));
 function convertM(id: string) {
   const q = docOf(id); canPostIn(q.companyId);
   if (q.type !== 'quotation' || !['sent', 'accepted'].includes(q.status)) fail(400, 'Send or accept the quotation first.', 'err.quoteNotSent');
@@ -1895,7 +1899,7 @@ const routes: [string, RegExp, Handler][] = [
     return { ...docRow(d), contact: c, seller: { ...sellerOf(co), originalNumber: sdb.docs.find((o) => o.id === d.originalId)?.number ?? null }, issuedAt: d.journalEntryId ? db.entries.find((e) => e.id === d.journalEntryId)?.createdAt ?? null : null,
       lines: d.lines.map((l, i) => { const a = db.accounts.find((x) => x.id === l.accountId)!; const cc = db.costCentres.find((x) => x.id === l.costCentreId);
         return { id: l.id, lineNo: i + 1, description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, accountId: a.id, accountCode: a.code, accountName: a.name, accountNameAr: a.nameAr,
-          costCentreId: l.costCentreId ?? null, costCentre: cc?.name ?? null, costCentreAr: cc?.nameAr ?? null, vatCode: l.vatCode, vatRate: l.vatRate, net: s(l.net), vat: s(l.vat),
+          costCentreId: l.costCentreId ?? null, costCentre: cc?.name ?? null, costCentreAr: cc?.nameAr ?? null, vatCode: l.vatCode, vatRate: l.vatRate, net: s(l.net), vat: s(l.vat), discountPct: l.discountPct ?? null, discountAmount: s(l.lineDiscount), docDiscount: s(l.docDiscount),
           fxUnitPrice: d.written?.[i]?.unitPrice ?? null, fxNet: d.written?.[i] ? s(d.written[i]!.net) : null, fxVat: d.written?.[i] ? s(d.written[i]!.vat) : null }; }),
       payments: sdb.payments.filter((p) => p.allocations.some((a) => a.documentId === d.id)).map((p) => {
         const a = p.allocations.find((x) => x.documentId === d.id)!;
@@ -4211,7 +4215,7 @@ function einvData(d: MDoc): EInvoiceData {
   return { number: d.number ?? '', uuid: uid(), type: d.type === 'credit_note' ? 'credit_note' : d.type === 'debit_note' ? 'debit_note' : 'invoice', issueDate: d.issueDate, issueTime: new Date().toISOString().slice(11, 19), supplyDate: d.issueDate,
     dueDate: d.dueDate, currency: d.currency ?? co.currency, vatTotalInTaxCurrency: d.currency ? s(t.vat) : null, buyer,
     seller: { name: co.name, vatNumber: co.vatNumber, crNumber: co.crNumber, street: st.street ?? co.fields.address ?? '', building: st.buildingNumber, district: st.district, city: co.city, postalCode: st.postalCode, country: co.country },
-    lines: (d.written ?? d.lines).map((l, i) => ({ no: i + 1, description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, net: s(l.net), vat: s(l.vat), vatCode: l.vatCode, vatRate: l.vatRate })),
+    lines: (d.written ?? d.lines).map((l, i) => ({ no: i + 1, description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, net: s(l.net), vat: s(l.vat), vatCode: l.vatCode, vatRate: l.vatRate, ...(l.lineDiscount + l.docDiscount > 0n ? { discount: s(l.lineDiscount + l.docDiscount) } : {}) })),
     netTotal: s(fxT.net), vatTotal: s(fxT.vat), grossTotal: s(fxT.gross), original: orig ? { number: orig.number ?? '', issueDate: orig.issueDate } : null,
     reason: d.type === 'credit_note' ? (d.notes || 'Correction of the invoice') : null, paymentMeans: '30',
     exemption: { zero: { code: st.zeroReasonCode, text: st.zeroReason }, exempt: { code: st.exemptReasonCode, text: st.exemptReason }, out_of_scope: { code: 'VATEX-SA-OOS', text: st.oosReason } } };

@@ -39,6 +39,9 @@ export interface LineInput {
   accountId: string;
   costCentreId?: string | null;
   vatCode: VatCode;
+  /** A discount on this line, either a percentage of it ("10") or an amount ("25.00"), never both (0125). */
+  discountPct?: string | null;
+  discountAmount?: string | null;
 }
 
 export interface PricedLine extends LineInput {
@@ -47,6 +50,10 @@ export interface PricedLine extends LineInput {
   vatRate: string;
   net: Minor;
   vat: Minor;
+  /** quantity x price before any discount; the line's own discount; and its share of the document discount (0125). net = gross - lineDiscount - docDiscount. */
+  gross: Minor;
+  lineDiscount: Minor;
+  docDiscount: Minor;
 }
 
 // ------------------------------------------------------------------ another currency (0058)
@@ -83,15 +90,74 @@ export function foreignCurrency(given: string | null | undefined, companyCurrenc
   return c;
 }
 
-/** Net = quantity x price, VAT = net x rate; each rounded half away from zero to 2 decimals. */
+const PCT_SCALE = 1_000_000n;   // a percentage carries 4 decimals: 100% = 1,000,000
+/** "10", "12.5" -> millionths of the whole (0 to 100%). */
+export function pctToScaled(p: string): bigint {
+  const m = /^(\d{1,3})(?:\.(\d{1,4}))?$/.exec(String(p).trim());
+  if (!m) throw new Error('discount');
+  const v = BigInt(m[1]!) * 10_000n + BigInt((m[2] ?? '').padEnd(4, '0'));
+  if (v > 100n * 10_000n) throw new Error('discount');
+  return v;
+}
+const given = (v: string | null | undefined) => (v === null || v === undefined || String(v).trim() === '' ? null : String(v).trim());
+const pctString = (v: bigint) => `${v / 10_000n}.${(v % 10_000n).toString().padStart(4, '0')}`;
+
+/** Net = quantity x price less the line's discount, VAT = net x rate; each rounded half away from zero to 2 decimals. */
 export function priceLine(l: LineInput, companyVatRate: string): PricedLine {
   const qty = quantityToMilli(l.quantity);
   const price = toMinor(String(l.unitPrice).trim() || '0');
   if (price < 0n) throw new Error('price');
-  const net = divRoundHalfUp(qty * price, 1000n);
+  const gross = divRoundHalfUp(qty * price, 1000n);
+  const pct = given(l.discountPct), amt = given(l.discountAmount);
+  if (pct !== null && amt !== null && (pctToScaled(pct) > 0n && toMinor(amt) > 0n)) throw new Error('discount');
+  let lineDiscount = 0n, shownPct: string | null = null;
+  if (pct !== null && pctToScaled(pct) > 0n) { const sc = pctToScaled(pct); lineDiscount = divRoundHalfUp(gross * sc, PCT_SCALE); shownPct = pctString(sc); }
+  else if (amt !== null) { lineDiscount = toMinor(amt); if (lineDiscount < 0n) throw new Error('discount'); }
+  if (lineDiscount > gross) throw new Error('discount');
+  const net = gross - lineDiscount;
   const vatRate = l.vatCode === 'standard' ? companyVatRate : '0.00';
-  return { ...l, quantity: milliToString(qty), unitPrice: fromMinor(price), vatRate, net, vat: vatForLine(net, vatRate) };
+  return { ...l, quantity: milliToString(qty), unitPrice: fromMinor(price), discountPct: shownPct, discountAmount: fromMinor(lineDiscount),
+    vatRate, net, vat: vatForLine(net, vatRate), gross, lineDiscount, docDiscount: 0n };
 }
+
+/**
+ * A discount on the whole document, shared over its lines in proportion to what each line is worth after its own
+ * discount. The shares are whole halalas that add up exactly to the discount: the remainder goes to the lines with
+ * the largest part left over, line order breaking a tie (the same method as roundVatByCategory). The caller runs
+ * roundVatByCategory afterwards, so VAT is taken on the discounted net, once per category.
+ */
+export function applyDocumentDiscount(lines: PricedLine[], d: { pct?: string | null; amount?: string | null }, companyVatRate: string): PricedLine[] {
+  const pct = given(d.pct), amt = given(d.amount);
+  const base = lines.map((l) => l.gross - l.lineDiscount);
+  const sum = base.reduce((a, b) => a + b, 0n);
+  let total = 0n;
+  if (pct !== null && pctToScaled(pct) > 0n) {
+    if (amt !== null && toMinor(amt) > 0n) throw new Error('discount');
+    total = divRoundHalfUp(sum * pctToScaled(pct), PCT_SCALE);
+  } else if (amt !== null) total = toMinor(amt);
+  if (total < 0n || total > sum) throw new Error('discount');
+  if (total === 0n || sum === 0n) return lines.map((l) => ({ ...l, docDiscount: 0n }));
+  const exact = base.map((b) => b * total);
+  const whole = exact.map((v) => v / sum);
+  let left = total - whole.reduce((a, b) => a + b, 0n);
+  const order = base.map((_, i) => i).sort((a, b) => {
+    const ra = exact[a]! % sum, rb = exact[b]! % sum;
+    return ra === rb ? a - b : rb > ra ? 1 : -1;
+  });
+  const extra = base.map(() => 0n);
+  for (const i of order) { if (left <= 0n) break; extra[i] = 1n; left -= 1n; }
+  return lines.map((l, i) => {
+    const docDiscount = whole[i]! + extra[i]!;
+    const net = base[i]! - docDiscount;
+    return { ...l, docDiscount, net, vat: vatForLine(net, l.vatCode === 'standard' ? companyVatRate : '0.00') };
+  });
+}
+
+/** The percentage as it will be shown again, or null when the discount was typed as an amount. */
+export const documentDiscountPct = (v: string | null | undefined): string | null => {
+  const g = given(v);
+  return g !== null && pctToScaled(g) > 0n ? pctString(pctToScaled(g)) : null;
+};
 
 /**
  * VAT the way ZATCA requires it on a document with more than one line.

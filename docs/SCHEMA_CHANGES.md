@@ -1040,3 +1040,6 @@ An account can sit under a parent account of the same type, up to three levels. 
 | New function `owner_dashboard_charts()` (SECURITY DEFINER, owner only, read only): 12 months of customers and paid revenue by plan (before VAT), 14 days of e-invoices sent and rejected, an estimate of monthly recurring revenue, and a customer table (status, plan, monthly amount, ZATCA state) | The owner dashboard draws charts and a customer table. Counts, totals and statuses only; no journal entry, invoice line or customer book is read. |
 | No change to row-level security, journal entries or the audit trigger | |
 
+
+## 0125 document_discounts
+`document_lines` gains `discount_pct`, `discount_amount` (the line's own discount) and `doc_discount` (its share of the document discount); `documents` gains `discount_pct` and `discount_amount`. The line check becomes net = round(quantity x price, 2) - discount_amount - doc_discount, never below zero. A line in another currency cannot carry a discount. No existing row changes (all discounts default to zero).

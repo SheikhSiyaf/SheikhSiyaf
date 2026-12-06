@@ -32,6 +32,7 @@ export const L = {
   original: ['Original invoice', 'الفاتورة الأصلية'], reason: ['Reason', 'السبب'], terms: ['Payment terms', 'شروط الدفع'], days: ['days', 'يوم'],
   seller: ['Seller', 'البائع'], buyer: ['Buyer', 'المشتري'], vat: ['VAT no.', 'الرقم الضريبي'], trn: ['TRN', 'رقم التسجيل الضريبي'], cr: ['CR no.', 'السجل التجاري'],
   desc: ['Description', 'الوصف'], qty: ['Qty', 'الكمية'], price: ['Unit price', 'سعر الوحدة'], net: ['Net', 'الصافي'], rate: ['VAT %', 'نسبة الضريبة'], vatAmt: ['VAT', 'الضريبة'], total: ['Total', 'الإجمالي'],
+  disc: ['Discount', 'الخصم'], totDisc: ['Total discount', 'إجمالي الخصم'],
   totNet: ['Total (excluding VAT)', 'الإجمالي (غير شامل الضريبة)'], totVat: ['Total VAT', 'إجمالي الضريبة'], totGross: ['Total (including VAT)', 'الإجمالي (شامل الضريبة)'],
   prepaid: ['Advance payments deducted', 'الدفعات المقدمة المخصومة'], words: ['Amount in words', 'المبلغ كتابةً'], bank: ['Bank details', 'البيانات البنكية'], iban: ['IBAN', 'رقم الآيبان'],
   notes: ['Notes', 'ملاحظات'], madeWith: ['Created with Nusuh Books', 'أُنشئ بواسطة نصوح بوكس'], qrNote: ['ZATCA QR code', 'رمز هيئة الزكاة والضريبة والجمارك'],
@@ -154,11 +155,15 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
     // ---- lines
     const hd = (a: readonly [string, string]) => `${a[0]}\n${a[1]}`;
     doc.onNewPage = (dd) => { dd.y = dd.margin.top; };
+    // A Discount column appears only when some line has one, so an ordinary invoice looks exactly as it always did.
+    const discOf = (l: (typeof d.lines)[number]) => l.discount ?? '0.00';
+    const anyDisc = d.lines.some((l) => Number(discOf(l)) > 0);
+    const dcol = anyDisc ? [{ frac: 1.3, head: hd(L.disc), align: 'end' as const }] : [];
     doc.table({
       x: X, w: W, dir: 'ltr', size: 8.5, headFill: i.accent, headColor: '#ffffff', zebra: '#f7f8fa',
-      cols: [{ frac: 0.5, head: '#' }, { frac: 4, head: hd(L.desc) }, { frac: 1, head: hd(L.qty), align: 'end' }, { frac: 1.5, head: hd(L.price), align: 'end' }, { frac: 1.5, head: hd(L.net), align: 'end' },
+      cols: [{ frac: 0.5, head: '#' }, { frac: 4, head: hd(L.desc) }, { frac: 1, head: hd(L.qty), align: 'end' }, { frac: 1.5, head: hd(L.price), align: 'end' }, ...dcol, { frac: 1.5, head: hd(L.net), align: 'end' },
         { frac: 1, head: hd(L.rate), align: 'end' }, { frac: 1.3, head: hd(L.vatAmt), align: 'end' }, { frac: 1.6, head: hd(L.total), align: 'end' }],
-      rows: d.lines.map((l) => [String(l.no), clean(l.description), qtyText(l.quantity), money(l.unitPrice), money(l.net), rateText(l), money(l.vat), money(lineTotal(l))]),
+      rows: d.lines.map((l) => [String(l.no), clean(l.description), qtyText(l.quantity), money(l.unitPrice), ...(anyDisc ? [Number(discOf(l)) > 0 ? money(discOf(l)) : '-'] : []), money(l.net), rateText(l), money(l.vat), money(lineTotal(l))]),
     });
     doc.y += 10;
 
@@ -181,6 +186,7 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
       doc.y += 34;
       if (!strong) doc.hline(tx0, tx0 + tw, doc.y, { color: RULE });
     };
+    if (anyDisc) trow(L.totDisc, addMoney(...d.lines.map(discOf)));
     trow(L.totNet, d.netTotal); trow(L.totVat, d.vatTotal);
     let payable = d.grossTotal;
     if (d.prepayments?.length) {
@@ -282,7 +288,7 @@ async function drawReceipt(i: TaxDocInput, height: number): Promise<{ bytes: Uin
   doc.y += 3; doc.hline(X, X + W, doc.y, { color: RULE }); doc.y += 4;
   for (const l of d.lines) {
     doc.y += doc.text(clean(l.description), { x: X, y: doc.y, w: W, size: 8.5, weight: 600 });
-    doc.line(`${qtyText(l.quantity)} × ${money(l.unitPrice)}  (${rateText(l)})`, { x: X, y: doc.y, w: W * 0.65, size: 7.5, color: GREY });
+    doc.line(`${qtyText(l.quantity)} × ${money(l.unitPrice)}${l.discount && Number(l.discount) > 0 ? `  − ${money(l.discount)}` : ''}  (${rateText(l)})`, { x: X, y: doc.y, w: W * 0.65, size: 7.5, color: GREY });
     doc.line(money(lineTotal(l)), { x: X + W * 0.55, y: doc.y, w: W * 0.45, size: 8.5, weight: 700, align: 'end' });
     doc.y += 13;
   }

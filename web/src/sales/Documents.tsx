@@ -10,7 +10,7 @@ import { today } from '../router.ts';
 import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { moduleForType, pageForType } from '../books/nav.ts';
-import { convertLine, documentTotals, priceLine, rateToScaled, rateToString, type VatCode } from '../../../src/books/documents.ts';
+import { applyDocumentDiscount, convertLine, documentTotals, priceLine, roundVatByCategory, rateToScaled, rateToString, type VatCode } from '../../../src/books/documents.ts';
 import { CURRENCIES } from '../../../src/books/fx.ts';
 import { AttachmentsCard, PdfButton, printDocument } from '../print/Attachments.tsx';
 import { docTitle } from '../print/Pdf.tsx';
@@ -131,7 +131,11 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
 // ------------------------------------------------------------------ editor
 /** The printed-document setting that holds a document type's starting values (db/migrations/0114). */
 const PRINT_TYPE: Partial<Record<DocType, string>> = { invoice: 'tax_invoice', quotation: 'quotation', credit_note: 'credit_note', debit_note: 'debit_note', purchase_order: 'purchase_order' };
-interface EditLine { description: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode }
+interface EditLine { description: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string }
+/** What a person types in a discount box: "10%" is a percentage, "25" or "25.00" an amount, empty none (0125). */
+const parseDiscount = (s: string): { pct?: string; amount?: string } => { const v = s.trim().replace(/\s+/g, ''); if (!v) return {}; return v.endsWith('%') ? { pct: v.slice(0, -1) } : { amount: v }; };
+/** The stored discount as it is typed: the percentage when one was entered, otherwise the amount, otherwise nothing. */
+const showDiscount = (pct: string | null | undefined, amount: string | null | undefined) => (pct && Number(pct) > 0 ? `${Number(pct)}%` : amount && Number(amount) > 0 ? amount : '');
 
 export function DocEditor({ books, type, id, presetContactId, onChanged }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void }) {
   const { t, has } = useI18n();
@@ -160,10 +164,10 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const startAccount = mine?.accountId && accounts.some((a) => a.id === mine.accountId) ? mine.accountId : defaultAccount;
   const startCc = mine?.costCentreId && books.costCentres.some((c) => c.id === mine.costCentreId) ? mine.costCentreId : '';
   const startVat = (mine?.vatCode as VatCode | null | undefined) && (registered || mine!.vatCode === 'out_of_scope') ? (mine!.vatCode as VatCode) : registered ? 'standard' : 'out_of_scope';
-  const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat });
+  const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '' });
 
   const extra = useDocFields(books.company.id, type, id);
-  const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
+  const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; docDiscount: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -178,14 +182,14 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     const d = existing.data;
     const contactId = d?.contactId ?? presetContactId ?? '';
     setForm(d ? {
-      contactId, issueDate: d.issueDate, supplyDate: d.supplyDate ?? '', supplyFrom: d.supplyFrom ?? '', supplyTo: d.supplyTo ?? '', dueDate: d.dueDate ?? '', dueTouched: true, reference: d.reference ?? '', notes: d.notes ?? '',
+      contactId, issueDate: d.issueDate, supplyDate: d.supplyDate ?? '', supplyFrom: d.supplyFrom ?? '', supplyTo: d.supplyTo ?? '', dueDate: d.dueDate ?? '', dueTouched: true, reference: d.reference ?? '', notes: d.notes ?? '', docDiscount: showDiscount(d.discountPct, d.discountAmount),
       payee: d.payee ?? '', paidFrom: d.paidFromAccountId ?? banks[0]?.id ?? '',
       currency: d.currency ?? '', fxRate: d.fxRate ?? '', rateTouched: Boolean(d.fxRate),
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
-      lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode })),
+      lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
     } : {
       contactId, issueDate: today(), supplyDate: today(), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(today(), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
-      dueTouched: false, reference: '', notes: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
+      dueTouched: false, reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
       currency: '', fxRate: '', rateTouched: false,
     });
   }
@@ -193,16 +197,24 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const priced = useMemo(() => (form?.lines ?? []).map((l) => {
     try {
       return isAmount(l.unitPrice || '0') && /^\d+(\.\d{1,3})?$/.test(l.quantity) && Number(l.quantity) > 0
-        ? priceLine({ ...l, unitPrice: normalise(l.unitPrice || '0') }, books.company.vatRate) : null;
+        ? priceLine({ description: l.description, quantity: l.quantity, accountId: l.accountId, vatCode: l.vatCode, unitPrice: normalise(l.unitPrice || '0'),
+            discountPct: parseDiscount(l.discount).pct ?? null, discountAmount: parseDiscount(l.discount).amount ?? null }, books.company.vatRate) : null;
     } catch { return null; }
   }), [form, books.company.vatRate]);
-  const totals = documentTotals(priced.filter((x) => x !== null));
+  // The document discount is shared over the lines and VAT is rounded once per category: the same steps the server takes.
+  const final = useMemo(() => {
+    const ok = priced.filter((x) => x !== null);
+    try { const dd = parseDiscount(form?.docDiscount ?? ''); return roundVatByCategory(applyDocumentDiscount(ok, dd, books.company.vatRate)); } catch { return null; }
+  }, [priced, form?.docDiscount, books.company.vatRate]);
+  const totals = documentTotals(final ?? priced.filter((x) => x !== null));
+  const discountTotal = (final ?? []).reduce((a, l) => a + l.lineDiscount + l.docDiscount, 0n);
 
   // Another currency (0058). The prices above are read in the chosen currency, so the company-currency totals that
   // will post to the ledger are worked out the same way the server does it: the rate on each unit price, then the
   // ordinary line arithmetic. Showing both means nobody issues an invoice without seeing what it books.
   const canFx = !isClaim;   // an expense can be in another currency (0093); an employee claim stays in the company's
   const docCur = canFx ? form?.currency ?? '' : '';
+  const discountOk = !isExpense && !isClaim && !docCur;   // an expense is what was paid; another currency has no discounts yet (0125)
   const rateOk = (() => { try { return docCur ? rateToScaled(form!.fxRate) : null; } catch { return null; } })();
   const suggested = useApi<{ rate: { rate: string; rateDate: string; source: string } | null }>(
     docCur ? `/api/companies/${books.company.id}/fx/rate?currency=${docCur}&date=${form?.issueDate ?? today()}` : null);
@@ -253,9 +265,11 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const body = () => ({
     type, contactId: form.contactId || null, issueDate: systemDate ? today() : form.issueDate,
     ...(systemDate ? { supplyDate: form.supplyDate || null, supplyFrom: form.supplyFrom || null, supplyTo: form.supplyTo || null } : {}), dueDate: form.dueDate || null, reference: form.reference, notes: form.notes,
+    discountPct: parseDiscount(form.docDiscount).pct ?? null, discountAmount: parseDiscount(form.docDiscount).amount ?? null,
     ...(isExpense ? { payee: form.contactId ? null : form.payee, paidFromAccountId: form.paidFrom } : {}),
     ...(canFx ? { currency: form.currency || null, fxRate: rateOk ? rateToString(rateOk) : null } : {}),
-    lines: form.lines.map((l) => ({ ...l, unitPrice: normalise(l.unitPrice || '0'), costCentreId: l.costCentreId || null })),
+    lines: form.lines.map(({ discount, ...l }) => ({ ...l, unitPrice: normalise(l.unitPrice || '0'), costCentreId: l.costCentreId || null,
+      discountPct: parseDiscount(discount).pct ?? null, discountAmount: parseDiscount(discount).amount ?? null })),
   });
   const openRequest = request.data && ['pending', 'approved'].includes(request.data.status);
   const needsApproval = approvable && approvalRules.needs(type as 'bill' | 'credit_note', totals.gross);
@@ -377,7 +391,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       <div className="card">
         <div className="wrap">
           <table className="doclines">
-            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th><th>{t('doc.vat')}</th><th>{t('journal.account')}</th><th>{t('journal.costCentre')}</th><th className="num">{t('doc.amount')}</th><th /></tr></thead>
+            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th>{discountOk && <th className="num">{t('doc.discount')}</th>}<th>{t('doc.vat')}</th><th>{t('journal.account')}</th><th>{t('journal.costCentre')}</th><th className="num">{t('doc.amount')}</th><th /></tr></thead>
             <tbody>
               {form.lines.map((l, i) => {
                 const acct = books.accounts.find((a) => a.id === l.accountId);
@@ -386,6 +400,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                     <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder={t('doc.description')} aria-label={t('doc.description')} /></td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} /></td>
                     <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} aria-label={t('doc.price')} placeholder={t('doc.price')} /></td>
+                    {discountOk && <td className="dl-disc"><input inputMode="decimal" className="num ltr" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
                     <td className="dl-vat">
                       <select value={l.vatCode} onChange={(e) => setLine(i, { vatCode: e.target.value as VatCode })} aria-label={t('doc.vat')}>
                         {(['standard', 'zero', 'exempt', 'out_of_scope'] as const).map((c) => (
@@ -420,7 +435,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           </table>
         </div>
         <button className="b" style={{ marginTop: 8 }} onClick={() => set({ lines: [...form.lines, blankLine()] })}>{t('journal.addLine')}</button>
-        <Totals net={fromMinor(totals.net)} vat={fromMinor(totals.vat)} gross={fromMinor(totals.gross)} cur={docCur || cur}
+        {discountOk && <label className="f" style={{ maxWidth: 260, marginTop: 8 }}>{t('doc.discountAll')}<input id="doc-discount" inputMode="decimal" className="num ltr" value={form.docDiscount} onChange={(e) => set({ docDiscount: e.target.value })} placeholder={t('doc.discountHint')} /></label>}
+        <Totals net={fromMinor(totals.net)} vat={fromMinor(totals.vat)} gross={fromMinor(totals.gross)} cur={docCur || cur} discount={discountTotal > 0n ? fromMinor(discountTotal) : undefined}
           converted={converted ? { gross: fromMinor(converted.gross), cur } : undefined} />
         <label className="f" style={{ marginTop: 10 }}>{t('doc.notes')}<textarea id="doc-notes" rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={t('doc.notesHint')} /></label>
       </div>
@@ -447,11 +463,12 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   );
 }
 
-function Totals({ net, vat, gross, cur, due, advances, converted }: { net: string; vat: string; gross: string; cur: string; due?: string; advances?: { number: string; total: string }[]; converted?: { gross: string; cur: string } }) {
+function Totals({ net, vat, gross, cur, due, advances, converted, discount }: { discount?: string; net: string; vat: string; gross: string; cur: string; due?: string; advances?: { number: string; total: string }[]; converted?: { gross: string; cur: string } }) {
   const { t } = useI18n();
   return (
     <table className="totals">
       <tbody>
+        {discount && <tr id="doc-discount-total"><td>{t('doc.discountTotal')}</td><td className="num ltr">−{fmt(discount)}</td></tr>}
         <tr><td>{t('doc.subtotal')}</td><td className="num ltr">{fmt(net)}</td></tr>
         <tr><td>{t('doc.vatTotal')}</td><td className="num ltr">{fmt(vat)}</td></tr>
         <tr className="total"><td>{t('doc.total')} ({cur})</td><td className="num ltr">{fmt(gross)}</td></tr>
@@ -486,6 +503,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   const cur = books.company.currency;
   const isExpense = x.type === 'expense';
   const isClaim = x.type === 'claim';
+  const viewDisc = !x.currency && x.lines.some((l) => Number(l.discountAmount) + Number(l.docDiscount) > 0);
   const mine = isClaim && x.submittedBy && me.data?.user.id === x.submittedBy;
   const canDecide = !mine && (!books.access || books.access.canApprove);
   const run = async (fn: () => Promise<unknown>) => {
@@ -644,13 +662,14 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
         )}
         <div className="wrap">
           <table className="stack">
-            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th><th className="num">{t('doc.vat')}</th><th className="num">{t('doc.amount')}</th></tr></thead>
+            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th>{viewDisc && <th className="num">{t('doc.discount')}</th>}<th className="num">{t('doc.vat')}</th><th className="num">{t('doc.amount')}</th></tr></thead>
             <tbody>
               {x.lines.map((l) => (
                 <tr key={l.id}>
                   <td>{l.description}<div className="mut small">{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.costCentre ? ` · ${local(l.costCentre, l.costCentreAr)}` : ''}</div></td>
                   <td className="num ltr" data-label={t('doc.qty')}>{l.quantity.replace(/\.?0+$/, '')}</td>
                   <td className="num ltr" data-label={t('doc.price')}>{fmt(x.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice)}</td>
+                  {viewDisc && <td className="num ltr" data-label={t('doc.discount')}>{Number(l.discountAmount) + Number(l.docDiscount) > 0 ? fmt((Number(l.discountAmount) + Number(l.docDiscount)).toFixed(2)) : '—'}</td>}
                   <td className="num ltr" data-label={t('doc.vat')}>{fmt(x.currency ? l.fxVat ?? l.vat : l.vat)} <span className="mut small">({l.vatCode === 'standard' ? `${Number(l.vatRate)}%` : t(`vat.${l.vatCode}` as Key)})</span></td>
                   <td className="num ltr" data-label={t('doc.amount')}>{fmt(x.currency ? l.fxNet ?? l.net : l.net)}</td>
                 </tr>
@@ -659,7 +678,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           </table>
         </div>
         {/* A document written in another currency is SHOWN as written; the converted total says what it books (0058). */}
-        <Totals net={x.currency ? x.fxNetTotal ?? x.netTotal : x.netTotal} vat={x.currency ? x.fxVatTotal ?? x.vatTotal : x.vatTotal}
+        <Totals discount={viewDisc ? x.lines.reduce((a, l) => a + Number(l.discountAmount) + Number(l.docDiscount), 0).toFixed(2) : undefined} net={x.currency ? x.fxNetTotal ?? x.netTotal : x.netTotal} vat={x.currency ? x.fxVatTotal ?? x.vatTotal : x.vatTotal}
           gross={x.currency ? x.fxGrossTotal ?? x.grossTotal : x.grossTotal} cur={x.currency ?? cur}
           due={due || (isClaim && x.status === 'issued') ? (x.currency ? x.fxAmountDue ?? x.amountDue : x.amountDue) : undefined}
           advances={x.advances} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />

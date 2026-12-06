@@ -5,14 +5,14 @@ import { useState, type FormEvent } from 'react';
 import { api, setActingTenant, useApi, type Me } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { navigate } from '../router.ts';
-import { OwnerBilling, OwnerPlans } from './Billing.tsx';
+import { OwnerBilling } from './Billing.tsx';
 import { OwnerWebsite } from './OwnerWebsite.tsx';
 import { OwnerTrials } from './OwnerTrials.tsx';
 import { OwnerSettings } from './OwnerSettings.tsx';
 import { OwnerDashboard } from './OwnerDashboard.tsx';
 import { OwnerStaff, StaffHome } from './OwnerStaff.tsx';
 import { OwnerReview } from './OwnerReview.tsx';
-import { OwnerPayments } from './OwnerPayments.tsx';
+import { OwnerHealth } from './OwnerHealth.tsx';
 import { NewCompanyCustomer } from './NewCompany.tsx';
 import { OwnerSupport, useOwnerSupportUnread } from '../support/Support.tsx';
 import { ConfirmBar, ErrorNote, InviteBox, Loading, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
@@ -26,7 +26,7 @@ export function openTenant(t: { id: string; name: string; kind: string }, to = '
   navigate(to);
 }
 
-const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['plans', '/owner/plans'], ['website', '/owner/website'], ['review', '/owner/review'], ['payments', '/owner/payments'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
+const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
 
 export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; onSignOut: () => void }) {
   const { t, has } = useI18n();
@@ -40,7 +40,7 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
       if (w) { w.opener = null; w.location.replace(r.url); } else window.location.assign(r.url);
     } catch (e) { w?.close(); setDemoMsg(errorText(t, has, e)); }
   };
-  const tab = path.startsWith('/owner/dashboard') ? 'dashboard' : path.startsWith('/owner/billing') ? 'billing' : path.startsWith('/owner/trials') ? 'trials' : path.startsWith('/owner/plans') ? 'plans' : path.startsWith('/owner/website') ? 'website' : path.startsWith('/owner/review') ? 'review' : path.startsWith('/owner/payments') ? 'payments' : path.startsWith('/owner/staff') ? 'staff' : path.startsWith('/owner/settings') ? 'settings' : path.startsWith('/owner/support') ? 'support' : 'customers';
+  const tab = path.startsWith('/owner/dashboard') ? 'dashboard' : path.startsWith('/owner/billing') ? 'billing' : path.startsWith('/owner/trials') ? 'trials' : path.startsWith('/owner/health') ? 'health' : path.startsWith('/owner/website') ? 'website' : path.startsWith('/owner/review') ? 'review' : path.startsWith('/owner/payments') || path.startsWith('/owner/plans') ? 'settings' : path.startsWith('/owner/staff') ? 'staff' : path.startsWith('/owner/settings') ? 'settings' : path.startsWith('/owner/support') ? 'support' : 'customers';
   const unread = useOwnerSupportUnread();
   const full = me.access ? me.access.full : true;   // staff without the Owner role open only what their role allows (nothing else answers them)
   const perms = me.access?.permissions ?? [];
@@ -55,7 +55,7 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
       <main>
         <div className="top"><h1>{title}</h1><TopControls /></div>
         {demoMsg && <div className="notice bad" role="alert" id="demo-msg">{demoMsg}</div>}
-        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'payments' ? <OwnerPayments /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'plans' ? <OwnerPlans /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : <Customers />}
+        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : <Customers />}
       </main>
     </div>
   );

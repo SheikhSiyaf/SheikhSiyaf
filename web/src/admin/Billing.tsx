@@ -20,6 +20,7 @@ export interface BillInvoice { id: string; firmId: string; customer: string; num
   status: 'open' | 'overdue' | 'paid' | 'void'; paidOn: string | null; paidRef: string | null; voidReason: string | null;
   createdAt?: string | null; buyerNameAr?: string | null; buyerVat?: string | null; buyerCr?: string | null; buyerAddress?: string | null }
 export interface Settings { sellerName: string; sellerNameAr?: string | null; sellerVat: string | null; sellerCr?: string | null; sellerAddress: string | null; sellerAddressAr?: string | null; currency: string; vatRate: string; termsDays: number }
+interface NewInvoice { firmId: string; name: string; periodStart: string; periodEnd: string; dueOn: string; lines: { name: string; quantity: string; unitPrice: string }[]; discountPct: string; discountAmount: string }
 interface Quote { lines: Line[]; subtotal: number; discount: number; vat: number; total: number; currency: string; periodStart: string; periodEnd: string }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -58,6 +59,7 @@ export function OwnerBilling() {
   const [pay, setPay] = useState<{ id: string; paidOn: string; reference: string }>();
   const [voiding, setVoiding] = useState<{ id: string; reason: string }>();
   const [filter, setFilter] = useState<'unpaid' | 'all'>('unpaid');
+  const [mk, setMk] = useState<NewInvoice>();
   const reload = () => { data.reload(); inv.reload(); };
   if (data.error) return <ErrorNote error={data.error} onRetry={data.reload} />;
   if (!data.data) return <Loading />;
@@ -70,6 +72,25 @@ export function OwnerBilling() {
     .reduce((a, c) => a + (c.subscription!.cycle === 'yearly' ? toMinor(c.subscription!.price!) / 12n : toMinor(c.subscription!.price!)), 0n);
   const minor = (n: bigint) => fmt(fromMinor(n));
   const rows = (inv.data ?? []).filter((x) => filter === 'all' || x.status === 'open' || x.status === 'overdue');
+  const newInvoice = async (c: Customer) => {
+    const start = today();
+    let lines: NewInvoice['lines'] = [{ name: '', quantity: '1', unitPrice: '' }], end = start;
+    if (c.subscription) {
+      try {
+        const q = await api<Quote>(`/api/owner/tenants/${c.firmId}/invoice-quote?start=${start}`);
+        lines = q.lines.map((l) => ({ name: lineText(t, l, c.subscription!.cycle), quantity: '1', unitPrice: String(l.amount) }));
+        end = q.periodEnd;
+      } catch { /* the owner types the lines instead */ }
+    }
+    setEdit(undefined);
+    setMk({ firmId: c.firmId, name: c.name, periodStart: start, periodEnd: end, dueOn: '', lines, discountPct: '', discountAmount: '' });
+  };
+  const saveInvoice = (e: FormEvent) => {
+    e.preventDefault();
+    const x = mk!;
+    void run(() => api(`/api/owner/tenants/${x.firmId}/invoices`, { body: { periodStart: x.periodStart, periodEnd: x.periodEnd, dueOn: x.dueOn || null, lines: x.lines, discountPct: x.discountPct || '0', discountAmount: x.discountAmount || '0' } }),
+      t('bill.invoiceMade'), () => { setMk(undefined); reload(); });
+  };
   const save = (e: FormEvent) => {
     e.preventDefault();
     const x = edit!;
@@ -86,13 +107,31 @@ export function OwnerBilling() {
       </div>
       <div className="mut small" style={{ marginBottom: 10 }}>{t('bill.hint')}</div>
       {note}
-      <div className="actions" style={{ marginBottom: 10 }}>
-        <span className="spacer" />
-        <button className="b" id="bill-run" disabled={busy} onClick={() => void run(async () => {
-          const r = await api<{ made: number }>('/api/owner/billing/run', { body: { day: today() } });
-          reload(); return r;
-        }, t('bill.runDone'))}>{t('bill.runNow')}</button>
-      </div>
+      {mk && (
+        <form className="card inset" id="bill-new-invoice" onSubmit={saveInvoice}>
+          <h2>{t('bill.newInvoice')} · {mk.name}</h2>
+          <div className="small mut" style={{ marginBottom: 8 }}>{t('bill.newInvoiceHint')}</div>
+          <div className="row">
+            <label className="f">{t('bill.periodFrom')}<input id="bill-inv-start" type="date" value={mk.periodStart} onChange={(e) => setMk({ ...mk, periodStart: e.target.value })} /></label>
+            <label className="f">{t('bill.periodTo')}<input id="bill-inv-end" type="date" value={mk.periodEnd} onChange={(e) => setMk({ ...mk, periodEnd: e.target.value })} /></label>
+            <label className="f">{t('bill.dueOn')}<input id="bill-inv-due" type="date" value={mk.dueOn} onChange={(e) => setMk({ ...mk, dueOn: e.target.value })} /></label>
+          </div>
+          {mk.lines.map((l, i) => (
+            <div className="row" key={i}>
+              <label className="f" style={{ flex: 3 }}>{t('bill.lineDesc')}<input id={`bill-inv-name-${i}`} value={l.name} onChange={(e) => setMk({ ...mk, lines: mk.lines.map((y, j) => j === i ? { ...y, name: e.target.value } : y) })} /></label>
+              <label className="f">{t('bill.lineQty')}<input id={`bill-inv-qty-${i}`} dir="ltr" inputMode="decimal" value={l.quantity} onChange={(e) => setMk({ ...mk, lines: mk.lines.map((y, j) => j === i ? { ...y, quantity: e.target.value } : y) })} /></label>
+              <label className="f">{t('bill.linePrice')}<input id={`bill-inv-price-${i}`} dir="ltr" inputMode="decimal" value={l.unitPrice} onChange={(e) => setMk({ ...mk, lines: mk.lines.map((y, j) => j === i ? { ...y, unitPrice: e.target.value } : y) })} /></label>
+              {mk.lines.length > 1 && <button type="button" className="b small" aria-label={t('bill.lineRemove')} onClick={() => setMk({ ...mk, lines: mk.lines.filter((_, j) => j !== i) })}>×</button>}
+            </div>))}
+          <div className="actions" style={{ marginBottom: 8 }}><button type="button" className="b small" id="bill-inv-addline" onClick={() => setMk({ ...mk, lines: [...mk.lines, { name: '', quantity: '1', unitPrice: '' }] })}>{t('bill.lineAdd')}</button></div>
+          <div className="row">
+            <label className="f">{t('bill.discountPct')}<input id="bill-inv-pct" dir="ltr" inputMode="decimal" value={mk.discountPct} onChange={(e) => setMk({ ...mk, discountPct: e.target.value })} /></label>
+            <label className="f">{t('bill.discountAmt')}<input id="bill-inv-amt" dir="ltr" inputMode="decimal" value={mk.discountAmount} onChange={(e) => setMk({ ...mk, discountAmount: e.target.value })} /></label>
+          </div>
+          <div className="small mut" style={{ marginBottom: 8 }}>{t('bill.vatNote')}</div>
+          <div className="actions"><button className="b p" id="bill-inv-save" disabled={busy}>{t('bill.issue')}</button><button type="button" className="b" onClick={() => setMk(undefined)}>{t('cancel')}</button></div>
+        </form>
+      )}
       {edit && (
         <form className="card inset" onSubmit={save}>
           <h2>{t(edit.isNew ? 'bill.startSub' : 'bill.changeSub')} · {customers.find((c) => c.firmId === edit.firmId)?.name}</h2>
@@ -144,13 +183,15 @@ export function OwnerBilling() {
                   <td className="ltr" data-label={t('bill.nextBill')}>{s && s.status !== 'cancelled' && !s.cancelAtPeriodEnd ? s.nextBillOn : '—'}</td>
                   <td className="num" data-label={t('bill.owedCol')}>{Number(c.owed) > 0 ? <span className={Number(c.overdue) > 0 ? 'bad' : ''}>{fmt(c.owed)}</span> : '—'}</td>
                   <td className="num"><span className="actions" style={{ justifyContent: 'flex-end' }}>
+                    {c.tenantStatus === 'suspended' ? <span className="small mut" id={`bill-suspended-${c.firmId}`}>{t('bill.suspendedNote')}</span> : <>
+                    <button className="b small" id={`bill-invoice-${c.firmId}`} onClick={() => void newInvoice(c)}>{t('bill.newInvoice')}</button>
                     {(!s || s.status === 'cancelled')
                       ? <button className="b small p" id={`bill-start-${c.firmId}`} onClick={() => setEdit({ firmId: c.firmId, kind: c.kind, planId: '', cycle: 'yearly', startOn: today().slice(8) > '28' ? today().slice(0, 8) + '28' : today(), trial: true, discountPct: '0', notes: '', isNew: true, implementation: false })}>{t('bill.startSub')}</button>
                       : <>
                         <button className="b small" onClick={() => setEdit({ firmId: c.firmId, kind: c.kind, planId: s.planId, cycle: s.cycle, startOn: s.startedOn, trial: false, discountPct: s.discountPct, notes: s.notes ?? '', isNew: false, implementation: Boolean(s.implementation) })}>{t('bill.changeSub')}</button>
                         <button className="b small" onClick={() => void run(() => api(`/api/owner/tenants/${c.firmId}/subscription/cancel`, { body: { cancel: !s.cancelAtPeriodEnd } }), undefined, reload)}>
                           {s.cancelAtPeriodEnd ? t('bill.keep') : t('bill.cancelSub')}</button>
-                      </>}
+                      </>}</>}
                   </span></td>
                 </tr>
               );

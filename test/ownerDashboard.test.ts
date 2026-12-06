@@ -75,3 +75,15 @@ describe('System health', () => {
     expect(checks.find((c) => c.key === 'email')!.level).toBe('warn');
   });
 });
+
+describe('Clients facing issues', () => {
+  it('lists a customer with an overdue platform invoice, owner only', async () => {
+    for (const u of [f.staff, f.partner, f.admin]) await expect(as(u, (db) => D.clientIssues(db))).rejects.toThrow(/platform owner/i);
+    const rows = await as(f.platformOwner, (db) => D.clientIssues(db));
+    const mine = rows.find((r) => r.id === f.firmId);
+    expect(mine).toBeDefined();
+    expect(mine!.overdueBilling).toBeGreaterThanOrEqual(1);
+    expect(mine!.total).toBe(mine!.failedEmails + mine!.rejectedInvoices + mine!.certsExpiring + mine!.overdueBilling);
+    expect(rows.every((r) => r.total > 0)).toBe(true);
+  });
+});

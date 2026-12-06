@@ -189,7 +189,7 @@ function SetupSaudi({ books, o, unfinished, run, busy, onDone, canCancel }: { bo
         <fieldset disabled={!addressDone || busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <div className="row">
             <label className="f" style={{ minWidth: 0, maxWidth: '100%' }}>{t('einv.where')}<select id="einv-env" style={{ width: '100%', minWidth: 0 }} value={conn.environment} onChange={(e) => setConn({ ...conn, environment: e.target.value })}>
-              {['simulation', 'sandbox', 'production'].map((x) => <option key={x} value={x} disabled={x === 'production' && prodOff}>{t(`einv.env.${x}` as Key)}{x === 'production' && prodOff ? ` (${t('einv.prodOffShort')})` : ''}</option>)}</select></label>
+              {['simulation', 'production'].map((x) => <option key={x} value={x} disabled={x === 'production' && prodOff}>{t(`einv.env.${x}` as Key)}{x === 'production' && prodOff ? ` (${t('einv.prodOffShort')})` : ''}</option>)}</select></label>
             <label className="f">{t('einv.deviceName')}<input id="einv-name" dir="ltr" placeholder={`EGS-${books.company.vatNumber ?? ''}`.slice(0, 30)} value={conn.name} onChange={(e) => setConn({ ...conn, name: e.target.value })} /></label>
             <label className="f">{t('einv.branch')}<input id="einv-branch" value={conn.branch} onChange={(e) => setConn({ ...conn, branch: e.target.value })} /></label>
           </div>

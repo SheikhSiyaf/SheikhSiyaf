@@ -38,6 +38,9 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     return { time: new Date().toISOString(), facts, jobs, flags, checks: OD.checksFrom(facts, { jobs, flags }) };
   }));
 
+  /** Which customers are facing a problem (counts per customer). */
+  app.get('/api/owner/health/clients', async (req) => owner(req, (db) => OD.clientIssues(db)));
+
   /** ZATCA Production per company: the list, and the owner's switch for one company. Production also needs the host setting ZATCA_PRODUCTION=on. */
   app.get('/api/owner/einvoicing', async (req) => owner(req, (db) => productionOverview(db)));
   app.post<{ Params: { id: string }; Body: { allowed?: unknown } }>('/api/owner/einvoicing/:id/production', async (req) => owner(req, async (db) => {

@@ -170,6 +170,7 @@ export function OwnerSupport() {
       <div className="grid">
         <div className="card fig"><small>{t('sup.waiting')}</small><b>{waiting}</b><small>{t('sup.waitingSub')}</small></div>
         <div className="card fig"><small>{t('sup.unreadFig')}</small><b>{list.data.filter((x) => x.unread > 0).length}</b><small>{t('sup.unreadSub')}</small></div>
+        <div className="card fig"><small>{t('sup.customisation')}</small><b>{list.data.filter((x) => x.category === 'idea' && x.status !== 'closed').length}</b><small>{t('sup.customisationSub')}</small></div>
         <div className="card fig"><small>{t('sup.total')}</small><b>{list.data.length}</b><small>{t('sup.totalSub')}</small></div>
       </div>
       <div className="card">

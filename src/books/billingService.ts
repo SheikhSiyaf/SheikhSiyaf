@@ -107,8 +107,9 @@ export interface SubscriptionInput { planId?: string; cycle?: string; startOn?: 
 /** Starts or changes a customer's subscription. A change of plan, cycle or discount applies from the next bill. */
 export async function saveSubscription(db: Db, firmId: string, x: SubscriptionInput) {
   await requireOwner(db);
-  const firm = (await db.query('SELECT kind FROM owner_tenants() WHERE id = $1', [firmId])).rows[0];
+  const firm = (await db.query('SELECT kind, status FROM owner_tenants() WHERE id = $1', [firmId])).rows[0];
   if (!firm) throw new HttpError(404, 'Not found.', 'err.notFound');
+  if (firm.status === 'suspended') bad('This customer is suspended. Reactivate it before starting or changing its subscription.', 'err.suspendedSub');
   const plan = (await db.query('SELECT id, for_kind, trial_days, active, annual FROM plans WHERE id = $1', [x.planId])).rows[0];
   if (!plan || !plan.active) bad('Choose a plan.', 'err.pickPlan');
   if (plan.for_kind !== 'any' && plan.for_kind !== firm.kind) bad('This plan is for another kind of customer.', 'err.planWrongKind');
@@ -176,6 +177,43 @@ export async function invoice(db: Db, id: string) {
 async function invoiceBank(db: Db) {
   const b = (await db.query(`SELECT coalesce(bank_account_name, '') AS "accountName", coalesce(bank_name, '') AS bank, coalesce(bank_iban, '') AS iban, coalesce(bank_swift, '') AS swift FROM billing_settings`)).rows[0];
   return b.accountName && b.bank && b.iban && b.swift ? b : null;
+}
+export interface ManualInvoiceInput {
+  periodStart?: string; periodEnd?: string; dueOn?: string | null;
+  lines?: { name?: string; quantity?: string; unitPrice?: string }[];
+  discountPct?: string; discountAmount?: string;
+}
+/** The owner makes one customer invoice by hand: lines, and a discount as a percentage, an amount, or both. */
+export async function createInvoice(db: Db, firmId: string, x: ManualInvoiceInput) {
+  await requireOwner(db);
+  if (!DATE.test(String(x.periodStart ?? '')) || !DATE.test(String(x.periodEnd ?? ''))) bad('Choose the period of the invoice.', 'err.date');
+  if (x.dueOn && !DATE.test(x.dueOn)) bad('Some values are not in the right format.', 'err.format');
+  if (!Array.isArray(x.lines) || !x.lines.length) bad('Add at least one line.', 'err.noLines');
+  const lines = x.lines!.map((l) => {
+    const name = String(l.name ?? '').trim();
+    if (!name) bad('Every line needs a description.', 'err.lineDescription');
+    if (!/^\d{1,6}(\.\d{1,3})?$/.test(String(l.quantity ?? '')) || Number(l.quantity) <= 0) bad('Quantity must be more than 0 and the price a number with up to 2 decimals.', 'err.lineNumbers');
+    if (!MONEY.test(String(l.unitPrice ?? ''))) bad('Quantity must be more than 0 and the price a number with up to 2 decimals.', 'err.lineNumbers');
+    return { name, quantity: String(l.quantity), unitPrice: String(l.unitPrice) };
+  });
+  const pct = String(x.discountPct ?? '0').trim() || '0', amt = String(x.discountAmount ?? '0').trim() || '0';
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(pct) || Number(pct) > 100) bad('The discount is 0 to 100 percent.', 'err.discount');
+  if (!MONEY.test(amt)) bad('The discount amount is not a number.', 'err.discountAmount');
+  try {
+    const r = await db.query('SELECT billing_create_invoice($1, $2, $3, $4, $5, $6, $7) AS id', [firmId, x.periodStart, x.periodEnd, JSON.stringify(lines), pct, amt, x.dueOn || null]);
+    return { id: r.rows[0].id as string };
+  } catch (e) {
+    const m = e instanceof Error ? e.message.replace(/^error: /i, '') : '';
+    if (/billing_invoices_once|duplicate key/i.test(m)) bad('An invoice for this period already exists. Void it first to make another.', 'err.invoicePeriodTaken');
+    if (/discount|total must|period|description|Quantity|line/i.test(m)) throw new HttpError(400, m, 'err.invoiceInvalid');
+    throw e;
+  }
+}
+/** The lines the customer's plan would bill for a period, to start a manual invoice from. */
+export async function quote(db: Db, firmId: string, start: string) {
+  await requireOwner(db);
+  if (!DATE.test(start)) bad('Choose the start date.', 'err.date');
+  return (await db.query('SELECT billing_quote($1, $2::date) AS q', [firmId, start])).rows[0].q;
 }
 export async function markPaid(db: Db, id: string, x: { paidOn?: string; reference?: string }) {
   await requireOwner(db);

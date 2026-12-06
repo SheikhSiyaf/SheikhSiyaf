@@ -60,3 +60,6 @@ export function checksFrom(h: HealthFacts, o: { jobs: JobState[]; flags: { zatca
   c.push({ key: 'zatca', level: 'ok', value: o.flags.zatcaProduction ? 'production' : 'sandbox' });
   return c;
 }
+
+export interface ClientIssue { id: string; name: string; failedEmails: number; rejectedInvoices: number; certsExpiring: number; overdueBilling: number; total: number }
+export const clientIssues = async (db: Db): Promise<ClientIssue[]> => (await db.query('SELECT owner_client_issues() AS h')).rows[0].h;

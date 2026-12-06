@@ -943,3 +943,18 @@ An account can sit under a parent account of the same type, up to three levels. 
 |---|---|
 | New table `go_live_reference` (company, account code, debit, credit): row-level security read for the company's people, audited, written only through `go_live_set_reference()` (SECURITY DEFINER, posting roles, only while the migration is open) | The old system's closing trial balance, kept so the Migration Report can list the accounts where the books differ from it. Nothing is posted from it. |
 | No change to journal entries or the audit trigger | |
+
+## 0113 manual customer invoicing
+
+| Change | Why |
+|---|---|
+| `billing_settings.auto_invoicing` (default false); `billing_run(day, firm DEFAULT NULL)` (the one-argument version is dropped) creates invoices only when it is true, except for the one customer named in `firm` (used when the owner confirms a purchase, so its first invoice is still made), but still cancels a subscription at the end of its period and marks overdue customers past due | The owner makes every customer invoice by hand, so a mistake is not repeated by a job. |
+| New function `billing_create_invoice()` (SECURITY DEFINER, owner only): lines, a percentage and/or amount discount (never more than the subtotal), VAT on the rest, invoice number NB-year-n; does not touch the subscription schedule | Manual invoices with discounts; a voided invoice's period can be invoiced again. |
+| No change to journal entries, row-level security or the audit trigger; issued invoices are still never edited (the existing trigger) | |
+
+## 0114 owner client issues
+
+| Change | Why |
+|---|---|
+| New function `owner_client_issues()` (SECURITY DEFINER, owner only, read only): per customer, counts of failed emails, rejected e-invoices, certificates expiring within 30 days and overdue platform invoices; only customers with a count above zero | The System health tab lists which clients are facing a problem. Counts only, never anyone's books. |
+| No change to row-level security, journal entries or the audit trigger | |

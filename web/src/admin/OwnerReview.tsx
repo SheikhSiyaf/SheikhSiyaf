@@ -6,6 +6,38 @@ import { api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { halalasText } from '../trial/TransferPanel.tsx';
+import { fmt } from '../money.ts';
+import { Tile } from './OwnerDashboard.tsx';
+
+interface Figures { trials: { paying: number; pastDue: number; ordersWaiting: number; convertedLast30: number }; money: { currency: string; paidThisMonth: string; paidThisYear: string; open: string; overdue: string; overdueCount: number }[] }
+
+/** Payment figures for the owner (never shown to a limited role): money in, what is open and overdue, who pays. */
+function PaymentFigures() {
+  const { t } = useI18n();
+  const o = useApi<Figures>('/api/owner/dashboard');
+  if (!o.data) return null;
+  const d = o.data;
+  return (
+    <div className="card" id="rv-figures">
+      <div className="stats">
+        <Tile label={t('od.paying')} value={d.trials.paying} to="/owner/billing" />
+        <Tile label={t('od.pastDue')} value={d.trials.pastDue} tone={d.trials.pastDue ? 'bad' : undefined} to="/owner/billing" />
+        <Tile label={t('od.ordersWaiting')} value={d.trials.ordersWaiting} tone={d.trials.ordersWaiting ? 'warn' : undefined} />
+        <Tile label={t('od.converted30')} value={d.trials.convertedLast30} />
+      </div>
+      {d.money.length === 0 ? <p className="mut">{t('od.noMoney')}</p> : d.money.map((m) => (
+        <div key={m.currency}>
+          <div className="mut small">{m.currency}</div>
+          <div className="stats">
+            <Tile label={t('od.paidMonth')} value={fmt(m.paidThisMonth)} />
+            <Tile label={t('od.paidYear')} value={fmt(m.paidThisYear)} />
+            <Tile label={t('od.openInv')} value={fmt(m.open)} to="/owner/billing" />
+            <Tile label={t('od.overdue')} value={fmt(m.overdue)} sub={t('od.overdueCount', { n: m.overdueCount })} tone={m.overdueCount ? 'bad' : undefined} to="/owner/billing" />
+          </div>
+        </div>))}
+    </div>
+  );
+}
 
 interface Row { id: string; reference: string; status: string; firm: string; totalHalalas: number | string; enteredHalalas: number | string; flags: string[]; recommended: boolean; hasFile: boolean; waitingSince: string; hoursWaiting: number | string; overdue: boolean }
 interface Queue { reviewTargetHours: number; enabled: boolean; orders: Row[] }
@@ -30,6 +62,7 @@ export function OwnerReview({ canApprove, canReview }: { canApprove: boolean; ca
   const overdue = q.data.orders.filter((r) => r.overdue).length;
   return (
     <div id="rv">
+      {canApprove && <PaymentFigures />}
       {!q.data.enabled && <div className="notice warn" id="rv-off">{t('prv.off')}</div>}
       {done && <div className="notice ok" role="status" id="rv-done">{done}</div>}
       <div className="card">

@@ -19,6 +19,8 @@ export function registerBillingRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     if (!(await db.query('SELECT app_is_owner() AS o')).rows[0].o) throw new HttpError(403, 'Only the platform owner can do this.', 'err.ownerOnly');
     return B.invoices(db, req.query.firm ? uuidParam(req.query.firm) : undefined);
   }));
+  app.post<{ Params: { id: string }; Body: B.ManualInvoiceInput }>('/api/owner/tenants/:id/invoices', async (req) => as(req, (db) => B.createInvoice(db, uuidParam(req.params.id), req.body ?? {})));
+  app.get<{ Params: { id: string }; Querystring: { start?: string } }>('/api/owner/tenants/:id/invoice-quote', async (req) => as(req, (db) => B.quote(db, uuidParam(req.params.id), String(req.query.start ?? ''))));
   app.post<{ Body: { day?: string } }>('/api/owner/billing/run', async (req) => as(req, async (db) => {
     const made = await B.runAsOwner(db, dateParam(req.body?.day, today()), baseUrl(req, opts) || undefined);
     return { made: made.length };

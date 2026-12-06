@@ -1032,3 +1032,11 @@ An account can sit under a parent account of the same type, up to three levels. 
 |---|---|
 | New function `owner_client_issues()` (SECURITY DEFINER, owner only, read only): per customer, counts of failed emails, rejected e-invoices, certificates expiring within 30 days and overdue platform invoices; only customers with a count above zero | The System health tab lists which clients are facing a problem. Counts only, never anyone's books. |
 | No change to row-level security, journal entries or the audit trigger | |
+
+## 0124 owner dashboard charts
+
+| Change | Why |
+|---|---|
+| New function `owner_dashboard_charts()` (SECURITY DEFINER, owner only, read only): 12 months of customers and paid revenue by plan (before VAT), 14 days of e-invoices sent and rejected, an estimate of monthly recurring revenue, and a customer table (status, plan, monthly amount, ZATCA state) | The owner dashboard draws charts and a customer table. Counts, totals and statuses only; no journal entry, invoice line or customer book is read. |
+| No change to row-level security, journal entries or the audit trigger | |
+

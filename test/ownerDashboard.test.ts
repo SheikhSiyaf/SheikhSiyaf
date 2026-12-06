@@ -93,3 +93,19 @@ describe('Clients facing issues', () => {
     expect(rows.every((r) => r.total > 0)).toBe(true);
   });
 });
+
+describe('Dashboard charts', () => {
+  it('owner only; 12 months, 14 days, revenue before VAT by plan, and a row per customer', async () => {
+    for (const u of [f.staff, f.partner, f.admin]) await expect(as(u, (db) => D.charts(db))).rejects.toThrow(/platform owner/i);
+    const c = await as(f.platformOwner, (db) => D.charts(db));
+    expect(c.months).toHaveLength(12);
+    expect(c.customersByMonth).toHaveLength(12);
+    expect(c.einvoiceDays).toHaveLength(14);
+    const thisMonth = new Date().toISOString().slice(0, 7);
+    const mine = c.revenueByMonth.filter((r) => r.month === thisMonth).reduce((s, r) => s + Number(r.amount), 0);
+    const want = Number((await owner.query(`SELECT coalesce(sum(total - vat), 0) AS n FROM billing_invoices WHERE status = 'paid' AND to_char(paid_on, 'YYYY-MM') = $1`, [thisMonth])).rows[0].n);
+    expect(mine).toBeCloseTo(want, 2);
+    expect(c.customers.find((x) => x.id === f.firmId)).toBeDefined();
+    expect(c.customersByMonth[11]!.customers).toBe(c.customers.length);
+  });
+});

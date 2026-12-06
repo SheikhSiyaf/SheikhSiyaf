@@ -38,6 +38,8 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     return { changed: 1 };
   }));
   app.get('/api/owner/dashboard', async (req) => owner(req, (db) => OD.overview(db)));
+  /** The dashboard's charts and customer table (counts and totals only). */
+  app.get('/api/owner/dashboard/charts', async (req) => owner(req, (db) => OD.charts(db)));
   /** System health for maintenance: database, queues, background jobs, and the host's switches (no secrets). */
   app.get('/api/owner/health', async (req) => owner(req, async (db) => {
     const facts = await OD.healthFacts(db);

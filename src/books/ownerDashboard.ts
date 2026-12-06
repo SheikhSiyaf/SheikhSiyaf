@@ -63,3 +63,7 @@ export function checksFrom(h: HealthFacts, o: { jobs: JobState[]; flags: { zatca
 
 export interface ClientIssue { id: string; name: string; failedEmails: number; rejectedInvoices: number; certsExpiring: number; overdueBilling: number; total: number }
 export const clientIssues = async (db: Db): Promise<ClientIssue[]> => (await db.query('SELECT owner_client_issues() AS h')).rows[0].h;
+
+export interface Charts { months: string[]; customersByMonth: { month: string; customers: number }[]; revenueByMonth: { month: string; plan: string; amount: string }[]; einvoiceDays: { day: string; sent: number; rejected: number }[]; mrr: string;
+  customers: { id: string; name: string; kind: string; status: string; plan: string | null; subscription: string | null; monthly: string; zatca: 'none' | 'simulation' | 'production' | 'error' }[] }
+export const charts = async (db: Db): Promise<Charts> => (await db.query('SELECT owner_dashboard_charts() AS h')).rows[0].h;

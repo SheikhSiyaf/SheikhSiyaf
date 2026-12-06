@@ -260,7 +260,11 @@ describe('Owner dashboard and system health', () => {
     await waitForText(p, 'Active customers');
     // the dashboard is two figures only: active customers and trial customers
     await waitForText(p, 'Trial customers');
-    expect(await p.locator('#owner-dashboard .stat').count()).toBe(2);
+    expect(await p.locator('#owner-dashboard .kpi').count()).toBe(4);
+    await p.locator('#chart-revenue svg').waitFor({ timeout: 15000 });
+    expect(await p.locator('#chart-einv svg polyline').count()).toBe(2);
+    expect(await p.locator('#owner-customers tbody tr').count()).toBeGreaterThan(0);
+    await screenshotTo(p, 'owner-dashboard');
     expect(await p.locator('#system-health').count()).toBe(0);
     await p.locator('#own-tab-health').click();
     await p.locator('#system-health').waitFor({ timeout: 15000 });
@@ -273,8 +277,12 @@ describe('Owner dashboard and system health', () => {
     const { page: phone } = await newPage(390);
     await signIn(phone, platform);
     await phone.goto(`${BASE}/owner/health`, { waitUntil: 'networkidle' });
-    await waitForText(phone, 'System health');
-    expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await phone.locator('#sh-clients').waitFor({ timeout: 15000 });
+    const over = () => phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await over(), 'system health on a phone').toBeLessThanOrEqual(2);
+    await phone.goto(`${BASE}/owner/dashboard`, { waitUntil: 'networkidle' });
+    await phone.locator('#owner-customers').waitFor({ timeout: 15000 });
+    expect(await over(), 'dashboard on a phone').toBeLessThanOrEqual(2);
     await p.getByRole('button', { name: 'EN | AR' }).click();
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');

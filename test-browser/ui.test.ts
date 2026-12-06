@@ -3185,6 +3185,18 @@ describe('Statement of account per customer and supplier', () => {
     expect(await page.locator('#st-customer').inputValue()).toBe(cust);
     expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`/statement/pdf?contact=${cust}`);
   });
+  it('the ageing can be shown as 1-60 together or long term, and the PDF link follows the choice', async () => {
+    await page.goto(`${BASE}/c/${company}/Reports/customer-statements/${cust}`, { waitUntil: 'networkidle' });
+    await page.locator('#st-ageing').waitFor({ timeout: 15000 });
+    await page.locator('#st-pdf').waitFor({ timeout: 15000 });
+    await page.locator('#st-ageing').selectOption('wide');
+    await page.waitForFunction(() => document.querySelector('#st-view-cards, #st-ageing')?.closest('body')?.innerText.includes('1–60 days late'), null, { timeout: 15000 });
+    expect(await page.locator('#st-pdf').getAttribute('href')).toContain('aging=wide');
+    await page.locator('#st-ageing').selectOption('long');
+    await page.waitForFunction(() => document.body.innerText.includes('Over 365 days late'), null, { timeout: 15000 });
+    expect(await page.locator('body').innerText()).toContain('181–365 days late');
+    expect(await page.locator('#st-pdf').getAttribute('href')).toContain('aging=long');
+  });
   it('the supplier statement opens from Purchases and links the PDF for the supplier', async () => {
     await page.goto(`${BASE}/c/${company}/Reports/supplier-statements/${supp}`, { waitUntil: 'networkidle' });
     await page.locator('#st-pdf').waitFor({ timeout: 15000 });

@@ -88,6 +88,11 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
 }
 
 // ------------------------------------------------------------------ the statement
+/** The label of each ageing column, English and Arabic. */
+const AGE_LABEL: Record<string, Pair> = {
+  current: ['Not yet due', 'غير مستحق'], '1-30': ['1–30 days', '1–30 يوماً'], '31-60': ['31–60 days', '31–60 يوماً'], '61-90': ['61–90 days', '61–90 يوماً'], '90+': ['Over 90 days', 'أكثر من 90 يوماً'],
+  '1-60': ['1–60 days', '1–60 يوماً'], '91-180': ['91–180 days', '91–180 يوماً'], '181-365': ['181–365 days', '181–365 يوماً'], '365+': ['Over 365 days', 'أكثر من 365 يوماً'],
+};
 export interface StatementInput extends Brand {
   currency: string; from: string; to: string; printedOn: string;
   party?: 'customer' | 'supplier';   // a supplier's statement says what we owe them and lists open bills
@@ -96,6 +101,8 @@ export interface StatementInput extends Brand {
   rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[];
   open: { number: string; dueDate: string | null; amountDue: string; daysOverdue: number }[];
   aging: Record<string, string>;
+  /** The ageing columns in order (a view of the statement); the usual five when absent. */
+  agingKeys?: string[];
 }
 export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
   const doc = await PdfDoc.create({ title: `${AL.statement[0]} ${i.to}`, author: i.sellerName, subject: AL.statement[0], lang: 'en' });
@@ -133,20 +140,21 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
       cols: [{ frac: 2, head: hd(AL.docNo) }, { frac: 2, head: hd(AL.due) }, { frac: 2, head: hd(AL.amtDue), align: 'end' }, { frac: 1.5, head: hd(AL.overdue), align: 'end' }],
       rows: i.open.map((o) => [o.number, o.dueDate ?? '', money(o.amountDue), o.daysOverdue ? String(o.daysOverdue) : '']) });
     doc.y += 12; doc.ensure(58);
-    const buckets: [Pair, string][] = [[AL.current, 'current'], [AL.d30, '1-30'], [AL.d60, '31-60'], [AL.d90, '61-90'], [AL.d90p, '90+']];
-    const bw = (W - 5 * 6) / 6, y = doc.y;
-    buckets.forEach(([lab, k], n) => {
-      const x = X + n * (bw + 6);
+    const keys = i.agingKeys ?? ['current', '1-30', '31-60', '61-90', '90+'];
+    const buckets: [Pair, string][] = keys.map((k) => [AGE_LABEL[k] ?? [k, k], k]);
+    const n = buckets.length + 1, small = n > 6, bw = (W - (n - 1) * 6) / n, y = doc.y, ls = small ? 6.5 : 7;
+    buckets.forEach(([lab, k], idx) => {
+      const x = X + idx * (bw + 6);
       doc.rect(x, y, bw, 48, { stroke: RULE, radius: 6 });
-      doc.line(lab[0], { x: x + 6, y: y + 5, w: bw - 12, size: 7, color: GREY });
-      doc.line(lab[1], { x: x + 6, y: y + 16, w: bw - 12, size: 7, color: GREY, dir: 'rtl', align: 'start' });
-      doc.line(money(i.aging[k] ?? '0.00'), { x: x + 6, y: y + 29, w: bw - 12, size: 9.5, weight: 700 });
+      doc.line(lab[0], { x: x + 5, y: y + 5, w: bw - 10, size: ls, color: GREY });
+      doc.line(lab[1], { x: x + 5, y: y + 16, w: bw - 10, size: ls, color: GREY, dir: 'rtl', align: 'start' });
+      doc.line(money(i.aging[k] ?? '0.00'), { x: x + 5, y: y + 29, w: bw - 10, size: small ? 8.5 : 9.5, weight: 700 });
     });
-    const dx = X + 5 * (bw + 6);
+    const dx = X + buckets.length * (bw + 6);
     doc.rect(dx, y, bw, 48, { fill: tint(i.accent, 0.16), radius: 6 });
-    doc.line('Total due', { x: dx + 6, y: y + 5, w: bw - 12, size: 7, color: GREY });
-    doc.line('إجمالي المستحق', { x: dx + 6, y: y + 16, w: bw - 12, size: 7, color: GREY, dir: 'rtl', align: 'start' });
-    doc.line(money(i.closing), { x: dx + 6, y: y + 29, w: bw - 12, size: 9.5, weight: 700 });
+    doc.line('Total due', { x: dx + 5, y: y + 5, w: bw - 10, size: ls, color: GREY });
+    doc.line('إجمالي المستحق', { x: dx + 5, y: y + 16, w: bw - 10, size: ls, color: GREY, dir: 'rtl', align: 'start' });
+    doc.line(money(i.closing), { x: dx + 5, y: y + 29, w: bw - 10, size: small ? 8.5 : 9.5, weight: 700 });
     doc.y = y + 56;
   }
   cardRow(doc, [{ title: ['Notes and terms', 'الملاحظات والشروط'], en: i.notesEn, ar: i.notesAr }], i.accent);

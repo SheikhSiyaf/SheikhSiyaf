@@ -237,7 +237,7 @@ export function Reminders({ books }: { books: CompanyBooks }) {
 // ------------------------------------------------------------------ statements
 interface Stmt { company: { name: string; currency: string }; customer: { name: string; nameAr: string | null; email: string | null }; from: string; to: string;
   ledger: { opening: string; closing: string; rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[] };
-  open: Open[]; aging: Record<string, string> }
+  open: Open[]; aging: Record<string, string>; agingKeys: string[] }
 export function Statements({ books, side = 'sales', id }: { books: CompanyBooks; side?: 'sales' | 'purchases'; id?: string }) {
   const { t, has } = useI18n();
   const local = useLocalName();
@@ -246,7 +246,8 @@ export function Statements({ books, side = 'sales', id }: { books: CompanyBooks;
   const [contactId, setContactId] = useState(id ?? '');
   const [from, setFrom] = useState(`${today().slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today());
-  const s = useApi<Stmt>(contactId ? `/api/companies/${books.company.id}/statement?contact=${contactId}&from=${from}&to=${to}` : null);
+  const [view, setView] = useState<'standard' | 'wide' | 'long'>('standard');   // how the ageing is laid out
+  const s = useApi<Stmt>(contactId ? `/api/companies/${books.company.id}/statement?contact=${contactId}&from=${from}&to=${to}&aging=${view}` : null);
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
   const [email, setEmail] = useState('');
   return (
@@ -256,6 +257,8 @@ export function Statements({ books, side = 'sales', id }: { books: CompanyBooks;
           <option value="">—</option>{(customers.data ?? []).map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}</select></label>
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label className="f">{t('st.view')}<select id="st-ageing" value={view} onChange={(e) => setView(e.target.value as typeof view)}>
+          <option value="standard">{t('st.view.standard')}</option><option value="wide">{t('st.view.wide')}</option><option value="long">{t('st.view.long')}</option></select></label>
       </div>
       {msg.ok && <div className="notice" role="status" id="st-msg">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
@@ -271,13 +274,13 @@ export function Statements({ books, side = 'sales', id }: { books: CompanyBooks;
               <tr className="total"><td colSpan={5}>{t(sales ? 'st.closing' : 'st.closingSupplier')} ({s.data.company.currency})</td><td className="num ltr"><b id="st-closing">{fmt(s.data.ledger.closing)}</b></td></tr>
             </tbody>
           </table>
-          <div className="grid" style={{ marginTop: 10 }}>{Object.entries(s.data.aging).map(([k, v]) => <div key={k} className="card fig"><small>{t(`st.age.${k}` as Key)}</small><b className="ltr">{fmt(v)}</b></div>)}</div>
+          <div className="grid" style={{ marginTop: 10 }}>{s.data.agingKeys.map((k) => <div key={k} className="card fig"><small>{t(`st.age.${k}` as Key)}</small><b className="ltr">{fmt(s.data!.aging[k] ?? '0.00')}</b></div>)}</div>
           <div className="actions" style={{ marginTop: 10 }}>
-            <a className="b" id="st-pdf" href={`/api/companies/${books.company.id}/statement/pdf?contact=${contactId}&from=${from}&to=${to}`} target="_blank" rel="noopener">{t('st.pdf')}</a>
+            <a className="b" id="st-pdf" href={`/api/companies/${books.company.id}/statement/pdf?contact=${contactId}&from=${from}&to=${to}&aging=${view}`} target="_blank" rel="noopener">{t('st.pdf')}</a>
           </div>
           {books.canPost && <div className="actions" style={{ marginTop: 10 }}>
             <input type="email" dir="ltr" placeholder={s.data.customer.email ?? t('mail.toHint')} value={email} onChange={(e) => setEmail(e.target.value)} aria-label={t('mail.to')} />
-            <button className="b p" id="st-email" onClick={() => { setMsg({}); void api(`/api/companies/${books.company.id}/statement/email`, { body: { contactId, from, to, email: email.trim() || undefined } })
+            <button className="b p" id="st-email" onClick={() => { setMsg({}); void api(`/api/companies/${books.company.id}/statement/email`, { body: { contactId, from, to, aging: view, email: email.trim() || undefined } })
               .then(() => setMsg({ ok: t('st.emailed') }), (e) => setMsg({ bad: errorText(t, has, e) })); }}>{t('st.email')}</button>
           </div>}
         </div>

@@ -3129,7 +3129,7 @@ function notificationsM(companyId: string) {
     add('claims', sdb.docs.filter((d) => d.companyId === companyId && d.type === 'claim' && d.status === 'submitted' && d.submittedBy !== session).length, 'Expenses', 'approvals');
   }
   const od = openInvoicesM(companyId, null).filter((o) => o.daysOverdue > 0);
-  add('overdue', od.length, 'Sales', 'reminders', { amount: s(od.reduce((t, o) => t + toMinor(o.amountDue), 0n)) });
+  add('overdue', od.length, 'Reports', 'customer-statements', { amount: s(od.reduce((t, o) => t + toMinor(o.amountDue), 0n)) });
   add('lowStock', odb.items.filter((i) => i.companyId === companyId && i.status === 'active' && i.reorderLevel !== null && i.q <= toQ(i.reorderLevel)).length, 'Inventory', 'items');
   return out.map((n) => ({ ...n, read: tdb.reads.has(`${session}:${companyId}:${n.key}`) }));
 }
@@ -3143,7 +3143,14 @@ routes.push(
   ['GET', /^\/api\/companies\/([\w-]+)\/statement$/, (m, _b, q) => { const id = inCo(m[1]!); const cid = String(q.get('contact')); const from = q.get('from') ?? `${today().slice(0, 4)}-01-01`, to = q.get('to') ?? today();
     const open = openInvoicesM(id, cid, to); const c = sdb.contacts.find((x) => x.id === cid)!; const co = company(id);
     return { company: { name: co.name, nameAr: co.nameAr, currency: co.currency }, customer: { name: c.name, nameAr: c.nameAr, email: c.email }, from, to, ledger: contactLedgerM(id, cid, from, to), open,
-      aging: Object.fromEntries(['current', '1-30', '31-60', '61-90', '90+'].map((k) => [k, s(open.filter((o) => o.bucket === k).reduce((t, o) => t + toMinor(o.amountDue), 0n))])) }; }],
+      ...(() => {
+        const layouts: Record<string, [string, number][]> = {
+          standard: [['current', 0], ['1-30', 30], ['31-60', 60], ['61-90', 90], ['90+', Infinity]], wide: [['current', 0], ['1-60', 60], ['61-90', 90], ['90+', Infinity]],
+          long: [['current', 0], ['1-30', 30], ['31-60', 60], ['61-90', 90], ['91-180', 180], ['181-365', 365], ['365+', Infinity]] };
+        const layout = layouts[String(q.get('aging'))] ?? layouts.standard!;
+        const keyOf = (days: number) => layout.find(([, max]) => days <= max)![0];
+        return { agingKeys: layout.map(([k]) => k), aging: Object.fromEntries(layout.map(([k]) => [k, s(open.filter((o) => keyOf(o.daysOverdue) === k).reduce((t, o) => t + toMinor(o.amountDue), 0n))])) };
+      })() }; }],
   ['POST', /^\/api\/companies\/([\w-]+)\/statement\/email$/, (m, b) => { const id = inCo(m[1]!); const c = sdb.contacts.find((x) => x.id === b?.contactId)!;
     const to = String(b?.email ?? '').trim() || c.email || fail(400, "Enter the customer's email address.", 'err.emailMissing');
     mailDb.emails.unshift({ id: uid(), companyId: id, kind: 'statement', to, toName: c.name, subject: `Statement of account ${b?.from} – ${b?.to} · كشف حساب`, status: 'queued', attempts: 0,

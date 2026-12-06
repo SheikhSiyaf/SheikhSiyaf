@@ -106,12 +106,12 @@ export async function paymentReceiptPdf(db: Db, paymentId: string): Promise<{ fi
 }
 
 /** A customer's or supplier's statement of account for a period. */
-export async function statementPdf(db: Db, companyId: string, contactId: string, from: string, to: string): Promise<{ fileName: string; bytes: Uint8Array }> {
-  const s = await statement(db, companyId, contactId, from, to);
+export async function statementPdf(db: Db, companyId: string, contactId: string, from: string, to: string, view?: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const s = await statement(db, companyId, contactId, from, to, view);
   const { brand: b, currency } = await brand(db, companyId, 'statement');
   const l = s.ledger as unknown as { opening: string; closing: string; rows: { date: string; number: string | null; memo: string | null; debit: string; credit: string; balance: string }[] };
   const bytes = await renderStatement({ ...b, currency, from, to, printedOn: new Date().toISOString().slice(0, 10), party: s.party, customer: { name: s.customer.name, nameAr: s.customer.nameAr ?? null, vatNumber: s.customer.vatNumber ?? null },
-    opening: l.opening, closing: l.closing, rows: l.rows, open: s.open.map((o) => ({ number: o.number, dueDate: o.dueDate ?? null, amountDue: o.amountDue, daysOverdue: o.daysOverdue })), aging: s.aging as Record<string, string> });
+    opening: l.opening, closing: l.closing, rows: l.rows, open: s.open.map((o) => ({ number: o.number, dueDate: o.dueDate ?? null, amountDue: o.amountDue, daysOverdue: o.daysOverdue })), aging: s.aging as Record<string, string>, agingKeys: s.agingKeys });
   const archived = await toPdfA3(bytes, { title: `Statement of account ${to}`, author: b.sellerName, subject: 'Statement of account', lang: 'en', created: new Date() });
   return { fileName: `statement-${to}.pdf`, bytes: archived };
 }

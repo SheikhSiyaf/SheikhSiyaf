@@ -112,6 +112,14 @@ export async function generateRecurringInvoices(db: Db, companyId: string, o: { 
 }
 
 // ------------------------------------------------------------------ statements and reminders
+/** The ways a statement's ageing can be laid out: the usual five columns, 1-60 days together, and long-term out to over a year. */
+export const AGING_VIEWS = {
+  standard: [['current', 0], ['1-30', 30], ['31-60', 60], ['61-90', 90], ['90+', Infinity]],
+  wide: [['current', 0], ['1-60', 60], ['61-90', 90], ['90+', Infinity]],
+  long: [['current', 0], ['1-30', 30], ['31-60', 60], ['61-90', 90], ['91-180', 180], ['181-365', 365], ['365+', Infinity]],
+} as const satisfies Record<string, readonly (readonly [string, number])[]>;
+export type AgingView = keyof typeof AGING_VIEWS;
+export const agingView = (v: unknown): AgingView => (typeof v === 'string' && v in AGING_VIEWS ? (v as AgingView) : 'standard');
 const BUCKETS = [['current', 0], ['1-30', 30], ['31-60', 60], ['61-90', 90], ['90+', Infinity]] as const;
 export async function openInvoices(db: Db, companyId: string, contactId: string | null, asOf = today()) {
   const rows = (await db.query(
@@ -143,15 +151,18 @@ export async function openBills(db: Db, companyId: string, contactId: string, as
 }
 
 /** A customer's or supplier's statement: every movement in the period with the running balance, what is still open (invoices or bills) and how old it is. */
-export async function statement(db: Db, companyId: string, contactId: string, from: string, to: string) {
+export async function statement(db: Db, companyId: string, contactId: string, from: string, to: string, view?: string) {
   if (!DATE.test(from) || !DATE.test(to) || to < from) bad('Choose the dates.', 'err.date');
   const ledger = await contactLedger(db, companyId, contactId, from, to);
   const party: 'customer' | 'supplier' = ledger.contact.isCustomer && !ledger.contact.isEmployee ? 'customer' : 'supplier';
   const open = party === 'customer' ? await openInvoices(db, companyId, contactId, to) : await openBills(db, companyId, contactId, to);
-  const aging = Object.fromEntries(BUCKETS.map(([k]) => [k, fromMinor(open.filter((o) => o.bucket === k).reduce((t, o) => t + toMinor(o.amountDue), 0n))]));
+  // the ageing in the layout asked for; the days late come from each open document, so every layout adds up to the same total
+  const layout = AGING_VIEWS[agingView(view)] as readonly (readonly [string, number])[];
+  const bucketOf = (days: number) => layout.find(([, max]) => days <= max)![0];
+  const aging = Object.fromEntries(layout.map(([k]) => [k, fromMinor(open.filter((o) => bucketOf(o.daysOverdue) === k).reduce((t, o) => t + toMinor(o.amountDue), 0n))]));
   const co = (await db.query('SELECT name, name_ar AS "nameAr", currency, email FROM companies WHERE id = $1', [companyId])).rows[0];
   const c = (await db.query('SELECT name, name_ar AS "nameAr", email, vat_number AS "vatNumber" FROM contacts WHERE id = $1', [contactId])).rows[0];
-  return { company: co, customer: c, party, from, to, ledger, open, aging };
+  return { company: co, customer: c, party, from, to, ledger, open, aging, agingKeys: layout.map(([k]) => k), view: agingView(view) };
 }
 
 const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[x]!));
@@ -308,7 +319,7 @@ export async function notifications(db: Db, companyId: string): Promise<Notice[]
   const late = await one(`SELECT count(*)::int AS n, min(created_at) AS at FROM einvoices WHERE company_id = $1 AND scheme = 'zatca' AND kind = 'simplified' AND status = 'pending' AND created_at <= now() - interval '12 hours'`);
   if (late.n) out.push({ key: `einvLate:${today()}:${late.n}`, kind: 'einvoiceLate', count: late.n, params: { n: late.n, hours: Math.floor((Date.now() - new Date(late.at).getTime()) / 3_600_000) }, module: 'Sales', sub: 'e-invoicing', at: late.at });
   const od = (await openInvoices(db, companyId, null)).filter((o) => o.daysOverdue > 0);
-  if (od.length) out.push({ key: `overdue:${today()}:${od.length}`, kind: 'overdue', count: od.length, params: { n: od.length, amount: fromMinor(od.reduce((t, o) => t + toMinor(o.amountDue), 0n)) }, module: 'Sales', sub: 'reminders', at: null });
+  if (od.length) out.push({ key: `overdue:${today()}:${od.length}`, kind: 'overdue', count: od.length, params: { n: od.length, amount: fromMinor(od.reduce((t, o) => t + toMinor(o.amountDue), 0n)) }, module: 'Reports', sub: 'customer-statements', at: null });
   const ri = await one(`SELECT count(*)::int AS n FROM recurring_invoices WHERE company_id = $1 AND active AND next_date <= current_date AND mode = 'draft'`);
   if (ri.n) out.push({ key: `recurring:${today()}`, kind: 'recurringDue', count: ri.n, params: { n: ri.n }, module: 'Sales', sub: 'recurring-invoices', at: null });
   const low = await one(`SELECT count(*)::int AS n FROM items WHERE company_id = $1 AND status = 'active' AND reorder_level IS NOT NULL AND qty_on_hand <= reorder_level`);

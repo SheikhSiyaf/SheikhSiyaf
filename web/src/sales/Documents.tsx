@@ -74,6 +74,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('doc.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
         {canCreate && <button className="b p" onClick={() => go(m, page, 'new')}>{t(`doc.new.${type}` as Key)}</button>}
+        {type === 'invoice' && <button className="b" id="recurring-link" onClick={() => go('Sales', 'recurring-invoices')}>{t('sub.recurring-invoices')}</button>}
       </div>
       {type === 'expense' && <p className="small mut" id="exp-bills-note">{t('exp.billsNote')} <button className="link" id="exp-bills-link" onClick={() => go('Purchases', 'bills')}>{t('exp.billsLink')}</button></p>}
       <div className="chips" role="tablist" style={{ marginBottom: 10 }}>

@@ -299,7 +299,7 @@ export async function notifications(db: Db, companyId: string): Promise<Notice[]
   const ok = await one(`SELECT count(*)::int AS n, max(decided_at) AS at FROM approval_requests WHERE company_id = $1 AND status = 'approved' AND requested_by = app_user_id()`);
   if (ok.n) out.push({ key: `approved:${ok.at?.toISOString?.() ?? ok.at}`, kind: 'approved', count: ok.n, params: { n: ok.n }, module: 'Approvals', sub: 'waiting', at: ok.at });
   const f = await one(`SELECT count(*)::int AS n, max(created_at) AS at FROM email_outbox WHERE company_id = $1 AND status = 'failed'`);
-  if (f.n) out.push({ key: `emails:${f.at?.toISOString?.() ?? f.at}`, kind: 'emailsFailed', count: f.n, params: { n: f.n }, module: 'Sales', sub: 'emails', at: f.at });
+  if (f.n) out.push({ key: `emails:${f.at?.toISOString?.() ?? f.at}`, kind: 'emailsFailed', count: f.n, params: { n: f.n }, module: 'Settings', sub: 'email-log', at: f.at });
   const ej = await one(`SELECT count(*)::int AS n, max(created_at) AS at FROM einvoices WHERE company_id = $1 AND status = 'rejected'`);
   if (ej.n) out.push({ key: `einv:${ej.at?.toISOString?.() ?? ej.at}`, kind: 'einvoiceRejected', count: ej.n, params: { n: ej.n }, module: 'Sales', sub: 'e-invoicing', at: ej.at });
   const cert = await one(`SELECT ceil(extract(epoch FROM cert_valid_to - now()) / 86400)::int AS days, cert_valid_to AS at FROM einvoice_devices

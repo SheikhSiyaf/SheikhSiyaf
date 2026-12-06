@@ -9,11 +9,16 @@ describe('Sidebar', () => {
   it('Sales shows exactly Overview, Customers, Quotations, Invoices, Credit notes, Debit notes and Payments received', () => {
     expect(keys('Sales')).toEqual(['overview', 'customers', 'quotations', 'invoices', 'credit-notes', 'debit-notes', 'payments-received']);
   });
-  it('the other Sales pages are still there, one tap away', () => {
-    expect(keys('Sales', null, moreSubs)).toEqual(['recurring-invoices', 'online-payments', 'statements', 'reminders', 'e-invoicing', 'zatca', 'emails']);
+  it('Sales lists nothing under More: recurring invoices has a button on Invoices, statements and reminders are in Reports, the e-invoicing pages and online payments are not listed for clients', () => {
+    expect(keys('Sales', null, moreSubs)).toEqual([]);
+    expect(NAV.find((m) => m.key === 'Sales')!.subs.filter((x) => x.quiet).map((x) => x.key)).toEqual(['recurring-invoices', 'online-payments', 'e-invoicing', 'zatca']);
+  });
+  it('customer and supplier statements are in the Reports menu, and the email log is in Settings', () => {
+    expect(keys('Reports', null, moreSubs)).toEqual(expect.arrayContaining(['customer-statements', 'supplier-statements']));
+    expect(keys('Settings', null, moreSubs)).toEqual(['email-log']);
   });
   it('no page is lost: every page is either in the menu or in More', () => {
-    for (const m of NAV) expect([...menuSubs(m, null), ...moreSubs(m, null)].map((s) => s.key).sort()).toEqual(m.subs.map((s) => s.key).sort());
+    for (const m of NAV) expect([...menuSubs(m, null), ...moreSubs(m, null)].map((s) => s.key).sort()).toEqual(m.subs.filter((s) => !s.quiet).map((s) => s.key).sort());
   });
   it('every module that has pages has at least one in the menu, and the first page is one you can open', () => {
     for (const m of NAV.filter((x) => x.subs.length)) { expect(menuSubs(m, null).length, m.key).toBeGreaterThan(0); expect(menuSubs(m, null)[0], m.key).toBe(m.subs[0]); }

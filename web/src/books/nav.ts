@@ -3,12 +3,14 @@ import { OPTIONAL_MODULES, accessTo } from '../../../src/books/modules.ts';
 // `built: false` pages show what comes next in the build order (CLAUDE.md).
 /** `menu: false` pages are not in the sidebar; they stay reachable (More links, search, addresses). `needs` is a role module the page also requires. */
 /** `cap` is the small heading above a run of pages in the sidebar menu (the first page of each run carries it). */
-export interface SubPage { key: string; built: boolean; menu: boolean; needs?: string; cap?: string }
+/** `quiet` pages are reachable by address and from links inside the software but are listed nowhere (not in the sidebar, the More links or search). */
+export interface SubPage { key: string; built: boolean; menu: boolean; needs?: string; cap?: string; quiet?: boolean }
 export interface Module { key: string; subs: SubPage[] }
 
 const DEMO = import.meta.env.VITE_DEMO === '1';
 const s = (key: string, built = true, needs?: string): SubPage => ({ key, built, menu: true, needs });
 const h = (key: string, built = true): SubPage => ({ key, built, menu: false });
+const q = (key: string): SubPage => ({ key, built: true, menu: false, quiet: true });
 const own = (key: string): SubPage => s(key, true, 'OwnerReports');
 const cap = (c: string, p: SubPage): SubPage => ({ ...p, cap: c });
 
@@ -17,8 +19,8 @@ export const NAV: Module[] = [
   { key: 'Portal', subs: [s('overview'), s('requests'), s('documents'), s('monthly-reports')] },
   { key: 'Calendar', subs: [s('upcoming'), s('calendar-settings')] },
   { key: 'Approvals', subs: [s('waiting'), s('approval-history'), s('approval-rules')] },
-  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), h('recurring-invoices'), s('credit-notes'), s('debit-notes'), s('payments-received'), h('online-payments'), h('statements'), h('reminders'), h('e-invoicing'), h('zatca'), h('emails')] },
-  { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made'), h('statements')] },
+  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments'), q('e-invoicing'), q('zatca')] },
+  { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made')] },
   { key: 'Expenses', subs: [s('overview'), s('expenses'), h('recurring'), h('categories'), s('claims'), h('approvals')] },
   { key: 'Bank', subs: [s('accounts'), s('import'), s('reconcile'), h('rules')] },
   // Warehouses, transfers, counts and price lists need the live database; the browser demo keeps the simple stock pages.
@@ -40,9 +42,9 @@ export const NAV: Module[] = [
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data'), DEMO ? h('go-live') : s('go-live')] },
   { key: 'Ownership', subs: [s('owners'), s('owner-movements'), s('equity-statement')] },
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
-    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('vat-summary'), s('vat-return')] },
+    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), h('vat-summary'), s('vat-return')] },
   { key: 'Review', subs: [s('overview'), s('checks'), s('queries'), s('checklist'), s('sign-off')] },
-  { key: 'Settings', subs: [s('company-settings')] },
+  { key: 'Settings', subs: [s('company-settings'), h('email-log')] },
 ];
 
 /** Menu sections: what you do today, money in and out, operations, people, and the books. */
@@ -60,7 +62,7 @@ export const subsFor = (m: Module, permissions?: Record<string, string> | null, 
   m.subs.filter((x) => (!x.needs || accessTo(permissions, x.needs) !== 'none') && !hidden.includes(`${m.key}/${x.key}`));
 /** The pages shown in the sidebar, and the rest (shown as "More" links inside the module). */
 export const menuSubs = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) => subsFor(m, permissions, hidden).filter((x) => x.menu);
-export const moreSubs = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) => subsFor(m, permissions, hidden).filter((x) => !x.menu);
+export const moreSubs = (m: Module, permissions?: Record<string, string> | null, hidden: readonly string[] = []) => subsFor(m, permissions, hidden).filter((x) => !x.menu && !x.quiet);
 export const moduleOf = (key: string) => NAV.find((m) => m.key === key) ?? NAV[0]!;
 /** The menu for one client: core modules always, optional ones only when turned on for that client.
  *  Review, Portal and Calendar are open to everyone on the client (they are not part of client roles). */

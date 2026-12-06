@@ -199,6 +199,15 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Home': return <Home books={books} go={goModule} />;
     case 'Journal': return <Journal books={books} sub={sub} reloadBooks={reloadBooks} go={(s) => goModule('Journal', s)} />;
     case 'Reports': {
+      if (sub === 'customer-statements' || sub === 'supplier-statements') {
+        const sd = sub === 'customer-statements' ? 'sales' : 'purchases';
+        return (
+          <>
+            <Statements key={`${sd}${item ?? ''}`} books={books} side={sd} id={item} />
+            {sd === 'sales' && <div id="st-reminders" style={{ marginTop: 18 }}><h3>{t('sub.reminders')}</h3><Reminders books={books} /></div>}
+          </>
+        );
+      }
       if (sub === 'cash-forecast') return <CashForecast books={books} />;
       if (sub === 'budgets') return <Budgets key={item ?? ''} books={books} id={item} />;
       const page = sub === 'owner-summary' ? <OwnerSummary books={books} /> : sub === 'balance-sheet' ? <BalanceSheet books={books} /> : sub === 'cash-flow' ? <CashFlow books={books} />
@@ -255,7 +264,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       return item ? <AssetPage key={item} books={books} id={item} /> : <AssetRegister books={books} />;
     case 'Rentals': return <Rentals books={books} sub={sub} item={item} />;
     case 'Rooms': return <Rooms books={books} sub={sub} item={item} />;
-    case 'Settings': return <Settings books={books} sub={sub} onChanged={reloadBooks} />;
+    case 'Settings': return sub === 'email-log' ? <EmailsSent books={books} /> : <Settings books={books} sub={sub} onChanged={reloadBooks} />;
     case 'Ownership': return <Ownership books={books} sub={sub} />;
     case 'Review': return <Review books={books} sub={sub} item={item} />;
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;
@@ -301,11 +310,8 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'overview') return <Overview books={books} side={side} />;
       if (sub === 'e-invoicing') return <EInvoicing books={books} />;
       if (sub === 'zatca') return <ZatcaMonitor books={books} />;
-      if (sub === 'emails') return <EmailsSent books={books} />;
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
-      if (sub === 'reminders') return <Reminders books={books} />;
-      if (sub === 'statements') return <Statements key={`${side}${item ?? ''}`} books={books} side={side} id={item} />;
       if ((sub === 'customers' || sub === 'suppliers') && item === 'import') return <ImportData key={sub} books={books} initial={sub} only />;
       if (sub === 'customers' || sub === 'suppliers') {
         return item ? <ContactPage key={item} books={books} side={side} id={item} /> : <ContactList books={books} side={side} />;

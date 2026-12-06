@@ -338,7 +338,7 @@ describe('One company cannot reach another', () => {
 });
 
 describe('The ZATCA monitor', () => {
-  it('opens from the Sales menu, names one of its five states, and says it only reads', async () => {
+  it('opens by its address (clients no longer list it; the owner console has it), names one of its five states, and says it only reads', async () => {
     errors.length = 0;
     await page.goto(`${BASE}/c/${company}/Sales/zatca`, { waitUntil: 'networkidle' });
     await page.locator('#zmon-badge').waitFor({ timeout: 15000 });
@@ -360,17 +360,23 @@ describe('The ZATCA monitor', () => {
 
 describe('The simplified menu and the owner-only reports', () => {
   const sideItems = async (p: Page) => (await p.locator('nav.side .subnav button').count());
-  it('Sales lists its seven main pages, and the rest are one tap away under the title', async () => {
+  it('Sales lists its seven main pages and nothing under More; recurring invoices is a button on Invoices', async () => {
     await page.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
-    await page.locator('#more-links').waitFor({ timeout: 15000 });
+    await page.locator('#recurring-link').waitFor({ timeout: 15000 });
     expect(await sideItems(page)).toBe(7);
-    const more = await page.locator('#more-links').innerText();
-    for (const name of ['Recurring invoices', 'Online payments', 'Statements', 'Payment reminders', 'ZATCA monitor']) expect(more).toContain(name);
-    await page.locator('#more-links').getByRole('button', { name: 'Recurring invoices' }).click();
+    expect(await page.locator('#more-links').count()).toBe(0);
+    const body = await page.locator('body').innerText();
+    for (const gone of ['ZATCA monitor', 'Online payments', 'Payment reminders', 'Emails sent', 'E-invoicing']) expect(body).not.toContain(gone);
+    await page.locator('#recurring-link').click();
     await page.waitForTimeout(1200);
     expect(page.url()).toContain('/Sales/recurring-invoices');
     expect(await sideItems(page)).toBe(8);   // the page you are on is listed while you are on it
-    expect(await page.locator('#more-links').innerText()).toContain('Online payments');
+  });
+  it('customer statements are under Reports, with the payment reminders on the same page', async () => {
+    await page.goto(`${BASE}/c/${company}/Reports/customer-statements`, { waitUntil: 'networkidle' });
+    await page.locator('#st-customer').waitFor({ timeout: 15000 });
+    await page.locator('#st-reminders').waitFor({ timeout: 15000 });
+    expect(await page.locator('#more-links').innerText()).toContain('Customer statements');
   });
 
   it('a title without the owner reports sees the finance reports but not profit and loss, balance sheet, cash flow or owner summary', async () => {
@@ -3180,7 +3186,7 @@ describe('Statement of account per customer and supplier', () => {
     expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`/statement/pdf?contact=${cust}`);
   });
   it('the supplier statement opens from Purchases and links the PDF for the supplier', async () => {
-    await page.goto(`${BASE}/c/${company}/Purchases/statements/${supp}`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/c/${company}/Reports/supplier-statements/${supp}`, { waitUntil: 'networkidle' });
     await page.locator('#st-pdf').waitFor({ timeout: 15000 });
     expect(await page.locator('#st-customer').inputValue()).toBe(supp);
     expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`contact=${supp}`);
@@ -3196,7 +3202,7 @@ describe('Statement of account per customer and supplier', () => {
   it('in Arabic on a phone the statement page has no sideways scroll and the PDF link shows', async () => {
     await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${BASE}/c/${company}/Sales/statements/${cust}`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/c/${company}/Reports/customer-statements/${cust}`, { waitUntil: 'networkidle' });
     await page.locator('#st-pdf').waitFor({ timeout: 15000 });
     expect(await page.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

@@ -31,10 +31,10 @@ export const NAV: Module[] = [
   { key: 'Rentals', subs: [s('rental-board'), s('rental-contracts'), h('equipment')] },
   // The demo shows the whole module; the live software shows what is built so far (the rest is added step by step).
   { key: 'Manpower', subs: DEMO
-    ? [s('mp-overview'), cap('mp-setup', s('mp-contracts')), s('mp-assignments'), s('mp-reminders'), cap('mp-month', s('mp-timesheets')), s('mp-approvals'), s('mp-outputs'), s('mp-monthend'),
-      cap('mp-money', s('mp-advances')), s('mp-charges'), s('mp-reports'), h('mp-rules')]
-    : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-outputs'), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'), s('mp-reports'),
-      h('mp-approvals'), h('mp-reminders'), h('mp-rules')] },
+    ? [s('mp-overview'), cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-monthend'),
+      cap('mp-money', s('mp-advances')), s('mp-charges'), h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')]
+    : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'),
+      h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), h('staff-costs'), h('saudization')])] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
@@ -42,7 +42,7 @@ export const NAV: Module[] = [
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data'), DEMO ? h('go-live') : s('go-live')] },
   { key: 'Ownership', subs: [s('owners'), s('owner-movements'), s('equity-statement')] },
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
-    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), h('vat-summary'), s('vat-return')] },
+    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), { ...h('manpower-reports'), needs: 'Manpower' }, h('vat-summary'), s('vat-return')] },
   { key: 'Review', subs: [s('overview'), s('checks'), s('queries'), s('checklist'), s('sign-off')] },
   { key: 'Settings', subs: [s('company-settings'), h('email-log')] },
 ];

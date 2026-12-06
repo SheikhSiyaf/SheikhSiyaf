@@ -29,6 +29,8 @@ export async function hiddenPages(db: Db, companyId: string): Promise<string[]> 
   const out: string[] = [];
   if (!shown) out.push('Sales/online-payments');
   if (await goLiveFinished(db, companyId)) out.push('Ledger/go-live');
+  // Manpower reports sit under Reports, only for a company that has the Manpower module on.
+  if (!(await db.query(`SELECT 1 FROM companies WHERE id = $1 AND 'Manpower' = ANY (modules)`, [companyId])).rows[0]) out.push('Reports/manpower-reports');
   return out;
 }
 

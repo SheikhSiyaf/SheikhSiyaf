@@ -1833,7 +1833,7 @@ describe('The home page dashboard', () => {
     const shown = (await textOf(p, '.dw[data-type="receivables"] .dw-big b')).replace(/,/g, '');
     const asOf = await p.evaluate(() => (document.querySelector('.dw[data-type="receivables"] .dw-dates') as HTMLElement).textContent ?? '');
     expect(asOf).toMatch(/\d{4}/);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' });   // the app's day is the Saudi day (between 21:00 and 24:00 UTC it is already tomorrow there)
     const aged = await call(p, `/api/companies/${company}/reports/aged?side=sales&asOf=${today}`) as { json?: { rows: { total: string }[] } };
     const total = (aged.json?.rows ?? []).reduce((s, r) => s + Math.round(Number(r.total) * 100), 0) / 100;
     expect(Number(shown)).toBe(total);
@@ -2509,6 +2509,11 @@ describe('Manpower timesheets', () => {
     const inv = await p.locator('#mp-live-invoices').innerText();
     expect(inv).toContain('Al Faisal Contracting'); expect(inv).toContain('8955.00'); expect(inv).toContain('1343.25'); expect(inv).toContain('10298.25');
     expect(await p.locator('#mp-live-payroll').innerText()).toContain('Faisal Worker');
+    // the invoices the timesheets made are also listed under the Timesheets page itself
+    await p.goto(`${BASE}/c/${solo.company}/Manpower/mp-timesheets`, { waitUntil: 'networkidle' });
+    await p.locator('input[type=month]').fill(MONTH);
+    await p.locator('#mp-live-invoices tbody tr').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('#mp-live-payroll').count()).toBe(0);
     await screenshotTo(p, 'manpower-outputs-live');
   });
 
@@ -2578,12 +2583,10 @@ describe('Manpower timesheets', () => {
     expect(await p.locator('#mp-monthend tbody tr').count()).toBe(3);
     await expect.poll(async () => p.locator('#mp-accr-unbilled').innerText(), { timeout: 15000 }).toContain('8955.00');          // the approved March work is still a draft invoice
     expect(await p.locator('#mp-accr-labour').innerText()).toContain('Waiting for the payroll');
-    await p.locator('#mp-download').click();
-    await p.locator('#mp-payfile ~ .notice.bad, .notice.bad').first().waitFor({ timeout: 15000 });
-    expect(await p.locator('.notice.bad').first().innerText()).toMatch(/payroll/i);
+    expect(await p.locator('#mp-payfile').count()).toBe(0);                                    // the workers' pay file is in the HRM payroll run now
     await screenshotTo(p, 'manpower-monthend-live');
-    for (const [sub, sel] of [['mp-advances', '#mp-adv-form'], ['mp-charges', '#mp-charges'], ['mp-reports', '#mp-rep-margin']] as const) {
-      await p.goto(`${BASE}/c/${solo.company}/Manpower/${sub}`, { waitUntil: 'networkidle' });
+    for (const [sub, sel] of [['Manpower/mp-advances', '#mp-adv-form'], ['Manpower/mp-charges', '#mp-charges'], ['Reports/manpower-reports', '#mp-rep-margin']] as const) {
+      await p.goto(`${BASE}/c/${solo.company}/${sub}`, { waitUntil: 'networkidle' });
       await p.locator(sel).waitFor({ timeout: 15000 });
       expect(await p.locator('#mp-preview-note').count()).toBe(0);                              // the "demo preview" note is for the demo only
     }

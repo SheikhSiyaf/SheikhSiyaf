@@ -55,6 +55,7 @@ import { Rentals } from '../rentals/Rentals.tsx';
 import { Rooms } from '../rooms/Rooms.tsx';
 import { Settings } from '../settings/Settings.tsx';
 import { Manpower } from '../manpower/Manpower.tsx';
+import { MpReports } from '../manpower/ManpowerDemoPages.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
 import { Budgets, RecurringInvoices, Reminders, Statements } from '../sales/Tools.tsx';
@@ -208,6 +209,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
           </>
         );
       }
+      if (sub === 'manpower-reports') return <MpReports books={books} />;
       if (sub === 'cash-forecast') return <CashForecast books={books} />;
       if (sub === 'budgets') return <Budgets key={item ?? ''} books={books} id={item} />;
       const page = sub === 'owner-summary' ? <OwnerSummary books={books} /> : sub === 'balance-sheet' ? <BalanceSheet books={books} /> : sub === 'cash-flow' ? <CashFlow books={books} />

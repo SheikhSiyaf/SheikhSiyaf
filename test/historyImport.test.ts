@@ -224,3 +224,13 @@ describe('Past bank statement lines', () => {
     expect(r.problems).toContain('golive.p.bank');
   });
 });
+
+describe('The PDF of an old-books document', () => {
+  it('prints no QR code and carries no e-invoice XML, because it was never reported to ZATCA', async () => {
+    const { taxDocumentPdf } = await import('../src/books/documentPdf.js');
+    const d = await docRow('invoice', 'OLD-1');
+    const pdf = await as(f.staff, (db) => taxDocumentPdf(db, d.id));
+    expect(pdf).toMatchObject({ qrTags: 0, xmlAttached: false });
+    expect(pdf.bytes.length).toBeGreaterThan(1000);
+  });
+});

@@ -25,7 +25,8 @@ const PLAN_COLS = `id, code, name, name_ar AS "nameAr", for_kind AS "forKind", m
   extra_user_price AS "extraUserPrice", trial_days AS "trialDays", active,
   setup_price AS "setupPrice", implementation_price AS "implementationPrice", extra_module_price AS "extraModulePrice", annual`;
 export async function listPlans(db: Db) {
-  return (await db.query(`SELECT ${PLAN_COLS}, (SELECT count(*) FROM subscriptions s WHERE s.plan_id = plans.id AND s.status <> 'cancelled')::int AS customers
+  return (await db.query(`SELECT ${PLAN_COLS}, (SELECT count(*) FROM subscriptions s WHERE s.plan_id = plans.id AND s.status <> 'cancelled')::int AS customers,
+    EXISTS (SELECT 1 FROM website_settings w WHERE w.plan_id = plans.id) AS "onWebsite"
     FROM plans ORDER BY active DESC, monthly_price`)).rows;
 }
 
@@ -45,6 +46,10 @@ export async function savePlan(db: Db, id: string | null, p: PlanInput) {
   if (ints.some((x) => !Number.isInteger(x) || x < 0) || ints[2]! > 90) bad('Enter whole numbers for what is included (trial up to 90 days).', 'err.planNumbers');
   const vals = [code, name, p.nameAr?.trim() || null, p.forKind, ...money, ints[0], ints[1], ints[2], p.active !== false, p.annual === true];
   if (id) {
+    // The plan the public website sells has ONE place for its name and website prices: Owner > Settings > Payment settings (asks a reason, keeps a history).
+    const web = (await db.query(`SELECT (name <> $2 OR name_ar IS DISTINCT FROM $3 OR yearly_price <> $4::numeric OR setup_price <> $5::numeric OR implementation_price <> $6::numeric OR extra_module_price <> $7::numeric) AS changed
+      FROM plans WHERE id = $1 AND EXISTS (SELECT 1 FROM website_settings w WHERE w.plan_id = plans.id)`, [id, name, p.nameAr?.trim() || null, money[1], money[4], money[5], money[6]])).rows[0];
+    if (web?.changed) bad('This plan is the one on the website. Change its name and these prices in Payment settings, where a reason is kept.', 'err.planOnWebsite');
     const r = await db.query(`UPDATE plans SET code = $2, name = $3, name_ar = $4, for_kind = $5, monthly_price = $6, yearly_price = $7, extra_company_price = $8,
       extra_user_price = $9, setup_price = $10, implementation_price = $11, extra_module_price = $12, included_companies = $13, included_users = $14, trial_days = $15,
       active = $16, annual = $17 WHERE id = $1 RETURNING id`, [id, ...vals]);
@@ -173,10 +178,9 @@ export async function invoice(db: Db, id: string) {
   if (!r) throw new HttpError(404, 'Not found.', 'err.notFound');
   return { ...r, seller: await settings(db), bank: await invoiceBank(db) };
 }
-/** Where to pay, for an invoice that is still open: the owner's bank details from Payment settings (all four lines or none). */
+/** Where to pay, for an invoice that is still open: the one live bank account from Owner > Payments (nothing when none is set). */
 async function invoiceBank(db: Db) {
-  const b = (await db.query(`SELECT coalesce(bank_account_name, '') AS "accountName", coalesce(bank_name, '') AS bank, coalesce(bank_iban, '') AS iban, coalesce(bank_swift, '') AS swift FROM billing_settings`)).rows[0];
-  return b.accountName && b.bank && b.iban && b.swift ? b : null;
+  return ((await db.query('SELECT subpay.bank_shown() AS b')).rows[0].b ?? null) as { accountName: string; bank: string; iban: string; swift: string } | null;
 }
 export interface ManualInvoiceInput {
   periodStart?: string; periodEnd?: string; dueOn?: string | null;

@@ -60,7 +60,7 @@ describe('internal users routes', () => {
     expect(me.access.full).toBe(false); expect(me.access.role).toBe('Accountant'); expect(me.access.permissions).toContain('payments.review');
     expect(me.access.permissions).not.toContain('payments.settings');
     // the owner console is closed to them: customers, settings, staff, tenants, billing and the rest
-    for (const url of ['/api/owner/staff', '/api/owner/tenants', '/api/owner/settings', '/api/owner/billing', '/api/owner/trial-orders', '/api/owner/bank-details']) {
+    for (const url of ['/api/owner/staff', '/api/owner/tenants', '/api/owner/settings', '/api/owner/billing', '/api/owner/trial-orders']) {
       expect((await get(c, url)).statusCode, url).toBeGreaterThanOrEqual(400);
     }
     for (const [url, body] of [['/api/owner/staff', { name: 'X', email: `x.${stamp()}@e.example.com`, roleId: await roleId('Owner') }], ['/api/owner/staff-roles', { name: 'Evil', permissions: ['payments.settings'] }],

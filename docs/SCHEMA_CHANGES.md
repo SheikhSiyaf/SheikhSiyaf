@@ -1043,3 +1043,6 @@ An account can sit under a parent account of the same type, up to three levels. 
 
 ## 0125 document_discounts
 `document_lines` gains `discount_pct`, `discount_amount` (the line's own discount) and `doc_discount` (its share of the document discount); `documents` gains `discount_pct` and `discount_amount`. The line check becomes net = round(quantity x price, 2) - discount_amount - doc_discount, never below zero. A line in another currency cannot carry a discount. No existing row changes (all discounts default to zero).
+
+## 0126 single_bank_details
+New function `subpay.bank_shown()` (SECURITY DEFINER, no permission needed) returns the one live bank account from Owner > Payments, or nothing. `my_trial_order()` (the older order page) now reads it. The bank lines kept in `billing_settings` (`bank_account_name`, `bank_name`, `bank_iban`, `bank_swift`) are copied into `subpay.bank_live` once if Payments has no account yet and the IBAN is a valid Saudi one, then dropped, so the account exists in one place only. Customer invoices read the same account.

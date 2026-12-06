@@ -8,7 +8,7 @@ import { navigate } from '../router.ts';
 import { ErrorNote, Loading, TopControls, errorText } from '../ui.tsx';
 
 export interface Plan { id: string; code: string; name: string; nameAr: string | null; forKind: 'firm' | 'company' | 'any'; monthlyPrice: string; yearlyPrice: string;
-  includedCompanies: number; includedUsers: number; extraCompanyPrice: string; extraUserPrice: string; trialDays: number; active: boolean; customers?: number;
+  includedCompanies: number; includedUsers: number; extraCompanyPrice: string; extraUserPrice: string; trialDays: number; active: boolean; customers?: number; onWebsite?: boolean;
   setupPrice: string; implementationPrice: string; extraModulePrice: string; annual: boolean }
 interface Sub { id: string; planId: string; planName: string; cycle: 'monthly' | 'yearly'; status: 'trial' | 'active' | 'past_due' | 'cancelled'; startedOn: string;
   trialEnds: string | null; nextBillOn: string; discountPct: string; cancelAtPeriodEnd: boolean; notes: string | null; includedCompanies: number; includedUsers: number; price?: string;
@@ -294,10 +294,11 @@ export function OwnerPlans() {
   const cur = settings.data?.settings.currency ?? 'SAR';
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
+  const locked = Boolean(f?.id && f.onWebsite);   // the plan on the public website: its name and website prices are changed in Payment settings only
   const num = (k: 'includedCompanies' | 'includedUsers' | 'trialDays') => (
     <input inputMode="numeric" id={`plan-${k}`} value={String(f![k])} onChange={(e) => setF({ ...f!, [k]: Number(e.target.value.replace(/\D/g, '') || 0) })} />);
   const amt = (k: 'monthlyPrice' | 'yearlyPrice' | 'extraCompanyPrice' | 'extraUserPrice' | 'setupPrice' | 'implementationPrice' | 'extraModulePrice') => (
-    <input inputMode="decimal" id={`plan-${k}`} value={f![k]} onChange={(e) => setF({ ...f!, [k]: e.target.value })} />);
+    <input inputMode="decimal" id={`plan-${k}`} value={f![k]} readOnly={locked && ['yearlyPrice', 'setupPrice', 'implementationPrice', 'extraModulePrice'].includes(k)} onChange={(e) => setF({ ...f!, [k]: e.target.value })} />);
   return (
     <>
       <div className="mut small" style={{ marginBottom: 10 }}>{t('plan.hint')}</div>
@@ -305,11 +306,12 @@ export function OwnerPlans() {
       <div className="actions" style={{ marginBottom: 10 }}><span className="spacer" />
         {!f && <button className="b p" id="plan-new" onClick={() => setF({ ...EMPTY_PLAN })}>{t('plan.new')}</button>}</div>
       {f && (
-        <form className="card inset" onSubmit={(e) => { e.preventDefault(); const { id, customers: _c, ...body } = f as Plan; void run(() => api(id ? `/api/owner/plans/${id}` : '/api/owner/plans', { body }), t('admin.saved'), () => { setF(undefined); list.reload(); }); }}>
+        <form className="card inset" onSubmit={(e) => { e.preventDefault(); const { id, customers: _c, onWebsite: _w, ...body } = f as Plan; void run(() => api(id ? `/api/owner/plans/${id}` : '/api/owner/plans', { body }), t('admin.saved'), () => { setF(undefined); list.reload(); }); }}>
           <h2>{f.id ? f.name : t('plan.new')}</h2>
+          {locked && <div className="notice small" id="plan-on-website">{t('plan.onWebsite')}</div>}
           <div className="row">
-            <label className="f">{t('plan.name')}<input id="plan-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value, code: f.id ? f.code : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) })} /></label>
-            <label className="f">{t('plan.nameAr')}<input dir="rtl" value={f.nameAr ?? ''} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></label>
+            <label className="f">{t('plan.name')}<input id="plan-name" value={f.name} readOnly={locked} onChange={(e) => setF({ ...f, name: e.target.value, code: f.id ? f.code : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) })} /></label>
+            <label className="f">{t('plan.nameAr')}<input dir="rtl" value={f.nameAr ?? ''} readOnly={locked} onChange={(e) => setF({ ...f, nameAr: e.target.value })} /></label>
             <label className="f">{t('plan.code')}<input dir="ltr" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
           </div>
           <div className="seg" role="radiogroup" style={{ marginBottom: 10 }}>

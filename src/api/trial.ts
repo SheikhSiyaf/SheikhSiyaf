@@ -114,6 +114,4 @@ export function registerTrialRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     as(req, async (db) => { const r = await O.ownerMarkPaid(db, uuidParam(req.params.id), req.body ?? {}, now(), opts.publicUrl); cache.clear(); return r; }));
   app.post<{ Params: { id: string }; Body: { reason?: string } }>('/api/owner/tenants/:id/trial/resend', async (req) =>
     as(req, (db) => O.resendReminder(db, uuidParam(req.params.id), req.body?.reason, now(), opts.publicUrl)));
-  app.get('/api/owner/bank-details', async (req) => as(req, (db) => O.bankDetails(db)));
-  app.post<{ Body: O.BankInput }>('/api/owner/bank-details', async (req) => as(req, async (db) => { await O.saveBankDetails(db, req.body ?? {}); return { ok: true }; }));
 }

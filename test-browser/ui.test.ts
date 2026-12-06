@@ -974,30 +974,15 @@ describe('The platform owner\'s Payment settings and Website tab', () => {
   });
 });
 
-describe('The owner\'s bank details for customers who buy', () => {
-  it('need all four lines (or none) and are then shown to a buying customer', async () => {
+describe('The bank account for customers lives in one place', () => {
+  it('Owner > Settings no longer has its own copy; the account is set under Payments only', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
-    await p.locator('#bank-details').waitFor({ timeout: 15000 });
-    await p.locator('#bank-account').fill('Nusuh Demo Co');
-    await p.locator('#bank-name').fill('Demo Bank');
-    await p.locator('#bank-save').click();
-    await p.locator('#bank-error').waitFor({ timeout: 15000 });
-    expect(await p.locator('#bank-error').innerText()).toContain('all four');
-    await p.locator('#bank-iban').fill('SA03 8000 0000 6080 1016 7519');
-    await p.locator('#bank-swift').fill('DEMOSARI');
-    await p.locator('#bank-save').click();
-    await p.locator('#bank-msg').waitFor({ timeout: 15000 });
-    expect((await db.query('SELECT bank_iban FROM billing_settings')).rows[0].bank_iban).toBe('SA0380000000608010167519');
-    await p.locator('#bank-iban').fill('');
-    await p.locator('#bank-account').fill('');
-    await p.locator('#bank-name').fill('');
-    await p.locator('#bank-swift').fill('');
-    await p.locator('#bank-save').click();
-    await p.locator('#bank-msg').waitFor({ timeout: 15000 });
-    expect((await db.query('SELECT bank_iban FROM billing_settings')).rows[0].bank_iban).toBeNull();
+    await p.locator('h1, h2').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('#bank-details').count()).toBe(0);
+    expect(await p.locator('#bank-iban').count()).toBe(0);
   });
 });
 
@@ -1158,11 +1143,11 @@ describe('The free trial on screen', () => {
     expect(await text(c, '#buy-bank-none')).toContain('hello@nusuhbooks.com');
     await screenshotTo(c, 'trial-buy-waiting');
     // the bank details the owner saves show up here
-    await db.query(`UPDATE billing_settings SET bank_account_name = 'Nusuh Demo Co', bank_name = 'Demo Bank', bank_iban = 'SA0380000000608010167519', bank_swift = 'DEMOSARI'`);
+    await db.query(`UPDATE subpay.bank_live SET account_name = 'Nusuh Demo Co', bank = 'Demo Bank', iban = 'SA0380000000608010167519', swift = 'DEMOSARI'`);
     await c.reload({ waitUntil: 'networkidle' });
     await c.locator('#buy-iban').waitFor({ timeout: 15000 });
     expect(await text(c, '#buy-iban')).toBe('SA0380000000608010167519');
-    await db.query(`UPDATE billing_settings SET bank_account_name = NULL, bank_name = NULL, bank_iban = NULL, bank_swift = NULL`);
+    await db.query(`UPDATE subpay.bank_live SET account_name = NULL, bank = NULL, iban = NULL, swift = NULL`);
     // an empty form cannot be sent; a bad amount is explained in plain words
     expect(await c.locator('#buy-send').isDisabled()).toBe(true);
     await c.locator('#buy-amount').fill('abc');

@@ -68,18 +68,19 @@ describe('Placing an order', () => {
 });
 
 describe('Bank details', () => {
-  it('are shown to the customer only when all four lines are filled, and need all four or none', async () => {
+  const live = (iban: string | null) => owner.query(`UPDATE subpay.bank_live SET account_name = $1, bank = $2, iban = $3, swift = $4`, iban ? ['Nusuh Demo Co', 'Demo Bank', iban, 'DEMOSARI'] : [null, null, null, null]);
+  it('the older order page shows the one account from Owner > Payments, and nothing while none is set', async () => {
     const f = await trial();
-    await as(f.platformOwner, (db) => O.saveBankDetails(db, {}));
+    await live(null);
     const placed = await as(f.admin, (db) => O.placeOrder(db, {}));
     expect(placed.order!.bank).toBeNull();
-    await expect(as(f.platformOwner, (db) => O.saveBankDetails(db, { accountName: 'Nusuh Demo Co', bank: 'Demo Bank' }))).rejects.toThrow(/all four/);
-    await expect(as(f.platformOwner, (db) => O.saveBankDetails(db, { accountName: 'A', bank: 'B', iban: 'NOT-AN-IBAN', swift: 'DEMOSARI' }))).rejects.toThrow(/IBAN/);
-    await expect(as(f.platformOwner, (db) => O.saveBankDetails(db, { accountName: 'A', bank: 'B', iban: 'SA0380000000608010167519', swift: 'XX' }))).rejects.toThrow(/SWIFT/);
-    await as(f.platformOwner, (db) => O.saveBankDetails(db, { accountName: 'Nusuh Demo Co', bank: 'Demo Bank', iban: 'sa03 8000 0000 6080 1016 7519', swift: 'demosari' }));
+    await live('SA0380000000608010167519');
     expect((await as(f.admin, (db) => O.myOrder(db)))!.bank).toEqual({ accountName: 'Nusuh Demo Co', bank: 'Demo Bank', iban: 'SA0380000000608010167519', swift: 'DEMOSARI' });
-    await expect(as(f.admin, (db) => O.saveBankDetails(db, {}))).rejects.toThrow(/platform owner/);
-    await as(f.platformOwner, (db) => O.saveBankDetails(db, {}));   // leave the shared setting empty for the other tests
+    await live(null);   // leave the shared setting empty for the other tests
+  });
+  it('there is no second copy of the bank lines any more', async () => {
+    const cols = (await owner.query(`SELECT column_name FROM information_schema.columns WHERE table_name = 'billing_settings' AND column_name LIKE 'bank%'`)).rows;
+    expect(cols).toEqual([]);
   });
 });
 
@@ -262,7 +263,7 @@ describe('Through the API: the lock lets a customer buy, but nothing else', () =
   });
 
   it('the customer cannot reach the owner\'s routes; the owner downloads the proof as a file', async () => {
-    for (const [m, u] of [['GET', '/api/owner/trials'], ['GET', '/api/owner/trial-orders'], ['GET', '/api/owner/bank-details']] as const) expect((await call('admin', m, u)).statusCode, u).toBe(403);
+    for (const [m, u] of [['GET', '/api/owner/trials'], ['GET', '/api/owner/trial-orders']] as const) expect((await call('admin', m, u)).statusCode, u).toBe(403);
     const id = (await owner.query(`SELECT id FROM trial_orders WHERE firm_id = $1 AND status = 'waiting'`, [f.firmId])).rows[0].id;
     const proof = await call('owner', 'GET', `/api/owner/trial-orders/${id}/proof`);
     expect(proof.statusCode).toBe(200);

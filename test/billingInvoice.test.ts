@@ -147,12 +147,16 @@ describe('The seller and the buyer on the invoice', () => {
     await owner.query(`UPDATE companies SET vat_number = $2, address = 'Somewhere else' WHERE firm_id = $1`, [firm, saVat()]);
     const again = (await owner.query(`SELECT buyer_vat, buyer_address FROM billing_invoices WHERE id = $1`, [id])).rows[0];
     expect(again).toEqual({ buyer_vat: vat, buyer_address: 'King Fahd Road 12, Riyadh, Saudi Arabia' });   // unchanged
-    // and the owner reads it through the service, with the bank details null until all four lines are set
+    // and the owner reads it through the service, with the bank details null until the Payments account is set
     const f = await seed();
     const view = await as(f.platformOwner, (db) => B.invoice(db, id));
     expect(view).toMatchObject({ buyerVat: vat, buyerCr: cr, buyerNameAr: 'شركة المشتري للتجارة' });
     expect(view.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
-    expect(view.bank).toBeNull();
+    await owner.query(`UPDATE subpay.bank_live SET account_name = NULL, bank = NULL, iban = NULL, swift = NULL`);
+    expect((await as(f.platformOwner, (db) => B.invoice(db, id))).bank).toBeNull();
+    await owner.query(`UPDATE subpay.bank_live SET account_name = 'Nusuh Demo Co', bank = 'Demo Bank', iban = 'SA0380000000608010167519', swift = 'DEMOSARI'`);
+    expect((await as(f.platformOwner, (db) => B.invoice(db, id))).bank).toEqual({ accountName: 'Nusuh Demo Co', bank: 'Demo Bank', iban: 'SA0380000000608010167519', swift: 'DEMOSARI' });   // the one Payments account
+    await owner.query(`UPDATE subpay.bank_live SET account_name = NULL, bank = NULL, iban = NULL, swift = NULL`);
     // an issued invoice is still not changed afterwards
     await expect(owner.query(`UPDATE billing_invoices SET buyer_vat = '999' WHERE id = $1`, [id])).rejects.toThrow(/not changed/);
   });

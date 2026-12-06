@@ -193,21 +193,3 @@ export async function trialsOverview(db: Db, now: Date = new Date()) {
   return { counters, trials };
 }
 
-// ------------------------------------------------------------------ bank details (Payment settings)
-export interface BankInput { accountName?: unknown; bank?: unknown; iban?: unknown; swift?: unknown }
-export async function bankDetails(db: Db) {
-  await requireOwner(db);
-  return (await db.query(`SELECT coalesce(bank_account_name, '') AS "accountName", coalesce(bank_name, '') AS bank, coalesce(bank_iban, '') AS iban, coalesce(bank_swift, '') AS swift FROM billing_settings`)).rows[0];
-}
-/** The four bank lines shown to a customer who is buying. All empty clears them; otherwise all four are needed (a half-filled set would send people to a wrong account). */
-export async function saveBankDetails(db: Db, x: BankInput) {
-  await requireOwner(db);
-  const t = (v: unknown) => String(v ?? '').trim();
-  const accountName = t(x.accountName), bank = t(x.bank), iban = t(x.iban).replace(/\s+/g, '').toUpperCase(), swift = t(x.swift).replace(/\s+/g, '').toUpperCase();
-  const filled = [accountName, bank, iban, swift].filter(Boolean).length;
-  if (filled !== 0 && filled !== 4) bad('Fill in all four bank lines, or leave all four empty.', 'err.bankAll');
-  if (accountName.length > 120 || bank.length > 120) bad('The account name and bank name are up to 120 letters.', 'err.bankLong');
-  if (iban && !/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/.test(iban)) bad('The IBAN looks wrong. Check it and try again.', 'err.iban');
-  if (swift && !/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/.test(swift)) bad('The SWIFT code looks wrong. It is 8 or 11 letters and digits.', 'err.swift');
-  await db.query('UPDATE billing_settings SET bank_account_name = $1, bank_name = $2, bank_iban = $3, bank_swift = $4', [accountName || null, bank || null, iban || null, swift || null]);
-}

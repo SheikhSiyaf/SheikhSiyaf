@@ -169,3 +169,25 @@ describe('from the books', () => {
     expect((await as(f.partner, (db) => taxDocumentPdf(db, other))).bytes.length).toBeGreaterThan(1000);
   });
 });
+
+describe('the document template design', () => {
+  const withDiscount = { lines: [{ no: 1, description: 'Training day', quantity: '2.000', unitPrice: '2000.00', net: '3600.00', vat: '540.00', vatCode: 'standard' as const, vatRate: '15.00', discount: '400.00' }],
+    netTotal: '3600.00', vatTotal: '540.00', grossTotal: '4140.00' };
+  it('a tax invoice shows the discount column and the excluding, discount, taxable and VAT rows', async () => {
+    const t = (await texts(await renderTaxDocument(input({}, withDiscount)))).join(' ');
+    expect(t).toContain('Discount'); expect(t).toContain('400.00'); expect(t).toContain('Total taxable amount'); expect(t).toContain('4,000.00'); expect(t).toContain('3,600.00');
+    expect(t).toContain('Standard invoice'); expect(t).toContain('Total amount due');
+  });
+  it('a credit note says what it does to the original invoice', async () => {
+    const t = (await texts(await renderTaxDocument(input({ kind: 'credit_note', originalTotal: '5000.00' }, { ...withDiscount, type: 'credit_note', original: { number: 'INV-0001', issueDate: '2026-11-01' }, reason: 'Not delivered' })))).join(' ');
+    expect(t).toContain('Original invoice total'); expect(t).toContain('5,000.00'); expect(t).toContain('Credited by this note'); expect(t).toContain('860.00'); expect(t).toContain('REASON FOR ISSUANCE'); expect(t).toContain('Not delivered');
+  });
+  it('a quotation has accepted-by, signature and stamp boxes and says it is not a tax invoice', async () => {
+    const t = (await texts(await renderTaxDocument(input({ kind: 'quotation', qr: null }, withDiscount)))).join(' ');
+    expect(t).toContain('ACCEPTED BY'); expect(t).toContain('SIGNATURE AND STAMP'); expect(t).toContain('not a tax invoice');
+  });
+  it('a purchase order has a delivery box and prepared-by and authorised-signature boxes', async () => {
+    const t = (await texts(await renderTaxDocument(input({ kind: 'purchase_order', qr: null }, withDiscount)))).join(' ');
+    expect(t).toContain('DELIVER TO'); expect(t).toContain('PREPARED BY'); expect(t).toContain('AUTHORISED SIGNATURE');
+  });
+});

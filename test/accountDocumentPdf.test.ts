@@ -34,13 +34,13 @@ const receipt = (o: Partial<ReceiptInput> = {}): ReceiptInput => ({ ...brand, nu
 describe('the quotation and the purchase order', () => {
   it('a quotation says "valid until", has no QR and no time, and the terms', async () => {
     const t = await texts(await renderTaxDocument(tax('quotation')));
-    expect(t).toContain('Quotation'); expect(t).toContain('QUO-0001'); expect(t).toContain('Valid until'); expect(t).toContain('2026-12-15'); expect(t).toContain('Prepared for');
-    expect(t).toContain('Najd Facilities'); expect(t).toContain('10,350.00'); expect(t).toContain('Prices valid for the period shown.'); expect(t).toContain('30 days');
+    expect(t).toContain('Quotation'); expect(t).toContain('QUO-0001'); expect(t).toContain('Valid until'); expect(t).toContain('2026-12-15'); expect(t).toContain('PREPARED FOR');
+    expect(t).toContain('Najd Facilities'); expect(t).toContain('10,350.00'); expect(t).toContain('Prices valid for the period shown.'); expect(t).toContain('Net 30');
     expect(t).not.toContain('ZATCA QR code'); expect(t).not.toContain('Time');
   });
   it('a purchase order names the buyer and the supplier and the delivery date', async () => {
     const t = await texts(await renderTaxDocument(tax('purchase_order', { number: 'PO-0007' })));
-    expect(t).toContain('Purchase Order'); expect(t).toContain('PO-0007'); expect(t).toContain('Delivery date'); expect(t).toContain('Supplier'); expect(t).toContain('Buyer (ordering)');
+    expect(t).toContain('Purchase Order'); expect(t).toContain('PO-0007'); expect(t).toContain('Delivery date'); expect(t).toContain('SUPPLIER'); expect(t).toContain('BUYER');
   });
   it('kinds: quotation and purchase_order are known to the books', () => { expect(kindOf('quotation', null)).toBe('quotation'); expect(kindOf('purchase_order', null)).toBe('purchase_order'); });
 });
@@ -48,7 +48,7 @@ describe('the quotation and the purchase order', () => {
 describe('the payment receipt', () => {
   it('prints who paid, the amount in figures and words, how, and what it settled', async () => {
     const t = await texts(await renderReceipt(receipt()));
-    expect(t).toContain('Payment Receipt'); expect(t).toContain('RCT-0001'); expect(t).toContain('Received from'); expect(t).toContain('Najd Facilities'); expect(t).toContain('2,300.00 SAR');
+    expect(t).toContain('Payment Receipt'); expect(t).toContain('RCT-0001'); expect(t).toContain('RECEIVED FROM'); expect(t).toContain('Najd Facilities'); expect(t).toContain('SAR'); expect(t).toContain('2,300.00');
     expect(t).toContain('Two thousand three hundred Saudi riyals only'); expect(t).toContain('Bank transfer'); expect(t).toContain('TRF 889'); expect(t).toContain('INV-0001'); expect(t).toContain('Page 1 of 1');
     expect(t).not.toContain('VOIDED'); expect(t).not.toContain('Not applied');
   });
@@ -60,7 +60,7 @@ describe('the payment receipt', () => {
   });
   it('another currency has no words (the words carry the riyal) and still draws', async () => {
     const t = await texts(await renderReceipt(receipt({ currency: 'AED' })));
-    expect(t).toContain('2,300.00 AED'); expect(t).not.toContain('Saudi riyals');
+    expect(t).toContain('AED'); expect(t).toContain('2,300.00'); expect(t).not.toContain('Saudi riyals');
   });
 });
 
@@ -73,8 +73,8 @@ describe('the statement of account', () => {
   it('has the opening balance, every movement, the closing balance, the open invoices and their age', async () => {
     const t = await texts(await renderStatement(st()));
     expect(t).toContain('Statement of Account'); expect(t).toContain('2026-11-01 to 2026-12-01'); expect(t).toContain('Najd Facilities');
-    expect(t).toContain('1,000.00'); expect(t).toContain('2,150.00'); expect(t).toContain('2,300.00'); expect(t).toContain('1,150.00'); expect(t).toContain('Total charged'); expect(t).toContain('Total received');
-    expect(t).toContain('Open invoices'); expect(t).toContain('INV-0000'); expect(t).toContain('61'); expect(t).toContain('Age of what is due');
+    expect(t).toContain('1,000.00'); expect(t).toContain('2,150.00'); expect(t).toContain('2,300.00'); expect(t).toContain('1,150.00'); expect(t).toContain('Invoiced and debits'); expect(t).toContain('Payments and credits');
+    expect(t).toContain('Open invoices'); expect(t).toContain('INV-0000'); expect(t).toContain('61'); expect(t).toContain('Not yet due');
   });
   it('says so when nothing is due, and flows a long statement over pages with the count right', async () => {
     expect(await texts(await renderStatement(st({ open: [], aging: {} })))).toContain('Nothing is due.');
@@ -113,7 +113,7 @@ describe('from the books', () => {
     const r = await as(f.staff, (db) => paymentReceiptPdf(db, pay));
     expect(r.fileName).toMatch(/\.pdf$/);
     const t = await texts(r.bytes);
-    expect(t).toContain('Payment Receipt'); expect(t).toContain('600.00 SAR'); expect(t).toContain('Six hundred Saudi riyals only'); expect(t).toContain('1,150.00'); expect(t).toContain('Najd Facilities');
+    expect(t).toContain('Payment Receipt'); expect(t).toContain('SAR'); expect(t).toContain('600.00'); expect(t).toContain('Six hundred Saudi riyals only'); expect(t).toContain('1,150.00'); expect(t).toContain('Najd Facilities');
   });
   it('the statement matches the books: opening 0, the invoice, the payment, 550.00 due', async () => {
     const s = await as(f.staff, (db) => statementPdf(db, f.a.id, customer, '2026-11-01', '2026-12-01'));

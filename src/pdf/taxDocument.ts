@@ -3,6 +3,7 @@
 // A pure function of its input: the service (src/books/documentPdf.ts) gathers the data, this draws it.
 import QRCode from 'qrcode';
 import { PdfDoc, pageLabel, type Weight } from './engine.js';
+import { AMBER, TINT, banner, cardRow, notice, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, topStrip, totalBar, totalRow, type PartyBox, type Pair } from './design.js';
 import { amountInWords } from './words.js';
 import { addMoney, toCents, type EInvoiceData, type ELine, type VatCode } from '../einvoice/invoiceData.js';
 
@@ -18,6 +19,8 @@ export interface TaxDocInput {
   qr: string | null;                                // the base64 QR text to print (none: no code)
   notCleared: boolean;                              // a standard invoice ZATCA has not cleared yet
   extraFields?: { label: string; labelAr: string | null; value: string }[];   // the company's own fields (db/migrations/0116): printed only, never in the XML or the QR
+  /** Credit and debit notes: the original invoice's total, and its balance once this note (and the ones before it) are counted. */
+  originalTotal?: string | null; balanceAfter?: string | null;
   idLabel: 'VAT' | 'TRN';                           // the tax number's name (always VAT in Saudi Arabia)
 }
 
@@ -70,185 +73,176 @@ export async function renderTaxDocument(i: TaxDocInput): Promise<Uint8Array> {
 }
 
 // ------------------------------------------------------------------ A4
+const SUBTITLES: Record<TaxKind, readonly [string, string]> = {
+  tax_invoice: ['Standard invoice · business to business', 'فاتورة قياسية · بين الشركات'],
+  simplified_invoice: ['Invoice to a consumer · business to consumer', 'فاتورة للمستهلك'],
+  credit_note: ['Tax credit note · reduces the original tax invoice', 'إشعار دائن ضريبي · يخفض قيمة الفاتورة الأصلية'],
+  debit_note: ['Tax debit note · adds to the original tax invoice', 'إشعار مدين ضريبي · يزيد قيمة الفاتورة الأصلية'],
+  quotation: ['Price offer · not a tax invoice', 'عرض أسعار وليس فاتورة ضريبية'],
+  purchase_order: ['Order to supplier · not a tax invoice', 'أمر إلى المورد · وليس فاتورة ضريبية'],
+};
+const NUMBER_LABEL: Record<TaxKind, readonly [string, string]> = {
+  tax_invoice: ['Invoice no.', 'رقم الفاتورة'], simplified_invoice: ['Invoice no.', 'رقم الفاتورة'], credit_note: ['Credit note no.', 'رقم الإشعار'],
+  debit_note: ['Debit note no.', 'رقم الإشعار'], quotation: ['Quote no.', 'رقم العرض'], purchase_order: ['PO no.', 'رقم أمر الشراء'],
+};
+const BAR_LABEL: Record<TaxKind, readonly [string, string]> = {
+  tax_invoice: ['Total amount due (incl. VAT)', 'إجمالي المبلغ المستحق شامل الضريبة'], simplified_invoice: ['Total amount (incl. VAT)', 'إجمالي المبلغ شامل الضريبة'],
+  credit_note: ['Total credited (incl. VAT)', 'إجمالي الإشعار شامل الضريبة'], debit_note: ['Total debited (incl. VAT)', 'إجمالي الإشعار شامل الضريبة'],
+  quotation: ['Total quoted (incl. VAT)', 'إجمالي العرض شامل الضريبة'], purchase_order: ['Order total (incl. VAT)', 'إجمالي الطلب شامل الضريبة'],
+};
+const N = {
+  excl: ['Total (excl. VAT)', 'الإجمالي غير شامل الضريبة'], discount: ['Discount', 'الخصم'], taxable: ['Total taxable amount', 'الإجمالي الخاضع للضريبة'],
+  vat: ['Total VAT', 'إجمالي ضريبة القيمة المضافة'], taxableCol: ['Taxable', 'الخاضع'], vatPct: ['VAT %', 'الضريبة'], vatAmt: ['VAT amt', 'مبلغ الضريبة'], itemCol: ['Item', 'الصنف'],
+  allIn: (cur: string): [string, string] => [`All amounts in ${cur === 'SAR' ? 'Saudi riyals (SAR)' : cur}`, cur === 'SAR' ? 'جميع المبالغ بالريال السعودي' : `جميع المبالغ بـ ${cur}`],
+  bankCard: ['Bank transfer', 'التحويل البنكي'], notesCard: ['Notes and terms', 'الملاحظات والشروط'], termsCard: ['Terms', 'الشروط'], reasonCard: ['Reason for issuance', 'سبب الإصدار'],
+  payTerms: ['Payment terms', 'شروط الدفع'], origDate: ['Original invoice date', 'تاريخ الفاتورة الأصلية'], origTotal: ['Original invoice total', 'إجمالي الفاتورة الأصلية'],
+  creditedBy: ['Credited by this note', 'المخصوم بهذا الإشعار'], addedBy: ['Added by this note', 'المضاف بهذا الإشعار'],
+  balCredit: ['Invoice balance after credit', 'رصيد الفاتورة بعد الخصم'], balDebit: ['Invoice balance after debit', 'رصيد الفاتورة بعد الإضافة'],
+  acceptedBy: ['Accepted by (name)', 'اسم الموافق'], sigStamp: ['Signature and stamp', 'التوقيع والختم'], date: ['Date', 'التاريخ'],
+  preparedBy: ['Prepared by', 'أعدّه'], authorised: ['Authorised signature', 'التوقيع المعتمد'], deliverTo: ['Deliver to', 'موقع التسليم'], buyerSide: ['Buyer', 'المشتري'], supplierSide: ['Supplier', 'المورد'],
+  preparedByCard: ['Prepared by', 'مقدم من'], preparedForCard: ['Prepared for', 'مقدم إلى'],
+  quoteNotice: ['This is a quotation, not a tax invoice. A tax invoice is issued when the goods or services are supplied.', 'هذا عرض سعر وليس فاتورة ضريبية. تصدر الفاتورة الضريبية عند التوريد.'],
+} as const;
+
 async function a4(i: TaxDocInput): Promise<Uint8Array> {
-  const d = i.data, [tEn, tAr] = TITLES[i.kind];
+  const d = i.data, kind = i.kind, [tEn, tAr] = TITLES[kind];
   const doc = await PdfDoc.create({ title: `${tEn} ${d.number}`, author: d.seller.name, subject: tEn, lang: 'en' });
   await doc.preload();
-  const X = doc.margin.left, W = doc.contentW, half = (W - 12) / 2;
-  const top = doc.y;
-  let leftH = 0, logoH = 0;
-  if (i.logo) {
-    const png = await doc.pdf[i.logo.kind === 'png' ? 'embedPng' : 'embedJpg'](i.logo.bytes);
-    const scale = Math.min(150 / png.width, 56 / png.height, 1), lw = png.width * scale;
-    logoH = png.height * scale;
-    await doc.image(i.logo.bytes, i.logo.kind, X, top, lw, logoH);
+  const X = doc.margin.left, W = doc.contentW;
+  doc.onNewPage = (dd) => { dd.y = dd.margin.top; };
+  topStrip(doc, i.accent);
+  await header(doc, { nameEn: d.seller.name, nameAr: d.seller.nameAr ?? null, logo: i.logo, accent: i.accent });
+  banner(doc, { accent: i.accent, title: [tEn, tAr], sub: SUBTITLES[kind], badge: kind === 'credit_note' ? 'CREDIT' : kind === 'debit_note' ? 'DEBIT' : undefined });
+
+  // ---- the document's facts
+  const note = kind === 'credit_note' || kind === 'debit_note';
+  const facts: { label: Pair; value: string }[] = [{ label: NUMBER_LABEL[kind], value: d.number }, { label: L.issue, value: d.issueDate }];
+  if (kind === 'simplified_invoice') facts.push({ label: L.time, value: d.issueTime });
+  if (kind === 'tax_invoice' || kind === 'simplified_invoice' || note) facts.push({ label: L.supply, value: d.supplyEnd && d.supplyEnd !== d.supplyDate ? `${d.supplyDate} to ${d.supplyEnd}` : d.supplyDate });
+  if (d.dueDate && kind === 'tax_invoice') facts.push({ label: L.due, value: d.dueDate });
+  if (d.dueDate && kind === 'quotation') facts.push({ label: L.validUntil, value: d.dueDate });
+  if (d.dueDate && kind === 'purchase_order') facts.push({ label: L.delivery, value: d.dueDate });
+  if (d.original) { facts.push({ label: L.original, value: d.original.number }); facts.push({ label: N.origDate, value: d.original.issueDate }); }
+  if (i.paymentTermsDays != null && (kind === 'tax_invoice' || kind === 'quotation' || kind === 'purchase_order'))
+    facts.push({ label: N.payTerms, value: `Net ${i.paymentTermsDays} · ${i.paymentTermsDays} ${L.days[1]}` });
+  if (kind === 'purchase_order') facts.push({ label: ['Currency', 'العملة'], value: d.currency });
+  for (const x of i.extraFields ?? []) facts.push({ label: [clean(x.label), clean(x.labelAr ?? x.label)], value: clean(x.value).slice(0, 80) });
+  factsGrid(doc, facts);
+
+  // ---- the parties
+  const idl = taxIdLabel(i);
+  const box = (title: Pair, p: EInvoiceData['seller'] | null): PartyBox => {
+    const ids: PartyBox['ids'] = [];
+    if (p?.vatNumber) ids.push({ label: idl, value: p.vatNumber });
+    if (p?.crNumber) ids.push({ label: L.cr, value: p.crNumber });
+    const addr = p ? [[p.building, p.street].filter(Boolean).join(' '), p.district, [p.city, p.postalCode].filter(Boolean).join(' '), p.country].filter(Boolean).join(', ') : '';
+    return { title, name: p?.name ?? '—', nameAr: p?.nameAr ?? null, address: addr || null, ids };
+  };
+  if (kind === 'purchase_order') partyRow(doc, box(N.supplierSide, d.buyer), box(N.buyerSide, d.seller), i.accent);
+  else if (kind === 'quotation') partyRow(doc, box(N.preparedByCard, d.seller), box(N.preparedForCard, d.buyer), i.accent);
+  else partyRow(doc, box(L.seller, d.seller), box(L.buyer, d.buyer), i.accent);
+  if (kind === 'purchase_order') {
+    const a = box(N.buyerSide, d.seller).address;
+    cardRow(doc, [{ title: N.deliverTo, en: [d.seller.name, a].filter(Boolean).join(' · '), ar: d.seller.nameAr ?? null, fill: TINT }], i.accent);
   }
-  return body();
+  if (note && d.reason) cardRow(doc, [{ title: N.reasonCard, en: d.reason, fill: AMBER, titleColor: '#8a5a00' }], i.accent);
 
-  async function body(): Promise<Uint8Array> {
-    // company name beside/below the logo
-    const nameY = top + (logoH ? logoH + 4 : 0);
-    const nameH = doc.text(d.seller.name, { x: X, y: nameY, w: half, size: 12, weight: 700, color: i.accent });
-    const nameArH = d.seller.nameAr ? doc.text(d.seller.nameAr, { x: X, y: nameY + nameH, w: half, size: 11, weight: 600, dir: 'rtl', align: 'end', color: i.accent }) : 0;
-    leftH = logoH + (logoH ? 4 : 0) + nameH + nameArH;
-    // title in both languages, right side
-    const tx = X + half + 12;
-    const t1 = doc.text(tEn, { x: tx, y: top, w: half, size: 17, weight: 700, align: 'end' });
-    const t2 = doc.text(tAr, { x: tx, y: top + t1, w: half, size: 17, weight: 700, dir: 'rtl', align: 'start' });
-    doc.y = top + Math.max(leftH, t1 + t2) + 12;
-    doc.hline(X, X + W, doc.y - 4, { color: i.accent, width: 1.5 });
+  // ---- the lines
+  const allIn = N.allIn(d.currency);
+  doc.line(allIn[0], { x: X, y: doc.y, w: W / 2, size: 8, color: GREY });
+  doc.line(allIn[1], { x: X + W / 2, y: doc.y, w: W / 2, size: 8, color: GREY, dir: 'rtl', align: 'start' });
+  doc.y += 14;
+  const hd = (a: readonly [string, string]) => `${a[0]}\n${a[1]}`;
+  const discOf = (l: ELine) => l.discount ?? '0.00';
+  const discTotal = addMoney(...d.lines.map(discOf));
+  const anyDisc = Number(discTotal) > 0;
+  const showDisc = kind === 'tax_invoice' || kind === 'credit_note' || kind === 'debit_note' || kind === 'quotation' || anyDisc;
+  const money0 = (v: string) => money(v);
+  const cols: { frac: number; head: string; align?: 'end' }[] = [{ frac: 0.5, head: '#\nم' }, { frac: 3.9, head: hd(kind === 'purchase_order' ? N.itemCol : L.desc) }, { frac: 1, head: hd(L.qty), align: 'end' }, { frac: 1.6, head: hd(L.price), align: 'end' }];
+  if (showDisc) cols.push({ frac: 1.4, head: hd(N.discount), align: 'end' });
+  cols.push({ frac: 1.6, head: hd(N.taxableCol), align: 'end' }, { frac: 1.4, head: hd(N.vatPct), align: 'end' }, { frac: 1.5, head: hd(N.vatAmt), align: 'end' }, { frac: 1.7, head: hd(kind === 'simplified_invoice' ? ['Total incl. VAT', 'الإجمالي'] : L.total), align: 'end' });
+  doc.table({
+    x: X, w: W, dir: 'ltr', size: 8.5, headFill: shade(i.accent, 0.75), headColor: '#ffffff', zebra: '#f7f8fa', cols,
+    rows: d.lines.map((l) => [String(l.no), clean(l.description), qtyText(l.quantity), money0(l.unitPrice), ...(showDisc ? [money0(discOf(l))] : []), money0(l.net), rateText(l), money0(l.vat), money0(lineTotal(l))]),
+  });
+  doc.y += 12;
 
-    // ---- the document facts: English label, value, Arabic label
-    const facts: [readonly [string, string], string][] = [[L.number, d.number], [L.issue, d.issueDate]];
-    if (i.kind !== 'quotation' && i.kind !== 'purchase_order') facts.push([L.time, d.issueTime]);
-    if (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice') facts.push([L.supply, d.supplyEnd && d.supplyEnd !== d.supplyDate ? `${d.supplyDate} → ${d.supplyEnd}` : d.supplyDate]);
-    if (d.dueDate && (i.kind === 'tax_invoice' || i.kind === 'simplified_invoice')) facts.push([L.due, d.dueDate]);
-    if (d.dueDate && i.kind === 'quotation') facts.push([L.validUntil, d.dueDate]);
-    if (d.dueDate && i.kind === 'purchase_order') facts.push([L.delivery, d.dueDate]);
-    if (d.original) facts.push([L.original, `${d.original.number} · ${d.original.issueDate}`]);
-    if (i.paymentTermsDays != null && (i.kind === 'tax_invoice' || i.kind === 'quotation' || i.kind === 'purchase_order')) facts.push([L.terms, `${i.paymentTermsDays} ${L.days[0]}`]);
-    for (const x of i.extraFields ?? []) facts.push([[clean(x.label), clean(x.labelAr ?? x.label)], clean(x.value).slice(0, 80)]);
-    for (const [lab, val] of facts) {
-      if (doc.ensure(16)) doc.y += 0;
-      doc.line(lab[0], { x: X, y: doc.y, w: 150, size: 9, color: GREY });
-      doc.line(val, { x: X + 150, y: doc.y, w: W - 300, size: 9.5, weight: 600, align: 'center' });
-      doc.line(lab[1], { x: X + W - 150, y: doc.y, w: 150, size: 9, color: GREY, dir: 'rtl', align: 'start' });
-      doc.y += 14;
-    }
-    if (d.reason) {
-      const h = doc.text(`${L.reason[0]} / ${L.reason[1]}: ${d.reason}`, { x: X, y: doc.y, w: W, size: 9, color: GREY });
-      doc.y += h;
-    }
-    doc.y += 8;
-
-    // ---- seller and buyer
-    const box = (title: readonly [string, string], p: EInvoiceData['seller'] | null, x: number, h: number, draw: boolean): number => {
-      let y = doc.y + 8;
-      const rows: { t: string; o: Partial<{ size: number; weight: Weight; dir: 'rtl' | 'ltr'; align: 'start' | 'end'; color: string }> }[] = [];
-      rows.push({ t: `${title[0]} / ${title[1]}`, o: { size: 8.5, weight: 600, color: i.accent } });
-      if (p) {
-        rows.push({ t: p.name, o: { size: 10, weight: 600 } });
-        if (p.nameAr) rows.push({ t: p.nameAr, o: { size: 10, weight: 600, dir: 'rtl', align: 'start' } });
-        const idl = taxIdLabel(i);
-        if (p.vatNumber) rows.push({ t: `${idl[0]} / ${idl[1]}: ${p.vatNumber}`, o: { size: 9 } });
-        if (p.crNumber) rows.push({ t: `${L.cr[0]} / ${L.cr[1]}: ${p.crNumber}`, o: { size: 9 } });
-        const addr = [[p.building, p.street].filter(Boolean).join(' '), p.district, [p.city, p.postalCode].filter(Boolean).join(' '), p.country].filter(Boolean).join(', ');
-        if (addr) rows.push({ t: addr, o: { size: 9, color: GREY } });
-      } else rows.push({ t: '—', o: { size: 9, color: GREY } });
-      let used = 8;
-      for (const r of rows) {
-        const o = { x: x + 8, y, w: half - 16, size: r.o.size ?? 9, weight: r.o.weight, dir: r.o.dir, align: r.o.align, color: r.o.color };
-        const hh = draw ? doc.text(r.t, o) : doc.textHeight(r.t, o);
-        y += hh; used += hh;
-      }
-      void h;
-      return used + 8;
-    };
-    const [labL, labR] = i.kind === 'quotation' ? [L.from, L.preparedFor] : i.kind === 'purchase_order' ? [L.poBuyer, L.supplier] : [L.seller, L.buyer];
-    const hS = box(labL, d.seller, X, 0, false), hB = box(labR, d.buyer, X + half + 12, 0, false), bh = Math.max(hS, hB);
-    doc.ensure(bh + 10);
-    doc.rect(X, doc.y, half, bh, { stroke: RULE });
-    doc.rect(X + half + 12, doc.y, half, bh, { stroke: RULE });
-    box(labL, d.seller, X, bh, true); box(labR, d.buyer, X + half + 12, bh, true);
-    doc.y += bh + 12;
-
-    // ---- lines
-    const hd = (a: readonly [string, string]) => `${a[0]}\n${a[1]}`;
-    doc.onNewPage = (dd) => { dd.y = dd.margin.top; };
-    // A Discount column appears only when some line has one, so an ordinary invoice looks exactly as it always did.
-    const discOf = (l: (typeof d.lines)[number]) => l.discount ?? '0.00';
-    const anyDisc = d.lines.some((l) => Number(discOf(l)) > 0);
-    const dcol = anyDisc ? [{ frac: 1.3, head: hd(L.disc), align: 'end' as const }] : [];
-    doc.table({
-      x: X, w: W, dir: 'ltr', size: 8.5, headFill: i.accent, headColor: '#ffffff', zebra: '#f7f8fa',
-      cols: [{ frac: 0.5, head: '#' }, { frac: 4, head: hd(L.desc) }, { frac: 1, head: hd(L.qty), align: 'end' }, { frac: 1.5, head: hd(L.price), align: 'end' }, ...dcol, { frac: 1.5, head: hd(L.net), align: 'end' },
-        { frac: 1, head: hd(L.rate), align: 'end' }, { frac: 1.3, head: hd(L.vatAmt), align: 'end' }, { frac: 1.6, head: hd(L.total), align: 'end' }],
-      rows: d.lines.map((l) => [String(l.no), clean(l.description), qtyText(l.quantity), money(l.unitPrice), ...(anyDisc ? [Number(discOf(l)) > 0 ? money(discOf(l)) : '-'] : []), money(l.net), rateText(l), money(l.vat), money(lineTotal(l))]),
-    });
-    doc.y += 10;
-
-    // ---- QR on the left, totals on the right
-    const tw = 250, tx0 = X + W - tw, qrSize = 92;
-    doc.ensure(150);
-    const rowTop = doc.y;
-    if (i.qr) {
-      const png = await QRCode.toBuffer(i.qr, { errorCorrectionLevel: 'M', margin: 1, width: 360 });
-      await doc.image(png, 'png', X, rowTop, qrSize, qrSize);
-      doc.line(`${L.qrNote[0]} / ${L.qrNote[1]}`, { x: X, y: rowTop + qrSize + 1, w: W - tw - 12, size: 7.5, color: GREY });
-      if (i.notCleared) doc.line(`${L.notCleared[0]} / ${L.notCleared[1]}`, { x: X, y: rowTop + qrSize + 11, w: W - tw - 12, size: 7.5, weight: 700, color: '#b42318' });
-    }
-    const trow = (lab: readonly [string, string], v: string, strong = false) => {
-      if (strong) doc.rect(tx0, doc.y, tw, 34, { fill: i.accent });
-      const color = strong ? '#ffffff' : '#1a1a1a';
-      doc.line(lab[0], { x: tx0 + 8, y: doc.y + 3, w: tw - 110, size: 9, weight: strong ? 700 : 500, color });
-      doc.line(lab[1], { x: tx0 + 8, y: doc.y + 17, w: tw - 110, size: 8.5, dir: 'rtl', align: 'start', color: strong ? '#ffffff' : GREY });
-      doc.line(`${money(v)} ${d.currency}`, { x: tx0 + tw - 110, y: doc.y + 9, w: 102, size: strong ? 11 : 10, weight: 700, align: 'end', color });
-      doc.y += 34;
-      if (!strong) doc.hline(tx0, tx0 + tw, doc.y, { color: RULE });
-    };
-    if (anyDisc) trow(L.totDisc, addMoney(...d.lines.map(discOf)));
-    trow(L.totNet, d.netTotal); trow(L.totVat, d.vatTotal);
-    let payable = d.grossTotal;
-    if (d.prepayments?.length) {
-      doc.ensure(100);
-      const pre = addMoney(...d.prepayments.map((p) => addMoney(p.net, p.vat)));
-      trow(L.totGross, d.grossTotal); trow(L.prepaid, pre);
-      payable = addMoney(d.grossTotal, `-${pre}`);
-      trow(['Amount due', 'المبلغ المستحق'], payable, true);
-    } else trow(L.totGross, d.grossTotal, true);
-    doc.y = Math.max(doc.y, rowTop + (i.qr ? qrSize + 22 : 0)) + 10;
-
-    // ---- amount in words (Saudi riyals only: the words carry the currency)
-    if (d.currency === 'SAR') {
-      const cents = BigInt(toCents(payable).toString());
-      if (cents >= 0n) {
-        const en = amountInWords(cents, 'en'), ar = amountInWords(cents, 'ar');
-        const h1 = doc.textHeight(en, { w: W, size: 9 }), h2 = doc.textHeight(ar, { w: W, size: 9.5, dir: 'rtl' });
-        doc.ensure(h1 + h2 + 18);
-        doc.line(`${L.words[0]} / ${L.words[1]}`, { x: X, y: doc.y, w: W, size: 8.5, weight: 600, color: i.accent });
-        doc.y += 13;
-        doc.y += doc.text(en, { x: X, y: doc.y, w: W, size: 9 });
-        doc.y += doc.text(ar, { x: X, y: doc.y, w: W, size: 9.5, dir: 'rtl', align: 'start' }) + 6;
-      }
-    }
-
-    // ---- why a line has no VAT
-    for (const e of exemptions(d)) {
-      const lab = e.kind === 'zero' ? L.zero : e.kind === 'exempt' ? L.exempt : L.oos;
-      const t = `${lab[0]} / ${lab[1]}: ${e.code}${e.text ? ` — ${e.text}` : ''}`;
-      doc.y += doc.text(t, { x: X, y: doc.y, w: W, size: 8.5, color: GREY }) + 2;
-    }
-
-    // ---- bank details (left) and notes (right)
-    let bankText = '';
-    if (i.bank && (i.bank.iban || i.bank.bankName)) {
-      bankText = [i.bank.bankName, i.bank.accountName, i.bank.iban ? `${L.iban[0]} / ${L.iban[1]}: ${i.bank.iban}` : null, i.bank.swift ? `SWIFT: ${i.bank.swift}` : null].filter(Boolean).join('\n');
-    }
-    const col = (W - 16) / 2;
-    const bankH = bankText ? doc.textHeight(bankText, { w: col, size: 8.5 }) + 13 : 0;
-    const enH = i.notesEn ? doc.textHeight(i.notesEn, { w: col, size: 8.5 }) + 2 : 0, arH = i.notesAr ? doc.textHeight(i.notesAr, { w: col, size: 9, dir: 'rtl' }) + 2 : 0;
-    const blockH = Math.max(bankH, enH + arH);
-    if (blockH) {
-      doc.y += 6; doc.ensure(blockH + 4);
-      const by = doc.y;
-      if (bankText) { doc.line(`${L.bank[0]} / ${L.bank[1]}`, { x: X, y: by, w: col, size: 8.5, weight: 600, color: i.accent }); doc.text(bankText, { x: X, y: by + 13, w: col, size: 8.5 }); }
-      let ny = by;
-      if (i.notesEn) ny += doc.text(i.notesEn, { x: X + col + 16, y: ny, w: col, size: 8.5, color: GREY }) + 2;
-      if (i.notesAr) doc.text(i.notesAr, { x: X + col + 16, y: ny, w: col, size: 9, dir: 'rtl', align: 'start', color: GREY });
-      doc.y = by + blockH;
-    }
-
-    // ---- footer on every page: seller and VAT number, the page count in both languages
-    doc.eachPage((page, n, total) => {
-      const fy = doc.size.h - 30;
-      doc.hline(X, X + W, fy - 6, { color: RULE }, page);
-      const left = `${d.seller.name}${d.seller.vatNumber ? ` · ${taxIdLabel(i)[0]} ${d.seller.vatNumber}` : ''}`;
-      doc.line(left, { x: X, y: fy, w: W / 2, size: 7.5, color: GREY }, page);
-      doc.line(`${pageLabel('en', n + 1, total)} · ${pageLabel('ar', n + 1, total)}`, { x: X + W / 2, y: fy, w: W / 2, size: 7.5, color: GREY, align: 'end' }, page);
-      if (i.showMadeWith) doc.line(`${L.madeWith[0]} · ${L.madeWith[1]}`, { x: X, y: fy + 11, w: W, size: 7, color: GREY, align: 'center' }, page);
-    });
-    return doc.save();
+  // ---- amount in words and the QR on the left, the totals on the right
+  const tw = 250, tx0 = X + W - tw, leftW = W - tw - 14, qrSize = 84;
+  doc.ensure(150);
+  const rowTop = doc.y;
+  let wordsX = X, wordsW = leftW;
+  if (i.qr) {
+    const png = await QRCode.toBuffer(i.qr, { errorCorrectionLevel: 'M', margin: 1, width: 360 });
+    doc.rect(X, rowTop, qrSize + 4, qrSize + 34, { stroke: RULE, radius: 8 });
+    await doc.image(png, 'png', X + 2, rowTop + 4, qrSize, qrSize);
+    doc.line(L.qrNote[0], { x: X, y: rowTop + qrSize + 8, w: qrSize + 4, size: 6.5, color: GREY, align: 'center' });
+    doc.line(L.qrNote[1], { x: X, y: rowTop + qrSize + 19, w: qrSize + 4, size: 6.5, color: GREY, align: 'center', dir: 'rtl' });
+    if (i.notCleared) doc.line(`${L.notCleared[0]} / ${L.notCleared[1]}`, { x: X, y: rowTop + qrSize + 38, w: leftW, size: 7.5, weight: 700, color: '#b42318' });
+    wordsX = X + qrSize + 18; wordsW = leftW - qrSize - 18;
   }
+  const trow = (lab: Pair, v: string) => totalRow(doc, tx0, tw, lab, money0(v));
+  doc.y = rowTop;
+  const netExcl = addMoney(d.netTotal, discTotal);
+  if (showDisc) { trow(N.excl, netExcl); trow(N.discount, discTotal); trow(N.taxable, d.netTotal); } else trow(N.excl, d.netTotal);
+  const rates = [...new Set(d.lines.filter((l) => l.vatCode === 'standard').map((l) => qtyText(l.vatRate)))];
+  trow([`${N.vat[0]}${rates.length === 1 ? ` (${rates[0]}%)` : ''}`, N.vat[1]], d.vatTotal);
+  let payable = d.grossTotal;
+  if (d.prepayments?.length) {
+    const pre = addMoney(...d.prepayments.map((p) => addMoney(p.net, p.vat)));
+    trow(L.totGross, d.grossTotal); trow(L.prepaid, pre);
+    payable = addMoney(d.grossTotal, `-${pre}`);
+    totalBar(doc, tx0, tw, i.accent, ['Amount due', 'المبلغ المستحق'], d.currency, money0(payable));
+  } else totalBar(doc, tx0, tw, i.accent, BAR_LABEL[kind], d.currency, money0(payable));
+  const totalsBottom = doc.y;
+  if (d.currency === 'SAR') {
+    const cents = BigInt(toCents(payable).toString());
+    if (cents >= 0n) {
+      const en = amountInWords(cents, 'en'), ar = amountInWords(cents, 'ar');
+      let wy = rowTop + 4;
+      doc.line(L.words[0], { x: wordsX, y: wy, w: wordsW, size: 8.5, weight: 700, color: shade(i.accent, 0.85) });
+      doc.line(L.words[1], { x: wordsX, y: wy, w: wordsW, size: 8.5, weight: 700, color: shade(i.accent, 0.85), dir: 'rtl', align: 'start' });
+      wy += 16;
+      wy += doc.text(en, { x: wordsX, y: wy, w: wordsW, size: 9 }) + 4;
+      doc.text(ar, { x: wordsX, y: wy, w: wordsW, size: 9.5, dir: 'rtl', align: 'start' });
+    }
+  }
+  doc.y = Math.max(totalsBottom, rowTop + (i.qr ? qrSize + 36 : 0)) + 8;
+
+  // ---- why a line has no VAT
+  for (const e of exemptions(d)) {
+    const lab = e.kind === 'zero' ? L.zero : e.kind === 'exempt' ? L.exempt : L.oos;
+    doc.y += doc.text(`${lab[0]} / ${lab[1]}: ${e.code}${e.text ? ` — ${e.text}` : ''}`, { x: X, y: doc.y, w: W, size: 8.5, color: GREY }) + 2;
+  }
+
+  // ---- credit and debit notes: what it does to the original invoice
+  if (note && i.originalTotal) {
+    const credit = kind === 'credit_note';
+    const gross = d.grossTotal;
+    const bal = i.balanceAfter ?? addMoney(i.originalTotal, credit ? `-${gross}` : gross);
+    figureBoxes(doc, [
+      { label: N.origTotal, value: money0(i.originalTotal) },
+      { label: credit ? N.creditedBy : N.addedBy, value: `${credit ? '− ' : '+ '}${money0(gross)}` },
+      { label: credit ? N.balCredit : N.balDebit, value: money0(bal), dark: true },
+    ], i.accent);
+  }
+
+  // ---- bank details and notes
+  const bank = i.bank && (i.bank.iban || i.bank.bankName)
+    ? [i.bank.bankName, i.bank.accountName, i.bank.iban ? `${L.iban[0]}: ${i.bank.iban}` : null, i.bank.swift ? `SWIFT: ${i.bank.swift}` : null].filter(Boolean).join('\n') : null;
+  if (kind === 'quotation' || kind === 'purchase_order') {
+    cardRow(doc, [{ title: N.termsCard, en: i.notesEn, ar: i.notesAr }, { title: N.bankCard, en: bank }], i.accent);
+  } else {
+    cardRow(doc, [{ title: N.bankCard, en: bank }, { title: N.notesCard, en: i.notesEn, ar: i.notesAr }], i.accent);
+  }
+  if (kind === 'quotation') {
+    signatureBoxes(doc, [N.acceptedBy, N.sigStamp, N.date], i.accent);
+    notice(doc, { en: N.quoteNotice[0], ar: N.quoteNotice[1], accent: i.accent });
+  }
+  if (kind === 'purchase_order') signatureBoxes(doc, [N.preparedBy, N.authorised, N.date], i.accent);
+
+  footer(doc, { left: `${d.seller.name}${d.seller.vatNumber ? ` · ${taxIdLabel(i)[0]} ${d.seller.vatNumber}` : ''}`, madeWith: i.showMadeWith ? L.madeWith : null });
+  return doc.save();
 }
 
 // ------------------------------------------------------------------ 80 mm receipt (the simplified tax invoice)
@@ -294,9 +288,19 @@ async function drawReceipt(i: TaxDocInput, height: number): Promise<{ bytes: Uin
   }
   doc.hline(X, X + W, doc.y, { color: RULE }); doc.y += 4;
   const tr = (lab: readonly [string, string], v: string, strong = false) => {
-    doc.line(lab[0], { x: X, y: doc.y, w: W * 0.55, size: strong ? 8.5 : 7.5, weight: strong ? 700 : 400 });
-    doc.line(`${money(v)} ${d.currency}`, { x: X + W * 0.45, y: doc.y, w: W * 0.55, size: strong ? 10 : 8, weight: 700, align: 'end' });
-    doc.y += strong ? 12 : 10;
+    if (strong) {
+      // the amount to pay sits on a dark bar, as on the A4 documents
+      doc.y += 3;
+      doc.rect(X, doc.y, W, 30, { fill: shade(i.accent, 0.5), radius: 7 });
+      doc.line(lab[0], { x: X + 8, y: doc.y + 3, w: W * 0.5, size: 8, weight: 700, color: '#ffffff' });
+      doc.line(lab[1], { x: X + 8, y: doc.y + 15, w: W * 0.5, size: 7, color: '#cfe6e1', dir: 'rtl', align: 'start' });
+      doc.line(`${d.currency} ${money(v)}`, { x: X + W * 0.4, y: doc.y + 7, w: W * 0.6 - 8, size: 11, weight: 700, color: '#ffffff', align: 'end' });
+      doc.y += 36;
+      return;
+    }
+    doc.line(lab[0], { x: X, y: doc.y, w: W * 0.55, size: 7.5, weight: 400 });
+    doc.line(`${money(v)} ${d.currency}`, { x: X + W * 0.45, y: doc.y, w: W * 0.55, size: 8, weight: 700, align: 'end' });
+    doc.y += 10;
     doc.line(lab[1], { x: X, y: doc.y, w: W * 0.55, size: 6.5, color: GREY });
     doc.y += 11;
   };

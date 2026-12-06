@@ -46,13 +46,25 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     qr = e?.printQr
       ?? (data.seller.vatNumber ? zatcaQrPayload({ sellerName: data.seller.name, vatNumber: data.seller.vatNumber, timestamp: zatcaTimestamp(d.issued_at ? new Date(d.issued_at).toISOString() : null, data.issueDate), total: data.grossTotal, vatTotal: data.vatTotal }) : null);
   }
+  // A credit or debit note says what it does to the invoice it corrects: the invoice's total, and what is left of it once
+  // this note and the notes issued before it are counted (a credit takes away, a debit adds). Riyal documents only.
+  let originalTotal: string | null = null, balanceAfter: string | null = null;
+  if ((d.type === 'credit_note' || d.type === 'debit_note') && data.currency === 'SAR') {
+    const r = (await db.query(
+      `SELECT o.gross_total::text AS total,
+              (o.gross_total + coalesce((SELECT sum(CASE WHEN n.type = 'debit_note' THEN n.gross_total ELSE -n.gross_total END) FROM documents n
+                 WHERE n.original_id = o.id AND n.type IN ('credit_note', 'debit_note') AND n.number IS NOT NULL AND n.voided_at IS NULL
+                   AND coalesce(n.issued_at, n.created_at) <= coalesce(me.issued_at, me.created_at)), 0))::text AS balance
+       FROM documents me JOIN documents o ON o.id = me.original_id WHERE me.id = $1`, [documentId])).rows[0];
+    if (r) { originalTotal = r.total; balanceAfter = r.balance; }
+  }
   const lk = logo ? R.logoKind(logo.data) : null;
   const bytes = await renderTaxDocument({
     kind: kind!, paper, data, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
     logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: lk === 'png' ? 'png' : 'jpg' } : null,
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
-    qr, notCleared, idLabel: 'VAT',
+    qr, notCleared, idLabel: 'VAT', originalTotal, balanceAfter,
     extraFields: await printedFields(db, documentId),
   });
   const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'

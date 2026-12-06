@@ -543,7 +543,10 @@ async function seedInner(adminUrl: string): Promise<'seeded' | 'exists'> {
       SELECT $1, id, 'monthly', 'active', ${start}, ${start} FROM plans WHERE code = 'firm'`, [firmId]);
     await client.query(`INSERT INTO subscriptions (firm_id, plan_id, cycle, status, started_on, next_bill_on, discount_pct, notes)
       SELECT $1, id, 'monthly', 'active', ${start}, ${start}, 10, 'Launch discount' FROM plans WHERE code = 'business'`, [selfId]);
+    const wasAuto = (await client.query('SELECT auto_invoicing FROM billing_settings')).rows[0]?.auto_invoicing === true;
+    await client.query('UPDATE billing_settings SET auto_invoicing = true');   // demo invoices are made as the old daily job did
     await client.query('SELECT * FROM billing_run(current_date)');
+    await client.query('UPDATE billing_settings SET auto_invoicing = $1', [wasAuto]);
     for (const b of (await client.query(`SELECT id, period_start FROM billing_invoices WHERE firm_id = $1 OR period_start < date_trunc('month', current_date)`, [firmId])).rows) {
       await client.query(`SELECT billing_mark_paid($1, $2::date + 5, 'Bank transfer')`, [b.id, b.period_start]);
     }

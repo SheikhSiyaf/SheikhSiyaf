@@ -9,6 +9,8 @@ export interface ServerOptions {
   pool: pg.Pool;
   /** Self-service sign-up (SIGNUP=on, SIGNUP_PEPPER): off unless set (src/books/signupService.ts). */
   signup?: { enabled: boolean; pepper: string };
+  /** Cloudflare Turnstile on the sign-up (TURNSTILE_SITE_KEY public, TURNSTILE_SECRET_KEY host secret): off unless both are set (src/auth/turnstile.ts). */
+  turnstile?: import('../auth/turnstile.js').TurnstileConfig;
   /** Sign in with Google (GOOGLE_CLIENT_ID, public). fetchKeys is test-only: it replaces the call to Google's public keys. */
   google?: { clientId: string; fetchKeys?: import('../auth/googleToken.js').GoogleKeyFetcher };
   /** Test-only: replaces the call that reads a PDF or picture into rows (src/books/documentExtract.ts). */

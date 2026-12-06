@@ -27,7 +27,7 @@ export function kindOf(type: string, buyerVatNumber: string | null | undefined):
 }
 
 export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
-  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
+  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
   if (!d) throw new HttpError(404, 'Not found.', 'err.notFound');
   if (d.status === 'draft' || !d.number) bad('Issue the document first: the PDF carries its number and QR code.', 'err.pdfDraft');
   const { data, country } = await invoiceData(db, documentId, documentId);
@@ -39,7 +39,8 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
   const paper = (R.papersFor(kind as R.DocType) as string[]).includes(String(opts.paper)) ? String(opts.paper) as R.Paper : (setting.paper as R.Paper);
   // the QR: ZATCA's (cleared) code or the stamped one when the e-invoice has one, else the phase 1 code. Only Saudi companies print one.
   let qr: string | null = null, notCleared = false;
-  if (country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order') {
+  // A document brought in from the old books was never reported to ZATCA, so it prints no QR code (a code on it would claim a clearance it never had).
+  if (country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order' && !d.old_books) {
     const e = (await forDocument(db, documentId))[0];
     notCleared = Boolean(e?.notCleared);
     qr = e?.printQr

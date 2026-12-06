@@ -46,6 +46,9 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     return { time: new Date().toISOString(), facts, jobs, flags, checks: OD.checksFrom(facts, { jobs, flags }) };
   }));
 
+  /** Which customers are facing a problem (counts per customer). */
+  app.get('/api/owner/health/clients', async (req) => owner(req, (db) => OD.clientIssues(db)));
+
   app.get('/api/owner/tenants', async (req) => owner(req, async (db) => (await db.query(
     `SELECT id, name, kind, status, created_at AS "createdAt", companies, users, admins, removed_at AS "removedAt", erase_blockers AS "eraseBlockers" FROM owner_tenants()`)).rows));
 

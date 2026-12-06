@@ -7,6 +7,7 @@ import { fromMinor, toMinor } from '../money.js';
 import { trialBalance } from '../ledger/ledger.js';
 import { contactBalances } from './ledgerService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { productionAllowed } from './einvoiceService.js';
 
 const bad = (message: string, key: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,6 +29,14 @@ export interface Report {
   trial: { debit: string; credit: string; balanced: boolean; accounts: number };
   receivables: { ledger: string; customers: string; agrees: boolean };
   payables: { ledger: string; suppliers: string; agrees: boolean };
+  /** The fixed asset register must agree with the books: cost against the asset accounts, accumulated depreciation against account 1590. */
+  assets: { count: number; cost: { register: string; ledger: string; agrees: boolean }; depreciation: { register: string; ledger: string; agrees: boolean } };
+  /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
+  zatca: { required: boolean; connected: boolean };
+  /** The old system's closing trial balance, when one was brought in: the accounts where the books differ from it. */
+  /** Bank accounts whose last statement balance at the day before go-live differs from the books. */
+  banks: { code: string; name: string; statement: string; ledger: string }[];
+  reference: { provided: boolean; differences: { code: string; name: string; ledger: string; reference: string }[] };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   problems: string[];
   ok: boolean;
@@ -35,6 +44,14 @@ export interface Report {
 
 async function row(db: Db, companyId: string) {
   return (await db.query('SELECT * FROM go_live WHERE company_id = $1', [companyId])).rows[0] ?? null;
+}
+
+/** The onboarding order is: migrate the data, connect ZATCA Production, then the final Migration Report and sign-off. Where Production is available on
+ *  this site, a Saudi VAT-registered company is not ready to go live without an active Production device. */
+async function zatcaState(db: Db, companyId: string): Promise<{ required: boolean; connected: boolean }> {
+  const c = (await db.query(`SELECT country, vat_status::text AS vs FROM companies WHERE id = $1`, [companyId])).rows[0];
+  const connected = (await db.query(`SELECT 1 FROM einvoice_devices WHERE company_id = $1 AND environment = 'production' AND status = 'active' LIMIT 1`, [companyId])).rows.length > 0;
+  return { required: Boolean(productionAllowed() && c?.country === 'SA' && c?.vs === 'registered'), connected };
 }
 
 export async function report(db: Db, companyId: string): Promise<Report> {
@@ -63,12 +80,61 @@ export async function report(db: Db, companyId: string): Promise<Report> {
     trial: { debit: fromMinor(debit), credit: fromMinor(credit), balanced: debit === credit, accounts: tb.length },
     receivables: { ledger: fromMinor(recv), customers: fromMinor(customers), agrees: recv === customers },
     payables: { ledger: fromMinor(pay), suppliers: fromMinor(suppliers), agrees: pay === suppliers },
-    counts, problems: [], ok: false,
+    counts, zatca: await zatcaState(db, companyId), problems: [], ok: false, reference: { provided: false, differences: [] }, banks: [],
+    assets: { count: 0, cost: { register: '0.00', ledger: '0.00', agrees: true }, depreciation: { register: '0.00', ledger: '0.00', agrees: true } },
   };
+  {
+    // The register (each asset's cost and its one accumulated figure) against the ledger at the day before go-live.
+    const reg = (await db.query(
+      `SELECT count(*)::int AS n, coalesce(sum(f.cost), 0)::text AS cost,
+              coalesce(sum(f.opening_depreciation + coalesce((SELECT sum(l.amount) FROM depreciation_lines l JOIN depreciation_runs r ON r.id = l.run_id WHERE l.asset_id = f.id AND r.period_end <= $2), 0)), 0)::text AS acc,
+              coalesce(array_agg(DISTINCT a.code), '{}') AS codes
+       FROM fixed_assets f JOIN accounts a ON a.id = f.asset_account_id WHERE f.company_id = $1 AND f.status = 'active' AND f.purchase_date <= $2`, [companyId, asOf])).rows[0];
+    // Cost in the books: every fixed asset account of the standard chart (1500 to 1589) and any other account the register uses.
+    const codes = new Set<string>(reg.codes as string[]);
+    const ledgerCost = tb.filter((x) => (String(x.code) >= SYSTEM_ACCOUNTS.equipment && String(x.code) < SYSTEM_ACCOUNTS.accumulatedDepreciation) || codes.has(String(x.code)))
+      .reduce((a, x) => a + toMinor(String(x.debit)) - toMinor(String(x.credit)), 0n);
+    const ledgerAcc = -net(SYSTEM_ACCOUNTS.accumulatedDepreciation);
+    const rc = toMinor(reg.cost), ra = toMinor(reg.acc);
+    r.assets = { count: reg.n, cost: { register: fromMinor(rc), ledger: fromMinor(ledgerCost), agrees: rc === ledgerCost }, depreciation: { register: fromMinor(ra), ledger: fromMinor(ledgerAcc), agrees: ra === ledgerAcc } };
+  }
+  {
+    // The old closing trial balance against ours, account by account, in net terms (debit less credit).
+    const ref = (await db.query('SELECT code, (debit - credit)::numeric(18,2)::text AS net FROM go_live_reference WHERE company_id = $1', [companyId])).rows;
+    if (ref.length) {
+      const names = new Map((await db.query('SELECT code, name FROM accounts WHERE company_id = $1', [companyId])).rows.map((x) => [x.code as string, x.name as string]));
+      const mine = new Map<string, bigint>();
+      for (const x of tb) mine.set(String(x.code), (mine.get(String(x.code)) ?? 0n) + toMinor(String(x.debit)) - toMinor(String(x.credit)));
+      const theirs = new Map(ref.map((x) => [x.code as string, toMinor(x.net)]));
+      const diffs: Report['reference']['differences'] = [];
+      for (const code of [...new Set([...mine.keys(), ...theirs.keys()])].sort()) {
+        const a = mine.get(code) ?? 0n, b = theirs.get(code) ?? 0n;
+        if (a !== b) diffs.push({ code, name: names.get(code) ?? '', ledger: fromMinor(a), reference: fromMinor(b) });
+      }
+      r.reference = { provided: true, differences: diffs };
+    }
+  }
+  {
+    // The bank statement history: the balance on the bank's last line up to the day before go-live against the bank account in the books.
+    const last = (await db.query(
+      `SELECT DISTINCT ON (s.bank_account_id) a.code, a.name, s.balance::numeric(18,2)::text AS bal
+       FROM bank_statement_lines s JOIN bank_accounts b ON b.id = s.bank_account_id JOIN accounts a ON a.id = b.account_id
+       WHERE s.company_id = $1 AND s.txn_date <= $2 AND s.balance IS NOT NULL
+       ORDER BY s.bank_account_id, s.txn_date DESC, s.created_at DESC, s.id DESC`, [companyId, asOf])).rows;
+    for (const x of last) {
+      const l = net(x.code), st = toMinor(x.bal);
+      if (l !== st) r.banks.push({ code: x.code, name: x.name, statement: fromMinor(st), ledger: fromMinor(l) });
+    }
+  }
+  if (r.banks.length) r.problems.push('golive.p.bank');
+  if (r.reference.differences.length) r.problems.push('golive.p.reference');
   if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');
   if (!r.receivables.agrees) r.problems.push('golive.p.receivables');
   if (!r.payables.agrees) r.problems.push('golive.p.payables');
+  if (!r.assets.cost.agrees) r.problems.push('golive.p.assetsCost');
+  if (!r.assets.depreciation.agrees) r.problems.push('golive.p.assetsDep');
+  if (r.zatca.required && !r.zatca.connected) r.problems.push('golive.p.zatca');
   r.ok = r.problems.length === 0;
   return r;
 }
@@ -103,6 +169,7 @@ export async function status(db: Db, companyId: string) {
     auto('opening', 'import', Boolean(facts.opening), ['Ledger', 'import-data']),
     auto('open_documents', 'import', Boolean(facts.docs), ['Ledger', 'import-data']),
     manual('vat_opening', 'import', null),
+    auto('assets', 'import', Boolean(rep?.assets ? rep.assets.cost.agrees && rep.assets.depreciation.agrees : live || submitted), ['Ledger', 'import-data']),
     auto('report', 'verify', Boolean(rep?.ok) || submitted, null),
     manual('client_check', 'verify', null, 'client'),
     auto('submit', 'signoff', submitted, null),

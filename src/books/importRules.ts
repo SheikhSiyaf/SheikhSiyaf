@@ -2,7 +2,7 @@
 // reading the header row (English or Arabic, any order, extra columns ignored), and the checks a row must pass
 // on its own. Checks against the books (duplicates, account codes) are in importService.ts.
 
-export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills'] as const;
+export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets', 'history-invoices', 'history-bills', 'history-expenses', 'history-payments', 'history-journals', 'history-bank', 'reference-tb'] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 export interface Column { key: string; en: string; ar: string; required?: boolean; example: string; aliases?: string[] }
 
@@ -48,7 +48,86 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
   // The unpaid invoices and bills a client arrives with, each kept as its own open document (0056).
   'open-invoices': openDoc('customer'),
   'open-bills': openDoc('supplier'),
+  // The fixed asset register the client arrives with: each asset with its cost and ONE accumulated depreciation figure up to the day before go-live.
+  assets: [
+    { key: 'name', en: 'Asset name', ar: 'اسم الأصل', required: true, example: 'Delivery van', aliases: ['name', 'asset', 'description', 'الأصل'] },
+    { key: 'nameAr', en: 'Arabic name', ar: 'الاسم بالعربية', example: 'سيارة توصيل' },
+    { key: 'accountCode', en: 'Asset account code', ar: 'رمز حساب الأصل', required: true, example: '1500', aliases: ['account', 'account code', 'code', 'الحساب'] },
+    { key: 'purchaseDate', en: 'Purchase date', ar: 'تاريخ الشراء', required: true, example: '2024-03-15', aliases: ['date', 'bought', 'تاريخ'] },
+    { key: 'cost', en: 'Cost', ar: 'التكلفة', required: true, example: '60000.00', aliases: ['purchase price', 'original cost', 'سعر الشراء'] },
+    { key: 'residualValue', en: 'Value at end of life', ar: 'القيمة في نهاية العمر', example: '5000.00', aliases: ['residual', 'residual value', 'salvage', 'scrap value'] },
+    { key: 'usefulLifeMonths', en: 'Useful life (months)', ar: 'العمر الإنتاجي (بالأشهر)', required: true, example: '60', aliases: ['life', 'useful life', 'months', 'العمر'] },
+    { key: 'accumulated', en: 'Accumulated depreciation to the day before go-live', ar: 'مجمع الإهلاك حتى اليوم السابق للانطلاق', required: true, example: '27500.00',
+      aliases: ['accumulated depreciation', 'accumulated', 'depreciation to date', 'مجمع الإهلاك'] },
+    { key: 'serialNo', en: 'Serial number', ar: 'الرقم التسلسلي', example: 'VAN-001', aliases: ['serial'] },
+    { key: 'location', en: 'Location', ar: 'الموقع', example: 'Riyadh' },
+  ],
+  // Two years of past documents from the old books (0120): each keeps its own number and date and is never sent to e-invoicing.
+  'history-invoices': historyDocs('customer'),
+  'history-bills': historyDocs('supplier'),
+  'history-expenses': [
+    { key: 'payee', en: 'Paid to', ar: 'المدفوع له', required: true, example: 'Riyadh Electricity Co', aliases: ['payee', 'supplier', 'vendor', 'name', 'المورد', 'الاسم'] },
+    { key: 'number', en: 'Expense number', ar: 'رقم المصروف', required: true, example: 'EXP-0418', aliases: ['number', 'reference', 'voucher', 'الرقم'] },
+    { key: 'issueDate', en: 'Date', ar: 'التاريخ', required: true, example: '2025-06-10', aliases: ['date', 'issue date', 'expense date'] },
+    { key: 'net', en: 'Amount before VAT', ar: 'المبلغ قبل الضريبة', required: true, example: '1000.00', aliases: ['net', 'amount', 'subtotal', 'المبلغ'] },
+    { key: 'vat', en: 'VAT', ar: 'ضريبة القيمة المضافة', example: '150.00', aliases: ['vat amount', 'tax', 'الضريبة'] },
+    { key: 'accountCode', en: 'Expense account code', ar: 'رمز حساب المصروف', required: true, example: '5400', aliases: ['account', 'account code', 'code', 'الحساب'] },
+    { key: 'paidFromCode', en: 'Paid from (bank or cash account code)', ar: 'المدفوع من (رمز حساب البنك أو الصندوق)', required: true, example: '1010', aliases: ['paid from', 'bank', 'bank account', 'bank code'] },
+  ],
+  // General journals of the past (payroll, depreciation, accruals, anything not an invoice, bill or payment): one row per journal line, lines grouped by journal number.
+  'history-journals': [
+    { key: 'number', en: 'Journal number', ar: 'رقم القيد', required: true, example: 'JV-2025-0031', aliases: ['number', 'journal', 'voucher', 'journal no', 'الرقم'] },
+    { key: 'date', en: 'Date', ar: 'التاريخ', required: true, example: '2025-09-30', aliases: ['journal date', 'entry date', 'التاريخ'] },
+    { key: 'code', en: 'Account code', ar: 'رمز الحساب', required: true, example: '5200', aliases: ['account', 'account code', 'الحساب'] },
+    { key: 'debit', en: 'Debit', ar: 'مدين', example: '12000.00', aliases: ['dr'] },
+    { key: 'credit', en: 'Credit', ar: 'دائن', example: '0.00', aliases: ['cr'] },
+    { key: 'description', en: 'Description', ar: 'البيان', example: 'September payroll', aliases: ['memo', 'narration', 'details', 'البيان'] },
+  ],
+  // Bank statement lines of the past, kept for reference: nothing is posted, and they start as already reconciled.
+  'history-bank': [
+    { key: 'bankCode', en: 'Bank or cash account code', ar: 'رمز حساب البنك أو الصندوق', required: true, example: '1010', aliases: ['bank', 'bank account', 'account', 'account code'] },
+    { key: 'date', en: 'Date', ar: 'التاريخ', required: true, example: '2025-09-12', aliases: ['transaction date', 'txn date', 'التاريخ'] },
+    { key: 'description', en: 'Description', ar: 'البيان', required: true, example: 'Transfer from Gulf Steel', aliases: ['details', 'narration', 'memo', 'البيان'] },
+    { key: 'reference', en: 'Reference', ar: 'المرجع', example: 'FT25255', aliases: ['ref'] },
+    { key: 'amount', en: 'Amount (money in positive, out negative)', ar: 'المبلغ (الداخل موجب والخارج سالب)', required: true, example: '-1150.00', aliases: ['amount', 'المبلغ'] },
+    { key: 'balance', en: 'Balance after', ar: 'الرصيد بعد العملية', example: '48850.00', aliases: ['running balance', 'balance', 'الرصيد'] },
+  ],
+  // The old system's trial balance at the day before go-live: kept only to be compared with, never posted.
+  'reference-tb': [
+    { key: 'code', en: 'Account code', ar: 'رمز الحساب', required: true, example: '1000', aliases: ['code', 'account', 'الحساب'] },
+    { key: 'name', en: 'Account name (for reference)', ar: 'اسم الحساب (للمرجع)', example: 'Cash in bank', aliases: ['account name', 'name', 'اسم الحساب'] },
+    { key: 'debit', en: 'Debit', ar: 'مدين', example: '50000.00', aliases: ['dr'] },
+    { key: 'credit', en: 'Credit', ar: 'دائن', example: '0.00', aliases: ['cr'] },
+  ],
+  'history-payments': [
+    { key: 'type', en: 'Receipt or payment', ar: 'قبض أو دفع', required: true, example: 'receipt', aliases: ['direction', 'kind', 'receipt/payment'] },
+    { key: 'contact', en: 'Customer or supplier', ar: 'العميل أو المورد', required: true, example: 'Gulf Steel Trading', aliases: ['customer', 'supplier', 'name', 'العميل', 'المورد'] },
+    { key: 'number', en: 'Receipt or payment number', ar: 'رقم السند', required: true, example: 'RCT-2025-0211', aliases: ['number', 'reference', 'voucher', 'الرقم'] },
+    { key: 'date', en: 'Date', ar: 'التاريخ', required: true, example: '2025-07-02', aliases: ['payment date', 'التاريخ'] },
+    { key: 'amount', en: 'Amount', ar: 'المبلغ', required: true, example: '1150.00', aliases: ['paid', 'received', 'المبلغ'] },
+    { key: 'bankCode', en: 'Bank or cash account code', ar: 'رمز حساب البنك أو الصندوق', required: true, example: '1010', aliases: ['bank', 'bank account', 'account', 'account code'] },
+    { key: 'documentNumber', en: 'Invoice or bill number it settles', ar: 'رقم الفاتورة التي يسددها', example: 'INV-2025-0912', aliases: ['invoice', 'bill', 'invoice number', 'bill number', 'settles', 'document number'] },
+    { key: 'method', en: 'Method (bank transfer, cash, cheque, card)', ar: 'الطريقة', example: 'bank_transfer', aliases: ['payment method'] },
+  ],
 };
+function historyDocs(who: 'customer' | 'supplier'): Column[] {
+  const sales = who === 'customer';
+  return [
+    { key: 'contact', en: sales ? 'Customer' : 'Supplier', ar: sales ? 'العميل' : 'المورد', required: true, example: sales ? 'Gulf Steel Trading' : 'Najd Wholesale',
+      aliases: ['name', 'customer', 'supplier', 'الاسم', 'العميل', 'المورد'] },
+    { key: 'docType', en: sales ? 'Invoice or credit note' : 'Bill or credit', ar: sales ? 'فاتورة أو إشعار دائن' : 'فاتورة أو إشعار دائن للمورد', example: sales ? 'invoice' : 'bill', aliases: ['type', 'document type'] },
+    { key: 'number', en: sales ? 'Invoice number' : 'Bill number', ar: sales ? 'رقم الفاتورة' : 'رقم فاتورة المورد', required: true, example: sales ? 'INV-2025-0912' : 'SUP-4471',
+      aliases: ['number', 'invoice no', 'bill no', 'reference', 'الرقم', 'رقم المستند'] },
+    { key: 'issueDate', en: 'Issue date', ar: 'تاريخ الإصدار', required: true, example: '2025-06-15', aliases: ['date', 'invoice date', 'bill date', 'التاريخ'] },
+    { key: 'dueDate', en: 'Due date', ar: 'تاريخ الاستحقاق', example: '2025-07-15', aliases: ['due', 'payment due'] },
+    { key: 'net', en: 'Amount before VAT', ar: 'المبلغ قبل الضريبة', required: true, example: '1000.00', aliases: ['net', 'amount', 'subtotal', 'taxable amount', 'المبلغ'] },
+    { key: 'vat', en: 'VAT', ar: 'ضريبة القيمة المضافة', example: '150.00', aliases: ['vat amount', 'tax', 'الضريبة'] },
+    { key: 'accountCode', en: sales ? 'Revenue account code' : 'Expense account code', ar: sales ? 'رمز حساب الإيراد' : 'رمز حساب المصروف', required: true, example: sales ? '4000' : '5400',
+      aliases: ['account', 'account code', 'code', 'الحساب'] },
+    { key: 'originalNumber', en: sales ? 'Original invoice number (credit notes)' : 'Original bill number (credits)', ar: 'رقم المستند الأصلي (للإشعارات)', example: '',
+      aliases: ['original', 'original number', 'against', 'original invoice number', 'original bill number', 'original invoice', 'original bill'] },
+  ];
+}
 function openDoc(who: 'customer' | 'supplier'): Column[] {
   const sales = who === 'customer';
   return [
@@ -153,6 +232,62 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
     const a = amount(v.amount ?? '');
     if (a === null) out.push('imp.p.amount');
     else if (a <= 0n) out.push('imp.p.amountPositive');
+  } else if (kind === 'history-invoices' || kind === 'history-bills' || kind === 'history-expenses') {
+    const sales = kind === 'history-invoices';
+    if (kind === 'history-expenses') { if (!(v.payee ?? '').trim()) out.push('imp.p.payee'); }
+    else {
+      if (!v.contact) out.push('imp.p.contact');
+      if (v.docType && !historyType(kind, v.docType)) out.push('imp.p.docType');
+      if (historyType(kind, v.docType ?? '') === (sales ? 'credit_note' : 'supplier_credit') && !(v.originalNumber ?? '').trim()) out.push('imp.p.original');
+    }
+    if (!(v.number ?? '').trim()) out.push('imp.p.number');
+    if (!DATE.test((v.issueDate ?? '').trim())) out.push('imp.p.date');
+    if (kind !== 'history-expenses' && v.dueDate && !DATE.test(v.dueDate.trim())) out.push('imp.p.dueDate');
+    else if (kind !== 'history-expenses' && v.dueDate && v.dueDate.trim() < (v.issueDate ?? '').trim()) out.push('imp.p.dueBefore');
+    const net = amount(v.net ?? ''), vat = amount(v.vat ?? '');
+    if (net === null || vat === null) out.push('imp.p.amount');
+    else if (net <= 0n) out.push('imp.p.amountPositive');
+    else if (vat < 0n) out.push('imp.p.negative');
+    if (!/^[1-9]\d{3}$/.test(v.accountCode ?? '')) out.push('imp.p.code');
+    if (kind === 'history-expenses' && !/^[1-9]\d{3}$/.test(v.paidFromCode ?? '')) out.push('imp.p.code');
+  } else if (kind === 'history-journals') {
+    if (!(v.number ?? '').trim()) out.push('imp.p.number');
+    if (!DATE.test((v.date ?? '').trim())) out.push('imp.p.date');
+    if (!/^[1-9]\d{3}$/.test(v.code ?? '')) out.push('imp.p.code');
+    const d = amount(v.debit ?? ''), c = amount(v.credit ?? '');
+    if (d === null || c === null) out.push('imp.p.amount');
+    else if (d < 0n || c < 0n) out.push('imp.p.negative');
+    else if (d > 0n && c > 0n) out.push('imp.p.both');
+    else if (d === 0n && c === 0n) out.push('imp.p.amountPositive');
+  } else if (kind === 'history-bank') {
+    if (!/^[1-9]\d{3}$/.test(v.bankCode ?? '')) out.push('imp.p.code');
+    if (!DATE.test((v.date ?? '').trim())) out.push('imp.p.date');
+    if (!(v.description ?? '').trim()) out.push('imp.p.description');
+    const a = amount(v.amount ?? ''), b = v.balance ? amount(v.balance) : 0n;
+    if (a === null || b === null) out.push('imp.p.amount');
+    else if (a === 0n) out.push('imp.p.amountPositive');
+  } else if (kind === 'history-payments') {
+    if (!/^(receipt|payment)$/i.test((v.type ?? '').trim()) && !['قبض', 'دفع'].includes((v.type ?? '').trim())) out.push('imp.p.payType');
+    if (!v.contact) out.push('imp.p.contact');
+    if (!(v.number ?? '').trim()) out.push('imp.p.number');
+    if (!DATE.test((v.date ?? '').trim())) out.push('imp.p.date');
+    const a = amount(v.amount ?? '');
+    if (a === null) out.push('imp.p.amount');
+    else if (a <= 0n) out.push('imp.p.amountPositive');
+    if (!/^[1-9]\d{3}$/.test(v.bankCode ?? '')) out.push('imp.p.code');
+    if (v.method && !PAY_METHOD_WORDS.test(v.method.trim())) out.push('imp.p.method');
+  } else if (kind === 'assets') {
+    if (!(v.name ?? '').trim()) out.push('imp.p.name');
+    if (!/^[1-9]\d{3}$/.test(v.accountCode ?? '')) out.push('imp.p.code');
+    if (!DATE.test((v.purchaseDate ?? '').trim())) out.push('imp.p.date');
+    const cost = amount(v.cost ?? ''), res = amount(v.residualValue ?? ''), acc = amount(v.accumulated ?? '');
+    if (cost === null || res === null || acc === null) out.push('imp.p.amount');
+    else {
+      if (cost <= 0n) out.push('imp.p.amountPositive');
+      else if (res < 0n || res >= cost) out.push('imp.p.residual');
+      else if (acc < 0n || acc > cost - res) out.push('imp.p.accumulated');
+    }
+    if (!/^\d+$/.test(v.usefulLifeMonths ?? '') || Number(v.usefulLifeMonths) < 1 || Number(v.usefulLifeMonths) > 1200) out.push('imp.p.life');
   } else {
     if (!v.code) out.push('imp.p.code');
     const d = amount(v.debit ?? ''), c = amount(v.credit ?? '');
@@ -162,6 +297,18 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
   }
   return out;
 }
+const PAY_METHOD_WORDS = /^(bank[ _-]?transfer|cash|cheque|check|card|other)$/i;
+/** The document type a history row means: invoice or credit note (sales), bill or credit (purchases). Blank is the ordinary one. */
+export function historyType(kind: ImportKind, word: string): 'invoice' | 'credit_note' | 'bill' | 'supplier_credit' | 'expense' | null {
+  const w = word.trim().toLowerCase();
+  if (kind === 'history-expenses') return 'expense';
+  const sales = kind === 'history-invoices';
+  if (w === '' || w === (sales ? 'invoice' : 'bill') || w === 'فاتورة') return sales ? 'invoice' : 'bill';
+  if (['credit note', 'credit_note', 'credit', 'cn', 'إشعار دائن'].includes(w)) return sales ? 'credit_note' : 'supplier_credit';
+  return null;
+}
+/** The direction of a history payment row: a receipt from a customer or a payment to a supplier. */
+export const paymentDirection = (word: string): 'received' | 'made' => (/^(receipt|قبض)$/i.test(word.trim()) ? 'received' : 'made');
 /** A date as the import wants it: 2026-01-15. */
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const isYes = yes;

@@ -12,13 +12,15 @@ import { HttpError } from './errors.js';
 import { routePath } from './context.js';
 import { JOBS } from '../jobs/runJob.js';
 
-const csp = (google: boolean) => {
+const csp = (google: boolean, turnstile = false) => {
   // Sign in with Google loads Google's button script, frame and style from these exact addresses, and nothing else of Google's.
   const g = (extra: string) => (google ? ` ${extra}` : '');
+  // The bot check on the sign-up loads Cloudflare's script and frame from this one address.
+  const t = () => (turnstile ? ' https://challenges.cloudflare.com' : '');
   return [
-    "default-src 'self'", `script-src 'self'${g('https://accounts.google.com/gsi/client')}`, `style-src 'self' 'unsafe-inline'${g('https://accounts.google.com/gsi/style')}`,
-    "img-src 'self' data: blob:", "font-src 'self' data:", `connect-src 'self'${g('https://accounts.google.com/gsi/')}`, "media-src 'self' blob:", "worker-src 'self' blob:",
-    `frame-src 'self' blob:${g('https://accounts.google.com/gsi/')}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
+    "default-src 'self'", `script-src 'self'${g('https://accounts.google.com/gsi/client')}${t()}`, `style-src 'self' 'unsafe-inline'${g('https://accounts.google.com/gsi/style')}`,
+    "img-src 'self' data: blob:", "font-src 'self' data:", `connect-src 'self'${g('https://accounts.google.com/gsi/')}${t()}`, "media-src 'self' blob:", "worker-src 'self' blob:",
+    `frame-src 'self' blob:${g('https://accounts.google.com/gsi/')}${t()}`, "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'",
   ].join('; ');
 };
 export const CSP = csp(false);
@@ -42,6 +44,15 @@ export const LIMITS: [RegExp, number][] = [
   [/^\/health$/, 120],
 ];
 
+/** True when any text inside the value (at any depth, including object keys) holds a NUL character. Bounded, so a hostile shape cannot make it loop. */
+export function hasNul(v: unknown, depth = 0): boolean {
+  if (typeof v === 'string') return v.includes('\u0000');
+  if (depth > 12 || v === null || typeof v !== 'object') return false;
+  if (Array.isArray(v)) return v.some((x) => hasNul(x, depth + 1));
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k.includes('\u0000') || hasNul(x, depth + 1)) return true;
+  return false;
+}
+
 class Window {
   private hits = new Map<string, { start: number; n: number }>();
   take(key: string, max: number, now = Date.now()): boolean {
@@ -52,8 +63,8 @@ class Window {
   }
 }
 
-export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; https: boolean; publicUrl?: string; redirectOldAddress?: boolean; google?: boolean }) {
-  const policy = csp(Boolean(o.google));
+export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; https: boolean; publicUrl?: string; redirectOldAddress?: boolean; google?: boolean; turnstile?: boolean }) {
+  const policy = csp(Boolean(o.google), Boolean(o.turnstile));
   const limits = new Window();
   const publicHost = (() => { try { return o.publicUrl ? new URL(o.publicUrl).host : ''; } catch { return ''; } })();
 
@@ -73,6 +84,12 @@ export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; http
       try { host = new URL(String(req.headers.origin)).host; } catch { /* not a URL */ }
       if (!host || (host !== req.headers.host && host !== publicHost)) throw new HttpError(403, 'This request did not come from this site.', 'err.crossSite');
     }
+  });
+
+  // A NUL character (0x00) cannot be stored in PostgreSQL text: it used to reach the database and come back as an unhandled error (HTTP 500) on any
+  // route that saves or looks up text, including sign-in and password reset, for anyone. It is refused here with a plain 400, whatever the route.
+  app.addHook('preValidation', async (req: FastifyRequest) => {
+    if (hasNul(req.body) || hasNul(req.query) || hasNul(req.params)) throw new HttpError(400, 'Text cannot contain a null character.', 'err.badText');
   });
 
   app.addHook('onSend', async (req, reply, payload) => {

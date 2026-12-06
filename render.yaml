@@ -46,7 +46,7 @@ services:
     # Render replaces an instance that is up but not working. It contains no customer data.
     healthCheckPath: /health
 
-    # Deploy only when the GitHub checks pass: the types, the 689 tests and the browser checks. A commit that
+    # Deploy only when the GitHub checks pass: the types, the database tests and the browser checks. A commit that
     # breaks them never reaches the clients.
     autoDeployTrigger: checksPass
 

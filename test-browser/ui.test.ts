@@ -183,7 +183,7 @@ describe('Migration and go-live', () => {
     await page.locator('#golive-target').fill('2026-12-20');
     await page.locator('#golive-start').click();
     await waitForText(page, 'Migration in progress');
-    expect(await page.locator('#golive-steps li').count()).toBe(16);
+    expect(await page.locator('#golive-steps li').count()).toBe(17);
     expect(await page.locator('#golive-steps .phase').count()).toBe(6);
     // A person ticks an item the books cannot prove; the progress counter moves and the tick is kept.
     const before = await page.locator('#golive-progress').innerText();
@@ -258,23 +258,29 @@ describe('Owner dashboard and system health', () => {
     await p.waitForTimeout(800);
     expect(new URL(p.url()).pathname).toBe('/owner/dashboard');
     await waitForText(p, 'Active customers');
+    // the dashboard is two figures only: active customers and trial customers
+    await waitForText(p, 'Trial customers');
+    expect(await p.locator('#owner-dashboard .stat').count()).toBe(2);
+    expect(await p.locator('#system-health').count()).toBe(0);
+    await p.locator('#own-tab-health').click();
     await p.locator('#system-health').waitFor({ timeout: 15000 });
     await waitForText(p, 'Background jobs');
-    const y = async (sel: string) => (await p.evaluate((q: string) => document.querySelector(q)!.getBoundingClientRect().top, sel)) as number;
-    expect(await y('#system-health')).toBeGreaterThan(await y('#owner-dashboard'));
+    await p.locator('#sh-clients').waitFor({ timeout: 15000 });
     expect(await p.locator('#sh-checks tr').count()).toBeGreaterThanOrEqual(5);
     expect(await p.locator('#sh-overall').count()).toBe(1);
     const text = await p.locator('main').innerText();
     expect(text).not.toMatch(/@/);                                   // no email address of any customer
     const { page: phone } = await newPage(390);
     await signIn(phone, platform);
-    await phone.goto(`${BASE}/owner/dashboard`, { waitUntil: 'networkidle' });
+    await phone.goto(`${BASE}/owner/health`, { waitUntil: 'networkidle' });
     await waitForText(phone, 'System health');
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
     await p.getByRole('button', { name: 'EN | AR' }).click();
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await p.locator('#system-health').innerText()).toContain('سلامة النظام');
+    await p.locator('#own-tab-dashboard').click();
+    await p.locator('#owner-dashboard').waitFor({ timeout: 15000 });
     expect(await p.locator('#owner-dashboard').innerText()).toContain('العملاء');
   });
   it('a client or an accountant cannot read the owner figures by address', async () => {
@@ -2044,7 +2050,7 @@ describe('The sign-in and sign-up pages', () => {
     await q.locator('#rv').waitFor({ timeout: 15000 });
     expect(await q.locator('#rv-act-approve').count()).toBe(0);
     expect(await q.locator('#rv-act-reject').count()).toBe(0);
-    expect(await q.locator('#own-tab-payments').count()).toBe(0);
+    expect(await q.locator('#pay-switch').count()).toBe(0);
     expect(await overflowOf(q)).toBeLessThanOrEqual(2);
     await screenshotTo(q, 'staff-restricted-home');
     // Arabic and right to left
@@ -2651,6 +2657,11 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
   });
 
   it('the invoice date is read-only and set when issued; the supply date is separate; a long-past supply month shows the reminder; the saved invoice carries today\'s date', async () => {
+    // Earlier checks can leave this person with a limited job title (view only in Sales), and then Save is refused: start from the person's own full access,
+    // and give back whatever job title they had when done.
+    const role = (await db.query('SELECT m.client_role_id FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.company_id = $1 AND u.email = $2', [company, accountant])).rows[0]?.client_role_id ?? null;
+    await db.query('UPDATE memberships m SET client_role_id = NULL FROM users u WHERE u.id = m.user_id AND m.company_id = $1 AND u.email = $2', [company, accountant]);
+    try {
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
     await page.waitForTimeout(1200);
     expect(await page.locator('#doc-date').getAttribute('readonly')).not.toBeNull();
@@ -2660,11 +2671,18 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
     await page.locator('#doc-contact').selectOption(customer);
     await fillLine(page, 'Date rule check', '1', '10.00');
     await page.getByRole('button', { name: /^Save/i }).first().click();
-    await page.waitForTimeout(2000);
-    const id = await newestDoc('invoice');
-    const r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE id = $1`, [id])).rows[0];
-    expect(r.s).toBe('2026-01-15');
-    expect(r.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
+    // Wait for THIS invoice to be saved (it is the one with this supply date), not a fixed two seconds: on a slow machine the save
+    // can take longer, and the newest invoice was then an earlier one, which made this check fail without any fault in the product.
+    let r: { i: string; s: string } | undefined;
+    for (let i = 0; i < 40 && !r; i++) {
+      await page.waitForTimeout(500);
+      r = (await db.query(`SELECT issue_date::text AS i, supply_date::text AS s FROM documents WHERE supply_date = '2026-01-15' AND type = 'invoice' AND company_id = $1 ORDER BY created_at DESC LIMIT 1`, [company])).rows[0];
+    }
+    expect(r?.s).toBe('2026-01-15');
+    expect(r!.i).toBe(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10));
+    } finally {
+      await db.query('UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND m.company_id = $1 AND u.email = $2', [company, accountant, role]);
+    }
   });
 });
 

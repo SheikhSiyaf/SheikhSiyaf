@@ -1,4 +1,5 @@
 // Starts the API, and serves the built web app from web/dist when it exists.
+import { turnstileConfig } from '../auth/turnstile.js';
 import { signupConfig } from '../books/signupService.js';
 import { reportError } from '../log/errorReport.js';
 import { releaseJobs } from '../jobs/runJob.js';
@@ -48,6 +49,7 @@ const app = buildServer({
   sessionSecret: config.sessionSecret,
   encryptionKey: config.encryptionKey,   // never SESSION_SECRET (src/config.ts)
   signup: signupConfig(process.env, config.sessionSecret),
+  turnstile: turnstileConfig(process.env),
   google: /^[0-9A-Za-z._-]+\.apps\.googleusercontent\.com$/.test(process.env.GOOGLE_CLIENT_ID ?? '') ? { clientId: process.env.GOOGLE_CLIENT_ID! } : undefined,
   production: config.production,
   publicUrl: config.publicUrl,

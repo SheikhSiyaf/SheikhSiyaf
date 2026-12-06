@@ -9,6 +9,8 @@ import { useGo } from '../sales/common.tsx';
 interface Report { date: string; asOf: string; trial: { debit: string; credit: string; balanced: boolean };
   receivables: { ledger: string; customers: string; agrees: boolean }; payables: { ledger: string; suppliers: string; agrees: boolean };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
+  banks?: { code: string; name: string; statement: string; ledger: string }[];
+  reference?: { provided: boolean; differences: { code: string; name: string; ledger: string; reference: string }[] };
   problems: string[]; ok: boolean }
 interface Status { state: 'not_started' | 'migrating' | 'submitted' | 'live'; goLiveDate: string | null; targetDate: string | null; daysLeft: number | null;
   signedAt: string | null; returnedNote: string | null; steps: Step[]; progress: { done: number; total: number }; complete: boolean; report: Report | null }
@@ -108,6 +110,18 @@ export function GoLive({ books }: { books: CompanyBooks }) {
               ['openInvoices', r.counts.openInvoices], ['openBills', r.counts.openBills], ['entries', r.counts.openingEntries]] as [string, number][]).map(([k, n]) => (
               <tr key={k}><td>{t(`golive.rep.${k}` as Key)}</td><td className="num ltr">{n}</td></tr>))}
           </tbody></table>
+          {!!r.banks?.length && (
+            <div id="golive-banks"><h4>{t('golive.rep.bankTitle')}</h4>
+              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.bankStatement')}</th><th className="num">{t('golive.rep.refLedger')}</th></tr></thead><tbody>
+                {r.banks.map((d) => (<tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.statement)}</td><td className="num ltr">{fmt(d.ledger)}</td></tr>))}
+              </tbody></table></div>)}
+          {r.reference?.provided && (r.reference.differences.length ? (
+            <div id="golive-reference"><h4>{t('golive.rep.refTitle')}</h4>
+              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.refLedger')}</th><th className="num">{t('golive.rep.refOld')}</th></tr></thead><tbody>
+                {r.reference.differences.slice(0, 200).map((d) => (
+                  <tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.ledger)}</td><td className="num ltr">{fmt(d.reference)}</td></tr>))}
+              </tbody></table></div>
+          ) : <div className="notice" id="golive-reference-ok">{t('golive.rep.refOk')}</div>)}
           {r.ok ? <div className="notice" id="golive-ready">{t('golive.rep.ready')}</div> : (
             <div className="notice warn" id="golive-problems"><b>{t('golive.rep.notReady')}</b><ul>{r.problems.map((p) => <li key={p}>{t(p as Key)}</li>)}</ul></div>)}
         </div>

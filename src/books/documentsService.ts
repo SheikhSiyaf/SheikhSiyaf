@@ -11,7 +11,7 @@ import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } fr
 import {
   addDays, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
   numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
-  type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine,
+  type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine, type VatCode,
 } from './documents.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
@@ -721,6 +721,88 @@ export async function addOpeningDocument(db: Db, companyId: string, o: OpeningDo
   });
   // The number comes from the old system, so it is set here rather than taken from this company's sequence, and
   // afterIssue() is deliberately NOT called: an opening document is never sent to ZATCA.
+  await db.query(`UPDATE documents SET status = 'issued', number = $2, journal_entry_id = $3 WHERE id = $1`, [id, number, entryId]);
+  return id;
+}
+
+// ------------------------------------------------------------------ past documents from the old books (0120)
+export interface HistoryDocInput {
+  type: 'invoice' | 'credit_note' | 'bill' | 'supplier_credit' | 'expense';
+  /** The customer or supplier; an expense may have only a payee. */
+  contactId?: string;
+  payee?: string;
+  /** The number it had in the old system: kept as it is. */
+  number: string;
+  issueDate: string;
+  dueDate?: string;
+  /** What the document was before VAT, and the VAT the old system declared on it. */
+  net: string;
+  vat: string;
+  /** The revenue or expense account the amount belongs to. */
+  accountId: string;
+  /** Expense only: the bank or cash account it was paid from. */
+  paidFromAccountId?: string;
+  /** Credit note or supplier credit: the invoice or bill it corrects, by the number it had. */
+  originalNumber?: string;
+}
+
+/** Brings one past invoice, credit note, bill, supplier credit or expense in from the old books.
+ *
+ *  Unlike an opening document this IS a real sale or purchase: revenue or expense, and the VAT, are posted on its own date, so
+ *  ledgers, ageing, VAT by period and the profit and loss are complete. But it was invoiced and reported in the old system, so
+ *  it keeps its number and date and is never sent to e-invoicing (the date rule for new tax documents does not apply), and
+ *  `afterIssue()` is deliberately not called. Its VAT is the figure the old system declared. */
+export async function addHistoryDocument(db: Db, companyId: string, o: HistoryDocInput): Promise<string> {
+  const type = (['invoice', 'credit_note', 'bill', 'supplier_credit', 'expense'] as const).find((t) => t === o.type) ?? bad('Choose the document type.', 'err.format');
+  const number = String(o.number ?? '').trim();
+  if (!number) bad('Enter the number this document had in the old system.', 'err.openingNumber');
+  if (number.length > 60) bad('That number is too long.', 'err.format');
+  let net: bigint, vat: bigint;
+  try { net = toMinor(String(o.net ?? '').replace(/,/g, '')); vat = toMinor(String(o.vat || '0').replace(/,/g, '')); } catch { return bad('The amount must be a number with at most 2 decimals.', 'err.amountFormat'); }
+  if (net <= 0n) bad('Enter the amount.', 'err.amount');
+  if (vat < 0n) bad('Amounts must be more than 0.', 'err.amount');
+  if (!o.issueDate || !DATE.test(o.issueDate)) bad('Enter the date.', 'err.date');
+  if (o.dueDate && !DATE.test(o.dueDate)) bad('Some values are not in the right format.', 'err.format');
+  if (o.dueDate && o.dueDate < o.issueDate) bad('The due date cannot be before the document date.', 'err.dueDate');
+  const isExpense = type === 'expense';
+  if (!isExpense && !o.contactId) bad('Choose the customer or supplier.', 'err.contact');
+  if (isExpense && !o.paidFromAccountId) bad('Choose the bank or cash account the expense was paid from.', 'err.bankAccount');
+  if (isExpense && !o.contactId && !String(o.payee ?? '').trim()) bad('Enter who was paid (a supplier or a payee name).', 'err.payee');
+  if ((await db.query('SELECT 1 FROM documents WHERE company_id = $1 AND type = $2 AND number = $3', [companyId, type, number])).rows[0]) {
+    bad(`${number} is already in the books.`, 'err.openingNumberTaken');
+  }
+  const company = await companyInfo(db, companyId);
+  // VAT as the old system declared it, but never an arbitrary figure: within a halala of the rate on the amount.
+  const share = (net * BigInt(Math.round(Number(company.vatRate) * 100)) + 5000n) / 10000n;
+  const code: VatCode = vat > 0n ? 'standard' : 'out_of_scope';
+  if (vat > 0n && (vat - share > 1n || share - vat > 1n)) bad(`The VAT must be about ${company.vatRate}% of the amount before VAT.`, 'err.historyVat');
+  let originalId: string | null = null;
+  if (type === 'credit_note' || type === 'supplier_credit') {
+    const n = String(o.originalNumber ?? '').trim();
+    if (!n) bad('Enter the number of the invoice or bill this corrects.', 'err.historyOriginal');
+    originalId = (await db.query(
+      `SELECT id FROM documents WHERE company_id = $1 AND type = $2 AND number = $3 AND status = 'issued' AND contact_id = $4`,
+      [companyId, type === 'credit_note' ? 'invoice' : 'bill', n, o.contactId])).rows[0]?.id
+      ?? bad(`${n} is not in the books for this customer or supplier. Import the original first.`, 'err.historyOriginal');
+  }
+  const gross = net + vat;
+  const { rows } = await db.query(
+    `INSERT INTO documents (company_id, type, contact_id, issue_date, due_date, net_total, vat_total, gross_total, payee, paid_from_account_id, original_id, is_history, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, app_user_id()) RETURNING id`,
+    [companyId, type, o.contactId || null, o.issueDate, isExpense ? null : o.dueDate || null, fromMinor(net), fromMinor(vat), fromMinor(gross),
+     isExpense ? o.payee?.trim() || null : null, isExpense ? o.paidFromAccountId : null, originalId]);
+  const id = rows[0].id as string;
+  const description = `Imported from previous system · ${number}`;
+  await db.query(
+    `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, vat_code, vat_rate, net_amount, vat_amount)
+     VALUES ($1, 1, $2, '1', $3, $4, $5, $6, $3, $7)`,
+    [id, description, fromMinor(net), o.accountId, code, vat > 0n ? company.vatRate : '0', fromMinor(vat)]);
+  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, vatCode: code, vatRate: vat > 0n ? company.vatRate : '0', net, vat };
+  const who = o.contactId ? (await getContact(db, o.contactId)).name : String(o.payee ?? '').trim();
+  const entryId = await postEntry(db, {
+    companyId, entryDate: o.issueDate, memo: `${number} · ${who}`, sourceType: type, sourceId: id,
+    lines: postingFor(type, [priced], await systemAccounts(db, companyId), o.paidFromAccountId),
+  });
   await db.query(`UPDATE documents SET status = 'issued', number = $2, journal_entry_id = $3 WHERE id = $1`, [id, number, entryId]);
   return id;
 }

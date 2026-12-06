@@ -13,4 +13,9 @@ export default async function setup(): Promise<void> {
     await admin.end();
   }
   await migrate(OWNER_URL, APP_PASSWORD);
+  // The shipped default is manual invoicing (0122). The older billing tests exercise the automatic engine, so the test database turns it on;
+  // test/manualBilling.test.ts checks the default and the manual path.
+  const o = new pg.Client({ connectionString: OWNER_URL });
+  await o.connect();
+  try { await o.query('UPDATE billing_settings SET auto_invoicing = true'); } finally { await o.end(); }
 }

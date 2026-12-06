@@ -114,8 +114,8 @@ export async function ownerMarkPaid(db: Db, firmId: string, x: MarkPaidInput, no
   if (!/^\d{4}-\d{2}-\d{2}$/.test(paidOn)) bad('Enter the date of the payment.', 'err.payDate');
   const reference = x.reference === undefined ? null : String(x.reference).trim().slice(0, 80) || null;
   const orderId = (await db.query('SELECT owner_order_paid($1, $2, $3, $4, $5, $6, $7, $8) AS id', [firmId, modulesOf(x.modules), x.cleanup === true, reference, paidOn, reason, now, riyadhDate(now)])).rows[0].id as string;
-  // the first invoice: the billing run bills everything that is due (as it does every six hours); this customer is due today
-  await db.query('SELECT * FROM billing_run($1)', [riyadhDate(now)]);
+  // the first invoice: this customer is due today and is billed now (the billing run is told which customer; everyone else is invoiced by hand)
+  await db.query('SELECT * FROM billing_run($1, $2)', [riyadhDate(now), firmId]);   // only this customer: its purchase is confirmed, so its first invoice is made even though routine invoicing is by hand
   const inv = (await db.query(`SELECT id, number, total::text AS total, currency, to_char(period_start, 'YYYY-MM-DD') AS "periodStart", to_char(period_end, 'YYYY-MM-DD') AS "periodEnd"
     FROM billing_invoices WHERE firm_id = $1 AND status = 'open' ORDER BY created_at DESC LIMIT 1`, [firmId])).rows[0] as { id: string; number: string; total: string; currency: string; periodStart: string; periodEnd: string } | undefined;
   if (!inv) throw new HttpError(500, 'The first invoice could not be made. Nothing was changed.', 'err.server');

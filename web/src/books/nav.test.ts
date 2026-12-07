@@ -6,6 +6,13 @@ import { NAV, moduleOf, menuSubs, moreSubs, subsFor, hiddenFor, navFor } from '.
 const keys = (m: string, perms?: Record<string, string> | null, fn = menuSubs) => fn(moduleOf(m), perms).map((s) => s.key);
 
 describe('Sidebar', () => {
+  it('Manpower has no payroll or reports of its own: they are in HRM and Reports', () => {
+    expect(keys('Manpower')).not.toContain('mp-outputs');
+    expect(keys('Manpower')).not.toContain('mp-reports');
+    expect(keys('Manpower', null, moreSubs)).not.toContain('mp-outputs');
+    expect(keys('Reports', null, moreSubs)).toContain('manpower-reports');
+    expect(keys('Reports', { Manpower: 'none' }, moreSubs)).not.toContain('manpower-reports');
+  });
   it('Sales shows exactly Overview, Customers, Quotations, Invoices, Credit notes, Debit notes and Payments received', () => {
     expect(keys('Sales')).toEqual(['overview', 'customers', 'quotations', 'invoices', 'credit-notes', 'debit-notes', 'payments-received']);
   });

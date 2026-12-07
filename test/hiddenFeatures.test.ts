@@ -67,4 +67,13 @@ describe('The Migration and go-live screen goes away when the move is finished',
     expect((await get(`/api/companies/${f.a.id}`)).json().hiddenPages).toContain('Ledger/go-live');
   });
 
+  it('Manpower reports under Reports are listed only for a company that has the Manpower module on', async () => {
+    const before = (await owner.query(`SELECT modules FROM companies WHERE id = $1`, [f.a.id])).rows[0].modules as string[];
+    await owner.query(`UPDATE companies SET modules = array_remove(modules, 'Manpower') WHERE id = $1`, [f.a.id]);
+    expect((await get(`/api/companies/${f.a.id}`)).json().hiddenPages).toContain('Reports/manpower-reports');
+    await owner.query(`UPDATE companies SET modules = array_append(array_remove(modules, 'Manpower'), 'Manpower') WHERE id = $1`, [f.a.id]);
+    expect((await get(`/api/companies/${f.a.id}`)).json().hiddenPages).not.toContain('Reports/manpower-reports');
+    await owner.query(`UPDATE companies SET modules = $2 WHERE id = $1`, [f.a.id, before]);
+  });
+
 });

@@ -11,6 +11,7 @@ import { download, printPdf } from '../print/Print.tsx';
 import { PayslipPdf, type PayslipLine, type Seller } from '../print/Pdf.tsx';
 import { AttachmentsCard } from '../print/Attachments.tsx';
 import { ClockImport, ClockMonth, CorrectionForm } from './AttendanceClock.tsx';
+import { MpOutputsLive } from '../manpower/ManpowerDemoPages.tsx';
 
 // ------------------------------------------------------------------ shared
 export interface HrEmp {
@@ -360,6 +361,12 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
     const f = await api<{ fileName: string; contentType: string; content: string }>(`/api/payroll/${id}/salary-file`);
     await download(new TextEncoder().encode(f.content), f.fileName, f.contentType);
   });
+  const hasManpower = (books.company.modules ?? []).includes('Manpower');
+  const mpMonth = d.periodEnd.slice(0, 7);
+  const mpFile = () => run(async () => {
+    const f = await api<{ fileName: string; contentType: string; content: string }>(`/api/companies/${books.company.id}/manpower/payment-file?month=${mpMonth}`);
+    await download(new TextEncoder().encode(f.content), f.fileName, f.contentType);
+  });
   return (
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
@@ -373,6 +380,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
         {!draft && <>
           <button className="b" id="pr-payslips" disabled={busy} onClick={() => void payslips()}>{t('hr.payslips')}</button>
           <button className="b" id="pr-file" disabled={busy} onClick={() => void salaryFile()}>{t('hr.payrollFile')}</button>
+          {hasManpower && <button className="b" id="pr-mp-file" disabled={busy} onClick={() => void mpFile()}>{t('hr.mpPayFile')}</button>}
           {d.status === 'posted' && books.canPost && !pay && <button className="b p" id="pr-pay" onClick={() => setPay({ bankAccountId: banks[0]?.id ?? '', date: today() })}>{t('hr.paySalaries')}</button>}
           <button className="b" onClick={() => go('Journal', 'entries', d.entryId!)}>{t('hr.viewEntry')}</button>
         </>}
@@ -444,6 +452,13 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
           </div>
           <div className="actions"><button className="b p" id="pl-save" disabled={busy}>{t('hr.saveLine')}</button><button type="button" className="b" onClick={() => setLineEdit(undefined)}>{t('cancel')}</button></div>
         </form>
+      )}
+      {hasManpower && (
+        <div id="pr-from-manpower" style={{ marginTop: 14 }}>
+          <h3 style={{ marginBottom: 4 }}>{t('hr.fromManpower')}</h3>
+          <div className="mut small" style={{ marginBottom: 6 }}>{t('hr.fromManpowerHint')} <button className="link" onClick={() => go('Manpower', 'mp-timesheets')}>{t('hr.openTimesheets')}</button></div>
+          <MpOutputsLive books={books} month={mpMonth} only="payroll" />
+        </div>
       )}
       <p className="mut small">{t('hr.rulesSA')}</p>
     </>

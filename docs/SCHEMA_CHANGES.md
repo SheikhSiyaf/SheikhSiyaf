@@ -1046,3 +1046,6 @@ An account can sit under a parent account of the same type, up to three levels. 
 
 ## 0126 single_bank_details
 New function `subpay.bank_shown()` (SECURITY DEFINER, no permission needed) returns the one live bank account from Owner > Payments, or nothing. `my_trial_order()` (the older order page) now reads it. The bank lines kept in `billing_settings` (`bank_account_name`, `bank_name`, `bank_iban`, `bank_swift`) are copied into `subpay.bank_live` once if Payments has no account yet and the IBAN is a valid Saudi one, then dropped, so the account exists in one place only. Customer invoices read the same account.
+
+## 0127 portal_module
+The company module list (`companies.modules`) may now include `Portal`, so the customer portal can be bought as an extra module like the others. Every existing company is given `Portal` in the same migration (no one loses a menu they have today); new companies have it only when it is ordered or switched on by the platform owner. No table or row-level security change.

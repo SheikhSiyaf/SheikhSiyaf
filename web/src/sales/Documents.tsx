@@ -172,6 +172,11 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmIssue, setConfirmIssue] = useState(false);
+  // Issuing a sales invoice or note reports it to ZATCA when the company's device is on Production: say so, and ask once before doing it.
+  const zatcaDoc = type === 'invoice' || type === 'credit_note' || type === 'debit_note';
+  const zatca = useApi<{ mode: 'off' | 'test' | 'live'; environment: string | null }>(zatcaDoc ? `/api/companies/${books.company.id}/einvoicing/mode` : null);
+  const zatcaMode = zatca.data?.mode ?? 'off';
   const [tried, setTried] = useState(false);
 
   const termsFor = (contactId: string) => contacts.data?.find((c) => c.id === contactId)?.paymentTermsDays ?? books.company.paymentTermsDays ?? 30;
@@ -447,13 +452,17 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       {tried && problems.length > 0 && (
         <ul className="bad small" style={{ margin: '0 0 10px', paddingInlineStart: 18 }}>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
       )}
+      {zatcaDoc && zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
+      {zatcaDoc && zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+      {confirmIssue && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmIssue', { total: fmt(fromMinor(totals.gross)), cur: docCur || cur })} busy={busy}
+        onYes={() => { setConfirmIssue(false); void save(true); }} onNo={() => setConfirmIssue(false)} /></div>}
       {confirmDelete && <ConfirmBar message={t('doc.deleteConfirm')} busy={busy} onYes={() => void remove()} onNo={() => setConfirmDelete(false)} />}
       {id && approvable && <ApprovalPanel books={books} documentId={id} reload={() => { request.reload(); existing.reload(); onChanged?.(); }} />}
       {openRequest ? <p className="mut small">{t('apr.lockedHint')}</p> : (
       <div className="actions">
         {needsApproval
           ? <button className="b p" id="doc-send-approval" disabled={busy || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
-          : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => void save(true)}>{t(`doc.issue.${type}` as Key)}</button>}
+          : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => { if (zatcaDoc && zatcaMode === 'live') { setTried(true); if (!problems.length) setConfirmIssue(true); } else void save(true); }}>{t(`doc.issue.${type}` as Key)}</button>}
         <button className="b" disabled={busy} onClick={() => void save(false)}>{t('doc.saveDraft')}</button>
         {id && <button className="b" disabled={busy} onClick={() => setConfirmDelete(true)}>{t('doc.deleteDraft')}</button>}
         {id && <PdfButton onPrint={() => printDocument(books, id)} />}

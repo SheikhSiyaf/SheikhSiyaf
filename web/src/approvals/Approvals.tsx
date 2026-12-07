@@ -7,7 +7,7 @@ import { accessTo } from '../../../src/books/modules.ts';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 
 export interface ApprovalRequest {
@@ -54,6 +54,10 @@ export function RequestActions({ books, r, reload, compact, onOk }: { books: Com
   const { t } = useI18n();
   const go = useGo(books.company.id);
   const [rejecting, setRejecting] = useState(false);
+  const [confirmIssue, setConfirmIssue] = useState(false);
+  // A credit note is an e-invoice document: on a live ZATCA device, issuing it reports it, so it is confirmed first.
+  const zatcaDoc = r.status === 'approved' && r.kind !== 'payment' && r.kind !== 'bill' && Boolean(r.documentId);
+  const zatca = useApi<{ mode: string }>(zatcaDoc ? `/api/companies/${books.company.id}/einvoicing/mode` : null);
   const [reason, setReason] = useState('');
   const { run, busy, notes, errors } = useActions(reload, onOk);
   const open = r.status === 'pending' || r.status === 'approved';
@@ -66,13 +70,15 @@ export function RequestActions({ books, r, reload, compact, onOk }: { books: Com
           <button className="b small" disabled={busy} onClick={() => setRejecting(true)}>{t('appr.reject')}</button>
         </>}
         {r.status === 'approved' && r.kind !== 'payment' && books.canPost && r.documentId && <button className="b small p" id={`appr-issue-${r.id}`} disabled={busy}
-          onClick={() => void run(async () => { await api(`/api/documents/${r.documentId}/issue`, { body: {} }); }, t('apr.issued1'))}>{t(r.kind === 'bill' ? 'apr.issueBill' : 'apr.issueCredit')}</button>}
+          onClick={() => { if (zatca.data?.mode === 'live') setConfirmIssue(true); else void run(async () => { await api(`/api/documents/${r.documentId}/issue`, { body: {} }); }, t('apr.issued1')); }}>{t(r.kind === 'bill' ? 'apr.issueBill' : 'apr.issueCredit')}</button>}
         {r.status === 'approved' && r.kind === 'payment' && books.canPost && <button className="b small p" id={`appr-pay-${r.id}`} disabled={busy}
           onClick={() => void run(() => api(`/api/approvals/${r.id}/pay`, { body: {} }), t('apr.paid1'))}>{t('apr.pay')}</button>}
         {open && (r.mine || r.canDecide) && !rejecting && <button className="link small" disabled={busy} onClick={() => void run(() => api(`/api/approvals/${r.id}/withdraw`, { body: {} }), t('apr.withdrawn1'))}>{t('apr.withdraw')}</button>}
         {r.documentId && !compact && <button className="link small" onClick={() => go(r.kind === 'bill' ? 'Purchases' : 'Sales', r.kind === 'bill' ? 'bills' : 'credit-notes', r.documentId!)}>{t('apr.open')}</button>}
         {r.paymentId && <button className="link small" onClick={() => go('Purchases', 'payments-made', r.paymentId!)}>{r.paymentNumber}</button>}
       </span>
+      {confirmIssue && <ConfirmBar message={t('zatca.confirmIssueShort')} busy={busy}
+        onYes={() => { setConfirmIssue(false); void run(async () => { await api(`/api/documents/${r.documentId}/issue`, { body: {} }); }, t('apr.issued1')); }} onNo={() => setConfirmIssue(false)} />}
       {rejecting && (
         <div className="notice warn" style={{ marginTop: 6 }}>
           <label className="f">{t('appr.reason')}<textarea id="apr-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} /></label>

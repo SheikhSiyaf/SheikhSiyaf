@@ -18,6 +18,8 @@ export function registerEInvoiceRoutes(app: FastifyInstance, { as }: Ctx) {
     return as(req, async (db) => { await member(db, companyId); return fn(db, companyId); });
   };
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing', async (req) => inCompany(req, req.params.id, (db, c) => E.overview(db, c)));
+  // What issuing an invoice will do (nothing / go to a test environment / be reported to ZATCA for real): the issue screen warns and asks accordingly.
+  app.get<{ Params: Id }>('/api/companies/:id/einvoicing/mode', async (req) => inCompany(req, req.params.id, (db, c) => E.zatcaMode(db, c)));
   // The ZATCA monitor: read-only, what is recorded about this company's e-invoicing. It never calls ZATCA.
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing/monitor', async (req) => inCompany(req, req.params.id, (db, c) => monitor(db, c)));
   app.post<{ Params: Id; Body: Partial<E.Settings> }>('/api/companies/:id/einvoicing/settings', async (req) => inCompany(req, req.params.id, async (db, c) => { await E.saveSettings(db, c, req.body ?? {}); return { ok: true }; }));

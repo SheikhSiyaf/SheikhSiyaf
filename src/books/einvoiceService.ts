@@ -321,6 +321,16 @@ export async function devices(db: Db, companyId: string) {
      FROM einvoice_devices WHERE company_id = $1 ORDER BY created_at DESC`, [companyId])).rows;
 }
 
+/** What issuing an invoice will do for this company, for the warning and the confirmation on the issue screen: nothing (off), go to a test
+ *  environment (test) or be reported to ZATCA for real (live, an active Production device). */
+export async function zatcaMode(db: Db, companyId: string): Promise<{ mode: 'off' | 'test' | 'live'; environment: 'sandbox' | 'simulation' | 'production' | null }> {
+  const r = (await db.query(
+    `SELECT d.environment FROM einvoice_settings s JOIN einvoice_devices d ON d.company_id = s.company_id AND d.status = 'active'
+     WHERE s.company_id = $1 AND s.enabled`, [companyId])).rows[0];
+  if (!r) return { mode: 'off', environment: null };
+  return { mode: r.environment === 'production' ? 'live' : 'test', environment: r.environment };
+}
+
 // ------------------------------------------------------------------ the e-invoice for an issued document
 /** Called when an invoice or credit note is issued: makes its e-invoice if the company e-invoices. */
 export async function afterIssue(db: Db, documentId: string): Promise<string | null> {

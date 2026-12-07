@@ -3323,3 +3323,36 @@ describe('Restaurant POS import', () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2`, [company, `T${stamp}-1`])).rows[0].n).toBe(1);
   });
 });
+
+// When the company's ZATCA device is on Production, issuing asks first (and says it is live); a test environment only warns.
+describe('ZATCA confirmation before issuing', () => {
+  it('live: Issue asks "report to ZATCA now?" and nothing is issued until it is confirmed; test: a banner, no question', async () => {
+    const issuedBefore = async () => (await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'issued'`, [company])).rows[0].n as number;
+    const stamp = `zatca-guard-${Date.now()}`;
+    await page.route('**/einvoicing/mode', (r) => r.fulfill({ json: { mode: 'live', environment: 'production' } }));
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, stamp, '1', '100.00');
+    expect(await page.locator('#zatca-live').innerText()).toContain('ZATCA is LIVE');
+    const before = await issuedBefore();
+    await page.getByRole('button', { name: /^Issue/ }).first().click();
+    await page.locator('#zatca-confirm').waitFor({ timeout: 5000 });
+    expect(await page.locator('#zatca-confirm').innerText()).toContain('report it to ZATCA now');
+    await page.waitForTimeout(600);
+    expect(await issuedBefore()).toBe(before);                       // nothing issued yet
+    await page.locator('#zatca-confirm').getByRole('button', { name: /Cancel/ }).click();
+    expect(await page.locator('#zatca-confirm').count()).toBe(0);
+    await page.waitForTimeout(600);
+    expect(await issuedBefore()).toBe(before);                       // still nothing after saying no
+    await page.getByRole('button', { name: /^Issue/ }).first().click();
+    await page.locator('#zatca-confirm').getByRole('button', { name: /Yes, continue/ }).click();
+    await expect.poll(issuedBefore, { timeout: 15000 }).toBe(before + 1);
+    await page.unroute('**/einvoicing/mode');
+    await page.route('**/einvoicing/mode', (r) => r.fulfill({ json: { mode: 'test', environment: 'simulation' } }));
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.locator('#zatca-test').waitFor({ timeout: 10000 });
+    expect(await page.locator('#zatca-test').innerText()).toContain('Simulation');
+    await page.unroute('**/einvoicing/mode');
+  });
+});

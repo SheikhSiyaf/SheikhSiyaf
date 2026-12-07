@@ -13,6 +13,10 @@ describe('Sidebar', () => {
     expect(keys('Reports', null, moreSubs)).toContain('manpower-reports');
     expect(keys('Reports', { Manpower: 'none' }, moreSubs)).not.toContain('manpower-reports');
   });
+  it('the Portal menu shows only for a company that has the Portal module (an extra paid module)', () => {
+    expect(navFor(['Inventory']).map((m) => m.key)).not.toContain('Portal');
+    expect(navFor(['Inventory', 'Portal']).map((m) => m.key)).toContain('Portal');
+  });
   it('Sales shows exactly Overview, Customers, Quotations, Invoices, Credit notes, Debit notes and Payments received', () => {
     expect(keys('Sales')).toEqual(['overview', 'customers', 'quotations', 'invoices', 'credit-notes', 'debit-notes', 'payments-received']);
   });

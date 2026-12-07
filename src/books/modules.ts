@@ -2,7 +2,7 @@
 // Journal, Ledger, Reports, Review) are always on. Shared by the API, the web app and the demo build.
 export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manufacturing', 'other'] as const;
 export type Industry = (typeof INDUSTRIES)[number];
-export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower'] as const;
+export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Portal'] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
 /** Modules not for sale yet: the platform owner can switch them on for a company, but the buy panel and the website's order do not offer them. (None now: Manpower rental is for sale.) */
 export const NOT_FOR_SALE: readonly OptionalModule[] = [];

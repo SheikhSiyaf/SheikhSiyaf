@@ -2140,7 +2140,7 @@ describe('The sign-in and sign-up pages', () => {
     await p.locator('#pay-bank-cancel').click();
     await p.getByRole('button', { name: 'Yes, continue' }).click();
     await waitForText(p, 'The change was cancelled.');
-    expect(await p.locator('#pay-bank-pending').count()).toBe(0);
+    await expect.poll(async () => p.locator('#pay-bank-pending').count(), { timeout: 15000 }).toBe(0);   // the screen reloads a moment after the message
     expect((await db.query(`SELECT count(*)::int AS n FROM subpay.bank_changes WHERE state = 'pending'`)).rows[0].n).toBe(0);
     // phone width
     const { page: ph } = await newPage(390);
@@ -3016,8 +3016,8 @@ describe('HRM: joiners and leavers checklists', () => {
     await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
     await ph.goto(`${BASE}/c/${solo.company}/HRM/joiners`, { waitUntil: 'networkidle' });
     await ph.locator('#ck-standard').waitFor({ timeout: 15000 });
-    expect(await ph.locator('#ck-standard').innerText()).toContain('القائمة القياسية');
-    expect(await ph.locator('#ck-standard').innerText()).toContain('عقد العمل الموقّع');
+    await expect.poll(async () => ph.locator('#ck-standard').innerText(), { timeout: 15000 }).toContain('القائمة القياسية');   // the list fills a moment after the box shows
+    await expect.poll(async () => ph.locator('#ck-standard').innerText(), { timeout: 15000 }).toContain('عقد العمل الموقّع');
     expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
@@ -3170,8 +3170,8 @@ describe('Statement of account per customer and supplier', () => {
     await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
     await page.locator('#contact-statement').click();
     await page.locator('#st-pdf').waitFor({ timeout: 15000 });
-    expect(await page.locator('#st-customer').inputValue()).toBe(cust);
-    expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`/statement/pdf?contact=${cust}`);
+    await expect.poll(async () => page.locator('#st-customer').inputValue(), { timeout: 15000 }).toBe(cust);   // the list fills a moment after the page shows
+    await expect.poll(async () => page.locator('#st-pdf').getAttribute('href'), { timeout: 15000 }).toContain(`/statement/pdf?contact=${cust}`);
   });
   it('the ageing can be shown as 1-60 together or long term, and the PDF link follows the choice', async () => {
     await page.goto(`${BASE}/c/${company}/Reports/customer-statements/${cust}`, { waitUntil: 'networkidle' });

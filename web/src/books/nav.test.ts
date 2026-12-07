@@ -6,6 +6,10 @@ import { NAV, moduleOf, menuSubs, moreSubs, subsFor, hiddenFor, navFor } from '.
 const keys = (m: string, perms?: Record<string, string> | null, fn = menuSubs) => fn(moduleOf(m), perms).map((s) => s.key);
 
 describe('Sidebar', () => {
+  it('the Portal menu shows only for a company that has the Portal module (an extra paid module)', () => {
+    expect(navFor(['Inventory']).map((m) => m.key)).not.toContain('Portal');
+    expect(navFor(['Inventory', 'Portal']).map((m) => m.key)).toContain('Portal');
+  });
   it('Sales shows exactly Overview, Customers, Quotations, Invoices, Credit notes, Debit notes and Payments received', () => {
     expect(keys('Sales')).toEqual(['overview', 'customers', 'quotations', 'invoices', 'credit-notes', 'debit-notes', 'payments-received']);
   });

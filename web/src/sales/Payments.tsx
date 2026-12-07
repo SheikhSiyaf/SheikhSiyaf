@@ -209,7 +209,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
         <div className="row">
           <label className="f">{t('doc.currency')}
             <select id="pay-currency" value={currency} onChange={(e) => onCurrency(e.target.value)}>
-              <option value="">{cur} · {t('doc.ownCurrency')}</option>
+              <option value="">{cur}{(() => { const c = CURRENCIES.find((x) => x.code === cur); return c ? ` · ${local(c.en, c.ar)}` : ''; })()}</option>
               {CURRENCIES.filter((c) => c.code !== cur).map((c) => <option key={c.code} value={c.code}>{c.code} · {local(c.en, c.ar)}</option>)}
             </select>
           </label>

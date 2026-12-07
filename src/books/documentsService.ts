@@ -193,7 +193,7 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   // written on the document, and once converted at the document's rate, which is what posts to the ledger.
   const currency = currencyOf(d.currency, company.currency);
   if (currency && type === 'claim') {
-    bad('An employee claim is recorded in the company\'s own currency.', 'err.fxNotHere');
+    bad('An employee claim is recorded in the base currency.', 'err.fxNotHere');
   }
   const rateScaled = currency ? ratePart(d.fxRate) : null;
   // Each set of figures is a document in its own right, so each gets ZATCA's rounding: the VAT of a category is

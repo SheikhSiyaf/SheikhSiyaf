@@ -103,7 +103,7 @@ describe('voiding an expense', () => {
     }
     const staffMember = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isSupplier: true, name: 'Staff member' }));
     await expect(as(f.staff, (db) => S.saveDraft(db, f.a.id, { type: 'claim', contactId: staffMember, issueDate: '2026-05-05', currency: 'USD', fxRate: '3.75',
-      lines: [{ description: 'Taxi', quantity: '1', unitPrice: '20.00', accountId: f.a.rent, vatCode: 'standard' as const }] } as never))).rejects.toThrow(/own currency/);
+      lines: [{ description: 'Taxi', quantity: '1', unitPrice: '20.00', accountId: f.a.rent, vatCode: 'standard' as const }] } as never))).rejects.toThrow(/base currency/);
     const own = await as(f.staff, async (db) => { const d = await S.saveDraft(db, f.a.id, usd({ currency: null, fxRate: null })); await S.issueDocument(db, d); return d; });
     expect((await owner.query('SELECT currency, fx_rate FROM documents WHERE id = $1', [own])).rows[0]).toEqual({ currency: null, fx_rate: null });   // company-currency expenses are as before
   });

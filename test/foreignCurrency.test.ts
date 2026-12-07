@@ -147,7 +147,7 @@ describe('A document written in another currency', () => {
     await expect(as(f.staff, (db) => S.saveDraft(db, f.a.id, {
       type: 'claim', contactId: customer, issueDate: '2026-03-10', paidFromAccountId: bank,
       lines: [costLine()] as never, currency: 'USD', fxRate: '3.75',
-    }))).rejects.toThrow(/own currency/);
+    }))).rejects.toThrow(/base currency/);
   });
 });
 

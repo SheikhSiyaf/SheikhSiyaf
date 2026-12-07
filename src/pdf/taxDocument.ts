@@ -92,7 +92,7 @@ const BAR_LABEL: Record<TaxKind, readonly [string, string]> = {
 };
 const N = {
   excl: ['Total (excl. VAT)', 'الإجمالي غير شامل الضريبة'], discount: ['Discount', 'الخصم'], taxable: ['Total taxable amount', 'الإجمالي الخاضع للضريبة'],
-  vat: ['Total VAT', 'إجمالي ضريبة القيمة المضافة'], taxableCol: ['Taxable', 'الخاضع'], vatPct: ['VAT %', 'الضريبة'], vatAmt: ['VAT amt', 'مبلغ الضريبة'], itemCol: ['Item', 'الصنف'],
+  vat: ['Total VAT', 'إجمالي ضريبة القيمة المضافة'], taxableCol: ['Taxable', 'الخاضع'], vatPct: ['VAT %', 'الضريبة'], vatAmt: ['VAT amt', 'مبلغ الضريبة'], itemCol: ['Item', 'الصنف'], unitCol: ['Unit', 'الوحدة'],
   allIn: (cur: string): [string, string] => [`All amounts in ${cur === 'SAR' ? 'Saudi riyals (SAR)' : cur}`, cur === 'SAR' ? 'جميع المبالغ بالريال السعودي' : `جميع المبالغ بـ ${cur}`],
   bankCard: ['Bank transfer', 'التحويل البنكي'], notesCard: ['Notes and terms', 'الملاحظات والشروط'], termsCard: ['Terms', 'الشروط'], reasonCard: ['Reason for issuance', 'سبب الإصدار'],
   payTerms: ['Payment terms', 'شروط الدفع'], origDate: ['Original invoice date', 'تاريخ الفاتورة الأصلية'], origTotal: ['Original invoice total', 'إجمالي الفاتورة الأصلية'],
@@ -158,12 +158,13 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
   const anyDisc = Number(discTotal) > 0;
   const showDisc = kind === 'tax_invoice' || kind === 'credit_note' || kind === 'debit_note' || kind === 'quotation' || anyDisc;
   const money0 = (v: string) => money(v);
-  const cols: { frac: number; head: string; align?: 'end' }[] = [{ frac: 0.5, head: '#\nم' }, { frac: 3.9, head: hd(kind === 'purchase_order' ? N.itemCol : L.desc) }, { frac: 1, head: hd(L.qty), align: 'end' }, { frac: 1.6, head: hd(L.price), align: 'end' }];
+  const anyUnit = d.lines.some((l) => l.unit);
+  const cols: { frac: number; head: string; align?: 'end' }[] = [{ frac: 0.5, head: '#\nم' }, { frac: 3.9, head: hd(kind === 'purchase_order' ? N.itemCol : L.desc) }, ...(anyUnit ? [{ frac: 1.2, head: hd(N.unitCol) }] : []), { frac: 1, head: hd(L.qty), align: 'end' as const }, { frac: 1.6, head: hd(L.price), align: 'end' }];
   if (showDisc) cols.push({ frac: 1.4, head: hd(N.discount), align: 'end' });
   cols.push({ frac: 1.6, head: hd(N.taxableCol), align: 'end' }, { frac: 1.4, head: hd(N.vatPct), align: 'end' }, { frac: 1.5, head: hd(N.vatAmt), align: 'end' }, { frac: 1.7, head: hd(kind === 'simplified_invoice' ? ['Total incl. VAT', 'الإجمالي'] : L.total), align: 'end' });
   doc.table({
     x: X, w: W, dir: 'ltr', size: 8.5, headFill: shade(i.accent, 0.75), headColor: '#ffffff', zebra: '#f7f8fa', cols,
-    rows: d.lines.map((l) => [String(l.no), clean(l.description), qtyText(l.quantity), money0(l.unitPrice), ...(showDisc ? [money0(discOf(l))] : []), money0(l.net), rateText(l), money0(l.vat), money0(lineTotal(l))]),
+    rows: d.lines.map((l) => [String(l.no), clean(l.descriptionAr ? `${l.description}\n${l.descriptionAr}` : l.description), ...(anyUnit ? [l.unit ?? ''] : []), qtyText(l.quantity), money0(l.unitPrice), ...(showDisc ? [money0(discOf(l))] : []), money0(l.net), rateText(l), money0(l.vat), money0(lineTotal(l))]),
   });
   doc.y += 12;
 
@@ -282,7 +283,8 @@ async function drawReceipt(i: TaxDocInput, height: number): Promise<{ bytes: Uin
   doc.y += 3; doc.hline(X, X + W, doc.y, { color: RULE }); doc.y += 4;
   for (const l of d.lines) {
     doc.y += doc.text(clean(l.description), { x: X, y: doc.y, w: W, size: 8.5, weight: 600 });
-    doc.line(`${qtyText(l.quantity)} × ${money(l.unitPrice)}${l.discount && Number(l.discount) > 0 ? `  − ${money(l.discount)}` : ''}  (${rateText(l)})`, { x: X, y: doc.y, w: W * 0.65, size: 7.5, color: GREY });
+    if (l.descriptionAr) doc.y += doc.text(clean(l.descriptionAr), { x: X, y: doc.y, w: W, size: 8, dir: 'rtl', align: 'end' });
+    doc.line(`${qtyText(l.quantity)}${l.unit ? ` ${clean(l.unit)}` : ''} × ${money(l.unitPrice)}${l.discount && Number(l.discount) > 0 ? `  − ${money(l.discount)}` : ''}  (${rateText(l)})`, { x: X, y: doc.y, w: W * 0.65, size: 7.5, color: GREY });
     doc.line(money(lineTotal(l)), { x: X + W * 0.55, y: doc.y, w: W * 0.45, size: 8.5, weight: 700, align: 'end' });
     doc.y += 13;
   }

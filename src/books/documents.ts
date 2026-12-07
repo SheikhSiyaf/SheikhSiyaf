@@ -34,6 +34,9 @@ export const milliToString = (v: bigint) => `${v / 1000n}.${(v % 1000n).toString
 
 export interface LineInput {
   description: string;
+  /** The description in Arabic and the unit of measure, both optional and printed on the PDF only (0128). */
+  descriptionAr?: string | null;
+  unit?: string | null;
   quantity: string;
   unitPrice: string;
   accountId: string;

@@ -111,7 +111,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
   const co = await company(db, d.company_id);
   const s = await getSettings(db, d.company_id);
   const lines = (await db.query(
-    `SELECT line_no, description, quantity::text, unit_price::text, net_amount::text AS net, vat_amount::text AS vat, vat_code, vat_rate::text, (discount_amount + doc_discount)::text AS discount,
+    `SELECT line_no, description, description_ar, unit, quantity::text, unit_price::text, net_amount::text AS net, vat_amount::text AS vat, vat_code, vat_rate::text, (discount_amount + doc_discount)::text AS discount,
             fx_unit_price::text AS fx_unit_price, fx_net_amount::text AS fx_net, fx_vat_amount::text AS fx_vat
      FROM document_lines WHERE document_id = $1 ORDER BY line_no`, [documentId])).rows;
   const at = localParts(d.issued_at ? new Date(d.issued_at) : clock(), co.country);
@@ -130,7 +130,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
     // the ones on the invoice. The VAT is still accounted for in SAR, so the company-currency VAT total goes
     // alongside it as BT-111. Nothing changes for an invoice in the company's own currency.
     currency: d.doc_currency ?? co.currency, vatTotalInTaxCurrency: d.doc_currency ? d.vat : null, seller, buyer,
-    lines: lines.map((l) => ({ no: l.line_no, description: l.description, quantity: l.quantity,
+    lines: lines.map((l) => ({ no: l.line_no, description: l.description, ...(l.description_ar ? { descriptionAr: l.description_ar as string } : {}), ...(l.unit ? { unit: l.unit as string } : {}), quantity: l.quantity,
       unitPrice: d.doc_currency ? l.fx_unit_price : l.unit_price, net: d.doc_currency ? l.fx_net : l.net,
       vat: d.doc_currency ? l.fx_vat : l.vat, vatCode: l.vat_code as VatCode, vatRate: l.vat_rate,
       ...(Number(l.discount) > 0 ? { discount: l.discount as string } : {}) })),

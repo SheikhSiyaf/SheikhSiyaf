@@ -162,7 +162,10 @@ function priceAll(lines: LineInput[] | undefined, vatRate: string): PricedLine[]
     if (!l.accountId) bad(`Line ${i + 1}: choose an account.`, 'err.lineAccount');
     if (!VAT_CODES.includes(l.vatCode)) bad(`Line ${i + 1}: choose the VAT treatment.`, 'err.lineVat');
     try {
-      return priceLine({ ...l, description: String(l.description).trim() }, vatRate);
+      const descriptionAr = String(l.descriptionAr ?? '').trim() || null, unit = String(l.unit ?? '').trim() || null;
+      if (descriptionAr && descriptionAr.length > 500) bad(`Line ${i + 1}: the Arabic description can be at most 500 characters.`, 'err.lineDescriptionAr');
+      if (unit && unit.length > 20) bad(`Line ${i + 1}: the unit can be at most 20 characters.`, 'err.lineUnit');
+      return priceLine({ ...l, description: String(l.description).trim(), descriptionAr, unit }, vatRate);
     } catch (e) {
       if ((e as Error).message === 'discount') return bad(`Line ${i + 1}: the discount must be between 0 and the value of the line, as a percentage or an amount, not both.`, 'err.lineDiscount');
       return bad(`Line ${i + 1}: quantity must be more than 0 and the price a number with up to 2 decimals.`, 'err.lineNumbers');
@@ -241,9 +244,9 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   for (const [i, l] of lines.entries()) {
     const w = currency ? written[i]! : null;
     await db.query(
-      `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate,
-         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount, discount_pct, discount_amount, doc_discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-      [docId, n++, l.description, l.quantity, l.unitPrice, l.accountId, l.costCentreId || null, l.vatCode, l.vatRate, fromMinor(l.net), fromMinor(l.vat),
+      `INSERT INTO document_lines (document_id, line_no, description, description_ar, unit, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate,
+         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount, discount_pct, discount_amount, doc_discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      [docId, n++, l.description, l.descriptionAr ?? null, l.unit ?? null, l.quantity, l.unitPrice, l.accountId, l.costCentreId || null, l.vatCode, l.vatRate, fromMinor(l.net), fromMinor(l.vat),
        w ? w.unitPrice : null, w ? fromMinor(w.net) : null, w ? fromMinor(w.vat) : null,
        l.discountPct ?? null, fromMinor(l.lineDiscount), fromMinor(l.docDiscount)]);
   }
@@ -258,8 +261,8 @@ async function lockDoc(db: Db, id: string) {
 
 /** A stored line as the input for a copy of its document: the same prices AND the same line discount (the percentage when one was typed). */
 function copyLine(l: PricedLine): LineInput {
-  const { description, quantity, unitPrice, accountId, costCentreId, vatCode } = l;
-  return { description, quantity, unitPrice, accountId, costCentreId, vatCode,
+  const { description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode } = l;
+  return { description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode,
     discountPct: l.discountPct && Number(l.discountPct) > 0 ? l.discountPct : null, discountAmount: l.discountPct && Number(l.discountPct) > 0 ? null : fromMinor(l.lineDiscount) };
 }
 /** The discount on a whole document, as input for a copy of it. */
@@ -268,7 +271,7 @@ const copyDiscount = (q: { discount_pct: string | null; discount_amount: string 
 
 async function storedLines(db: Db, docId: string): Promise<PricedLine[]> {
   const { rows } = await db.query(
-    `SELECT description, quantity::text, unit_price::text AS "unitPrice", account_id AS "accountId", cost_centre_id AS "costCentreId",
+    `SELECT description, description_ar AS "descriptionAr", unit, quantity::text, unit_price::text AS "unitPrice", account_id AS "accountId", cost_centre_id AS "costCentreId",
             vat_code AS "vatCode", vat_rate::text AS "vatRate", net_amount::text AS net, vat_amount::text AS vat,
             discount_pct::text AS "discountPct", discount_amount::text AS "discountAmount", doc_discount::text AS "docDiscount"
      FROM document_lines WHERE document_id = $1 ORDER BY line_no`, [docId]);
@@ -471,7 +474,7 @@ export async function getDocument(db: Db, id: string) {
   const { rows } = await db.query(`SELECT ${DOC_COLS} FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN accounts pa ON pa.id = d.paid_from_account_id WHERE d.id = $1`, [id]);
   const d = rows[0] ?? notFound();
   const lines = await db.query(
-    `SELECT l.id, l.line_no AS "lineNo", l.description, l.quantity::text, l.unit_price::text AS "unitPrice", l.account_id AS "accountId",
+    `SELECT l.id, l.line_no AS "lineNo", l.description, l.description_ar AS "descriptionAr", l.unit, l.quantity::text, l.unit_price::text AS "unitPrice", l.account_id AS "accountId",
             a.code AS "accountCode", a.name AS "accountName", a.name_ar AS "accountNameAr", l.cost_centre_id AS "costCentreId",
             cc.name AS "costCentre", cc.name_ar AS "costCentreAr", l.vat_code AS "vatCode", l.vat_rate::text AS "vatRate",
             l.net_amount::text AS net, l.vat_amount::text AS vat, l.fx_unit_price::text AS "fxUnitPrice",

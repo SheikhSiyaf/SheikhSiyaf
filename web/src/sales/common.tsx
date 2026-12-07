@@ -25,7 +25,7 @@ export interface DocRow {
   payee?: string | null; paidFromAccountId?: string | null; paidFromName?: string | null; paidFromNameAr?: string | null; recurringId?: string | null; voidedAt?: string | null;
 }
 export interface DocLine {
-  id: string; lineNo: number; description: string; quantity: string; unitPrice: string; accountId: string; accountCode: string; accountName: string;
+  id: string; lineNo: number; description: string; descriptionAr?: string | null; unit?: string | null; quantity: string; unitPrice: string; accountId: string; accountCode: string; accountName: string;
   accountNameAr: string | null; costCentreId: string | null; costCentre: string | null; costCentreAr: string | null; vatCode: string; vatRate: string; net: string; vat: string;
   /** The price and amounts as written, when the document is in another currency (0058). */
   fxUnitPrice?: string | null; fxNet?: string | null; fxVat?: string | null;

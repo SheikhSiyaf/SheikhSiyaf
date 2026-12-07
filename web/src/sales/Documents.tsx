@@ -132,7 +132,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
 // ------------------------------------------------------------------ editor
 /** The printed-document setting that holds a document type's starting values (db/migrations/0114). */
 const PRINT_TYPE: Partial<Record<DocType, string>> = { invoice: 'tax_invoice', quotation: 'quotation', credit_note: 'credit_note', debit_note: 'debit_note', purchase_order: 'purchase_order' };
-interface EditLine { description: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string }
+interface EditLine { description: string; descriptionAr: string; unit: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string }
 /** What a person types in a discount box: "10%" is a percentage, "25" or "25.00" an amount, empty none (0125). */
 const parseDiscount = (s: string): { pct?: string; amount?: string } => { const v = s.trim().replace(/\s+/g, ''); if (!v) return {}; return v.endsWith('%') ? { pct: v.slice(0, -1) } : { amount: v }; };
 /** The stored discount as it is typed: the percentage when one was entered, otherwise the amount, otherwise nothing. */
@@ -165,7 +165,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const startAccount = mine?.accountId && accounts.some((a) => a.id === mine.accountId) ? mine.accountId : defaultAccount;
   const startCc = mine?.costCentreId && books.costCentres.some((c) => c.id === mine.costCentreId) ? mine.costCentreId : '';
   const startVat = (mine?.vatCode as VatCode | null | undefined) && (registered || mine!.vatCode === 'out_of_scope') ? (mine!.vatCode as VatCode) : registered ? 'standard' : 'out_of_scope';
-  const blankLine = (): EditLine => ({ description: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '' });
+  const blankLine = (): EditLine => ({ description: '', descriptionAr: '', unit: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '' });
 
   const extra = useDocFields(books.company.id, type, id);
   const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; docDiscount: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
@@ -187,7 +187,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       payee: d.payee ?? '', paidFrom: d.paidFromAccountId ?? banks[0]?.id ?? '',
       currency: d.currency ?? '', fxRate: d.fxRate ?? '', rateTouched: Boolean(d.fxRate),
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
-      lines: d.lines.map((l) => ({ description: l.description, quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
+      lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
     } : {
       contactId, issueDate: today(), supplyDate: today(), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(today(), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
       dueTouched: false, reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
@@ -398,8 +398,10 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                 const acct = books.accounts.find((a) => a.id === l.accountId);
                 return (
                   <tr key={i}>
-                    <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder={t('doc.description')} aria-label={t('doc.description')} /></td>
-                    <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} /></td>
+                    <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
+                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t('doc.descriptionAr')} aria-label={t('doc.descriptionAr')} /></td>
+                    <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
+                      <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>
                     <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} aria-label={t('doc.price')} placeholder={t('doc.price')} /></td>
                     {discountOk && <td className="dl-disc"><input inputMode="decimal" className="num ltr" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
                     <td className="dl-vat">
@@ -667,7 +669,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
             <tbody>
               {x.lines.map((l) => (
                 <tr key={l.id}>
-                  <td>{l.description}<div className="mut small">{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.costCentre ? ` · ${local(l.costCentre, l.costCentreAr)}` : ''}</div></td>
+                  <td>{l.description}{l.descriptionAr && <div dir="rtl" className="mut small">{l.descriptionAr}</div>}<div className="mut small">{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.costCentre ? ` · ${local(l.costCentre, l.costCentreAr)}` : ''}</div></td>
                   <td className="num ltr" data-label={t('doc.qty')}>{l.quantity.replace(/\.?0+$/, '')}</td>
                   <td className="num ltr" data-label={t('doc.price')}>{fmt(x.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice)}</td>
                   {viewDisc && <td className="num ltr" data-label={t('doc.discount')}>{Number(l.discountAmount) + Number(l.docDiscount) > 0 ? fmt((Number(l.discountAmount) + Number(l.docDiscount)).toFixed(2)) : '—'}</td>}

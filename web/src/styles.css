@@ -1160,3 +1160,5 @@ button.stat.linkish:hover { background: var(--tealbg); }
 .kpi .spark { width: 100%; height: 40px; display: block; }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
 .up { color: var(--good); }
+table.doclines input.dl-ar { margin-top: 4px; font-size: .9em; }
+table.doclines input.dl-unit { margin-top: 4px; font-size: .9em; width: 100%; }

@@ -1049,3 +1049,6 @@ New function `subpay.bank_shown()` (SECURITY DEFINER, no permission needed) retu
 
 ## 0127 portal_module
 The company module list (`companies.modules`) may now include `Portal`, so the customer portal can be bought as an extra module like the others. Every existing company is given `Portal` in the same migration (no one loses a menu they have today); new companies have it only when it is ordered or switched on by the platform owner. No table or row-level security change.
+
+## 0128 document_line_fields
+`document_lines` gains two optional columns, `description_ar` (up to 500 characters) and `unit` (up to 20). They are printed on the PDF only (Arabic under the English description; a Unit column when any line has one) and are not in the ZATCA XML. Existing lines are untouched (both empty). No change to row-level security or the audit trigger.

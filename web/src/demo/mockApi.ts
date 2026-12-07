@@ -417,7 +417,7 @@ function priceLinesM(companyId: string, side: 'sales' | 'purchases', lines: Line
     if (!a) fail(400, `Line ${i + 1}: choose an account.`, 'err.lineAccount');
     if (side === 'sales' && a!.type !== 'income') fail(400, 'Sales lines use an income account.', 'err.salesAccount');
     if (side === 'purchases' && !['expense', 'asset'].includes(a!.type) && a!.code !== '2050') fail(400, 'Purchase lines use an expense or asset account.', 'err.purchaseAccount');
-    try { return { ...priceLine({ ...l, description: String(l.description).trim() }, rate), id: uid() }; }
+    try { return { ...priceLine({ ...l, description: String(l.description).trim(), descriptionAr: String(l.descriptionAr ?? '').trim() || null, unit: String(l.unit ?? '').trim() || null }, rate), id: uid() }; }
     catch { return fail(400, `Line ${i + 1}: check the quantity and price.`, 'err.lineNumbers'); }
   });
 }
@@ -547,7 +547,7 @@ function quoteStatusM(id: string, status: string) {
   d.status = status;
   crmQuoteSync(d.id, status);
 }
-const copyLines = (d: MDoc) => d.lines.map(({ description, quantity, unitPrice, accountId, costCentreId, vatCode, lineDiscount, docDiscount }) => ({ description, quantity, unitPrice, accountId, costCentreId, vatCode, discountAmount: s(lineDiscount + docDiscount) }));
+const copyLines = (d: MDoc) => d.lines.map(({ description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode, lineDiscount, docDiscount }) => ({ description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode, discountAmount: s(lineDiscount + docDiscount) }));
 function convertM(id: string) {
   const q = docOf(id); canPostIn(q.companyId);
   if (q.type !== 'quotation' || !['sent', 'accepted'].includes(q.status)) fail(400, 'Send or accept the quotation first.', 'err.quoteNotSent');

@@ -92,7 +92,7 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
   const local = useLocalName();
   const go = useGo(books.company.id);
   const isNew = id === 'new';
-  const item = useApi<Item & { warehouses?: { warehouseId: string; name: string; nameAr: string | null; qty: string }[]; movements: { noteId: string; type: NoteType; number: string; date: string; contactName: string | null; quantity: string; value: string; qtyAfter: string; valueAfter: string }[] }>(
+  const item = useApi<Item & { warehouses?: { warehouseId: string; name: string; nameAr: string | null; qty: string; value?: string; averageCost?: string }[]; movements: { noteId: string; type: NoteType; number: string; date: string; contactName: string | null; quantity: string; value: string; qtyAfter: string; valueAfter: string }[] }>(
     isNew ? null : `/api/items/${id}`);
   const [f, setF] = useState<Record<string, string>>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
@@ -181,7 +181,8 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
         <div className="card">
           <h3>{t('sd.inWarehouses')}</h3>
           <div className="wrap"><table className="stack"><tbody>{x.warehouses!.map((r) => (
-            <tr key={r.warehouseId}><td>{local(r.name, r.nameAr)}</td><td className="num ltr">{qty(r.qty)} {x.unit}</td></tr>
+            <tr key={r.warehouseId}><td>{local(r.name, r.nameAr)}</td><td className="num ltr">{qty(r.qty)} {x.unit}</td>
+              {r.averageCost && <td className="num ltr" data-label={t('inv.avgCost')}>{t('inv.avgCost')} {fmt(r.averageCost)}</td>}</tr>
           ))}</tbody></table></div>
         </div>
       )}

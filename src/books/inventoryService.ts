@@ -56,7 +56,8 @@ export async function getItem(db: Db, id: string) {
     return { ...m, qtyAfter: milliToString(q), valueAfter: fromMinor(v) };
   });
   const warehouses = (await db.query(
-    `SELECT w.id AS "warehouseId", w.name, w.name_ar AS "nameAr", s.qty_on_hand::text AS qty FROM item_stock s JOIN warehouses w ON w.id = s.warehouse_id
+    `SELECT w.id AS "warehouseId", w.name, w.name_ar AS "nameAr", s.qty_on_hand::text AS qty, s.value_on_hand::text AS value,
+            (CASE WHEN s.qty_on_hand > 0 THEN round(s.value_on_hand / s.qty_on_hand, 2) ELSE 0 END)::text AS "averageCost" FROM item_stock s JOIN warehouses w ON w.id = s.warehouse_id
      WHERE s.item_id = $1 AND s.qty_on_hand > 0 ORDER BY w.is_default DESC, w.name`, [id])).rows;
   return { ...withAverage(item), movements, warehouses };
 }
@@ -123,7 +124,7 @@ export async function getNote(db: Db, id: string) {
 }
 
 async function lockNote(db: Db, id: string) {
-  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId"
+  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId", warehouse_id AS "warehouseId"
     FROM stock_notes WHERE id = $1 FOR UPDATE`, [id]);
   return rows[0] ?? notFound();
 }
@@ -183,10 +184,12 @@ export async function postNote(db: Db, id: string): Promise<void> {
   if (!lines.length) bad('Add at least one item.', 'err.noteNoLines');
   // Lock the items in a fixed order and follow their stock line by line, as the database will.
   const itemIds = [...new Set(lines.map((l) => l.itemId as string))].sort();
+  // Stock is followed in the note's warehouse: a delivery is costed at that warehouse's own average cost (0129).
   const stock = new Map<string, { q: bigint; v: Minor }>();
   for (const iid of itemIds) {
-    const r = (await db.query('SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM items WHERE id = $1 FOR UPDATE', [iid])).rows[0];
-    stock.set(iid, { q: toMilli(r.q), v: toMinor(r.v) });
+    await db.query('SELECT 1 FROM items WHERE id = $1 FOR UPDATE', [iid]);
+    const r = (await db.query('SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM item_stock WHERE item_id = $1 AND warehouse_id = $2', [iid, n.warehouseId])).rows[0];
+    stock.set(iid, { q: r ? toMilli(r.q) : 0n, v: r ? toMinor(r.v) : 0n });
   }
   let total = 0n;
   const byCentre = new Map<string, Minor>();
@@ -195,7 +198,7 @@ export async function postNote(db: Db, id: string): Promise<void> {
     const q = toMilli(l.quantity);
     let value = toMinor(l.value);
     if (n.type === 'gdn') {
-      if (q > s.q) bad(`Not enough stock of ${l.name} (${l.sku}): ${milliToString(s.q)} in stock.`, 'err.notEnoughStock');
+      if (q > s.q) bad(`Not enough stock of ${l.name} (${l.sku}) in this warehouse: ${milliToString(s.q)} there.`, 'err.notEnoughStock');
       value = issueCost(s.q, s.v, q);
       await db.query('UPDATE stock_note_lines SET value = $2 WHERE id = $1', [l.id, fromMinor(value)]);
       s.q -= q; s.v -= value;

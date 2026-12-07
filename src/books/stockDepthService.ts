@@ -27,8 +27,7 @@ export async function listWarehouses(db: Db, companyId: string) {
   const { rows } = await db.query(
     `SELECT w.id, w.name, w.name_ar AS "nameAr", w.is_default AS "isDefault", w.status,
        (SELECT count(*) FROM item_stock s WHERE s.warehouse_id = w.id AND s.qty_on_hand > 0)::int AS "itemCount",
-       (SELECT coalesce(sum(CASE WHEN i.qty_on_hand > 0 THEN round(i.value_on_hand * s.qty_on_hand / i.qty_on_hand, 2) ELSE 0 END), 0)::numeric(18,2)::text
-          FROM item_stock s JOIN items i ON i.id = s.item_id WHERE s.warehouse_id = w.id) AS "value"
+       (SELECT coalesce(sum(s.value_on_hand), 0)::numeric(18,2)::text FROM item_stock s WHERE s.warehouse_id = w.id) AS "value"
      FROM warehouses w WHERE w.company_id = $1 ORDER BY (w.status = 'archived'), w.is_default DESC, w.name`, [companyId]);
   return rows;
 }
@@ -65,7 +64,8 @@ async function makeDefault(db: Db, companyId: string, id: string): Promise<void>
 /** Quantity of every item in every active warehouse (rows only where something is held, or for the one warehouse asked for). */
 export async function stockByWarehouse(db: Db, companyId: string, warehouseId?: string) {
   const { rows } = await db.query(
-    `SELECT s.item_id AS "itemId", i.sku, i.name, i.name_ar AS "nameAr", i.unit, s.warehouse_id AS "warehouseId", w.name AS "warehouse", s.qty_on_hand::text AS qty
+    `SELECT s.item_id AS "itemId", i.sku, i.name, i.name_ar AS "nameAr", i.unit, s.warehouse_id AS "warehouseId", w.name AS "warehouse", s.qty_on_hand::text AS qty,
+            s.value_on_hand::text AS value, round(s.value_on_hand / s.qty_on_hand, 2)::text AS "averageCost"
      FROM item_stock s JOIN items i ON i.id = s.item_id JOIN warehouses w ON w.id = s.warehouse_id
      WHERE s.company_id = $1 AND s.qty_on_hand > 0 AND ($2::uuid IS NULL OR s.warehouse_id = $2)
      ORDER BY i.name, w.is_default DESC, w.name`, [companyId, warehouseId ?? null]);
@@ -75,7 +75,8 @@ export async function stockByWarehouse(db: Db, companyId: string, warehouseId?: 
 /** Quantity of one item in each warehouse (shown on the item page). */
 export async function itemWarehouses(db: Db, itemId: string) {
   const { rows } = await db.query(
-    `SELECT w.id AS "warehouseId", w.name, w.name_ar AS "nameAr", s.qty_on_hand::text AS qty
+    `SELECT w.id AS "warehouseId", w.name, w.name_ar AS "nameAr", s.qty_on_hand::text AS qty, s.value_on_hand::text AS value,
+            round(s.value_on_hand / s.qty_on_hand, 2)::text AS "averageCost"
      FROM item_stock s JOIN warehouses w ON w.id = s.warehouse_id WHERE s.item_id = $1 AND s.qty_on_hand > 0 ORDER BY w.is_default DESC, w.name`, [itemId]);
   return rows;
 }
@@ -248,11 +249,14 @@ export async function postCount(db: Db, id: string): Promise<{ gainNoteId: strin
   const byId = new Map(itemRows.map((r) => [r.id as string, r]));
   for (const l of lines) {
     const it = byId.get(l.itemId)!;
-    const sys = toMilli((await db.query('SELECT coalesce((SELECT qty_on_hand FROM item_stock WHERE item_id = $1 AND warehouse_id = $2), 0)::text AS q', [l.itemId, c.warehouseId])).rows[0].q);
+    const cell = (await db.query('SELECT coalesce((SELECT qty_on_hand FROM item_stock WHERE item_id = $1 AND warehouse_id = $2), 0)::text AS q, coalesce((SELECT value_on_hand FROM item_stock WHERE item_id = $1 AND warehouse_id = $2), 0)::text AS v', [l.itemId, c.warehouseId])).rows[0];
+    const sys = toMilli(cell.q);
     await db.query('UPDATE stock_count_lines SET system_qty = $2 WHERE id = $1', [l.id, milliToString(sys)]);
     const diff = toMilli(l.counted) - sys;
     if (diff > 0n) {
-      const avg = averageCost(toMilli(it.q), toMinor(it.v));
+      // A gain is costed at this warehouse's own average; when it holds none, at the item's average elsewhere, then at the typed cost.
+      const own = averageCost(sys, toMinor(cell.v));
+      const avg = own > 0n ? own : averageCost(toMilli(it.q), toMinor(it.v));
       const cost = avg > 0n ? avg : l.gainCost !== null ? toMinor(l.gainCost) : bad(`Enter the cost per unit of ${it.name} (${it.sku}): it has no stock value yet.`, 'err.countCost');
       gains.push({ itemId: l.itemId, qty: diff, cost });
     } else if (diff < 0n) losses.push({ itemId: l.itemId, qty: -diff });

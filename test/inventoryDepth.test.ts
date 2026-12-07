@@ -124,7 +124,7 @@ describe('Stock counts', () => {
     `SELECT coalesce(sum(l.debit - l.credit), 0)::numeric AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = '1300'`, [f.a.id])).rows[0].v);
 
   it('a loss is posted at the average cost: Dr Stock adjustments / Cr Inventory; the books still equal the stock value', async () => {
-    const before = await total(steel);                              // main 7, shop 5 at 528.57 average
+    const before = await total(steel);                              // main 7 at 500, shop 5 at 600: each warehouse has its own cost
     const id = await count(main, [{ itemId: steel, countedQty: '6' }]);
     const draft = await as(f.staff, (db) => D.getCount(db, id));
     expect(draft.lines[0]).toMatchObject({ systemQty: '7.000', countedQty: '6.000', difference: '-1.000' });
@@ -132,12 +132,12 @@ describe('Stock counts', () => {
     expect(r.gainNoteId).toBeNull();
     expect(await stockIn(steel, main)).toBe('6.000');
     const after = await total(steel);
-    expect(Number(before.v) - Number(after.v)).toBeCloseTo(528.57, 2);
+    expect(Number(before.v) - Number(after.v)).toBeCloseTo(500, 2);
     const posted = await as(f.staff, (db) => D.getCount(db, id));
     expect(posted).toMatchObject({ status: 'posted', number: 'CNT-0001' });
-    expect(posted.adjustmentNotes.map((n: { type: string; totalValue: string }) => [n.type, n.totalValue])).toEqual([['gdn', '528.57']]);
+    expect(posted.adjustmentNotes.map((n: { type: string; totalValue: string }) => [n.type, n.totalValue])).toEqual([['gdn', '500.00']]);
     const lines = (await owner.query(`SELECT a.code, l.debit::text, l.credit::text FROM stock_notes n JOIN journal_lines l ON l.entry_id = n.journal_entry_id JOIN accounts a ON a.id = l.account_id WHERE n.id = $1 ORDER BY a.code`, [r.lossNoteId])).rows.map((x) => [x.code, x.debit, x.credit]);
-    expect(lines).toEqual([['1300', '0.00', '528.57'], ['5070', '528.57', '0.00']]);
+    expect(lines).toEqual([['1300', '0.00', '500.00'], ['5070', '500.00', '0.00']]);
     const stockValue = await as(f.staff, (db) => I.stockValue(db, f.a.id));
     expect(stockValue.difference).toBe('0.00');
     expect(await addsUp()).toEqual([]);

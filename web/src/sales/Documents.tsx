@@ -366,7 +366,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           {canFx && (
             <label className="f">{t('doc.currency')}
               <select id="doc-currency" value={form.currency} onChange={(e) => set({ currency: e.target.value, fxRate: '', rateTouched: false })} disabled={isCreditDoc}>
-                <option value="">{books.company.currency} · {t('doc.ownCurrency')}</option>
+                <option value="">{books.company.currency}{(() => { const c = CURRENCIES.find((x) => x.code === books.company.currency); return c ? ` · ${local(c.en, c.ar)}` : ''; })()}</option>
                 {CURRENCIES.filter((c) => c.code !== books.company.currency).map((c) => (
                   <option key={c.code} value={c.code}>{c.code} · {local(c.en, c.ar)}</option>))}
               </select>

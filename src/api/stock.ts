@@ -7,6 +7,7 @@ import { dateParam, uuidParam, type Ctx } from './context.js';
 import * as I from '../books/inventoryService.js';
 import * as F from '../books/assetsService.js';
 import * as R from '../books/restaurantService.js';
+import * as PI from '../books/posImportService.js';
 import * as K from '../books/counterService.js';
 import { today } from './context.js';
 
@@ -72,6 +73,14 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
     const r = await inCompany(req, req.params.id, (db, c) => R.sellFood(db, c, req.body ?? {}));
     await sendAfterIssue(as, req, r.invoiceId);   // simplified invoice reported to ZATCA
     return r;
+  });
+  // POS import: a till file read into rows, checked in full, then posted receipt by receipt (each new invoice is reported to ZATCA afterwards)
+  app.post<{ Params: P; Body: PI.PosImportInput }>('/api/companies/:id/restaurant/pos-import/preview', async (req) =>
+    inCompany(req, req.params.id, (db, c) => PI.previewPosImport(db, c, req.body ?? {})));
+  app.post<{ Params: P; Body: PI.PosImportInput }>('/api/companies/:id/restaurant/pos-import/run', async (req) => {
+    const r = await inCompany(req, req.params.id, (db, c) => PI.runPosImport(db, c, req.body ?? {}));
+    for (const id of r.invoiceIds) await sendAfterIssue(as, req, id);
+    return { imported: r.imported, skipped: r.skipped, failed: r.failed };
   });
   app.get<{ Params: P; Querystring: { from?: string; to?: string } }>('/api/companies/:id/restaurant/sales', async (req) =>
     inCompany(req, req.params.id, (db, c) => { const to = dateParam(req.query.to, today()); return R.listSales(db, c, dateParam(req.query.from, to), to); }));

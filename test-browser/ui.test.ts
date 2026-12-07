@@ -3279,3 +3279,47 @@ describe('Owner Settings: ZATCA Production for all companies', () => {
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 });
+
+// Restaurant > Import from POS (db/migrations/0130): choose a till file, the columns are guessed, every receipt is checked, then imported; sending it again imports nothing.
+describe('Restaurant POS import', () => {
+  it('uploads a CSV, shows what will happen to each receipt, imports it as food sales and skips it the second time', async () => {
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Restaurant') WHERE id = $1 AND NOT ('Restaurant' = ANY (modules))`, [company]);
+    const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+      const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+      return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+    }, [url, body] as const);
+    await page.goto(`${BASE}/c/${company}/Restaurant/food-sales`, { waitUntil: 'networkidle' });
+    const stamp = Date.now();
+    const cashAcct = await post(`/api/companies/${company}/bank-accounts`, { kind: 'cash', name: `POS till ${stamp}` });
+    expect(cashAcct.status, JSON.stringify(cashAcct.json)).toBe(200);
+    const dish = `POS dish ${stamp}`;
+    const r = await post(`/api/companies/${company}/recipes`, { name: dish, salePrice: '20.00', lines: [] });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    const day = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    const csv = `Receipt,Date,Item,Qty,Paid by\nT${stamp}-1,${day},${dish},2,Cash\nT${stamp}-2,${day},No such dish ${stamp},1,Cash\n`;
+    await page.goto(`${BASE}/c/${company}/Restaurant/pos-import`, { waitUntil: 'networkidle' });
+    await page.locator('#pos-file').waitFor({ state: 'attached', timeout: 15000 });
+    await page.locator('#pos-file').setInputFiles({ name: 'till.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#pos-mapping').waitFor({ timeout: 10000 });
+    expect(await page.locator('#pos-col-receipt').inputValue()).toBe('0');   // the columns were guessed from the headings
+    expect(await page.locator('#pos-col-quantity').inputValue()).toBe('3');
+    await page.locator('#pos-order').selectOption('ymd');
+    await page.locator('#pos-preview').waitFor({ timeout: 10000 });
+    await expect.poll(() => page.locator('#pos-preview').innerText(), { timeout: 10000 }).toContain('not on your menu');
+    expect(await page.locator('#pos-preview').innerText()).toContain('Will be added');
+    await screenshotTo(page, 'pos-import-preview');
+    await page.locator('#pos-run').click();
+    await page.locator('#pos-done').waitFor({ timeout: 20000 });
+    expect(await page.locator('#pos-done').innerText()).toContain('1 receipts imported');
+    expect((await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2`, [company, `T${stamp}-1`])).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2`, [company, `T${stamp}-2`])).rows[0].n).toBe(0);
+    await page.locator('#pos-file').setInputFiles({ name: 'till.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#pos-order').selectOption('ymd');
+    await expect.poll(() => page.locator('#pos-preview').innerText(), { timeout: 10000 }).toContain('1 already in the books');
+    expect((await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2`, [company, `T${stamp}-1`])).rows[0].n).toBe(1);
+  });
+});

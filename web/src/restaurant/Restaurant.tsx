@@ -52,6 +52,7 @@ export function FoodSales({ books }: { books: CompanyBooks }) {
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <span className="spacer" />
+        {books.canPost && <button id="fs-import" className="b" onClick={() => go('Restaurant', 'pos-import')}>{t('rest.importPos')}</button>}
         {books.canPost && <button id="fs-new" className="b p" onClick={() => go('Restaurant', 'food-sales', 'new')}>{t('rest.newSalePlus')}</button>}
       </div>
       {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}

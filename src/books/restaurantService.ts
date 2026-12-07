@@ -14,7 +14,7 @@ const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notF
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const toMilli = (q: string) => { const [w, f = ''] = q.split('.'); return BigInt(w!) * 1000n + BigInt(f.padEnd(3, '0').slice(0, 3)); };
 
-async function requireRestaurant(db: Db, companyId: string) {
+export async function requireRestaurant(db: Db, companyId: string) {
   const { rows } = await db.query(`SELECT 'Restaurant' = ANY (modules) AS on FROM companies WHERE id = $1`, [companyId]);
   if (!rows[0]) notFound();
   if (!rows[0].on) bad('The Restaurant module is not turned on for this client.', 'err.restaurantOff');
@@ -98,7 +98,7 @@ export async function saveRecipe(db: Db, companyId: string, r: RecipeInput, id?:
 // ------------------------------------------------------------------ food sales
 export interface SaleInput {
   date?: string; contactId?: string | null; method?: 'cash' | 'card' | 'bank_transfer' | 'on_account'; accountId?: string | null;
-  costCentreId?: string | null; reference?: string; lines?: { recipeId?: string; quantity?: number | string }[];
+  costCentreId?: string | null; reference?: string; receiptRef?: string; lines?: { recipeId?: string; quantity?: number | string }[];
 }
 
 /** The walk-in customer used for sales with no named customer (created the first time). */
@@ -122,9 +122,14 @@ export async function sellFood(db: Db, companyId: string, s: SaleInput) {
   if (lines.some((l) => l.r.status !== 'active')) bad('This menu item is no longer on the menu.', 'err.saleArchived');
   if (method === 'on_account' && !s.contactId) bad('Choose the customer the sale is charged to.', 'err.saleOnAccount');
   const contactId = s.contactId || await walkIn(db, companyId);
+  const receiptRef = String(s.receiptRef ?? '').trim() || null;
+  if (receiptRef) {
+    if (receiptRef.length > 60) bad('The receipt number can be at most 60 characters.', 'err.receiptLong');
+    if ((await db.query('SELECT 1 FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2', [companyId, receiptRef])).rows[0]) bad('That receipt number was already recorded.', 'err.receiptUsed');
+  }
 
   // 1. The tax invoice.
-  const invoiceId = await S.saveDraft(db, companyId, { type: 'invoice', contactId, issueDate: date, dueDate: date, reference: s.reference?.trim() || undefined,
+  const invoiceId = await S.saveDraft(db, companyId, { type: 'invoice', contactId, issueDate: date, dueDate: date, reference: s.reference?.trim() || receiptRef || undefined,
     lines: lines.map((l) => ({ description: l.r.name, quantity: String(l.qty), unitPrice: l.r.salePrice, accountId: l.r.incomeAccountId,
       costCentreId: s.costCentreId || null, vatCode: l.r.vatCode })) });
   await S.issueDocument(db, invoiceId);
@@ -146,8 +151,8 @@ export async function sellFood(db: Db, companyId: string, s: SaleInput) {
     paymentId = await S.recordPayment(db, companyId, { direction: 'received', contactId, date, amount: inv.gross, accountId: s.accountId!,
       method: method === 'bank_transfer' ? 'bank_transfer' : method, reference: inv.number, allocations: [{ documentId: invoiceId, amount: inv.gross }] });
   }
-  await db.query(`INSERT INTO restaurant_sales (company_id, document_id, stock_note_id, payment_id, method, created_by) VALUES ($1, $2, $3, $4, $5, app_user_id())`,
-    [companyId, invoiceId, noteId, paymentId, method]);
+  await db.query(`INSERT INTO restaurant_sales (company_id, document_id, stock_note_id, payment_id, method, receipt_ref, created_by) VALUES ($1, $2, $3, $4, $5, $6, app_user_id())`,
+    [companyId, invoiceId, noteId, paymentId, method, receiptRef]);
   return { invoiceId, number: inv.number as string };
 }
 

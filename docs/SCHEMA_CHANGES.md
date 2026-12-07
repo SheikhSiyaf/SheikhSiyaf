@@ -1055,3 +1055,6 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 
 ## 0129 warehouse_cost
 `item_stock` gains `value_on_hand` (the value of an item in one warehouse; never negative, zero when the quantity is zero), so each warehouse has its own average cost. The posting triggers `before_stock_note_change` (goods notes) and `before_stock_transfer_change` (transfers) are replaced: a receipt adds its value to its warehouse, a delivery must be costed at that warehouse's average (all its value when all its stock goes), a transfer moves value at the sending warehouse's average. `items.qty_on_hand` / `value_on_hand` remain the company totals and are changed by the same posting, so 1300 Inventory still equals the stock value. Existing stock is split over each item's warehouses in proportion to quantity (rounding difference to the warehouse holding the most); no journal entry changes. No change to row-level security.
+
+## 0130 pos_receipts
+`restaurant_sales` gains `receipt_ref` (the till's receipt number, up to 60 characters, optional) with a unique index per company, so a POS file sent twice cannot post a receipt twice. Sales entered by hand have none. No change to row-level security; the table stays immutable.

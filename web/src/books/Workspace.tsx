@@ -48,6 +48,7 @@ import { ItemList, ItemPage, NoteEditor, NoteList, StockValue } from '../invento
 import { CountEditor, CountList, PriceListEditor, PriceLists, TransferEditor, TransferList, Warehouses } from '../inventory/StockDepth.tsx';
 import { AssetPage, AssetRegister, Depreciation } from '../assets/Assets.tsx';
 import { FoodSale, FoodSales, MenuList, RecipePage } from '../restaurant/Restaurant.tsx';
+import { PosImport } from '../restaurant/PosImport.tsx';
 import { WarehouseDesk } from '../inventory/Warehouse.tsx';
 import { EmailsSent } from '../sales/DocEmail.tsx';
 import { OnlinePayments } from '../sales/OnlinePayments.tsx';
@@ -246,6 +247,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
         if (item === 'new') return <FoodSale books={books} />;
         return item ? <DocView key={item} books={books} id={item} /> : <FoodSales books={books} />;
       }
+      if (sub === 'pos-import') return <PosImport books={books} />;
       if (sub === 'menu') return item ? <RecipePage key={item} books={books} id={item} /> : <MenuList books={books} />;
       if (module === 'Inventory') {
         if (sub === 'warehouses') return <Warehouses books={books} />;

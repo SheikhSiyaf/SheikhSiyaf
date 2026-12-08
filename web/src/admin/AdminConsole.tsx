@@ -131,7 +131,7 @@ function Clients() {
       </div>}
       <div className="card">
         <div className="wrap">
-          <table>
+          <table className="stack">
             <thead><tr><th>{t(own ? 'col.companyName' : 'col.client')}</th><th>{t('col.country')}</th><th>{t('admin.crNo')}</th><th>{t('col.vat')}</th><th className="num">{t(own ? 'admin.usersTab' : 'admin.clientUsers')}</th>{!own && <th>{t('admin.staffAssigned')}</th>}<th /></tr></thead>
             <tbody>
               {rows.map((c) => (
@@ -140,12 +140,12 @@ function Clients() {
                     {local(c.name, c.nameAr)} {c.status !== 'active' && <span className="badge bad">{t('admin.suspended')}</span>}
                     <div className="mut small">{c.city} · {c.currency} · {Number(c.vatRate)}%</div>
                   </td>
-                  <td>{t(`country.${c.country}`)}</td>
-                  <td className="ltr">{c.crNumber}</td>
-                  <td className="ltr">{c.vatStatus === 'unregistered' ? <span className="badge warn">{t('admin.unregistered')}</span> : c.vatNumber}</td>
-                  <td className="num">{c.clientUsers}</td>
-                  {!own && <td className="small">{c.staff.join(', ') || <span className="badge warn">{t('admin.withoutStaff')}</span>}</td>}
-                  <td className="num"><button className="b p" onClick={() => navigate(`/admin/clients/${c.id}`)}>{t('admin.manage')}</button></td>
+                  <td data-label={t('col.country')}>{t(`country.${c.country}`)}</td>
+                  <td className="ltr" data-label={t('admin.crNo')}>{c.crNumber}</td>
+                  <td className="ltr" data-label={t('col.vat')}>{c.vatStatus === 'unregistered' ? <span className="badge warn">{t('admin.unregistered')}</span> : c.vatNumber}</td>
+                  <td className="num" data-label={t(own ? 'admin.usersTab' : 'admin.clientUsers')}>{c.clientUsers}</td>
+                  {!own && <td className="small" data-label={t('admin.staffAssigned')}>{c.staff.join(', ') || <span className="badge warn">{t('admin.withoutStaff')}</span>}</td>}
+                  <td className="num open-client"><button className="b p" onClick={() => navigate(`/admin/clients/${c.id}`)}>{t('admin.manage')}</button></td>
                 </tr>
               ))}
               {rows.length === 0 && <tr><td colSpan={own ? 6 : 7} className="mut">{list.data.length ? t('admin.noMatch') : t('admin.noClientsYet')}</td></tr>}

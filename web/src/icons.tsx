@@ -22,6 +22,7 @@ const P: Record<string, string> = {
   Ownership: 'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0M17 5.5l1.5 1.5 3-3',
   Reports: 'M5 20V10M12 20V4M19 20v-7',
   Review: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11l2 2 3-3',
+  More: 'M5 12h.01M12 12h.01M19 12h.01',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
 };
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {

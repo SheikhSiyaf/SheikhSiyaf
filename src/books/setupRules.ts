@@ -18,6 +18,15 @@ export type DataChoice = (typeof DATA_CHOICES)[number];
 export const GOAL_MODULE: Partial<Record<Goal, string>> = {
   payroll: 'HRM', inventory: 'Inventory', restaurant: 'Restaurant', rentals: 'Rentals', rooms: 'Rooms', assets: 'Assets', projects: 'Projects', crm: 'CRM',
 };
+/** What each kind of business usually needs, so one tap on the business type is the whole setup (the modules can be changed any time in settings). */
+export const TYPE_GOALS: Record<BusinessType, Goal[]> = {
+  trading: ['invoicing', 'bookkeeping', 'vat', 'inventory'],
+  services: ['invoicing', 'bookkeeping', 'vat'],
+  restaurant: ['invoicing', 'bookkeeping', 'vat', 'restaurant', 'inventory'],
+  rentals: ['invoicing', 'bookkeeping', 'vat', 'rentals'],
+  contracting: ['invoicing', 'bookkeeping', 'vat', 'projects'],
+  other: ['invoicing', 'bookkeeping', 'vat'],
+};
 export const modulesForGoals = (goals: readonly string[]): string[] =>
   [...new Set(goals.map((g) => GOAL_MODULE[g as Goal]).filter((m): m is string => Boolean(m)))].sort();
 

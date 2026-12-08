@@ -26,13 +26,29 @@ export function Loading() {
   return <div className="mut" aria-busy="true">{t('loading')}</div>;
 }
 
-export function TopControls({ children }: { children?: ReactNode }) {
+/** The controls at the top right. `keep` stays visible everywhere (notifications); the rest, with language and theme, sit behind one "⋯" button on phones. */
+export function TopControls({ children, keep }: { children?: ReactNode; keep?: ReactNode }) {
   const { t, lang, setLang } = useI18n();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+  }, [open]);
   return (
     <>
-      {children}
-      <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')} aria-label={t('lang.toggle')}>{t('lang.toggle')}</button>
-      <button className="b" onClick={toggleTheme} title={t('theme.toggle')} aria-label={t('theme.toggle')}>◐</button>
+      <div className={`top-tools${open ? ' open' : ''}`} ref={box}>
+        <button className="b top-more" id="top-more" aria-expanded={open} aria-haspopup="true" aria-label={t('top.more')} onClick={() => setOpen(!open)}>⋯</button>
+        <div className="top-tools-list">
+          {children}
+          <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')} aria-label={t('lang.toggle')}>{t('lang.toggle')}</button>
+          <button className="b" onClick={toggleTheme} title={t('theme.toggle')} aria-label={t('theme.toggle')}>◐<span className="tool-label">{t('theme.toggle')}</span></button>
+        </div>
+      </div>
+      {keep}
     </>
   );
 }

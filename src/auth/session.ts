@@ -3,7 +3,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const SESSION_COOKIE = 'nb_session';
-export const SESSION_HOURS = 12;
+/** Stay signed in for 30 days on this device. Signing out, or changing the password, still ends every sign-in at once (session_version). */
+export const SESSION_HOURS = 24 * 30;
 
 const mac = (secret: string, data: string) => createHmac('sha256', secret).update(data).digest('base64url');
 

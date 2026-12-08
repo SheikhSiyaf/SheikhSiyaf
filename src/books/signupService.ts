@@ -14,7 +14,7 @@ import { saveSubscription } from './billingService.js';
 import { queue } from './emailService.js';
 import { riyadhDate } from './trialRules.js';
 import { SUPPORT } from './trialEmails.js';
-import { comparisonForm, isDisposable, normalizeEmail, parseGoogleSignup, parseSignup } from './signupRules.js';
+import { comparisonForm, isDisposable, normalizeEmail, parseAccount, parseCompany, parseGoogleSignup } from './signupRules.js';
 
 export interface SignupConfig { enabled: boolean; pepper: string }
 export const signupConfig = (env: NodeJS.ProcessEnv, fallbackSecret: string): SignupConfig => ({
@@ -42,7 +42,7 @@ export async function beginSignup(pool: pg.Pool, cfg: SignupConfig, body: Record
   const ipKey = keyed(cfg, 'ip', ip || 'unknown');
   // a hidden field no person fills in: robots do. They are told "sent" and nothing happens.
   if (typeof body.website === 'string' && body.website.trim() !== '') { await pool.query('SELECT signup_log_event($1, NULL, NULL, NULL, NULL, $2)', ['honeypot', ipKey]); return { status: 'sent' }; }
-  const parsed = parseSignup(body);
+  const parsed = parseAccount(body);
   if (!parsed.ok) {
     if (parsed.problem === 'err.signupDisposable' || parsed.problem === 'err.signupPassword') {
       const e = typeof body.email === 'string' ? body.email.toLowerCase().slice(0, 254) : null;
@@ -55,19 +55,18 @@ export async function beginSignup(pool: pg.Pool, cfg: SignupConfig, body: Record
   const passwordHash = await hashPassword(v.password);   // always done, so a refused request takes as long as an accepted one
   const token = randomBytes(32).toString('base64url');
   const emailKey = keyed(cfg, 'email', comparisonForm(v.email));
-  const crKey = keyed(cfg, 'cr', `${v.country}:${v.crNumber.toUpperCase()}`);
+  // no company yet: it is asked after the e-mail is confirmed, and the one-trial-per-registration-number rule is checked there
   const outcome = (await pool.query('SELECT signup_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) AS r',
-    [v.email, emailKey, crKey, v.fullName, v.companyName, v.country, v.crNumber, passwordHash, sha(token), ipKey, v.lang, v.city])).rows[0].r as string;
-  if (outcome === 'org_used') throw new HttpError(409, 'This company already has an account or a trial.', 'err.signupOrgUsed');
+    [v.email, emailKey, null, v.fullName, null, null, null, passwordHash, sha(token), ipKey, v.lang, null])).rows[0].r as string;
   if (outcome === 'throttled') throw new HttpError(429, 'Too many requests. Wait a few minutes and try again.', 'err.tooMany');
   if (outcome === 'quiet') return { status: 'sent' };
   const base = appUrl.replace(/\/+$/, '');
   if (outcome === 'sent') {
     const link = `${base}/verify/${token}`;
     const id1 = await queue(pool, { kind: 'signup', to: v.email, toName: v.fullName, replyTo: SUPPORT.email, mail: mail(v.lang, {
-      enSubject: 'Confirm your e-mail to start your Nusuh Books free trial', arSubject: 'أكّد بريدك الإلكتروني لبدء تجربتك المجانية في نصوح بوكس',
-      en: [`Hello ${v.fullName},`, `Thank you for choosing Nusuh Books. Confirm your e-mail address to create ${v.companyName} and start your 15-day free trial. The link works once and for 24 hours.`, 'If you did not ask for this, you can ignore this e-mail: nothing is created until the link is opened.'],
-      ar: [`مرحبًا ${v.fullName}،`, `شكرًا لاختيارك نصوح بوكس. أكّد بريدك الإلكتروني لإنشاء ${v.companyName} وبدء تجربتك المجانية لمدة 15 يومًا. الرابط يعمل مرة واحدة ولمدة 24 ساعة.`, 'إذا لم تطلب ذلك فتجاهل هذه الرسالة: لا يُنشأ شيء قبل فتح الرابط.'],
+      enSubject: 'Confirm your e-mail to continue with Nusuh Books', arSubject: 'أكّد بريدك الإلكتروني لمتابعة التسجيل في نصوح بوكس',
+      en: [`Hello ${v.fullName},`, 'Thank you for choosing Nusuh Books. Confirm your e-mail address, then tell us your company name and commercial registration number to start your 15-day free trial. The link is valid for 24 hours.', 'If you did not ask for this, you can ignore this e-mail: nothing is created until you finish.'],
+      ar: [`مرحبًا ${v.fullName}،`, 'شكرًا لاختيارك نصوح بوكس. أكّد بريدك الإلكتروني، ثم أدخل اسم شركتك ورقم السجل التجاري لبدء تجربتك المجانية لمدة 15 يومًا. الرابط صالح لمدة 24 ساعة.', 'إذا لم تطلب ذلك فتجاهل هذه الرسالة: لا يُنشأ شيء قبل إكمال التسجيل.'],
       link, enButton: 'Confirm my e-mail', arButton: 'تأكيد بريدي الإلكتروني' }) });
     await pool.query('SELECT signup_mail_log($1, $2)', [emailKey, id1]);
   } else {   // email_used: tell the owner of the mailbox, without saying anything on the screen
@@ -82,8 +81,32 @@ export async function beginSignup(pool: pg.Pool, cfg: SignupConfig, body: Record
   return { status: 'sent' };
 }
 
+export type ConfirmResult = { outcome: 'ok'; name: string; lang: 'en' | 'ar' } | { outcome: 'bad' | 'expired' };
+/** The e-mail link was opened: proves the address, creates nothing. The page then shows "Your company". Opening it again is harmless. */
+export async function confirmSignup(pool: pg.Pool, cfg: SignupConfig, token: unknown, ip: string): Promise<ConfirmResult> {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) { await pool.query('SELECT signup_log_event($1, NULL, NULL, NULL, NULL, $2)', ['bad_token', keyed(cfg, 'ip', ip || 'unknown')]).catch(() => undefined); return { outcome: 'bad' }; }
+  const r = (await pool.query('SELECT * FROM signup_confirm($1)', [sha(token)])).rows[0];
+  if (!r || r.outcome !== 'ok') return { outcome: r?.outcome === 'expired' ? 'expired' : 'bad' };
+  return { outcome: 'ok', name: r.full_name, lang: r.lang === 'ar' ? 'ar' : 'en' };
+}
+
+/** The "Your company" step on a confirmed request: checks the registration number, then makes everything in one transaction and starts the 15-day trial. */
+export async function completeSignup(pool: pg.Pool, cfg: SignupConfig, token: unknown, body: Record<string, unknown>, ip: string): Promise<VerifyResult | { outcome: 'org_used' }> {
+  const parsed = parseCompany(body);
+  if (!parsed.ok) throw new HttpError(400, 'Please check what you entered.', parsed.problem);
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return { outcome: 'bad' };
+  const c = parsed.value;
+  const crKey = keyed(cfg, 'cr', `${c.country}:${c.crNumber.toUpperCase()}`);
+  const ownerId = (await pool.query('SELECT signup_platform_owner() AS id')).rows[0].id as string | null;
+  if (!ownerId) throw new HttpError(500, 'Something went wrong. Please try again.', 'err.server');
+  const outcome = await withUser(pool, ownerId, async (db) => (await db.query('SELECT signup_set_company($1, $2, $3, $4, $5, $6) AS r', [sha(token), c.companyName, c.country, c.city, c.crNumber, crKey])).rows[0].r as string);
+  if (outcome === 'org_used') return { outcome: 'org_used' };
+  if (outcome !== 'ok') return { outcome: outcome === 'expired' ? 'expired' : 'bad' };
+  return verifySignup(pool, cfg, token, ip, { vatNumber: c.vatNumber, address: c.address });
+}
+
 export type VerifyResult = { outcome: 'ok'; userId: string; firmId: string; companyId: string } | { outcome: 'bad' | 'expired' | 'used' };
-export async function verifySignup(pool: pg.Pool, cfg: SignupConfig, token: unknown, ip: string): Promise<VerifyResult> {
+export async function verifySignup(pool: pg.Pool, cfg: SignupConfig, token: unknown, ip: string, extra: { vatNumber?: string; address?: string } = {}): Promise<VerifyResult> {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) { await pool.query('SELECT signup_log_event($1, NULL, NULL, NULL, NULL, $2)', ['bad_token', keyed(cfg, 'ip', ip || 'unknown')]).catch(() => undefined); return { outcome: 'bad' }; }
   const ownerId = (await pool.query('SELECT signup_platform_owner() AS id')).rows[0].id as string | null;
   if (!ownerId) throw new HttpError(500, 'Something went wrong. Please try again.', 'err.server');
@@ -94,7 +117,7 @@ export async function verifySignup(pool: pg.Pool, cfg: SignupConfig, token: unkn
     if (!r || r.outcome !== 'ok') return { outcome: (r?.outcome ?? 'bad') as 'bad' | 'expired' | 'used' };
     const firmId = (await db.query('SELECT owner_create_tenant($1, $2) AS id', [r.company_name, 'company'])).rows[0].id as string;
     await db.query("SELECT set_config('app.acting_firm', $1, true)", [firmId]);
-    const values = companyValues({ name: r.company_name, crNumber: r.cr_number, legalForm: 'Not yet stated', vatStatus: 'unregistered', address: 'To be completed in company settings', city: r.city, industry: 'other', modules: [] }, r.country);
+    const values = companyValues({ name: r.company_name, crNumber: r.cr_number, legalForm: 'Not yet stated', vatStatus: extra.vatNumber ? 'registered' : 'unregistered', ...(extra.vatNumber ? { vatNumber: extra.vatNumber } : {}), address: extra.address ?? 'To be completed in company settings', city: r.city, industry: 'other', modules: [] }, r.country);
     const companyId = await insertCompany(db, r.country, values);
     const role = (await db.query(`SELECT id, default_for FROM client_roles WHERE firm_id = app_firm_id() AND status = 'active' AND name = 'Owner' ORDER BY default_for NULLS FIRST LIMIT 1`)).rows[0];
     if (!role) throw new HttpError(500, 'Something went wrong. Please try again.', 'err.server');
@@ -137,13 +160,13 @@ export async function googleSignup(pool: pg.Pool, cfg: SignupConfig, who: { sub:
   const passwordHash = await hashPassword(randomBytes(32).toString('base64url'));
   const token = randomBytes(32).toString('base64url');
   const emailKey = keyed(cfg, 'email', comparisonForm(email));
-  const crKey = keyed(cfg, 'cr', `${v.country}:${v.crNumber.toUpperCase()}`);
   const outcome = (await pool.query('SELECT signup_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) AS r',
-    [email, emailKey, crKey, v.fullName, v.companyName, v.country, v.crNumber, passwordHash, sha(token), ipKey, v.lang, v.city])).rows[0].r as string;
-  if (outcome === 'org_used') throw new HttpError(409, 'This company already has an account or a trial.', 'err.signupOrgUsed');
+    [email, emailKey, null, v.fullName, null, null, null, passwordHash, sha(token), ipKey, v.lang, null])).rows[0].r as string;
   if (outcome === 'email_used') throw new HttpError(409, 'This e-mail address already has an account or has used its free trial. Write to us if you need help.', 'err.signupEmailUsed');
   if (outcome === 'throttled' || outcome === 'quiet') throw new HttpError(429, 'Too many requests. Wait a few minutes and try again.', 'err.tooMany');
-  const r = await verifySignup(pool, cfg, token, ip);
+  const cf = await confirmSignup(pool, cfg, token, ip);   // Google already proved the address
+  if (cf.outcome !== 'ok') throw new HttpError(409, 'Something went wrong. Please try again.', 'err.server');
+  const r = await completeSignup(pool, cfg, token, { companyName: v.companyName, country: v.country, crNumber: v.crNumber, city: v.city }, ip);
   if (r.outcome !== 'ok') throw new HttpError(409, 'This company already has an account or a trial.', 'err.signupOrgUsed');
   await pool.query('SELECT google_link_user($1, $2)', [who.sub, r.userId]);
   return { userId: r.userId };

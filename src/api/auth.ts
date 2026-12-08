@@ -9,6 +9,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import { accessForUser } from '../books/trialService.js';
 import { clearedCookie, sessionCookie, signSession, signToken, verifyToken } from '../auth/session.js';
 import { newTotpSecret, otpauthUri, totpStep } from '../auth/totp.js';
+import { TRUST_DAYS, deviceLabel, isTrustedDevice, trustCookie, trustEpoch } from '../auth/trust.js';
 import { decryptSecret, encryptSecret } from '../auth/secretBox.js';
 import { DEMO_PASSWORD, DEMO_USERS } from '../db/demoData.js';
 import { LOGIN_LIMITS, Throttle, accountKey } from '../auth/throttle.js';
@@ -32,6 +33,7 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
   const key = encryptionKeyOf(opts);
   // Never in production, whatever was passed (the server also refuses to start with DEMO_LOGINS=true there).
   const demo = Boolean(opts.demoLogins) && !opts.production;
+  const epochOf = (userId: string) => trustEpoch(pool, userId);
   /** The sign-in cookie carries the person's current session version (db/migrations/0053). */
   const sessionFor = async (userId: string) => {
     const v = (await pool.query('SELECT session_version_of($1) AS v', [userId])).rows[0]?.v;
@@ -81,19 +83,21 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     if ((await accessForUser(pool, u.id, opts.now?.())).level === 'closed') throw new HttpError(403, 'This account is closed. Contact Nusuh Books.', 'err.accountClosed');
     await accounts.clear(email);
     if (u.totp_secret_enc) {
+      // A device the person chose to trust after an earlier code is not asked again (src/auth/trust.ts).
+      if (await isTrustedDevice(pool, opts.sessionSecret, req.headers.cookie, u.id, u.totp_secret_enc, u.password_hash, await epochOf(u.id))) { reply.header('set-cookie', await sessionFor(u.id)); return { ok: true }; }
       return { twoFactor: true, ticket: signToken(opts.sessionSecret, 'mfa', b64(`${u.id}:${email}`), 300) };
     }
     reply.header('set-cookie', await sessionFor(u.id));
     return { ok: true };
   });
 
-  app.post<{ Body: { ticket?: string; code?: string } }>('/api/login/two-factor', async (req, reply) => {
+  app.post<{ Body: { ticket?: string; code?: string; trust?: boolean } }>('/api/login/two-factor', async (req, reply) => {
     const payload = verifyToken(opts.sessionSecret, 'mfa', req.body?.ticket);
     if (!payload) throw new HttpError(401, 'Sign in again: the code step timed out.', 'err.ticket');
     const [userId, email] = unb64(payload).split(':') as [string, string];
     await addresses.check(req.ip);
     await codes.check(userId);
-    const { rows } = await pool.query('SELECT id, status, totp_secret_enc FROM auth_user_by_email($1)', [email]);
+    const { rows } = await pool.query('SELECT id, status, totp_secret_enc, password_hash FROM auth_user_by_email($1)', [email]);
     const u = rows[0];
     let good = false;
     try {
@@ -108,7 +112,57 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     }
     if (u.status !== 'active') throw new HttpError(403, 'This account is suspended. Contact the Administrator.', 'err.suspended');
     await codes.clear(userId);
-    reply.header('set-cookie', await sessionFor(userId));
+    const cookies = [await sessionFor(userId)];
+    if (req.body?.trust === true) {
+      const device = (await pool.query('SELECT trusted_device_add($1, $2, $3) AS id', [userId, deviceLabel(String(req.headers['user-agent'] ?? '')), TRUST_DAYS])).rows[0].id as string;
+      cookies.push(trustCookie(opts.sessionSecret, userId, u.totp_secret_enc, u.password_hash, await epochOf(userId), device, secure));
+    }   // "Trust this device for 30 days"
+    reply.header('set-cookie', cookies);
+    return { ok: true };
+  });
+
+  // Lost phone: after the right password (the code screen's ticket proves it), a link is e-mailed. Opening it and pressing the button turns two-factor off,
+  // ends every sign-in and trusted device, and the person signs in with the password and can turn it on again in Settings.
+  const lostThrottle = new Throttle(pool, { kind: 'tfalost', max: 3, windowMs: 60 * 60_000 });
+  app.post<{ Body: { ticket?: string } }>('/api/login/two-factor/lost', async (req) => {
+    const payload = verifyToken(opts.sessionSecret, 'mfa', req.body?.ticket);
+    if (!payload) throw new HttpError(401, 'Sign in again: the code step timed out.', 'err.ticket');
+    const [userId] = unb64(payload).split(':') as [string];
+    await addresses.check(req.ip);
+    await lostThrottle.check(userId);
+    await lostThrottle.fail(userId);   // counts every request: three an hour
+    const u = (await pool.query('SELECT * FROM two_factor_lost_info($1)', [userId])).rows[0];
+    if (u) {
+      const token = signToken(opts.sessionSecret, 'tfaoff', b64(`${userId}:${u.stamp}`), 3600);
+      const link = `${baseUrl(req, opts)}/two-factor-off/${token}`;
+      const text = `Hello ${u.full_name},\n\nYou asked to turn off two-factor sign-in because you lost your phone. Open this link and press the button within one hour:\n\n${link}\n\nAll your sign-ins will end and you will sign in with your password. Then you can turn two-factor on again in Settings > Security.\n\nIf this was not you, ignore this e-mail and change your password.\n\n— Nusuh Books`;
+      const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+      const html = `<!doctype html><html><body style="font-family:Segoe UI,Tahoma,Arial,sans-serif;color:#14213d;line-height:1.6;max-width:600px"><p>Hello ${esc(u.full_name)},</p><p>You asked to turn off two-factor sign-in because you lost your phone. Open the link and press the button within one hour.</p><p><a href="${esc(link)}" style="background:#0f766e;color:#fff;text-decoration:none;padding:12px 22px;border-radius:8px;display:inline-block;font-weight:600">Turn off two-factor</a></p><p>All your sign-ins will end and you will sign in with your password. Then you can turn two-factor on again in Settings &gt; Security.</p><p style="color:#5b6b7b">If this was not you, ignore this e-mail and change your password.</p><p style="color:#5b6b7b">— Nusuh Books</p></body></html>`;
+      await E.queue(pool, { kind: 'notice', to: u.email, toName: u.full_name, mail: { subject: 'Turn off two-factor sign-in on Nusuh Books', text, html } }).catch(() => undefined);
+    }
+    return { ok: true };   // the same answer whatever happened
+  });
+  app.post<{ Body: { token?: string } }>('/api/two-factor/off', async (req) => {
+    const payload = verifyToken(opts.sessionSecret, 'tfaoff', req.body?.token);
+    if (!payload) throw new HttpError(400, 'This link has expired or was already used. Sign in and choose "I lost my phone" again.', 'err.changeLinkInvalid');
+    const [userId, stamp] = unb64(payload).split(':') as [string, string];
+    if (!(await pool.query('SELECT two_factor_turn_off($1, $2) AS ok', [userId, stamp])).rows[0].ok) throw new HttpError(400, 'This link has expired or was already used. Sign in and choose "I lost my phone" again.', 'err.changeLinkInvalid');
+    return { ok: true };
+  });
+
+  // The trusted devices of the signed-in person: list, and remove one.
+  app.get('/api/me/trusted-devices', async (req) => as(req, async (db) => ({ devices: (await db.query('SELECT id, label, created_at AS "createdAt", last_used_at AS "lastUsedAt", expires_at AS "expiresAt" FROM my_trusted_devices()')).rows })));
+  app.post<{ Params: { id: string } }>('/api/me/trusted-devices/:id/remove', async (req) => as(req, async (db) => {
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new HttpError(404, 'Not found.', 'err.notFound');
+    await db.query('SELECT remove_my_trusted_device($1)', [req.params.id]);
+    return { ok: true };
+  }));
+
+  // "Sign out of all devices": ends every sign-in and every trusted device (code asked again on each), this browser included.
+  app.post('/api/me/sign-out-everywhere', async (req, reply) => {
+    if (!req.userId) throw new HttpError(401, 'Sign in first.', 'err.auth');
+    await as(req, (db) => db.query('SELECT sign_out_everywhere()'));
+    reply.header('set-cookie', clearedCookie(secure));
     return { ok: true };
   });
 
@@ -135,7 +189,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     // A client user of a company that runs its own books may manage its users and job titles (db/migrations/0063).
     const canManageUsers = user.kind === 'client' && (await db.query('SELECT app_is_admin() AS a')).rows[0].a === true;
     const access = user.kind === 'owner' ? (await db.query('SELECT my_staff_access() AS a')).rows[0].a : undefined;   // the staff role and what it may open
-    return { user, companies: user.kind === 'admin' || user.kind === 'owner' ? [] : companies.rows, canManageUsers, access };
+    // The reminder bar for two-factor: only the person who opened a PAID account, never an invited colleague, never on the free trial, and not once it is on.
+    let suggestTwoFactor = false;
+    if (user.kind === 'client' && !user.twoFactor) {
+      const st = (await db.query('SELECT * FROM my_access_state()')).rows[0] as { status: string; converted_at: Date | null } | undefined;
+      const paid = Boolean(st && (st.converted_at || st.status === 'active' || st.status === 'past_due'));
+      if (paid) suggestTwoFactor = (await db.query(`SELECT (SELECT x.id FROM users x WHERE x.firm_id = u.firm_id AND x.kind = 'client' ORDER BY x.created_at, x.id LIMIT 1) = u.id AS first FROM users u WHERE u.id = app_user_id()`)).rows[0]?.first === true;
+    }
+    return { user, companies: user.kind === 'admin' || user.kind === 'owner' ? [] : companies.rows, canManageUsers, access, suggestTwoFactor };
   }));
 
   // -------------------------------------------------------------- invitations

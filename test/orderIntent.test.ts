@@ -109,11 +109,20 @@ describe('claiming it as a signed-in customer', () => {
   });
 });
 
+// forms kept by e-mail so that the older checks below still read the same after the company moved to its own step
+const held = new Map<string, Record<string, unknown>>(); const byToken = new Map<string, Record<string, unknown>>();
+const remember = (to: string, token: string) => { const b = held.get(to.toLowerCase()); if (token && b) byToken.set(token, b); return token; };
+
 describe('through sign-up and the e-mailed link', () => {
   const form = (o: Record<string, unknown> = {}) => { const s = uniq(); return { fullName: 'Test Person', email: `p.${s}@throwaway-test.example.com`, password: GOOD, companyName: `Intent Co ${s}`, country: 'SA', crNumber: cr(), city: 'Riyadh', acceptTerms: true, ...o }; };
-  const begin = (body: unknown) => server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': nextIp() } });
-  const tokenOf = async (to: string) => /\/verify\/([A-Za-z0-9_-]{43})/.exec((await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at`, [to])).rows.map((m) => m.body_text).join('\n'))?.[1] ?? '';
-  const verify = (token: string) => server.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': nextIp() } });
+  const begin = (body: unknown) => { if (body && typeof body === 'object' && typeof (body as { email?: unknown }).email === 'string') held.set(String((body as { email: string }).email).toLowerCase(), body as Record<string, unknown>); return server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': nextIp() } }); };
+  const tokenOf = async (to: string) => remember(to, /\/verify\/([A-Za-z0-9_-]{43})/.exec((await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at`, [to])).rows.map((m) => m.body_text).join('\n'))?.[1] ?? '');
+  // the company is asked after the e-mail is confirmed: verify = open the link, then answer "Your company" with what the form held
+  const verify = async (token: string) => {
+    const c = await server.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': nextIp() } });
+    const b = byToken.get(token);
+    return c.statusCode === 200 && b ? server.inject({ method: 'POST', url: '/api/signup/company', payload: { token, companyName: b.companyName, crNumber: b.crNumber, country: b.country, city: b.city } as never, headers: { 'x-forwarded-for': nextIp() } }) : c;
+  };
 
   it('the selection and the accepted terms version survive the e-mail link, and show on the new customer\'s buy screen data', async () => {
     const t = await mkToken({ modules: ['HRM', 'Rooms'], cleanup: true });
@@ -168,9 +177,14 @@ describe('through sign-up and the e-mailed link', () => {
 describe('two ways to start: the free trial, or order and pay now (migration 0096)', () => {
   const mode = (token: unknown, payFirst: unknown, ip = nextIp()) => server.inject({ method: 'POST', url: '/api/public/order-intent/mode', payload: { token, payFirst } as never, headers: { 'x-forwarded-for': ip } });
   const form = (o: Record<string, unknown> = {}) => { const s = uniq(); return { fullName: 'Pay First', email: `pf.${s}@throwaway-test.example.com`, password: GOOD, companyName: `Pay First Co ${s}`, country: 'SA', crNumber: cr(), city: 'Riyadh', acceptTerms: true, ...o }; };
-  const begin = (body: unknown) => server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': nextIp() } });
-  const tokenOf = async (to: string) => /\/verify\/([A-Za-z0-9_-]{43})/.exec((await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at`, [to])).rows.map((m) => m.body_text).join('\n'))![1]!;
-  const verify = (token: string) => server.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': nextIp() } });
+  const begin = (body: unknown) => { if (body && typeof body === 'object' && typeof (body as { email?: unknown }).email === 'string') held.set(String((body as { email: string }).email).toLowerCase(), body as Record<string, unknown>); return server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': nextIp() } }); };
+  const tokenOf = async (to: string) => remember(to, /\/verify\/([A-Za-z0-9_-]{43})/.exec((await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at`, [to])).rows.map((m) => m.body_text).join('\n'))![1]!);
+  // the company is asked after the e-mail is confirmed: verify = open the link, then answer "Your company" with what the form held
+  const verify = async (token: string) => {
+    const c = await server.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': nextIp() } });
+    const b = byToken.get(token);
+    return c.statusCode === 200 && b ? server.inject({ method: 'POST', url: '/api/signup/company', payload: { token, companyName: b.companyName, crNumber: b.crNumber, country: b.country, city: b.city } as never, headers: { 'x-forwarded-for': nextIp() } }) : c;
+  };
 
   it('the trial is the default; the choice is recorded under the secret token and can be changed until it is claimed', async () => {
     const t = await mkToken({ modules: ['HRM'], cleanup: false });

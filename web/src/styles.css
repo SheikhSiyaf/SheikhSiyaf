@@ -1162,3 +1162,70 @@ button.stat.linkish:hover { background: var(--tealbg); }
 .up { color: var(--good); }
 table.doclines input.dl-ar { margin-top: 4px; font-size: .9em; }
 table.doclines input.dl-unit { margin-top: 4px; font-size: .9em; width: 100%; }
+
+
+.trusted-devices { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line, #e3e8ee); }
+.trusted-devices h3 { margin: 0 0 6px; font-size: 15px; }
+.trusted-devices .b { margin-top: 8px; }
+.device-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.device-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line, #e3e8ee); }
+.device-list li span { display: flex; flex-direction: column; gap: 2px; }
+.device-list li .b { margin-top: 0; flex: none; }
+.consent { display: block; margin: 12px 0; line-height: 1.6; color: var(--mut, #5b6b7b); }
+.consent a { text-decoration: underline; }
+.wiz-preview ul:not(.wiz-accounts) { padding-inline-start: 20px; margin: 6px 0; }
+.wiz-preview li { margin: 3px 0; }
+
+/* Phones: four daily places as bottom tabs; the full menu opens from "More" as a sheet. Wider screens keep the sidebar. */
+.tabbar { display: none; }
+@media (max-width: 760px) {
+  .tabbar { display: flex; position: fixed; inset-inline: 0; bottom: 0; z-index: 30; background: var(--card, #fff); border-top: 1px solid var(--line);
+    padding: 4px max(6px, env(safe-area-inset-left, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)); gap: 2px; }
+  .tabbar button { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; border: 0; background: none; color: var(--mut, #5b6b7b); font-size: 11px; border-radius: 10px; min-height: 48px; }
+  .tabbar button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tabbar button.on { color: var(--teal); background: var(--tealbg); font-weight: 600; }
+  .has-tabbar main { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  .app.has-tabbar:not(.sheet-open) nav.side .side-items { display: none; }
+  .app.sheet-open nav.side { position: fixed; inset: 0 0 56px 0; z-index: 25; background: var(--card, #fff); overflow-y: auto; padding-bottom: 16px; }
+  .app.sheet-open nav.side .side-items { display: flex; flex-direction: column; overflow: visible; gap: 2px; }
+  .app.sheet-open nav.side .side-items button { width: 100%; text-align: start; min-height: 44px; }
+}
+@media (max-width: 760px) {
+  .app .help-fab, .help-fab { bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+  .help-panel { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 760px) {
+  .app.sheet-open nav.side .side-items { flex: none; min-height: auto; }
+  .app.sheet-open nav.side .side-group { display: block; }
+  .app.sheet-open nav.side .side-user { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+}
+
+/* Header tools: in a row on wider screens; behind one "⋯" button on phones. */
+.top-tools { display: contents; }
+.top-tools .top-more { display: none; }
+.top-tools-list { display: contents; }
+@media (max-width: 760px) {
+  .top-tools { display: block; position: relative; order: 5; }
+  .top-tools .top-more { display: inline-flex; }
+  .top-tools-list { display: none; }
+  .top-tools.open .top-tools-list { display: flex; flex-direction: column; align-items: stretch; gap: 6px; position: absolute; inset-inline-end: 0; top: calc(100% + 6px); z-index: 35;
+    min-width: 200px; background: var(--card, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  .top-tools.open .top-tools-list .b { width: 100%; justify-content: flex-start; text-align: start; }
+}
+/* In the phone tools menu, icon-only buttons say what they are. */
+.tool-label { display: none; }
+@media (max-width: 760px) {
+  .top-tools.open .top-tools-list .b { display: flex; align-items: center; gap: 10px; }
+  .top-tools.open .tool-label { display: inline; font-weight: 400; }
+}
+
+/* Home: the "Needs your attention" card. */
+.needs h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.needs ul { list-style: none; margin: 0; padding: 0; }
+.needs li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.needs li:first-child { border-top: 0; }
+.needs li .b { flex: none; }
+
+.list-summary { margin: 0 0 8px; }
+.empty { text-align: center; padding: 24px 8px; }
+.empty .b { margin-top: 8px; }

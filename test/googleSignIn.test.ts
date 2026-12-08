@@ -84,7 +84,8 @@ describe('The company step rules', () => {
     expect(bad({ companyName: '<b>' })).toBe('err.signupCompany');
     expect(bad({ country: 'OM' })).toBe('err.signupCountry');
     expect(bad({ crNumber: '123' })).toBe('err.signupCr');
-    expect(bad({ city: '' })).toBe('err.signupCity');
+    expect(bad({ city: 'x' })).toBe('err.signupCity');
+    expect(parseGoogleSignup({ ...base, city: undefined })).toMatchObject({ ok: true, value: { city: 'Riyadh' } });   // the city is completed later in company settings
     expect(bad({ acceptTerms: 'yes' })).toBe('err.signupTerms');
   });
 });

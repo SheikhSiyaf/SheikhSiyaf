@@ -75,6 +75,7 @@ export function ChecklistButton({ books }: { books: CompanyBooks }) {
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
         {p && p.total > 0 && <span className="check-prog" id="checklist-progress">{p.done}/{p.total}</span>}
         {p && p.open > 0 && <span className="check-n" id="checklist-open" aria-hidden="true">{p.open}</span>}
+        <span className="tool-label">{t('ck.title')}</span>
       </button>
       {open && (
         <div className="check-menu" id="checklist-panel" role="dialog" aria-label={t('ck.title')} tabIndex={-1} ref={panel}>

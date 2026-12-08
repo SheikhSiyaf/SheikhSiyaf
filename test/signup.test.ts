@@ -56,6 +56,12 @@ describe('The rules', () => {
     expect(bad({ password: 'weak' })).toBe('err.signupPassword');
     expect(bad({ acceptTerms: 'yes' })).toBe('err.signupTerms');
     expect((parseSignup({ ...base, crNumber: '1010 1010-10' }) as { value: { crNumber: string } }).value.crNumber).toBe('1010101010');
+    // Arabic-Indic and Persian digits are read as the same number; hidden direction/space characters are refused.
+    expect((parseSignup({ ...base, crNumber: '١٠١٠١٠١٠١٠' }) as { value: { crNumber: string } }).value.crNumber).toBe('1010101010');
+    expect((parseSignup({ ...base, crNumber: '۱۰۱۰۱۰۱۰۱۰' }) as { value: { crNumber: string } }).value.crNumber).toBe('1010101010');
+    expect(bad({ fullName: 'Ali \u202eHassan' })).toBe('err.signupName');
+    expect(bad({ fullName: 'Ali\u200bHassan' })).toBe('err.signupName');
+    expect(bad({ companyName: 'Hassan\u2066 Trading' })).toBe('err.signupCompany');
   });
 });
 
@@ -71,10 +77,19 @@ describe('Signing up', () => {
   afterAll(async () => { await on?.close(); await off?.close(); });
 
   const form = (o: Record<string, unknown> = {}) => { const s = uniq(); return { fullName: 'Test Person', email: `p.${s}@throwaway-test.example.com`, password: GOOD, companyName: `Test Co ${s}`, country: 'SA', crNumber: cr(), city: 'Riyadh', acceptTerms: true, lang: 'en', ...o }; };
-  const post = (body: unknown, ip = nextIp(), server = on) => server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': ip } });
-  const verify = (token: string, ip = nextIp()) => on.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': ip } });
+  // The company is asked AFTER the e-mail is confirmed. These helpers keep the company details of each form so the older checks below still read the same:
+  // verify(token) = open the link (confirm), then answer "Your company" with what that form held.
+  const held = new Map<string, Record<string, unknown>>(); const byToken = new Map<string, Record<string, unknown>>();
+  const post = (body: unknown, ip = nextIp(), server = on) => { if (body && typeof body === 'object' && typeof (body as { email?: unknown }).email === 'string') held.set(String((body as { email: string }).email).toLowerCase(), body as Record<string, unknown>); return server.inject({ method: 'POST', url: '/api/signup', payload: body as never, headers: { 'x-forwarded-for': ip } }); };
+  const confirm = (token: string, ip = nextIp()) => on.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': ip } });
+  const company = (token: string, b: Record<string, unknown>, ip = nextIp()) => on.inject({ method: 'POST', url: '/api/signup/company', payload: { token, companyName: b.companyName, crNumber: b.crNumber, country: b.country, city: b.city } as never, headers: { 'x-forwarded-for': ip } });
+  const verify = async (token: string, ip = nextIp()) => {
+    const c = await confirm(token, ip);
+    const b = byToken.get(token);
+    return c.statusCode === 200 && b ? company(token, b, ip) : c;
+  };
   const mails = async (to: string) => (await owner.query(`SELECT subject, body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at`, [to])).rows;
-  const tokenOf = async (to: string) => /\/verify\/([A-Za-z0-9_-]{43})/.exec((await mails(to)).map((m) => m.body_text).join('\n'))?.[1] ?? '';
+  const tokenOf = async (to: string) => { const t = /\/verify\/([A-Za-z0-9_-]{43})/.exec((await mails(to)).map((m) => m.body_text).join('\n'))?.[1] ?? ''; const b = held.get(to.toLowerCase()); if (t && b) byToken.set(t, b); return t; };
   const firmsNamed = async (name: string) => Number((await owner.query(`SELECT count(*) AS n FROM firms WHERE name = $1`, [name])).rows[0].n);
 
   it('is closed unless switched on, and says what is open', async () => {
@@ -122,6 +137,19 @@ describe('Signing up', () => {
     expect(Object.values(perms.permissions).every((x) => x === 'edit')).toBe(true);
     // other customers' Owner titles are untouched
     expect(Number((await owner.query(`SELECT count(*) AS n FROM client_roles WHERE name = 'Owner' AND firm_id <> $1 AND permissions = $2::jsonb`, [firm.id, perms.permissions])).rows[0].n)).toBeLessThan(Number((await owner.query(`SELECT count(*) AS n FROM client_roles WHERE name = 'Owner'`)).rows[0].n));
+  });
+
+  it('suggests two-factor (the reminder bar) only to the person who opened a paid account, until it is on', async () => {
+    const b = form(); await post(b);
+    const v = await verify(await tokenOf(b.email));
+    const cookie = String(v.headers['set-cookie']).split(';')[0]!;
+    const me = async () => (await on.inject({ method: 'GET', url: '/api/me', headers: { cookie } })).json();
+    expect((await me()).suggestTwoFactor).toBe(false);   // free trial: never
+    const firm = (await owner.query('SELECT firm_id FROM users WHERE lower(email) = $1', [b.email])).rows[0].firm_id;
+    await owner.query(`UPDATE subscriptions SET status = 'active', converted_at = now() WHERE firm_id = $1`, [firm]);
+    expect((await me()).suggestTwoFactor).toBe(true);    // paid, the person who opened it, two-factor still off
+    await owner.query(`UPDATE users SET totp_enabled_at = now() WHERE lower(email) = $1`, [b.email]);
+    expect((await me()).suggestTwoFactor).toBe(false);   // once it is on, the bar goes away
   });
 
   it('lets a third company sign up from the same address within a week, and a second with the same company name, and flags both for the owner', async () => {
@@ -172,10 +200,18 @@ describe('Signing up', () => {
   it('allows one trial per company registration number, also when the number is typed with spaces or dashes', async () => {
     const number = cr();
     const a = form({ crNumber: number }); await post(a); await verify(await tokenOf(a.email));
+    // The registration number is checked at the "Your company" step: the account can be made, the company cannot.
     for (const typed of [number, `${number.slice(0, 4)} ${number.slice(4, 7)}-${number.slice(7)}`]) {
-      const r = await post(form({ crNumber: typed }));
+      const b = form({ crNumber: typed }); expect((await post(b)).statusCode, typed).toBe(200);
+      const token = await tokenOf(b.email);
+      expect((await confirm(token)).statusCode).toBe(200);
+      const r = await company(token, b);
       expect(r.statusCode, typed).toBe(409);
       expect(r.json().key).toBe('err.signupOrgUsed');
+      expect(await firmsNamed(b.companyName)).toBe(0);
+      // the person can correct the number and carry on with the same link
+      const fixed = await company(token, { ...b, crNumber: cr() });
+      expect(fixed.statusCode, fixed.body).toBe(200);
     }
     // a company the owner created by hand with that number counts too
     const hand = cr();
@@ -183,7 +219,38 @@ describe('Signing up', () => {
       company: { name: `By hand ${uniq()}`, country: 'SA', industry: 'trading', legalForm: 'LLC', crNumber: hand, vatStatus: 'unregistered', address: 'Road', city: 'Riyadh', modules: [] },
       users: [{ name: 'Admin', email: `a.${uniq()}@hand.example.com`, jobTitle: 'Administrator' }, { name: 'Owner', email: `o.${uniq()}@hand.example.com`, jobTitle: 'Owner' }] } });
     expect(made.statusCode, made.body).toBe(200);
-    expect((await post(form({ crNumber: hand }))).statusCode).toBe(409);
+    const h = form({ crNumber: hand }); await post(h); const ht = await tokenOf(h.email); await confirm(ht);
+    expect((await company(ht, h)).statusCode).toBe(409);
+  });
+
+  it('a paid sign-up gives the VAT number and the address at the company step, and they are stored', async () => {
+    const b = form(); await post(b);
+    const token = await tokenOf(b.email); await confirm(token);
+    const post_ = (extra: Record<string, unknown>) => on.inject({ method: 'POST', url: '/api/signup/company', payload: { token, companyName: b.companyName, crNumber: b.crNumber, ...extra } as never, headers: { 'x-forwarded-for': nextIp() } });
+    expect((await post_({ vatNumber: '123456789012345' })).json().key).toBe('err.signupVat');           // must begin and end with 3
+    expect((await post_({ vatNumber: '3000000000000' })).json().key).toBe('err.signupVat');             // 15 digits
+    expect((await post_({ address: 'x' })).json().key).toBe('err.signupAddress');
+    const vat = `3${String(Math.floor(1e12 + Math.random() * 9e12)).slice(0, 13)}3`;
+    const r = await post_({ vatNumber: ` ${vat.slice(0, 5)} ${vat.slice(5)}`, address: 'King Fahd Road 1, Al Olaya' });
+    expect(r.statusCode, r.body).toBe(200);
+    const co = (await owner.query(`SELECT c.vat_status, c.vat_number, c.address FROM companies c JOIN firms f ON f.id = c.firm_id WHERE f.name = $1`, [b.companyName])).rows[0];
+    expect(co).toMatchObject({ vat_status: 'registered', vat_number: vat, address: 'King Fahd Road 1, Al Olaya' });
+  });
+
+  it('the company step needs a confirmed e-mail: a link that was never opened cannot create a company', async () => {
+    const b = form(); await post(b);
+    const token = await tokenOf(b.email);
+    const r = await company(token, b);
+    expect(r.statusCode).toBe(400);
+    expect(await firmsNamed(b.companyName)).toBe(0);
+    expect((await company('A'.repeat(43), b)).statusCode).toBe(400);
+    // bad company details are refused with a plain key, after the e-mail is confirmed
+    await confirm(token);
+    expect((await company(token, { ...b, crNumber: '123' })).json().key).toBe('err.signupCr');
+    expect((await company(token, { ...b, companyName: '<b>x</b>' })).json().key).toBe('err.signupCompany');
+    // once made, the link is used up
+    expect((await company(token, b)).statusCode).toBe(200);
+    expect((await company(token, b)).statusCode).toBeGreaterThanOrEqual(400);
   });
 
   it('a link works once, only in the right form, and only for 24 hours', async () => {
@@ -234,7 +301,7 @@ describe('Signing up', () => {
       const r = await post(body);
       expect(r.statusCode, JSON.stringify(body)).toBeLessThan(500);
     }
-    expect((await post({ ...form(), companyName: 'Quote\'s "Co" & <Sons> ' + uniq() })).statusCode).toBe(400);   // angle brackets are refused, never stored
+    { const q = form({ companyName: 'Quote\'s "Co" & <Sons> ' + uniq() }); await post(q); const t = await tokenOf(q.email); await confirm(t); expect((await company(t, q)).statusCode).toBe(400); }   // angle brackets are refused, never stored
     const huge = await on.inject({ method: 'POST', url: '/api/signup', payload: { ...form(), fullName: 'x'.repeat(2_000_000) } as never, headers: { 'x-forwarded-for': nextIp() } });
     expect(huge.statusCode).toBe(413);
   });
@@ -346,7 +413,7 @@ describe('Signing up', () => {
 
   it('shows the owner what became of each confirmation e-mail: waiting, sent, or failed with the e-mail service\'s own words', async () => {
     const b = form(); await post(b);
-    const find = async () => ((await on.inject({ method: 'GET', url: '/api/owner/signups', headers: { cookie: ownerCookie } })).json().events as { kind: string; company: string; mail: { status: string; error: string | null } | null }[]).find((e) => e.kind === 'started' && e.company === b.companyName);
+    const find = async () => ((await on.inject({ method: 'GET', url: '/api/owner/signups', headers: { cookie: ownerCookie } })).json().events as { kind: string; emailDomain: string; mail: { status: string; error: string | null } | null }[]).find((e) => e.kind === 'started' && e.emailDomain === 'throwaway-test.example.com');
     expect((await find())!.mail).toMatchObject({ status: 'queued', error: null });
     await owner.query(`UPDATE email_outbox SET status = 'failed', last_error = 'The domain nusuhbooks.com is not verified', attempts = 3 WHERE to_email = $1 AND kind = 'signup'`, [b.email]);
     expect((await find())!.mail).toMatchObject({ status: 'failed', error: 'The domain nusuhbooks.com is not verified' });

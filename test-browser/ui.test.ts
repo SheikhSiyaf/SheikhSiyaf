@@ -932,6 +932,7 @@ describe('Phone navigation and header', () => {
     const { page: p } = await newPage(390);
     await signIn(p, accountant);
     await p.locator('#tabbar').waitFor({ timeout: 15000 });
+    await p.locator('#tabbar button', { hasText: 'Bank' }).waitFor({ timeout: 15000 });   // the menu fills in once the company has loaded
     const tabs = (await p.locator('#tabbar button').allInnerTexts()).map((s) => s.trim());
     expect(tabs).toEqual(['Home', 'Sales', 'Purchases', 'Bank', 'More']);
     expect(await p.locator('nav.side .side-items').isVisible()).toBe(false);

@@ -17,7 +17,7 @@ export const DISPOSABLE = new Set([
 ]);
 
 export type Problem =
-  | 'err.signupName' | 'err.signupCompany' | 'err.signupEmail' | 'err.signupPassword' | 'err.signupCountry' | 'err.signupCr' | 'err.signupCity' | 'err.signupTerms' | 'err.signupDisposable';
+  | 'err.signupName' | 'err.signupCompany' | 'err.signupEmail' | 'err.signupPassword' | 'err.signupCountry' | 'err.signupCr' | 'err.signupCity' | 'err.signupTerms' | 'err.signupDisposable' | 'err.signupVat' | 'err.signupAddress';
 
 /** The address as typed, cleaned: trimmed, Unicode-normalised, lower-case, with an ASCII (punycode) domain. Null if it is not a plausible address. */
 export function normalizeEmail(raw: unknown): string | null {
@@ -64,12 +64,15 @@ export function passwordProblem(password: unknown, email?: string): boolean {
 const clean = (v: unknown, min: number, max: number): string | null => {
   if (typeof v !== 'string') return null;
   const s = v.normalize('NFKC').replace(/\s+/g, ' ').trim();
-  return s.length >= min && s.length <= max && !/[\u0000-\u001f<>]/.test(s) ? s : null;
+  // Also refused: characters that change how text is drawn without being seen (right-to-left override and isolates, zero-width space, word joiner, BOM),
+  // which could make a company name look like another one on an invoice. The Arabic and Persian joiners (ZWNJ, ZWJ) and the LRM/RLM marks stay allowed.
+  return s.length >= min && s.length <= max && !/[\u0000-\u001f<>\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]/.test(s) ? s : null;
 };
 
 /** The registration number cleaned, or null if it is not plausible. A Saudi commercial registration is exactly 10 digits. */
 const crOf = (raw: unknown, country: SignupCountry): string | null => {
-  const cr = typeof raw === 'string' ? raw.normalize('NFKC').replace(/[\s-]/g, '') : '';
+  // Arabic-Indic (٠١٢…) and Persian (۰۱۲…) digits are what someone types on an Arabic keyboard: read them as the same number.
+  const cr = typeof raw === 'string' ? raw.normalize('NFKC').replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[\s-]/g, '') : '';
   return country === 'SA' && /^[0-9]{10}$/.test(cr) ? cr : null;
 };
 
@@ -107,8 +110,50 @@ export function parseGoogleSignup(b: Record<string, unknown>): { ok: true; value
   const country = b.country as SignupCountry;
   const cr = crOf(b.crNumber, country);
   if (cr === null) return { ok: false, problem: 'err.signupCr' };
-  const city = clean(b.city, 2, 60);
+  const city = b.city === undefined || b.city === null || b.city === '' ? DEFAULT_CITY : clean(b.city, 2, 60);
   if (!city) return { ok: false, problem: 'err.signupCity' };
   if (b.acceptTerms !== true) return { ok: false, problem: 'err.signupTerms' };
   return { ok: true, value: { fullName, companyName, country, crNumber: cr, city, lang: b.lang === 'ar' ? 'ar' : 'en' } };
+}
+
+/** The city is no longer asked at sign-up; the company's address is completed later in company settings. */
+export const DEFAULT_CITY = 'Riyadh';
+
+export interface AccountInput { fullName: string; email: string; password: string; lang: 'en' | 'ar' }
+
+/** Step one of the simplified sign-up: only who the person is. The company comes after the e-mail is confirmed. */
+export function parseAccount(b: Record<string, unknown>): { ok: true; value: AccountInput } | { ok: false; problem: Problem } {
+  const fullName = clean(b.fullName, 2, 120);
+  if (!fullName) return { ok: false, problem: 'err.signupName' };
+  const email = normalizeEmail(b.email);
+  if (!email) return { ok: false, problem: 'err.signupEmail' };
+  if (isDisposable(email)) return { ok: false, problem: 'err.signupDisposable' };
+  if (passwordProblem(b.password, email)) return { ok: false, problem: 'err.signupPassword' };
+  if (b.acceptTerms !== true) return { ok: false, problem: 'err.signupTerms' };
+  return { ok: true, value: { fullName, email, password: b.password as string, lang: b.lang === 'ar' ? 'ar' : 'en' } };
+}
+
+/** A Saudi VAT registration number: 15 digits, beginning and ending with 3. Arabic and Persian digits are read as the same number. */
+const vatOf = (raw: unknown): string | null => {
+  const v = typeof raw === 'string' ? raw.normalize('NFKC').replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/[\s-]/g, '') : '';
+  return /^3[0-9]{13}3$/.test(v) ? v : null;
+};
+
+export interface CompanyInput { companyName: string; country: SignupCountry; crNumber: string; city: string; vatNumber?: string; address?: string }
+
+/** The "Your company" step: name and registration number (country is Saudi Arabia; the city is completed later in company settings). */
+export function parseCompany(b: Record<string, unknown>): { ok: true; value: CompanyInput } | { ok: false; problem: Problem } {
+  const companyName = clean(b.companyName, 2, 160);
+  if (!companyName) return { ok: false, problem: 'err.signupCompany' };
+  const country = (b.country === undefined || b.country === null || b.country === '' ? 'SA' : b.country) as string;
+  if (!(COUNTRIES as readonly string[]).includes(country)) return { ok: false, problem: 'err.signupCountry' };
+  const cr = crOf(b.crNumber, country as SignupCountry);
+  if (cr === null) return { ok: false, problem: 'err.signupCr' };
+  const city = b.city === undefined || b.city === null || b.city === '' ? DEFAULT_CITY : clean(b.city, 2, 60);
+  if (!city) return { ok: false, problem: 'err.signupCity' };
+  // Paid plans also give the VAT number and the address at this step (both optional, checked when given).
+  let vatNumber: string | undefined, address: string | undefined;
+  if (b.vatNumber !== undefined && b.vatNumber !== null && String(b.vatNumber).trim() !== '') { const v = vatOf(b.vatNumber); if (!v) return { ok: false, problem: 'err.signupVat' }; vatNumber = v; }
+  if (b.address !== undefined && b.address !== null && String(b.address).trim() !== '') { const a = clean(b.address, 5, 200); if (!a) return { ok: false, problem: 'err.signupAddress' }; address = a; }
+  return { ok: true, value: { companyName, country: country as SignupCountry, crNumber: cr, city, ...(vatNumber ? { vatNumber } : {}), ...(address ? { address } : {}) } };
 }

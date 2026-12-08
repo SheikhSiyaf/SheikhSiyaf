@@ -6,7 +6,7 @@ import { baseUrl, type Ctx } from './context.js';
 import { sessionCookie, signSession } from '../auth/session.js';
 import { googleAvailable } from './google.js';
 import { requireTurnstile, turnstileOn } from '../auth/turnstile.js';
-import { beginSignup, signupConfig, verifySignup } from '../books/signupService.js';
+import { beginSignup, completeSignup, confirmSignup, signupConfig } from '../books/signupService.js';
 
 export function registerSignupRoutes(app: FastifyInstance, { pool, opts, as }: Ctx) {
   const cfg = opts.signup ?? signupConfig({}, opts.sessionSecret);
@@ -22,14 +22,21 @@ export function registerSignupRoutes(app: FastifyInstance, { pool, opts, as }: C
     return beginSignup(pool, cfg, body, req.ip, baseUrl(req, opts));
   });
 
-  /** The link in the e-mail. A separate POST (not the page load) so a mail scanner that only opens links cannot use the link up. */
-  app.post<{ Body: { token?: unknown } }>('/api/signup/verify', async (req, reply) => {
+  /** The link in the e-mail confirms the address and creates nothing. A separate POST (not the page load) so a mail scanner that only opens links changes nothing. */
+  app.post<{ Body: { token?: unknown } }>('/api/signup/verify', async (req) => {
     off();
-    const r = await verifySignup(pool, cfg, req.body?.token, req.ip);
-    if (r.outcome !== 'ok') {
-      const key = r.outcome === 'expired' ? 'err.signupExpired' : r.outcome === 'used' ? 'err.signupOrgUsed' : 'err.signupBadLink';
-      throw new HttpError(400, 'This link is not valid any more. Start again from the sign-up page.', key);
-    }
+    const r = await confirmSignup(pool, cfg, req.body?.token, req.ip);
+    if (r.outcome !== 'ok') throw new HttpError(400, 'This link is not valid any more. Start again from the sign-up page.', r.outcome === 'expired' ? 'err.signupExpired' : 'err.signupBadLink');
+    return { ok: true, name: r.name, lang: r.lang };
+  });
+
+  /** "Your company": name and registration number. This is where the company, books and the 15-day trial are made, and the person is signed in. */
+  app.post<{ Body: Record<string, unknown> }>('/api/signup/company', async (req, reply) => {
+    off();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const r = await completeSignup(pool, cfg, body.token, body, req.ip);
+    if (r.outcome === 'org_used') throw new HttpError(409, 'This company already has an account or a trial.', 'err.signupOrgUsed');
+    if (r.outcome !== 'ok') throw new HttpError(400, 'This link is not valid any more. Start again from the sign-up page.', r.outcome === 'expired' ? 'err.signupExpired' : r.outcome === 'used' ? 'err.signupOrgUsed' : 'err.signupBadLink');
     const v = (await pool.query('SELECT session_version_of($1) AS v', [r.userId])).rows[0]?.v;
     reply.header('set-cookie', sessionCookie(signSession(opts.sessionSecret, r.userId, Number(v)), Boolean(opts.cookieSecure)));
     return { ok: true };

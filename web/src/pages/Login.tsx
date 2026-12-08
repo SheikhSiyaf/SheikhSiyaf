@@ -39,6 +39,8 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
   const [ticket, setTicket] = useState<string | undefined>(() => { const p = pendingGoogle.current; if (p && 'twoFactor' in p) { pendingGoogle.current = undefined; return p.ticket; } return undefined; });
   const [code, setCode] = useState('');
+  const [trust, setTrust] = useState(true);   // "Trust this device for 30 days": the code is then only asked on a new browser
+  const [lostSent, setLostSent] = useState(false);
 
   const signIn = async (e: string, p: string) => {
     setBusy(true);
@@ -68,7 +70,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      await api('/api/login/two-factor', { body: { ticket, code } });
+      await api('/api/login/two-factor', { body: { ticket, code, trust } });
       onSignedIn();
     } catch (err) {
       setError(err);
@@ -92,7 +94,11 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
               <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} dir="ltr" style={{ letterSpacing: 6, fontSize: 22, textAlign: 'center' }} />
             </label>
+            <label className="check-one small"><input id="login-trust" type="checkbox" checked={trust} onChange={(e) => setTrust(e.target.checked)} /><span>{t('login.trust')}</span></label>
             <button className="b p" type="submit" disabled={busy || code.length !== 6}>{t('login.verify')}</button>
+            {lostSent
+              ? <p className="small mut" id="login-lost-sent">{t('login.lostSent')}</p>
+              : <p className="auth-links"><button className="link" id="login-lost" type="button" disabled={busy} onClick={() => { setBusy(true); api('/api/login/two-factor/lost', { body: { ticket } }).then(() => setLostSent(true)).catch(setError).finally(() => setBusy(false)); }}>{t('login.lost')}</button></p>}
             <p className="auth-links"><button className="link" type="button" onClick={() => { setTicket(undefined); setError(undefined); }}>{t('login.back')}</button></p>
           </form>
         ) : (<>

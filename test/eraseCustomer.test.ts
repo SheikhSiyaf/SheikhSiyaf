@@ -111,6 +111,7 @@ describe('Erase a removed customer that never used the books', () => {
       expect((await on.inject({ method: 'POST', url: '/api/signup', payload: body, headers: { 'x-forwarded-for': ip } })).statusCode).toBe(200);
       const token = /\/verify\/([A-Za-z0-9_-]{43})/.exec(String((await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup'`, [email])).rows[0].body_text))![1];
       expect((await on.inject({ method: 'POST', url: '/api/signup/verify', payload: { token }, headers: { 'x-forwarded-for': ip } })).statusCode).toBe(200);
+      expect((await on.inject({ method: 'POST', url: '/api/signup/company', payload: { token, companyName: body.companyName, crNumber, country: 'SA' }, headers: { 'x-forwarded-for': ip } })).statusCode).toBe(200);
       const firmId = (await owner.query(`SELECT firm_id FROM users WHERE lower(email) = $1`, [email])).rows[0].firm_id as string;
       expect((await remove(firmId)).statusCode).toBe(200);
       expect((await erase(firmId, `Trial Co ${s}`)).statusCode).toBe(200);   // the sign-up path leaves a pending-free, never-used customer

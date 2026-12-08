@@ -95,9 +95,27 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
       {type === 'debit_note' && <p className="mut small">{t('doc.debitHowTo')}</p>}
       {type === 'purchase_order' && <p className="mut small">{t('doc.poHowTo')}</p>}
       {(type === 'credit_note' || type === 'supplier_credit') && <p className="mut small">{t(type === 'credit_note' ? 'doc.creditHowTo' : 'doc.supplierCreditHowTo')}</p>}
+      {list.data && list.data.length > 0 && (() => {
+        const live = list.data.filter((d) => d.state !== 'voided' && d.status !== 'draft');
+        const total = live.reduce((s, d) => s + toMinor(normalise(d.grossTotal || '0')), 0n);
+        const due = hasAmountDue ? live.filter((d) => d.status === 'issued').reduce((s, d) => s + toMinor(normalise(d.amountDue || '0')), 0n) : null;
+        const cur = books.company.currency ?? 'SAR';
+        return (
+          <p className="small mut list-summary" id="doc-summary">
+            {t('doc.summary', { n: list.data.length, total: fmt(fromMinor(total)), cur })}
+            {due !== null && <> · {t('doc.summaryDue', { due: fmt(fromMinor(due)), cur })}</>}
+            {live.length < list.data.length && <> · {t('doc.summaryVoided')}</>}
+          </p>
+        );
+      })()}
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
-        {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t('doc.noneYet')}</div> : (
+        {!list.data ? <Loading /> : list.data.length === 0 ? (
+          <div className="empty" id="doc-empty">
+            <p className="mut">{t('doc.noneYet')}</p>
+            {canCreate && <button className="b p" id="doc-empty-new" onClick={() => go(m, page, 'new')}>{t(`doc.new.${type}` as Key)}</button>}
+          </div>
+        ) : (
           <div className="wrap">
             <table className="stack">
               <thead><tr>{canBulk && <th className="pick"><input type="checkbox" aria-label={t('bulk.all')} checked={rows.length > 0 && picked.length === rows.length}

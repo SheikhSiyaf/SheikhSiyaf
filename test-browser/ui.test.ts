@@ -5,6 +5,9 @@
 // These run against the server and database started in globalSetup.ts. They are the check that a change to a screen
 // cannot pass review just because the unit tests still pass.
 import { hashPassword } from '../src/auth/password.js';
+import { encryptSecret } from '../src/auth/secretBox.js';
+import { base32Decode, totpCode } from '../src/auth/totp.js';
+import { DEV_ENCRYPTION_KEY } from '../src/config.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import pg from 'pg';
 import { zipStored } from '../src/export/xlsx.ts';
@@ -924,6 +927,125 @@ describe('My account (client email)', () => {
   });
 });
 
+describe('Phone navigation and header', () => {
+  it('on a phone: four daily tabs and More, the menu in a sheet, and the header tools behind one button', async () => {
+    const { page: p } = await newPage(390);
+    await signIn(p, accountant);
+    await p.locator('#tabbar').waitFor({ timeout: 15000 });
+    const tabs = (await p.locator('#tabbar button').allInnerTexts()).map((s) => s.trim());
+    expect(tabs).toEqual(['Home', 'Sales', 'Purchases', 'Bank', 'More']);
+    expect(await p.locator('nav.side .side-items').isVisible()).toBe(false);
+    await p.locator('#tab-more').click();
+    await p.locator('nav.side .side-items').waitFor({ state: 'visible', timeout: 5000 });
+    expect(await p.locator('nav.side .side-items').innerText()).toContain('Journal');
+    await screenshotTo(p, 'phone-more-sheet');
+    await p.locator('#tabbar button', { hasText: 'Sales' }).click();
+    await p.waitForURL(/\/Sales/, { timeout: 10000 });
+    expect(await p.locator('nav.side .side-items').isVisible()).toBe(false);   // going somewhere closes the sheet
+    // header: language and theme are behind "⋯"; notifications stay
+    expect(await p.getByRole('button', { name: 'EN | AR' }).isVisible()).toBe(false);
+    await p.locator('#top-more').click();
+    await p.getByRole('button', { name: 'EN | AR' }).waitFor({ state: 'visible', timeout: 5000 });
+    await screenshotTo(p, 'phone-header-tools');
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForFunction(() => document.documentElement.lang === 'ar', undefined, { timeout: 5000 });
+    expect(await p.locator('#tabbar').innerText()).toContain('المزيد');
+    await screenshotTo(p, 'phone-tabs-ar');
+    expect(await overflowOf(p)).toBeLessThanOrEqual(2);
+  });
+  it('on a wide screen the header keeps language and theme in the row, and there is no tab bar', async () => {
+    const { page: p } = await newPage(1280);
+    await signIn(p, accountant);
+    expect(await p.getByRole('button', { name: 'EN | AR' }).isVisible()).toBe(true);
+    expect(await p.locator('#tabbar').isVisible()).toBe(false);
+    expect(await p.locator('#top-more').isVisible()).toBe(false);
+  });
+});
+
+describe('Home: needs your attention', () => {
+  it('one card lists what is waiting (overdue invoices, drafts, the accountant), each row opens the right list, in English and Arabic on any size', async () => {
+    const { page: p } = await newPage(1280);
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+    await p.locator('#home-needs').waitFor({ timeout: 15000 });
+    const text = await p.locator('#home-needs').innerText();
+    expect(text).toContain('Needs your attention');
+    expect(text).toMatch(/Overdue invoices: \d+, [\d,.]+ SAR receivable/);
+    expect(await p.locator('#home-needs li').count()).toBeGreaterThanOrEqual(2);
+    await screenshotTo(p, 'home-needs-en');
+    // each row opens the list behind it
+    await p.locator('#home-needs li', { hasText: 'Overdue invoices' }).getByRole('button').click();
+    await p.waitForURL(/\/Sales\/invoices/, { timeout: 10000 });
+    await p.goBack();
+    await p.locator('#home-needs').waitFor({ timeout: 15000 });
+    // Arabic, and a phone
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForFunction(() => document.documentElement.lang === 'ar', undefined, { timeout: 5000 });
+    expect(await p.locator('#home-needs').innerText()).toContain('يحتاج إلى انتباهك');
+    await screenshotTo(p, 'home-needs-ar');
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.locator('#home-needs').waitFor({ timeout: 15000 });
+    expect(await overflowOf(ph)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'home-needs-phone');
+  });
+});
+
+describe('Document lists: summary and empty state', () => {
+  it('the invoice list shows how many, the total and the amount due, in English and Arabic; an empty list offers to create one', async () => {
+    const { page: p } = await newPage(1280);
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
+    await p.locator('#doc-summary').waitFor({ timeout: 15000 });
+    const text = await p.locator('#doc-summary').innerText();
+    expect(text).toMatch(/^\d+ shown · Total [\d,]+\.\d\d SAR · Amount due [\d,]+\.\d\d SAR/);
+    await screenshotTo(p, 'list-summary-en');
+    // a search that matches nothing: the empty state (its button only when this person may create), and no summary line
+    await p.locator('input[type=search]').fill('zzz-no-such-invoice');
+    await p.locator('#doc-empty').waitFor({ timeout: 15000 });
+    expect(await p.locator('#doc-summary').count()).toBe(0);
+    await p.locator('input[type=search]').fill('');
+    await p.locator('#doc-summary').waitFor({ timeout: 15000 });
+    await p.getByRole('button', { name: 'EN | AR' }).click();
+    await p.waitForFunction(() => document.documentElement.lang === 'ar', undefined, { timeout: 5000 });
+    expect(await p.locator('#doc-summary').innerText()).toContain('الإجمالي');
+    await screenshotTo(p, 'list-summary-ar');
+  });
+});
+
+describe('Trusted devices (Security page)', () => {
+  it('lists each trusted device by browser and system, removes one, and keeps the sign-out-everywhere button', async () => {
+    const uid = (await db.query('SELECT id FROM users WHERE email = $1', [otherUser])).rows[0].id as string;
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await db.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, secret), uid]);
+    await db.query(`DELETE FROM trusted_devices WHERE user_id = $1`, [uid]);
+    try {
+      const { page: p } = await newPage(1280);
+      await p.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+      await p.locator('input[type=email]').fill(otherUser);
+      await p.locator('input[type=password]').fill('demo1234');
+      await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await p.locator('input[autocomplete=one-time-code]').fill(totpCode(base32Decode(secret), Math.floor(Date.now() / 1000)));
+      await p.locator('#login-trust').check();
+      await p.getByRole('button', { name: /verify|continue|sign in/i }).first().click();
+      await p.locator('.side').first().waitFor({ timeout: 30_000 });
+      await db.query(`INSERT INTO trusted_devices (user_id, label, expires_at) VALUES ($1, 'Safari on iOS', now() + interval '30 days')`, [uid]);
+      await p.goto(`${BASE}/security`, { waitUntil: 'networkidle' });
+      await p.locator('#device-list').waitFor({ timeout: 15000 });
+      const text = await p.locator('#trusted-devices').innerText();
+      for (const want of ['Safari on iOS', 'Sign out of all devices', 'Remove']) expect(text, want).toContain(want);
+      expect(await p.locator('#device-list li').count()).toBe(2);     // this browser (just trusted) and the phone
+      await screenshotTo(p, 'security-trusted-devices');
+      await p.locator('#device-list li', { hasText: 'Safari on iOS' }).locator('button').click();
+      await p.waitForFunction(() => !document.querySelector('#device-list')?.textContent?.includes('Safari on iOS'), undefined, { timeout: 10000 });
+      expect(await p.locator('#device-list li').count()).toBe(1);
+    } finally {
+      await db.query(`UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL WHERE id = $1`, [uid]);
+      await db.query(`DELETE FROM trusted_devices WHERE user_id = $1`, [uid]);
+    }
+  });
+});
+
 describe('The platform owner\'s Payment settings and Website tab', () => {
   it('changes a price with a reason after a confirm step, adds a testimonial, and both appear in what the website reads', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
@@ -1012,6 +1134,7 @@ describe('Payment settings and the Website tab: Arabic and a phone', () => {
       const overflow = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${path} scrolls sideways by ${overflow}px on a phone`).toBeLessThanOrEqual(2);
     }
+    await tools(p);
     await p.getByRole('button', { name: 'EN | AR' }).click();
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
@@ -1240,32 +1363,17 @@ describe('The free trial on screen', () => {
     await p.locator('#wiz').waitFor({ timeout: 20000 });
     expect(await p.locator('#wiz-next').isDisabled()).toBe(true);   // needs the kind of business first
     await p.locator('#wiz-type-restaurant').click();
-    await p.locator('#wiz-goal-payroll').check();
-    await p.locator('#wiz-goal-invoicing').check();
-    await p.locator('#wiz-switch').waitFor();
+    await p.locator('#wiz-preview').waitFor();   // what will be set up is shown beside the choice
+    expect(await p.locator('#wiz-preview').innerText()).toContain('Restaurant');   // the module a restaurant needs
     await screenshotTo(p, 'setup-wizard-1');
-    // The usual accounts are on the same screen, ticked: one click adds them and moves on.
-    await p.locator('#wiz-chart').waitFor({ timeout: 15000 });
+    await p.locator('#wiz-preview-chart').waitFor({ timeout: 15000 });
     expect(await p.locator('.wiz-accounts li').count()).toBe(4);
-    expect(await p.locator('#wiz-add').isChecked()).toBe(true);
-    await p.locator('#wiz-next').click();
-    await p.locator('#wiz-data').waitFor();
-    await p.locator('#wiz-import').click();
-    await p.locator('#wiz-kind-customers').click();
-    await p.locator('#imp-file').setInputFiles({ name: 'customers.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docx });
-    await p.locator('#imp-preview').waitFor({ timeout: 15000 });
-    expect(await text(p, '#imp-preview')).toContain(`Word Customer ${stamp} A`);
-    await p.locator('#imp-run').click();
-    await p.locator('#imp-done').waitFor({ timeout: 15000 });
-    await screenshotTo(p, 'setup-wizard-3');
-    await p.locator('#wiz-next').click();
-    await p.locator('#wiz-done').waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error(`${e.message} | error shown: ${await p.locator('#wiz-error').innerText().catch(() => 'none')} | next count ${await p.locator('#wiz-next').count()}`); });
-    await p.locator('#wiz-finish').click();
-    expect(await p.locator('#wiz').count()).toBe(0);
+    await p.locator('#wiz-next').click();                                         // one tap finishes the setup
+    await p.locator('#wiz').waitFor({ state: 'detached', timeout: 15000 });
     // what was saved, and what the owner can see (counts only)
     const saved = (await db.query('SELECT step, business_type, goals, data_choice, completed_at IS NOT NULL AS done FROM trial_setup WHERE firm_id = $1', [firm])).rows[0];
-    expect(saved).toMatchObject({ step: 'done', business_type: 'restaurant', goals: ['payroll', 'invoicing'], data_choice: 'import', done: true });
-    expect((await db.query(`SELECT count(*)::int AS n FROM contacts WHERE name LIKE $1`, [`Word Customer ${stamp}%`])).rows[0].n).toBe(2);
+    expect(saved).toMatchObject({ step: 'done', business_type: 'restaurant', data_choice: 'fresh', done: true });
+    expect(saved.goals).toEqual(expect.arrayContaining(['invoicing', 'vat', 'restaurant']));
     // it does not come back, and the "?" guide explains the page
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('#guide-btn').waitFor({ timeout: 15000 });
@@ -1296,7 +1404,6 @@ describe('The free trial on screen', () => {
     await signIn(ph, accountant);
     await ph.locator('#wiz').waitFor({ timeout: 20000 });
     await ph.locator('#wiz-type-services').click();
-    for (const g of ['invoicing', 'bookkeeping', 'vat', 'payroll']) await ph.locator(`#wiz-goal-${g}`).check();
     const ov = await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(ov, `sideways by ${ov}px`).toBeLessThanOrEqual(2);
     await ph.locator('#wiz-skip').click();
@@ -1492,9 +1599,13 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     await p.locator('#su-name').fill('Browser Founder');
     await p.locator('#su-email').fill(o.email);
     await p.locator('#su-password').fill('Correct-Horse-9');
-    await p.locator('#su-company').fill(o.company);
-    await p.locator('#su-city').fill('Riyadh');
-    await p.locator('#su-cr').fill(o.crNumber);
+  };
+  // "Your company": opened from the e-mailed link, which confirms the address and shows it at once
+  const fillCompany = async (p: Page, o: { company: string; crNumber: string }) => {
+    await p.locator('#co-company').waitFor({ timeout: 15000 });
+    await p.locator('#co-company').fill(o.company);
+    await p.locator('#co-cr').fill(o.crNumber);
+    await p.locator('#co-submit').click();
   };
   const tokenFor = async (email: string) => /\/verify\/([A-Za-z0-9_-]{43})/.exec(String((await db.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'signup' ORDER BY created_at DESC LIMIT 1`, [email])).rows[0]?.body_text ?? ''))?.[1];
 
@@ -1505,10 +1616,9 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     await p.locator('#signup').waitFor({ timeout: 15000 });
     await p.locator('#fake-google').waitFor({ timeout: 15000 });         // Google's button is offered (the stand-in draws it); the e-mail way works too
     expect(await p.locator('#su-submit').isDisabled()).toBe(true);        // nothing to send yet
+    expect(await p.locator('#su-company').count()).toBe(0);               // the company is asked after the e-mail is confirmed
     await screenshotTo(p, 'signup-form');
     await fill(p, { email, company, crNumber });
-    expect(await p.locator('#su-submit').isDisabled()).toBe(true);        // the terms box is not ticked
-    await p.locator('#su-terms').check();
     await p.locator('#su-submit').click();
     await p.locator('#signup-sent').waitFor({ timeout: 15000 });
     expect(await text(p, '#signup-sent')).toContain(email);
@@ -1516,9 +1626,9 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     const token = await tokenFor(email);
     expect(token).toBeTruthy();
     await p.goto(`${BASE}/verify/${token}`, { waitUntil: 'networkidle' });
-    await p.locator('#verify-go').waitFor({ timeout: 15000 });
-    expect((await db.query('SELECT count(*)::int AS n FROM firms WHERE name = $1', [company])).rows[0].n).toBe(0);   // opening the page alone creates nothing
-    await p.locator('#verify-go').click();
+    await p.locator('#co-company').waitFor({ timeout: 15000 });
+    expect((await db.query('SELECT count(*)::int AS n FROM firms WHERE name = $1', [company])).rows[0].n).toBe(0);   // opening the link alone creates nothing
+    await fillCompany(p, { company, crNumber });
     await p.locator('#wiz').waitFor({ timeout: 30000 });                  // signed in, and the guided setup opens
     expect((await db.query('SELECT count(*)::int AS n FROM firms WHERE name = $1', [company])).rows[0].n).toBe(1);
     const sub = (await db.query(`SELECT s.status FROM subscriptions s JOIN firms f ON f.id = s.firm_id WHERE f.name = $1`, [company])).rows[0];
@@ -1529,7 +1639,6 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     // the same link does nothing a second time
     const { page: again } = await newPage(1280);
     await again.goto(`${BASE}/verify/${token}`, { waitUntil: 'networkidle' });
-    await again.locator('#verify-go').click();
     await again.locator('#verify-again').waitFor({ timeout: 15000 });
     expect((await db.query('SELECT count(*)::int AS n FROM firms WHERE name = $1', [company])).rows[0].n).toBe(1);
     // and the person can sign in with the password they chose
@@ -1547,21 +1656,24 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     const first = await newPage(1280);
     await first.page.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await fill(first.page, { email, company: `Dupe Co ${stamp}`, crNumber });
-    await first.page.locator('#su-terms').check(); await first.page.locator('#su-submit').click();
+    await first.page.locator('#su-submit').click();
     await first.page.locator('#signup-sent').waitFor({ timeout: 15000 });
     await first.page.goto(`${BASE}/verify/${await tokenFor(email)}`, { waitUntil: 'networkidle' });
-    await first.page.locator('#verify-go').click();
+    await fillCompany(first.page, { company: `Dupe Co ${stamp}`, crNumber });
     await first.page.locator('#wiz').waitFor({ timeout: 30000 });
     const second = await newPage(1280);
     await second.page.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await fill(second.page, { email: email.replace('dupe.', 'DUPE.'), company: 'Another Co', crNumber: cr() });
-    await second.page.locator('#su-terms').check(); await second.page.locator('#su-submit').click();
+    await second.page.locator('#su-submit').click();
     await second.page.locator('#signup-sent').waitFor({ timeout: 15000 });   // same screen as for a new address
     expect((await db.query(`SELECT count(*)::int AS n FROM signup_requests WHERE email = $1 AND status = 'pending'`, [email])).rows[0].n).toBe(0);
     const third = await newPage(1280);
     await third.page.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await fill(third.page, { email: `other.${stamp}@browser-signup.example.com`, company: 'Same Number Co', crNumber });
-    await third.page.locator('#su-terms').check(); await third.page.locator('#su-submit').click();
+    await third.page.locator('#su-submit').click();
+    await third.page.locator('#signup-sent').waitFor({ timeout: 15000 });
+    await third.page.goto(`${BASE}/verify/${await tokenFor(`other.${stamp}@browser-signup.example.com`)}`, { waitUntil: 'networkidle' });
+    await fillCompany(third.page, { company: 'Same Number Co', crNumber });
     await third.page.locator('[role=alert]').first().waitFor({ timeout: 15000 });
     expect(await third.page.locator('[role=alert]').first().innerText()).toContain('already has an account');
   });
@@ -1571,7 +1683,7 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     await p.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await fill(p, { email: `weak.${stamp}@browser-signup.example.com`, company: 'Weak Co', crNumber: cr() });
     await p.locator('#su-password').fill('password123');
-    await p.locator('#su-terms').check(); await p.locator('#su-submit').click();
+    await p.locator('#su-submit').click();
     await p.locator('[role=alert]').first().waitFor({ timeout: 15000 });
     expect(await p.locator('[role=alert]').first().innerText()).toContain('stronger password');
     await p.locator('#su-password').fill('Correct-Horse-9');
@@ -1611,7 +1723,8 @@ describe('Signing in and signing up with Google (a stand-in for Google; the real
   const as_ = (p: Page, who: { email: string; name?: string; sub?: string; verified?: boolean }) => p.evaluate((w: never) => { (window as unknown as { __gwho: unknown }).__gwho = w; }, who);
 
   // every browser check comes from one address, and a sign-up address may ask only 6 times an hour: the earlier sign-up checks used some, so age them
-  beforeAll(async () => { await db.query(`UPDATE signup_requests SET created_at = created_at - interval '3 hours'`); });
+  // The sign-up routes also allow 20 requests a minute from one address (src/api/hardening.ts); the sign-up checks above use that too, so let the minute pass.
+  beforeAll(async () => { await db.query(`UPDATE signup_requests SET created_at = created_at - interval '3 hours'`); await new Promise((r) => setTimeout(r, 61_000)); }, 90_000);
 
   it('a new visitor continues with Google, gives only the company, and lands in the setup wizard of a 15-day trial; next time one click signs them in', async () => {
     const email = `gvisitor.${stamp}@browser-google.example.com`, name = 'Gina Google', companyName = `Google Browser Co ${stamp}`;
@@ -1622,14 +1735,11 @@ describe('Signing in and signing up with Google (a stand-in for Google; the real
     await p.locator('#fake-google').click();
     await p.locator('#google-company').waitFor({ timeout: 15000 });
     expect(await p.locator('#google-company').innerText()).toContain(email);
-    expect(await p.locator('#gc-name').inputValue()).toBe(name);                       // Google's name is offered, and can be changed
     expect((await db.query('SELECT count(*)::int AS n FROM users WHERE lower(email) = $1', [email])).rows[0].n).toBe(0);   // nothing exists yet
     expect(await p.locator('#gc-submit').isVisible()).toBe(true);
     await screenshotTo(p, 'google-company-step');
     await p.locator('#gc-company').fill(companyName);
-    await p.locator('#gc-city').fill('Jeddah');
     await p.locator('#gc-cr').fill(cr());
-    await p.locator('#gc-terms').check();
     await p.locator('#gc-submit').click();
     await p.locator('#wiz').waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`${e.message}\nThe page showed: ${(await p.locator('body').innerText()).replace(/\n+/g, ' | ').slice(0, 1500)}`); });
     expect((await db.query(`SELECT s.status FROM subscriptions s JOIN firms f ON f.id = s.firm_id WHERE f.name = $1`, [companyName])).rows[0].status).toBe('trial');
@@ -1698,6 +1808,7 @@ describe('The checklist beside the bell', () => {
   afterEach(clean);
   const open = async (p: Page) => {
     await p.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+    await tools(p);
     await p.locator('#checklist-btn').waitFor({ timeout: 15000 });
     await p.locator('#checklist-btn').click();
     await p.locator('#checklist-panel').waitFor({ timeout: 10000 });
@@ -1810,6 +1921,8 @@ describe('The checklist beside the bell', () => {
 const textOf = (p: Page, sel: string) => p.locator(sel).innerText();
 const text_ = textOf;
 const ZT_NO = () => 'ZT-BROWSER-0001';
+/** On a phone the header tools sit behind "⋯": open them (does nothing on a wide screen). */
+const tools = async (p: Page) => { if (await p.locator('#top-more').isVisible()) { if ((await p.locator('#top-more').getAttribute('aria-expanded')) !== 'true') await p.locator('#top-more').click(); } };
 const overflowOf = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) as Promise<number>;
 
 describe('The home page dashboard', () => {
@@ -1991,14 +2104,16 @@ describe('The sign-in and sign-up pages', () => {
     await screenshotTo(p, 'login-page');
   });
 
-  it('the sign-up page has the same panel, its fields in two short sections, and a password strength bar that follows what is typed', async () => {
+  it('the sign-up page has the same panel, three fields, and a password strength bar that follows what is typed', async () => {
     const { page: p } = await newPage(1280);
     await p.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await p.locator('#signup').waitFor({ timeout: 15000 });
     expect(await textOf(p, '.auth-aside')).toContain('Create your account');
     expect(await p.locator('.auth-aside .aside-steps li').count()).toBe(3);
-    const secs = await p.evaluate(() => [...document.querySelectorAll('#signup .auth-sec')].map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(secs).toEqual(['1 ABOUT YOU', '2 YOUR COMPANY']);
+    // account first: three fields and one consent line; the company is asked after the e-mail is confirmed
+    expect(await p.locator('#signup .auth-sec').count()).toBe(0);
+    expect(await p.locator('#signup input:not([tabindex="-1"])').count()).toBe(3);
+    expect(await p.locator('#signup input[type=checkbox]').count()).toBe(0);
     const strength = async (v: string) => { await p.locator('#su-password').fill(v); await p.waitForTimeout(150); return await p.evaluate(() => (document.querySelector('#pw-meter') as HTMLElement).dataset.s); };
     expect(await strength('')).toBe('0');
     expect(await strength('abc')).toBe('1');
@@ -2338,6 +2453,7 @@ describe('Settings: the company logo', () => {
     await p.locator('#cs-accent').fill('#1D4ED8');
     await expect.poll(() => p.locator('#cs-brand-save').isDisabled(), { timeout: 10000 }).toBe(false);
     await expect.poll(() => p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), { timeout: 10000 }).toBe(true);
+    await tools(p);
     await p.getByRole('button', { name: 'EN | AR' }).click();
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
@@ -2373,11 +2489,11 @@ describe('Manpower rental', () => {
     const { page: p } = await newPage();
     await signIn(p, solo.email);
     await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
-    expect(await p.locator('nav').innerText()).not.toContain('Manpower rental');
+    expect(await p.locator('nav.side').innerText()).not.toContain('Manpower rental');
     await db.query(`UPDATE companies SET modules = modules || ARRAY['Manpower'] WHERE id = $1`, [solo.company]);
     expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '4110'`, [solo.company])).rows[0].n).toBe(1);
     await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
-    expect(await p.locator('nav').innerText()).toContain('Manpower rental');
+    expect(await p.locator('nav.side').innerText()).toContain('Manpower rental');
   });
 
   it('a contract with a rate card, a worker placed, reminders and the rules with their sources', async () => {

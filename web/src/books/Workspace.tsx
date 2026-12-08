@@ -95,6 +95,9 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   // Which module's sub-menu is open in the sidebar. Opening a module shows its pages; pressing it again closes it.
   const [open, setOpen] = useState<string | null>(mod.key);
   useEffect(() => { setOpen(mod.key); }, [mod.key]);
+  // Phones: the menu is a sheet opened from the "More" tab; it closes when you go somewhere.
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => { setSheet(false); }, [mod.key, subKey]);
   // Keep the open module and its pages in view when the menu is longer than the screen.
   useEffect(() => {
     const el = document.querySelector('nav.side .side-items .subnav') ?? document.querySelector('nav.side .side-items button.on');
@@ -126,8 +129,10 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   // Counter roles (POS users) see only their counters: no books menu.
   if (b?.access?.posMode) return <Counter me={me} books={b} path={path} onSignOut={onSignOut} />;
 
+  const menu = b ? navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])]) : NAV.filter((m) => m.key === 'Home');
+  const tabs = ['Home', 'Sales', 'Purchases', 'Bank'].map((k) => menu.find((m) => m.key === k)).filter((m): m is (typeof NAV)[number] => Boolean(m));
   return (
-    <div className="app">
+    <div className={`app has-tabbar${sheet ? ' sheet-open' : ''}`}>
       {b && me.user.kind !== 'owner' && <SetupGate books={b} onChanged={books.reload} />}
       <Sidebar subtitle={b ? local(b.company.name, b.company.nameAr) : ''} user={me.user} roleLabel={b ? (b.access ? local(b.access.name, b.access.nameAr ?? null) : t(`role.${b.role}`)) : undefined} onSignOut={onSignOut}>
         {b && <QuickSearch books={b} />}
@@ -147,11 +152,10 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
       <main>
         <div className="top">
           <h1>{title}</h1>
-          <TopControls>
+          <TopControls keep={b && <Bell books={b} />}>
             {me.user.kind === 'firm_staff' && <button className="b" onClick={() => navigate('/')}>{t('clients.back')}</button>}
             {b && me.user.kind !== 'owner' && <GuideButton guide={mod.key} />}
             {b && me.user.kind !== 'owner' && <ChecklistButton books={b} />}
-            {b && <Bell books={b} />}
             {b && <CompanyBadge books={b} name={local(b.company.name, b.company.nameAr)} />}
           </TopControls>
         </div>
@@ -178,6 +182,17 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
           </>
         )}
       </main>
+      {/* Phones only (hidden on wider screens by the stylesheet): the four places used every day, and the full menu behind "More". */}
+      <nav className="tabbar" id="tabbar" aria-label={t('tab.label')}>
+        {tabs.map((m) => (
+          <button key={m.key} className={!sheet && m.key === mod.key ? 'on' : ''} aria-current={!sheet && m.key === mod.key ? 'page' : undefined} onClick={() => { setSheet(false); goModule(m.key); }}>
+            <Icon name={m.key} size={22} /><span>{t(`mod.${m.key}` as Key)}</span>
+          </button>
+        ))}
+        <button id="tab-more" className={sheet ? 'on' : ''} aria-expanded={sheet} onClick={() => setSheet(!sheet)}>
+          <Icon name="More" size={22} /><span>{t('tab.more')}</span>
+        </button>
+      </nav>
     </div>
   );
 }

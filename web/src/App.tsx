@@ -18,7 +18,7 @@ import { MyClients } from './pages/MyClients.tsx';
 import { Workspace } from './books/Workspace.tsx';
 import { AdminConsole } from './admin/AdminConsole.tsx';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
-import { Security } from './pages/Security.tsx';
+import { Security, TurnOffTwoFactor, TwoFactorBar } from './pages/Security.tsx';
 import { ConfirmEmail } from './pages/ConfirmEmail.tsx';
 import { ErrorNote, Loading } from './ui.tsx';
 import { PrintHost } from './print/Print.tsx';
@@ -30,6 +30,7 @@ export function App() {
     <>
       {DEMO && <DemoBanner />}
       <TrialBar />
+      <TwoFactorBar />
       <Screens />
       <PrintHost />
     </>
@@ -104,6 +105,8 @@ function Screens() {
   if (sandboxPay) return <SandboxPay refId={sandboxPay[1]!} />;
   const verifySignup = /^\/verify\/([\w-]+)$/.exec(path);
   if (verifySignup) return <VerifySignUp token={verifySignup[1]!} onDone={me.reload} />;
+  const tfaOff = /^\/two-factor-off\/([\w-]+\.[\w-]+)$/.exec(path);
+  if (tfaOff) return <TurnOffTwoFactor token={tfaOff[1]!} />;
   const confirmEmail = /^\/confirm-email\/([\w-]+)$/.exec(path);
   if (confirmEmail) return <ConfirmEmail token={confirmEmail[1]!} onDone={me.reload} />;
   const invite = /^\/invite\/([\w-]+)$/.exec(path);

@@ -1,7 +1,8 @@
-// Self-service sign-up. Two ways in: Google (when switched on), and e-mail with a password.
-// The e-mail way creates nothing until the person opens the e-mailed link; the Google way has Google's word for the e-mail, so it asks only for the company (src/books/signupService.ts).
+// Self-service sign-up, account first: Google (when switched on), or name + e-mail + password. Then the e-mailed link confirms the address and leads straight
+// to "Your company" (name and registration number), which is where the company, books and the 15-day trial are made (src/books/signupService.ts).
+// Google has already confirmed the address, so it goes to the same company step at once.
 import { getIntentToken } from '../orderIntent.ts';
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
@@ -19,7 +20,7 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
   const cfg = useApi<{ enabled: boolean; google: boolean; googleClientId?: string; turnstileSiteKey?: string }>('/api/signup/config');
   const [ts, setTs] = useState('');
   const tsRef = useRef<TurnstileHandle>(null);
-  const [f, setF] = useState({ fullName: '', email: '', password: '', companyName: '', country: 'SA', crNumber: '', city: '', acceptTerms: false, website: '' });
+  const [f, setF] = useState({ fullName: '', email: '', password: '', companyName: '', country: 'SA', crNumber: '', website: '' });
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<string>();
@@ -29,7 +30,7 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
     e.preventDefault();
     if (cfg.data?.turnstileSiteKey && !ts) { setError(new ApiError(0, t('err.captchaWait'), 'err.captchaWait')); return; }
     setBusy(true); setError(undefined);
-    try { await api('/api/signup', { body: { ...f, lang, intent: getIntentToken() ?? undefined, turnstileToken: ts || undefined } }); setSent(f.email); }
+    try { await api('/api/signup', { body: { fullName: f.fullName, email: f.email, password: f.password, website: f.website, acceptTerms: true, lang, intent: getIntentToken() ?? undefined, turnstileToken: ts || undefined } }); setSent(f.email); }
     catch (err) { setError(err); tsRef.current?.reset(); } finally { setBusy(false); }
   };
 
@@ -47,7 +48,7 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
     e.preventDefault();
     if (!g || !('needsCompany' in g)) return;
     setBusy(true); setError(undefined);
-    try { await api('/api/signup/google', { body: { ticket: g.ticket, fullName: f.fullName, companyName: f.companyName, country: f.country, crNumber: f.crNumber, city: f.city, acceptTerms: f.acceptTerms, website: f.website, lang } }); onSignedIn(); }
+    try { await api('/api/signup/google', { body: { ticket: g.ticket, fullName: f.fullName, companyName: f.companyName, country: f.country, crNumber: f.crNumber, acceptTerms: true, website: f.website, lang } }); onSignedIn(); }
     catch (err) { setError(err); setBusy(false); if (err instanceof ApiError && err.key === 'err.googleExpired') setG(undefined); }
   };
 
@@ -75,23 +76,14 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
     return (
       <Shell>
         <div className="card auth-card" id="google-company">
-          <h1>{t('google.company.title')}</h1>
+          <h1>{t('company.title')}</h1>
           <p className="auth-lead">{t('google.company.lead', { email: g.email })}</p>
           {error !== undefined && <ErrorNote error={error} />}
           <form onSubmit={finishGoogle} noValidate>
-            <label className="f">{t('signup.fullName')}<input id="gc-name" autoComplete="name" required maxLength={120} value={f.fullName} onChange={(e) => set('fullName', e.target.value)} aria-invalid={problem === 'err.signupName'} /></label>
-            <label className="f">{t('signup.company')}<input id="gc-company" autoComplete="organization" required maxLength={160} value={f.companyName} onChange={(e) => set('companyName', e.target.value)} aria-invalid={problem === 'err.signupCompany'} /></label>
-            <div className="auth-grid2">
-              <label className="f">{t('signup.city')}<input id="gc-city" autoComplete="address-level2" required maxLength={60} value={f.city} onChange={(e) => set('city', e.target.value)} aria-invalid={problem === 'err.signupCity'} /></label>
-            </div>
-            <label className="f">{t(`signup.cr.${f.country}` as Key)}<input id="gc-cr" inputMode={f.country === 'SA' ? 'numeric' : 'text'} dir="ltr" required maxLength={30} value={f.crNumber} onChange={(e) => set('crNumber', e.target.value)} aria-invalid={problem === 'err.signupCr'} /></label>
-            <p className="hint">{t('signup.crHint')}</p>
+            <CompanyFields idp="gc" name={f.companyName} cr={f.crNumber} problem={problem} onName={(v) => set('companyName', v)} onCr={(v) => set('crNumber', v)} />
             <div className="hp" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set('website', e.target.value)} /></label></div>
-            <label className="check-one small auth-terms">
-              <input id="gc-terms" type="checkbox" checked={f.acceptTerms} onChange={(e) => set('acceptTerms', e.target.checked)} />
-              <span>{t('signup.terms')} <a href={`${SITE}/legal/terms/`} target="_blank" rel="noopener noreferrer">{t('signup.termsLink')}</a> · <a href={`${SITE}/legal/privacy/`} target="_blank" rel="noopener noreferrer">{t('signup.privacyLink')}</a></span>
-            </label>
-            <button className="b p" id="gc-submit" type="submit" disabled={busy || !f.fullName || !f.companyName || !f.crNumber || !f.city || !f.acceptTerms}>{t('google.company.submit')}</button>
+            <Consent />
+            <button className="b p" id="gc-submit" type="submit" disabled={busy || !f.companyName || !f.crNumber}>{t('company.submit')}</button>
           </form>
           <p className="small auth-foot auth-switch"><button className="link" id="gc-other" onClick={() => { setG(undefined); setError(undefined); }}>{t('google.company.other')}</button></p>
         </div>
@@ -109,27 +101,15 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
         </>}
         {error !== undefined && <ErrorNote error={error} />}
         <form onSubmit={submit} noValidate>
-          <h2 className="auth-sec"><span className="sn">1</span>{t('signup.sec.you')}</h2>
           <label className="f">{t('signup.fullName')}<input id="su-name" autoComplete="name" required maxLength={120} value={f.fullName} onChange={(e) => set('fullName', e.target.value)} aria-invalid={problem === 'err.signupName'} /></label>
           <label className="f">{t('signup.email')}<input id="su-email" type="email" autoComplete="email" dir="ltr" required maxLength={254} value={f.email} onChange={(e) => set('email', e.target.value)} aria-invalid={problem === 'err.signupEmail' || problem === 'err.signupDisposable'} placeholder="name@company.com" /></label>
           <label className="f">{t('signup.password')}<PasswordInput id="su-password" autoComplete="new-password" required maxLength={200} value={f.password} onChange={(e) => set('password', e.target.value)} /></label>
           <StrengthMeter value={f.password} />
           <p className="hint">{t('signup.passwordHint')}</p>
-          <h2 className="auth-sec"><span className="sn">2</span>{t('signup.sec.company')}</h2>
-          <label className="f">{t('signup.company')}<input id="su-company" autoComplete="organization" required maxLength={160} value={f.companyName} onChange={(e) => set('companyName', e.target.value)} aria-invalid={problem === 'err.signupCompany'} /></label>
-          <div className="auth-grid2">
-            <label className="f">{t('signup.city')}<input id="su-city" autoComplete="address-level2" required maxLength={60} value={f.city} onChange={(e) => set('city', e.target.value)} aria-invalid={problem === 'err.signupCity'} /></label>
-          </div>
-          <label className="f">{t(`signup.cr.${f.country}` as Key)}<input id="su-cr" inputMode={f.country === 'SA' ? 'numeric' : 'text'} dir="ltr" required maxLength={30} value={f.crNumber} onChange={(e) => set('crNumber', e.target.value)} aria-invalid={problem === 'err.signupCr'} /></label>
-          <p className="hint">{t('signup.crHint')}</p>
-          {/* a field only robots fill in: hidden from people and from screen readers */}
           <div className="hp" aria-hidden="true"><label>Website<input name="website" tabIndex={-1} autoComplete="off" value={f.website} onChange={(e) => set('website', e.target.value)} /></label></div>
-          <label className="check-one small auth-terms">
-            <input id="su-terms" type="checkbox" checked={f.acceptTerms} onChange={(e) => set('acceptTerms', e.target.checked)} />
-            <span>{t('signup.terms')} <a href={`${SITE}/legal/terms/`} target="_blank" rel="noopener noreferrer">{t('signup.termsLink')}</a> · <a href={`${SITE}/legal/privacy/`} target="_blank" rel="noopener noreferrer">{t('signup.privacyLink')}</a></span>
-          </label>
+          <Consent />
           <Turnstile ref={tsRef} siteKey={cfg.data?.turnstileSiteKey} onToken={setTs} />
-          <button className="b p" id="su-submit" type="submit" disabled={busy || !f.fullName || !f.email || !f.password || !f.companyName || !f.crNumber || !f.city || !f.acceptTerms}>{t('signup.submit')}</button>
+          <button className="b p" id="su-submit" type="submit" disabled={busy || !f.fullName || !f.email || !f.password}>{t('signup.submit')}</button>
         </form>
         <p className="small auth-foot auth-switch">{t('signup.haveAccount')} <button className="link" id="su-login" onClick={() => navigate('/')}>{t('signup.signIn')}</button></p>
       </div>
@@ -137,22 +117,57 @@ export function SignUp({ onSignedIn }: { onSignedIn: () => void }) {
   );
 }
 
-/** The link in the e-mail: one button, so a mail scanner that only opens links cannot use the link up. */
+/** One line instead of a tick box: continuing is agreeing (the server records it). */
+function Consent() {
+  const { t } = useI18n();
+  return <p className="small consent">{t('signup.consent')} <a href={`${SITE}/legal/terms/`} target="_blank" rel="noopener noreferrer">{t('signup.consentTerms')}</a> {t('signup.consentAnd')} <a href={`${SITE}/legal/privacy/`} target="_blank" rel="noopener noreferrer">{t('signup.consentPrivacy')}</a>.</p>;
+}
+
+/** The two questions of "Your company". More (VAT number, address) is asked later, in company settings. */
+function CompanyFields({ idp, name, cr, problem, onName, onCr, paid, vat = '', address = '', onVat, onAddress }: { idp: string; name: string; cr: string; problem?: string; onName: (v: string) => void; onCr: (v: string) => void; paid?: boolean; vat?: string; address?: string; onVat?: (v: string) => void; onAddress?: (v: string) => void }) {
+  const { t } = useI18n();
+  return <>
+    <label className="f">{t('signup.company')}<input id={`${idp}-company`} autoComplete="organization" required maxLength={160} autoFocus value={name} onChange={(e) => onName(e.target.value)} aria-invalid={problem === 'err.signupCompany'} /></label>
+    <label className="f">{t('signup.cr.SA')}<input id={`${idp}-cr`} inputMode="numeric" dir="ltr" required maxLength={30} value={cr} onChange={(e) => onCr(e.target.value)} aria-invalid={problem === 'err.signupCr' || problem === 'err.signupOrgUsed'} /></label>
+    <p className="hint">{t('signup.crHint')}</p>
+    {paid && <>
+      <label className="f">{t('signup.vat')}<input id={`${idp}-vat`} inputMode="numeric" dir="ltr" maxLength={20} value={vat} onChange={(e) => onVat?.(e.target.value)} aria-invalid={problem === 'err.signupVat'} /></label>
+      <label className="f">{t('signup.address')}<input id={`${idp}-address`} autoComplete="street-address" maxLength={200} value={address} onChange={(e) => onAddress?.(e.target.value)} aria-invalid={problem === 'err.signupAddress'} /></label>
+    </>}
+  </>;
+}
+
+/** The link in the e-mail. Opening it confirms the address (creates nothing, so a mail scanner opening it does no harm) and shows "Your company". */
 export function VerifySignUp({ token, onDone }: { token: string; onDone: () => void }) {
   const { t } = useI18n();
+  const [state, setState] = useState<'checking' | 'ready' | 'bad'>('checking');
+  const [name, setName] = useState('');
+  const [co, setCo] = useState({ companyName: '', crNumber: '', vatNumber: '', address: '' });
+  const paid = (() => { try { return window.sessionStorage.getItem('nb_order_mode') === 'pay'; } catch { return false; } })();   // ordering and paying first: the VAT number and address are asked here
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  const go = async () => {
-    setBusy(true); setError(undefined);
-    try { await api('/api/signup/verify', { body: { token } }); navigate('/'); onDone(); }
-    catch (err) { setError(err); } finally { setBusy(false); }
+  useEffect(() => {
+    let live = true;
+    api<{ ok: boolean; name?: string }>('/api/signup/verify', { body: { token } }).then((r) => { if (live) { setName(r.name ?? ''); setState('ready'); } }).catch((e) => { if (live) { setError(e); setState('bad'); } });
+    return () => { live = false; };
+  }, [token]);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(undefined);
+    try { await api('/api/signup/company', { body: { token, companyName: co.companyName, crNumber: co.crNumber, ...(paid ? { vatNumber: co.vatNumber, address: co.address } : {}) } }); navigate('/'); onDone(); }
+    catch (err) { setError(err); setBusy(false); if (err instanceof ApiError && (err.key === 'err.signupBadLink' || err.key === 'err.signupExpired')) setState('bad'); }
   };
+  const problem = error instanceof ApiError ? error.key : undefined;
+  if (state === 'checking') return <Shell><div className="card auth-card" id="verify"><p>{t('verify.checking')}</p></div></Shell>;
+  if (state === 'bad') return <Shell><div className="card auth-card" id="verify"><h1>{t('verify.title')}</h1><ErrorNote error={error} /><div className="actions"><button className="b" id="verify-again" onClick={() => navigate('/signup')}>{t('verify.startAgain')}</button></div></div></Shell>;
   return (
     <Shell><div className="card auth-card" id="verify">
-      <h1>{t('verify.title')}</h1>
-      <p>{t('verify.body')}</p>
-      {error !== undefined && <><ErrorNote error={error} /><div className="actions"><button className="b" id="verify-again" onClick={() => navigate('/signup')}>{t('verify.startAgain')}</button></div></>}
-      {error === undefined && <div className="actions"><button className="b p big" id="verify-go" disabled={busy} onClick={() => void go()}>{busy ? t('verify.busy') : t('verify.button')}</button></div>}
+      <h1>{t('company.title')}</h1>
+      <p className="auth-lead">{t('company.lead', { name })}</p>
+      {error !== undefined && <ErrorNote error={error} />}
+      <form onSubmit={submit} noValidate>
+        <CompanyFields idp="co" paid={paid} vat={co.vatNumber} address={co.address} onVat={(v) => { setError(undefined); setCo({ ...co, vatNumber: v }); }} onAddress={(v) => { setError(undefined); setCo({ ...co, address: v }); }} name={co.companyName} cr={co.crNumber} problem={problem} onName={(v) => { setError(undefined); setCo({ ...co, companyName: v }); }} onCr={(v) => { setError(undefined); setCo({ ...co, crNumber: v }); }} />
+        <button className="b p big" id="co-submit" type="submit" disabled={busy || !co.companyName || !co.crNumber}>{busy ? t('verify.busy') : t('company.submit')}</button>
+      </form>
     </div></Shell>
   );
 }

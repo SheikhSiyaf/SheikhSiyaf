@@ -7,6 +7,7 @@ import type { Ctx } from './context.js';
 import { sessionCookie, signSession, signToken, verifyToken } from '../auth/session.js';
 import { GoogleTokenError, fetchGoogleKeys, googleKeyCache, verifyGoogleToken, type GoogleIdentity } from '../auth/googleToken.js';
 import { LOGIN_LIMITS, Throttle } from '../auth/throttle.js';
+import { isTrustedDevice, trustEpoch } from '../auth/trust.js';
 import { accessForUser } from '../books/trialService.js';
 import { googleSignup, signupConfig } from '../books/signupService.js';
 import { outsideCallsOff } from '../outside.js';
@@ -30,6 +31,7 @@ export function registerGoogleRoutes(app: FastifyInstance, { pool, opts }: Ctx, 
   const addresses = new Throttle(pool, LOGIN_LIMITS.ip);
   const getKey = googleKeyCache(g?.fetchKeys ?? fetchGoogleKeys);
   const on = () => { if (!g || !googleAvailable(g)) throw new HttpError(404, 'Google sign-in is not switched on.', 'err.googleOff'); return g; };
+  const epochOf = (userId: string) => trustEpoch(pool, userId);
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
   const unb64 = <T>(s: string): T | null => { try { return JSON.parse(Buffer.from(s, 'base64url').toString()) as T; } catch { return null; } };
 
@@ -67,12 +69,13 @@ export function registerGoogleRoutes(app: FastifyInstance, { pool, opts }: Ctx, 
       if (!cfg.enabled) throw new HttpError(403, 'Sign-up is not open yet. Write to us and we will set you up.', 'err.signupOff');
       return { needsCompany: true, ticket: signToken(opts.sessionSecret, 'gsignup', b64({ sub: who.sub, email: who.email, name: who.name }), 900), email: who.email, name: who.name };
     }
-    const u = (await pool.query('SELECT id, status, totp_secret_enc, firm_status FROM auth_user_by_email($1)', [r.user_email])).rows[0];
+    const u = (await pool.query('SELECT id, status, totp_secret_enc, password_hash, firm_status FROM auth_user_by_email($1)', [r.user_email])).rows[0];
     if (!u) throw new HttpError(401, 'Google sign-in did not work. Please try again.', 'err.googleBad');
     if (u.status !== 'active') throw new HttpError(403, 'This account is suspended. Contact the Administrator.', 'err.suspended');
     if (u.firm_status !== 'active') throw new HttpError(403, 'This organisation\'s access is suspended. Contact Nusuh Books.', 'err.tenantSuspended');
     if ((await accessForUser(pool, u.id, opts.now?.())).level === 'closed') throw new HttpError(403, 'This account is closed. Contact Nusuh Books.', 'err.accountClosed');
     if (u.totp_secret_enc) {
+      if (await isTrustedDevice(pool, opts.sessionSecret, req.headers.cookie, u.id, u.totp_secret_enc, u.password_hash, await epochOf(u.id))) { reply.header('set-cookie', await sessionFor(u.id)); return { ok: true }; }
       return { twoFactor: true, ticket: signToken(opts.sessionSecret, 'mfa', Buffer.from(`${u.id}:${String(r.user_email).toLowerCase()}`).toString('base64url'), 300) };
     }
     reply.header('set-cookie', await sessionFor(u.id));

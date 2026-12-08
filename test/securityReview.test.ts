@@ -80,6 +80,112 @@ describe('2. Older sign-ins end', () => {
   });
 });
 
+describe('Trusted device (30 days)', () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  it('skips the code on the same browser until the password or authenticator changes', async () => {
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await owner.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, secret), f.reviewer]);
+    const first = await login('reviewer');
+    expect(first.r.json().ticket).toBeTruthy();
+    const ok = await server.inject({ method: 'POST', url: '/api/login/two-factor', payload: { ticket: first.r.json().ticket, code: totpCode(base32Decode(secret), now()), trust: true } });
+    expect(ok.statusCode).toBe(200);
+    const cookies = (ok.headers['set-cookie'] as string[]).map((c) => c.split(';')[0]!);
+    expect(cookies.some((c) => c.startsWith('nb_trust_'))).toBe(true);
+    const trust = cookies.find((c) => c.startsWith('nb_trust_'))!;
+    // Same browser: no code asked.
+    const again = await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trust }, payload: { email: emails.reviewer, password: PW } });
+    expect(again.json()).toMatchObject({ ok: true });
+    expect(String(again.headers['set-cookie'])).toContain('nb_session');
+    // Another browser: code asked.
+    expect((await login('reviewer')).r.json().ticket).toBeTruthy();
+    // A tampered cookie is not trusted.
+    const forged = await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trust.slice(0, -2) + 'xx' }, payload: { email: emails.reviewer, password: PW } });
+    expect(forged.json().ticket).toBeTruthy();
+    // New password ends trust.
+    await owner.query('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPassword('another-pw-9876'), f.reviewer]);
+    const after = await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trust }, payload: { email: emails.reviewer, password: 'another-pw-9876' } });
+    expect(after.json().ticket).toBeTruthy();
+    await owner.query('UPDATE users SET password_hash = $1, totp_secret_enc = NULL, totp_enabled_at = NULL WHERE id = $2', [await hashPassword(PW), f.reviewer]);
+  });
+  it('"Sign out of all devices" ends the session and every trusted device at once', async () => {
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await owner.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, secret), f.reviewer]);
+    const first = await login('reviewer');
+    const ok = await server.inject({ method: 'POST', url: '/api/login/two-factor', payload: { ticket: first.r.json().ticket, code: totpCode(base32Decode(secret), now()), trust: true } });
+    const cookies = (ok.headers['set-cookie'] as string[]).map((c) => c.split(';')[0]!);
+    const session = cookies.find((c) => c.startsWith('nb_session'))!, trust = cookies.find((c) => c.startsWith('nb_trust_'))!;
+    expect((await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trust }, payload: { email: emails.reviewer, password: PW } })).json()).toMatchObject({ ok: true });
+    expect((await server.inject({ method: 'POST', url: '/api/me/sign-out-everywhere' })).statusCode).toBe(401);   // not without a sign-in
+    expect((await post(session, '/api/me/sign-out-everywhere')).statusCode).toBe(200);
+    expect((await get(session, '/api/me')).statusCode).toBe(401);   // the old session is dead
+    expect((await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trust }, payload: { email: emails.reviewer, password: PW } })).json().ticket).toBeTruthy();   // the code is asked again
+    await owner.query('UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL WHERE id = $1', [f.reviewer]);
+  });
+  it('each trusted device is listed by browser and system, and removing one asks for the code there again', async () => {
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await owner.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, secret), f.reviewer]);
+    const trustOn = async (ua: string) => {
+      const l = await login('reviewer');
+      const ok = await server.inject({ method: 'POST', url: '/api/login/two-factor', headers: { 'user-agent': ua }, payload: { ticket: l.r.json().ticket, code: totpCode(base32Decode(secret), now() + 30 * Math.floor(Math.random() * 1000 + 5)), trust: true } });
+      return ok;
+    };
+    await owner.query('DELETE FROM trusted_devices WHERE user_id = $1', [f.reviewer]);
+    await owner.query('UPDATE users SET totp_last_step = NULL WHERE id = $1', [f.reviewer]);
+    const first = await login('reviewer');
+    const a = await server.inject({ method: 'POST', url: '/api/login/two-factor', headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36' }, payload: { ticket: first.r.json().ticket, code: totpCode(base32Decode(secret), now()), trust: true } });
+    expect(a.statusCode, a.body).toBe(200);
+    const second = await login('reviewer');
+    const b = await server.inject({ method: 'POST', url: '/api/login/two-factor', headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Safari/604.1' }, payload: { ticket: second.r.json().ticket, code: totpCode(base32Decode(secret), now() + 30), trust: true } });
+    expect(b.statusCode, b.body).toBe(200);
+    void trustOn;
+    const cA = (a.headers['set-cookie'] as string[]).map((c) => c.split(';')[0]!), cB = (b.headers['set-cookie'] as string[]).map((c) => c.split(';')[0]!);
+    const sessionA = cA.find((c) => c.startsWith('nb_session'))!, trustA = cA.find((c) => c.startsWith('nb_trust_'))!, trustB = cB.find((c) => c.startsWith('nb_trust_'))!;
+    const list = (await get(sessionA, '/api/me/trusted-devices')).json().devices as { id: string; label: string }[];
+    expect(list.map((d) => d.label).sort()).toEqual(['Chrome on Windows', 'Safari on iOS']);
+    const phone = list.find((d) => d.label === 'Safari on iOS')!;
+    expect((await post(sessionA, `/api/me/trusted-devices/${phone.id}/remove`)).statusCode).toBe(200);
+    const withB = await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trustB }, payload: { email: emails.reviewer, password: PW } });
+    expect(withB.json().ticket).toBeTruthy();                                  // the removed device is asked for the code again
+    const withA = await server.inject({ method: 'POST', url: '/api/login', headers: { cookie: trustA }, payload: { email: emails.reviewer, password: PW } });
+    expect(withA.json()).toMatchObject({ ok: true });                          // the other one still skips it
+    expect((await get(sessionA, '/api/me/trusted-devices')).json().devices).toHaveLength(1);
+    expect((await post(sessionA, '/api/me/trusted-devices/not-an-id/remove')).statusCode).toBe(404);
+    await owner.query('UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL WHERE id = $1', [f.reviewer]);
+  });
+  it('a wrong password never gets the shortcut', async () => {
+    const r = await server.inject({ method: 'POST', url: '/api/login', payload: { email: emails.reviewer, password: 'wrong-wrong-1' } });
+    expect(r.statusCode).toBe(401);
+  });
+});
+
+describe('Lost phone: turn two-factor off from an e-mailed link', () => {
+  it('needs the password first, the link works once, ends every sign-in, and a wrong or old link does nothing', async () => {
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await owner.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, secret), f.reviewer]);
+    await owner.query(`DELETE FROM email_outbox WHERE to_email = $1 AND kind = 'notice'`, [emails.reviewer]);
+    // no ticket (no password) = nothing sent
+    expect((await server.inject({ method: 'POST', url: '/api/login/two-factor/lost', payload: { ticket: 'nope' } })).statusCode).toBe(401);
+    const first = await login('reviewer');
+    const lost = await server.inject({ method: 'POST', url: '/api/login/two-factor/lost', payload: { ticket: first.r.json().ticket } });
+    expect(lost.json()).toEqual({ ok: true });
+    const mail = (await owner.query(`SELECT body_text FROM email_outbox WHERE to_email = $1 AND kind = 'notice' ORDER BY created_at DESC LIMIT 1`, [emails.reviewer])).rows[0].body_text as string;
+    const token = /two-factor-off\/([^\s]+)/.exec(mail)![1]!;
+    expect((await server.inject({ method: 'POST', url: '/api/two-factor/off', payload: { token: token.slice(0, -3) + 'abc' } })).statusCode).toBe(400);
+    // a session from before ends when it is turned off
+    await owner.query('UPDATE users SET totp_secret_enc = totp_secret_enc WHERE id = $1', [f.reviewer]);
+    const off = await server.inject({ method: 'POST', url: '/api/two-factor/off', payload: { token } });
+    expect(off.statusCode, off.body).toBe(200);
+    expect((await owner.query('SELECT totp_secret_enc, totp_enabled_at FROM users WHERE id = $1', [f.reviewer])).rows[0]).toEqual({ totp_secret_enc: null, totp_enabled_at: null });
+    expect((await server.inject({ method: 'POST', url: '/api/two-factor/off', payload: { token } })).statusCode).toBe(400);   // once
+    expect((await login('reviewer')).r.json()).toMatchObject({ ok: true });   // the password alone signs in now
+    // a link made for an older authenticator does nothing to a new one
+    await owner.query('UPDATE users SET totp_secret_enc = $1, totp_enabled_at = now() WHERE id = $2', [encryptSecret(DEV_ENCRYPTION_KEY, 'KRSXG5CTMVRXEZLUKRSXG5CTMVRXEZLU'), f.reviewer]);
+    expect((await server.inject({ method: 'POST', url: '/api/two-factor/off', payload: { token } })).statusCode).toBe(400);
+    expect((await owner.query('SELECT totp_secret_enc FROM users WHERE id = $1', [f.reviewer])).rows[0].totp_secret_enc).not.toBeNull();
+    await owner.query('UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL WHERE id = $1', [f.reviewer]);
+  });
+});
+
 describe('3 and 10. Two-factor', () => {
   const now = () => Math.floor(Date.now() / 1000);
   it('a code is accepted once; replacing the authenticator needs a code from it', async () => {

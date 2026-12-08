@@ -6,30 +6,40 @@
 @font-face { font-family: "Nusuh Rounded"; src: url("/fonts/baloo-arabic.woff2") format("woff2");
   font-weight: 400 900; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
 
-/* Teal and white, left sidebar, top bar; light and dark (from prototype/nusuhbooks.html). */
+/* The design system (from the design canvas): Manrope for Latin, IBM Plex Sans Arabic for Arabic; a dark-teal sidebar, soft rounded cards,
+   one teal accent, amber for focus. Both typefaces are SIL Open Font License 1.1 and are served from this site. */
+@font-face { font-family: "Manrope"; src: url("/fonts/manrope-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/plex-arabic-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/plex-arabic-500.woff2") format("woff2"); font-weight: 500; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/plex-arabic-600.woff2") format("woff2"); font-weight: 600; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: "IBM Plex Sans Arabic"; src: url("/fonts/plex-arabic-700.woff2") format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF; }
+
 :root {
-  --bg: #f5f7f9; --card: #fff; --ink: #14213d; --mut: #5b6b7b; --teal: #0f766e; --tealbg: #e1f2f0;
-  --line: #e2e8ee; --bad: #b42318; --badbg: #fbdcdc; --warn: #5c4400; --warnbg: #fdf0c8; --good: #0f5132; --goodbg: #d7f0e2;
+  --bg: #eef4f3; --card: #ffffff; --soft: #f1f6f5; --ink: #0b1f2a; --mut: #3f5560; --ink3: #566b76; --teal: #0f766e; --tealbg: rgba(15, 118, 110, .10);
+  --line: #dce6e5; --rule: #b5c8c7; --bad: #b42318; --badbg: rgba(180, 35, 24, .10); --warn: #7a4b00; --warnbg: rgba(245, 185, 66, .24); --good: #0f6b45; --goodbg: rgba(15, 107, 69, .12);
   --ch1: #257de0; --ch2: #f47230; --ch3: #00b894; --ch4: #f2a600;
-  --onteal: #fff; --amber: #f2b33d; --brandbar: #9fcac5;
+  --onteal: #fff; --amber: #f5b942; --brandbar: #9fcac5;
+  --side1: #06222b; --side2: #0b4f4c; --side3: #0b5c56; --radius: 20px; --shadow: 0 1px 2px rgba(6, 34, 43, .05), 0 8px 24px rgba(6, 34, 43, .06);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d1a1a; --card: #152727; --ink: #e3f1f0; --mut: #8fb0ae; --teal: #35b9bb; --tealbg: #1b3a3a; --amber: #f5c05a; --brandbar: #2e6f6a;
+    --bg: #0a141a; --card: #111f27; --soft: #182b35; --ink: #f2f7f7; --mut: #b7cbcf; --ink3: #8fa8ae; --teal: #5eead4; --tealbg: rgba(94, 234, 212, .14); --amber: #f5b942; --brandbar: #2e6f6a;
     --ch1: #338ced; --ch2: #e76624; --ch3: #00a888; --ch4: #d28e05;
-    --line: #254242; --bad: #ff8a80; --badbg: #4a1f1f; --warn: #f5d58a; --warnbg: #3d3417; --good: #9be3bb; --goodbg: #17392a;
-    --onteal: #062b2b; color-scheme: dark;
+    --line: #213744; --rule: #37535f; --bad: #fca5a5; --badbg: rgba(252, 165, 165, .14); --warn: #f5b942; --warnbg: rgba(245, 185, 66, .16); --good: #6ee7b7; --goodbg: rgba(110, 231, 183, .14);
+    --onteal: #06222b; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25); color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0d1a1a; --card: #152727; --ink: #e3f1f0; --mut: #8fb0ae; --teal: #35b9bb; --tealbg: #1b3a3a; --amber: #f5c05a; --brandbar: #2e6f6a;
-  --ch1: #338ced; --ch2: #e76624; --ch3: #00a888; --ch4: #d28e05; --line: #254242; --bad: #ff8a80; --badbg: #4a1f1f; --warn: #f5d58a; --warnbg: #3d3417; --good: #9be3bb; --goodbg: #17392a;
-  --onteal: #062b2b; color-scheme: dark;
+  --bg: #0a141a; --card: #111f27; --soft: #182b35; --ink: #f2f7f7; --mut: #b7cbcf; --ink3: #8fa8ae; --teal: #5eead4; --tealbg: rgba(94, 234, 212, .14); --amber: #f5b942; --brandbar: #2e6f6a;
+  --ch1: #338ced; --ch2: #e76624; --ch3: #00a888; --ch4: #d28e05; --line: #213744; --rule: #37535f; --bad: #fca5a5; --badbg: rgba(252, 165, 165, .14); --warn: #f5b942; --warnbg: rgba(245, 185, 66, .16); --good: #6ee7b7; --goodbg: rgba(110, 231, 183, .14);
+  --onteal: #06222b; --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25); color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 "Manrope", "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif; font-variant-numeric: tabular-nums; }
+button, input, select, textarea { font-family: inherit; }
 .app { display: flex; min-height: 100vh; }
 nav.side { width: 220px; background: var(--card); border-inline-end: 1px solid var(--line); padding: 14px 10px; flex: none;
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; }
@@ -1229,3 +1239,43 @@ table.doclines input.dl-unit { margin-top: 4px; font-size: .9em; width: 100%; }
 .list-summary { margin: 0 0 8px; }
 .empty { text-align: center; padding: 24px 8px; }
 .empty .b { margin-top: 8px; }
+
+/* ───────── Design system layer: dark-teal sidebar, soft cards, one teal accent, amber focus ───────── */
+nav.side { background: linear-gradient(180deg, var(--side1) 0%, var(--side2) 62%, var(--side3) 100%); border-inline-end: 0; color: #e6f2f1; width: 236px; padding: 18px 12px; }
+nav.side .brand b, nav.side .brand-words b { color: #fff; }
+nav.side .brand span { color: #9fcac5; }
+nav.side button { color: #e6f2f1; border-radius: 12px; transition: background .15s, transform .15s; }
+nav.side button:hover { background: rgba(255,255,255,.10); }
+nav.side button.on { background: rgba(255,255,255,.16); color: #fff; box-shadow: inset 3px 0 0 var(--amber); }
+[dir="rtl"] nav.side button.on { box-shadow: inset -3px 0 0 var(--amber); }
+nav.side .subnav button.on { background: rgba(255,255,255,.12); color: #fff; }
+nav.side .soon, nav.side .side-group, nav.side .subnav .subcap, nav.side .side-me .who span { color: #9fcac5; }
+nav.side .side-user { border-top-color: rgba(255,255,255,.16); }
+nav.side .side-me .avatar { background: rgba(255,255,255,.16); color: #fff; }
+nav.side .side-me button.signout { color: #cfe6e3; }
+nav.side .side-me button.signout:hover { color: #fecaca; background: rgba(252,165,165,.16); }
+nav.side button.qs-open { border-color: rgba(255,255,255,.22); color: #cfe6e3; background: rgba(255,255,255,.06); }
+nav.side button.qs-open:hover { color: #fff; background: rgba(255,255,255,.12); }
+nav.side button.side-extra { border-top-color: rgba(255,255,255,.16); color: #cfe6e3; }
+nav.side .side-user button.security-link { color: #9fe8de; }
+nav.side .side-menu, .side-menu { background: var(--card); color: var(--ink); }
+nav.side .side-menu button { color: var(--ink); }
+nav.side .side-menu button:hover { background: var(--tealbg); }
+.app.sheet-open nav.side { background: linear-gradient(180deg, var(--side1) 0%, var(--side2) 100%); }
+@media (max-width: 760px) { nav.side { width: 100%; padding: 8px; } }
+
+.card { border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; border-color: var(--line); }
+.card.inset { box-shadow: none; }
+.top h1 { font-size: 24px; letter-spacing: -.01em; font-weight: 800; }
+h1, h2, h3 { letter-spacing: -.01em; }
+input, select, textarea, button.b { border-radius: 12px; padding: 9px 12px; transition: border-color .15s, box-shadow .15s, background .15s, transform .15s; }
+input:focus, select:focus, textarea:focus { outline: 0; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(245,185,66,.35); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+button.b:hover:not(:disabled) { transform: translateY(-1px); }
+button.p { box-shadow: 0 6px 16px rgba(15,118,110,.28); }
+button.p:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+button.tile, .card button.tile { border-radius: var(--radius); }
+button.tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+th { font-size: 13px; font-weight: 700; color: var(--ink3); }
+tbody tr:hover td { background: var(--soft); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

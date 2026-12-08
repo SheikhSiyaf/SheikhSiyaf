@@ -718,6 +718,7 @@ describe('Remove a customer and see a password', () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM users WHERE firm_id = $1`, [id])).rows[0].n).toBe(0);
     expect((await db.query(`SELECT count(*)::int AS n FROM erasure_log WHERE firm_id = $1`, [id])).rows[0].n).toBe(1);
     expect((await db.query(`SELECT count(*)::int AS n FROM firms WHERE id <> $1`, [id])).rows[0].n).toBe(others);
+    for (let i = 0; i < 40 && (await p.locator('table').innerText()).includes(name); i++) await new Promise((r) => setTimeout(r, 250));   // the list reloads just after the message
     expect(await p.locator('table').innerText()).not.toContain(name);
     expect((await db.query(`SELECT count(*)::int AS n FROM pg_trigger WHERE tgenabled = 'D' AND NOT tgisinternal`)).rows[0].n).toBe(0);
   });

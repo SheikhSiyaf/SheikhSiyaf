@@ -1043,3 +1043,33 @@ An account can sit under a parent account of the same type, up to three levels. 
 
 ## 0125 document_discounts
 `document_lines` gains `discount_pct`, `discount_amount` (the line's own discount) and `doc_discount` (its share of the document discount); `documents` gains `discount_pct` and `discount_amount`. The line check becomes net = round(quantity x price, 2) - discount_amount - doc_discount, never below zero. A line in another currency cannot carry a discount. No existing row changes (all discounts default to zero).
+
+## 0126 signup_account_first
+
+| Change | Why |
+|---|---|
+| `signup_requests`: `company_name`, `country`, `city` may be empty; new column `confirmed_at`. New functions `signup_confirm` (the e-mail link proves the address; creates nothing; safe to repeat), `signup_set_company` (the company step: checks the registration number against trials, companies and other pending requests) | Sign-up asks only name, e-mail and password first; the company comes after the e-mail is confirmed, and the 15-day trial starts when the company exists. |
+| `signup_cleanup` also removes unfinished requests after a week | Nobody is left with an empty account. |
+| No change to row-level security, journal entries or the audit trigger | |
+
+## 0127 two_factor_lost_phone
+
+| Change | Why |
+|---|---|
+| New functions `two_factor_stamp` (pure), `two_factor_lost_info` and `two_factor_turn_off` (server only, SECURITY DEFINER) | "I lost my phone": an e-mailed link turns two-factor off. The link carries a stamp of the current authenticator, so it works once and stops working if the authenticator was replaced. Clearing the secret ends every sign-in. |
+| No change to row-level security, journal entries or the audit trigger | |
+
+## 0128 trusted_devices_epoch
+
+| Change | Why |
+|---|---|
+| New column `users.trust_epoch` (integer, default 1); new functions `trust_epoch_of` (server only) and `sign_out_everywhere` (the signed-in person) | "Sign out of all devices" raises the counter, which ends every trusted device and every sign-in at once. |
+| No change to row-level security, journal entries or the audit trigger | |
+
+## 0129 trusted_devices_list
+
+| Change | Why |
+|---|---|
+| New table `trusted_devices` (user, label such as "Chrome on Windows", created, last used, expires) with row-level security enabled and no policy and no grant: only the functions below read or write it | "Trust this device for 30 days" leaves a row so Settings can list each device and remove one. |
+| New functions `trusted_device_add`, `trusted_device_ok` (server only) and `my_trusted_devices`, `remove_my_trusted_device` (the signed-in person, only their own rows); `sign_out_everywhere` also deletes the rows | A removed or expired device is asked for the code again at once. |
+| No change to row-level security on any existing table, journal entries or the audit trigger | |

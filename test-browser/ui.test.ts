@@ -3323,3 +3323,56 @@ describe('Restaurant POS import', () => {
     expect((await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1 AND receipt_ref = $2`, [company, `T${stamp}-1`])).rows[0].n).toBe(1);
   });
 });
+
+// A new client brings its own data in without any help: Excel/CSV files through Import data, every row checked before anything is saved.
+describe('Client self-service data import', () => {
+  const upload = async (name: string, csv: string) => {
+    await page.locator('#imp-file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#imp-preview').waitFor({ timeout: 15000 });
+  };
+  it('imports customers and items from the lists, and past invoices from Import data, checking each row and skipping a second upload', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const stamp = Date.now();
+    // Customers, started from the button on the Customers list.
+    await page.goto(`${BASE}/c/${company}/Sales/customers`, { waitUntil: 'networkidle' });
+    await page.locator('#import-contacts').click();
+    await page.locator('#imp-file').waitFor({ state: 'attached', timeout: 15000 });
+    const cust = `Import Customer ${stamp}`;
+    await upload('customers.csv', `Name *,VAT number,City\n${cust},,Riyadh\n,,Jeddah\n`);
+    expect(await page.locator('#imp-preview').innerText()).toMatch(/1[\s\S]*(added|new|Will be)/i);
+    await screenshotTo(page, 'import-customers-preview');
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2 AND is_customer`, [company, cust])).rows[0].n).toBe(1);
+    // The same file again adds nothing.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/customers`, { waitUntil: 'networkidle' });
+    await upload('customers.csv', `Name *,VAT number,City\n${cust},,Riyadh\n`);
+    expect(await page.locator('#imp-run').isDisabled()).toBe(true);
+    // Items.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/items`, { waitUntil: 'networkidle' });
+    await upload('items.csv', `Code *,Name *,Unit,Sale price\nIMP-${stamp},Imported item ${stamp},pcs,12.50\n`);
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM items WHERE company_id = $1 AND sku = $2`, [company, `IMP-${stamp}`])).rows[0].n).toBe(1);
+    // Past invoices need the migration to be open; they keep their own number and date and post to the books.
+    await page.goto(`${BASE}/c/${company}/Ledger/go-live`, { waitUntil: 'networkidle' });
+    if (await page.locator('#golive-start').count()) {
+      await page.locator('#golive-date').fill('2027-01-01');
+      await page.locator('#golive-start').click();
+      await waitForText(page, 'Migration in progress');
+    }
+    const gl = (await db.query('SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1', [company])).rows[0];
+    expect(gl.status).toBe('migrating');
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/history-invoices`, { waitUntil: 'networkidle' });
+    const num = `OLD-${stamp}`;
+    await upload('invoices.csv', `Customer *,Invoice number *,Issue date *,Due date,Amount before VAT *,VAT,Revenue account code *\n${cust},${num},2025-06-15,2025-07-15,1000.00,150.00,4000\n${cust},${num}-X,2025-06-15,,500.00,0,9999\n`);
+    expect(await page.locator('#imp-preview').innerText()).toMatch(/error|left out|problem|not/i);
+    await screenshotTo(page, 'import-history-preview');
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    const d = (await db.query(`SELECT d.type, d.number, d.issue_date::text AS issued, d.is_history FROM documents d WHERE d.company_id = $1 AND d.number = $2`, [company, num])).rows;
+    expect(d).toEqual([{ type: 'invoice', number: num, issued: '2025-06-15', is_history: true }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND number = $2`, [company, `${num}-X`])).rows[0].n).toBe(0);
+  });
+});

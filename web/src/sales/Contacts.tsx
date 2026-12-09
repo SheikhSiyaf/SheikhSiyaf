@@ -54,7 +54,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
                     <td className="ltr small" data-label={t('contact.vatNumber')}>{c.vatNumber ?? '—'}</td>
                     <td className="ltr small" data-label={t('contact.phone')}>{c.phone ?? '—'}</td>
                     <td className="num ltr" data-label={t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}>
-                      {fmt(c.balanceDue ?? '0')} {toMinor(c.overdue ?? '0') > 0n && <span className="badge bad">{t('state.overdue')} {fmt(c.overdue)}</span>}
+                      {c.balanceDue === null ? '–' : fmt(c.balanceDue ?? '0')} {toMinor(c.overdue ?? '0') > 0n && <span className="badge bad">{t('state.overdue')} {fmt(c.overdue)}</span>}
                     </td>
                   </tr>
                 ))}

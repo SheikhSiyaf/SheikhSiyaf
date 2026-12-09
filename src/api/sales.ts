@@ -5,6 +5,7 @@ import { sendAfterIssue } from './einvoice.js';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
+import { contactFigures } from './permissions.js';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import { DOC_TYPES, type DocType, type Direction } from '../books/documents.js';
 import * as S from '../books/documentsService.js';
@@ -29,7 +30,13 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
 
   // ---------------------------------------------------------------- contacts
   app.get<{ Params: P; Querystring: { role?: string; q?: string } }>('/api/companies/:id/contacts', async (req) =>
-    inCompany(req, req.params.id, (db, c) => S.listContacts(db, c, (['supplier', 'employee', 'payee'] as const).find((r) => r === req.query.role) ?? 'customer', req.query.q ?? '')));
+    inCompany(req, req.params.id, async (db, c) => {
+      const kind = (['supplier', 'employee', 'payee'] as const).find((r) => r === req.query.role) ?? 'customer';
+      const rows = await S.listContacts(db, c, kind, req.query.q ?? '');
+      // What a person owes or is owed is a figure of the books: a role without that side (or without any books access) gets the names and no balance.
+      const may = await contactFigures(db, c);
+      return (kind === 'customer' ? may.customers : kind === 'employee' ? may.employees : may.suppliers) ? rows : rows.map((x) => ({ ...x, balanceDue: null, overdue: null }));
+    }));
   app.post<{ Params: P; Body: S.ContactInput }>('/api/companies/:id/contacts', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await S.saveContact(db, c, req.body ?? {}) })));
   app.get<{ Params: P }>('/api/contacts/:id', async (req) => as(req, (db) => S.getContact(db, uuidParam(req.params.id))));

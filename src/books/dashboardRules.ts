@@ -3,7 +3,7 @@
 // The words and the pictures live in the web app; the server sends figures only, from posted entries, by the same functions the
 // standard reports use, so a widget and its report can never disagree.
 import { accessTo, type AccessLevel } from './modules.js';
-import { amountsHidden, type Limits } from './roleLimits.js';
+import { amountsHidden, mayInvoice, type Limits } from './roleLimits.js';
 
 export type Size = 'small' | 'wide' | 'tall' | 'large';
 export const SIZES: Size[] = ['small', 'wide', 'tall', 'large'];
@@ -59,6 +59,8 @@ export function visibleWidgets(role: Role | null, companyModules: string[]): Wid
   return WIDGETS.filter((w) => {
     if (w.optional && !companyModules.includes(w.optional)) return false;
     if (w.modules && role && !w.modules.some((m) => rank[accessTo(role.permissions, m)] >= 1)) return false;
+    // The receivables cards are invoice-side figures: a role limited to quotations does not get them.
+    if (role && (w.key === 'receivables' || w.key === 'overdue_invoices') && !mayInvoice(role.limits)) return false;
     // Every figure card is an amount: a role with amounts hidden in the modules it reaches it through does not get the card.
     if (w.modules && role && w.key !== 'shortcuts' && amountsHidden(role.limits, w.modules.filter((m) => rank[accessTo(role.permissions, m)] >= 1))) return false;
     return true;

@@ -11,7 +11,7 @@ export interface Contact {
   id: string; isCustomer: boolean; isSupplier: boolean; name: string; nameAr: string | null; vatNumber: string | null; crNumber: string | null;
   email: string | null; phone: string | null; address: string | null; city: string | null; country: string | null;
   buildingNumber?: string | null; district?: string | null; postalCode?: string | null;
-  paymentTermsDays: number | null; status: string; balanceDue?: string; overdue?: string; isEmployee?: boolean;
+  paymentTermsDays: number | null; status: string; balanceDue?: string | null; overdue?: string | null; isEmployee?: boolean;
 }
 export interface DocRow {
   id: string; type: DocType; status: string; state: string; number: string | null; einvoiceFlag?: 'not_cleared' | 'rejected' | null; contactId: string; contactName: string; contactNameAr: string | null;

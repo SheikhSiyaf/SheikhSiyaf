@@ -1,13 +1,25 @@
 // Reads the first worksheet of an Excel (.xlsx) file into rows of text, in the browser or in Node,
 // without a third-party library. An .xlsx file is a zip of XML files; entries are stored or deflated.
-// Dates come out as Excel day numbers, which parseDate() in statement.ts understands.
+// A cell with a date format comes out as yyyy-mm-dd (Excel keeps it as a day number plus the format); other cells come out as written.
 
 const u16 = (b: Uint8Array, o: number) => b[o]! | (b[o + 1]! << 8);
 const u32 = (b: Uint8Array, o: number) => (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | (b[o + 3]! << 24)) >>> 0;
 
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/** The most a file may unpack to. A small zip can be written to unpack to gigabytes (a "zip bomb"); reading stops as soon as the limit is passed. */
+export const MAX_UNPACKED = 64 * 1024 * 1024;
+async function inflateRaw(data: Uint8Array, budget: { left: number }): Promise<Uint8Array> {
+  const reader = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const parts: Uint8Array[] = []; let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length; budget.left -= value.length;
+    if (budget.left < 0) { await reader.cancel(); throw new Error('file too large'); }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size); let at = 0;
+  for (const c of parts) { out.set(c, at); at += c.length; }
+  return out;
 }
 
 /** The files in a zip, by name. */
@@ -19,6 +31,8 @@ export async function unzip(b: Uint8Array): Promise<Map<string, Uint8Array>> {
   let p = u32(b, eocd + 16);
   const out = new Map<string, Uint8Array>();
   const dec = new TextDecoder();
+  const budget = { left: MAX_UNPACKED };
+  if (count > 5000) throw new Error('too many files');
   for (let n = 0; n < count; n++) {
     if (u32(b, p) !== 0x02014b50) throw new Error('bad zip directory');
     const method = u16(b, p + 10), size = u32(b, p + 20), nameLen = u16(b, p + 28), extraLen = u16(b, p + 30), commentLen = u16(b, p + 32);
@@ -27,7 +41,7 @@ export async function unzip(b: Uint8Array): Promise<Map<string, Uint8Array>> {
     const start = local + 30 + u16(b, local + 26) + u16(b, local + 28);
     const raw = b.subarray(start, start + size);
     if (method === 0) out.set(name, raw);
-    else if (method === 8) out.set(name, await inflateRaw(raw));
+    else if (method === 8) out.set(name, await inflateRaw(raw, budget));
     p += 46 + nameLen + extraLen + commentLen;
   }
   return out;

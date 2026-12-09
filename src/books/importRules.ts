@@ -155,15 +155,52 @@ const norm = (s: string) => s.toLowerCase().replace(/\*/g, '').replace(/[()\s_.:
 export const latin = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 
 /** The template: the header row (English, or Arabic) and one example row. Excel opens it with the right letters (UTF-8 BOM). */
+/** A cell for a CSV the client will open in Excel: a value that starts like a formula (= + - @) is not left to run as one. Plain numbers and phone numbers are kept as they are. */
+export function csvSafe(v: string): string {
+  const x = /^[=+\-@\t\r]/.test(v) && !/^[+-]?[\d\s.,()+-]+$/.test(v) ? `'${v}` : v;
+  return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+}
+
 export function template(kind: ImportKind, lang: 'en' | 'ar' = 'en'): string {
   const cols = COLUMNS[kind];
   const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
   return `﻿${cols.map((c) => cell(`${lang === 'ar' ? c.ar : c.en}${c.required ? ' *' : ''}`)).join(',')}\n${cols.map((c) => cell(c.example)).join(',')}\n`;
 }
 
-export interface Mapped { header: number; columns: { index: number; key: string | null; title: string }[]; missing: string[]; records: { line: number; values: Record<string, string> }[] }
+export type DateOrder = 'dmy' | 'mdy';
+export interface DateNote { order: DateOrder; ambiguous: boolean; changed: number }
+const isDateKey = (k: string) => /(^|[a-z])date$/i.test(k);
+const SLASHED = /^(\d{1,4})[\/.\-](\d{1,2})[\/.\-](\d{1,4})$/;
+const real = (y: number, m: number, d: number) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
+const iso = (y: number, m: number, d: number) => `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+/** Dates written as 05/06/2025 or 2025/6/5 become yyyy-mm-dd. A column that shows a first part above 12 is day-first, a second part above 12 is month-first;
+ *  a column that cannot tell uses the order given (day first by default, as written in Saudi Arabia) and says so. Anything that is not a real date is left as it is, to be reported. */
+export function normaliseDates(records: { line: number; values: Record<string, string> }[], order: DateOrder = 'dmy'): DateNote | null {
+  let changed = 0, ambiguous = false, used: DateOrder | null = null;
+  const keys = new Set(records.flatMap((r) => Object.keys(r.values)).filter(isDateKey));
+  for (const key of keys) {
+    const parts = records.map((r) => SLASHED.exec((r.values[key] ?? '').trim())).filter((m): m is RegExpExecArray => Boolean(m) && m![1]!.length !== 4 && m![3]!.length === 4);
+    const dayFirst = parts.some((m) => +m[1]! > 12), monthFirst = parts.some((m) => +m[2]! > 12);
+    const colOrder: DateOrder | null = dayFirst && !monthFirst ? 'dmy' : monthFirst && !dayFirst ? 'mdy' : dayFirst && monthFirst ? null : order;
+    if (parts.length && !dayFirst && !monthFirst) ambiguous = true;
+    for (const r of records) {
+      const m = SLASHED.exec((r.values[key] ?? '').trim());
+      if (!m) continue;
+      let out: string | null = null;
+      if (m[1]!.length === 4) out = real(+m[1]!, +m[2]!, +m[3]!) ? iso(+m[1]!, +m[2]!, +m[3]!) : null;
+      else if (m[3]!.length === 4 && colOrder) {
+        const [d, mo] = colOrder === 'dmy' ? [+m[1]!, +m[2]!] : [+m[2]!, +m[1]!];
+        out = real(+m[3]!, mo, d) ? iso(+m[3]!, mo, d) : null;
+      }
+      if (out && out !== r.values[key]) { r.values[key] = out; changed++; if (m[1]!.length !== 4) used = colOrder; }
+    }
+  }
+  return changed ? { order: used ?? order, ambiguous, changed } : null;
+}
+
+export interface Mapped { header: number; columns: { index: number; key: string | null; title: string }[]; missing: string[]; records: { line: number; values: Record<string, string> }[]; dates?: DateNote | null }
 /** Finds the header row (the first row naming a required column) and reads every row after it. */
-export function mapRows(kind: ImportKind, rows: string[][]): Mapped {
+export function mapRows(kind: ImportKind, rows: string[][], dateOrder: DateOrder = 'dmy'): Mapped {
   const cols = COLUMNS[kind];
   const names = new Map<string, string>();
   for (const c of cols) for (const n of [c.key, c.en, c.ar, ...(c.aliases ?? [])]) if (!names.has(norm(n))) names.set(norm(n), c.key);
@@ -181,7 +218,7 @@ export function mapRows(kind: ImportKind, rows: string[][]): Mapped {
     for (const c of columns) if (c.key) values[c.key] = latin(String(r[c.index] ?? '').trim());
     return { line: header + i + 2, values };
   }).filter((x) => Object.values(x.values).some((v) => v !== ''));
-  return { header, columns, missing, records };
+  return { header, columns, missing, records, dates: normaliseDates(records, dateOrder) };
 }
 
 /** An amount as written in a spreadsheet: commas, spaces, brackets for negatives; at most 2 decimals. Returns minor units. */
@@ -199,8 +236,12 @@ export function amount(raw: string): bigint | null {
 const yes = (v: string) => /^(y|yes|true|1|نعم)$/i.test(v.trim());
 
 /** Problems a row has on its own (keys of plain-language messages). */
+/** The longest a single cell may be. A real name, address or note is far shorter; anything longer is a pasted mistake or an attack on the page. */
+export const MAX_CELL = 300;
+
 export function rowProblems(kind: ImportKind, v: Record<string, string>, country: string): string[] {
   const out: string[] = [];
+  if (Object.values(v).some((x) => x.length > MAX_CELL)) out.push('imp.p.tooLong');
   if (kind === 'customers' || kind === 'suppliers') {
     if (!v.name) out.push('imp.p.name');
     const c = (v.country || country).toUpperCase();

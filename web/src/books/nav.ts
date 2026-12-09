@@ -39,7 +39,7 @@ export const NAV: Module[] = [
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), h('staff-costs'), h('saudization')])] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
   { key: 'Journal', subs: [s('entries'), q('new'), h('periods'), h('year-end')] },
-  { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), h('import-data'), DEMO ? h('go-live') : s('go-live')] },
+  { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), s('import-data'), DEMO ? h('go-live') : s('go-live')] },
   { key: 'Ownership', subs: [s('owners'), s('owner-movements'), s('equity-statement')] },
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
     h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), { ...h('manpower-reports'), needs: 'Manpower' }, h('vat-summary'), s('vat-return')] },

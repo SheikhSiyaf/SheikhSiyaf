@@ -3608,5 +3608,27 @@ describe('Client self-service data import', () => {
     const d = (await db.query(`SELECT d.type, d.number, d.issue_date::text AS issued, d.is_history FROM documents d WHERE d.company_id = $1 AND d.number = $2`, [company, num])).rows;
     expect(d).toEqual([{ type: 'invoice', number: num, issued: '2025-06-15', is_history: true }]);
     expect(await count(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND number = $2`, [company, `${num}-X`])).toBe(0);
+    // Invoices still owed, from the Import button on the Invoices list. Dates written day/month/year are read, and the page says so.
+    await page.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
+    await page.locator('#import-docs').click();
+    await page.locator('#imp-file').waitFor({ state: 'attached', timeout: 15000 });
+    const open = `OPEN-${stamp}`;
+    const recent = new Date(Date.now() - 2 * 86400000), dmy = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    await upload('open.csv', `Customer *,Invoice number *,Issue date *,Due date,Amount still owed *\n${cust},${open},${dmy(recent)},${dmy(new Date(Date.now() + 28 * 86400000))},1150.00\n`);
+    await page.locator('#imp-dates').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-dates').innerText()).toContain('day / month / year');
+    await screenshotTo(page, 'import-dates-note');
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT issue_date::text AS d FROM documents WHERE company_id = $1 AND number = $2`, [company, open])).rows).toEqual([{ d: recent.toISOString().slice(0, 10) }]);
+    // The Import data page is in the Ledger menu, and a double click on Import adds nothing twice.
+    await page.goto(`${BASE}/c/${company}/Ledger/chart-of-accounts`, { waitUntil: 'networkidle' });
+    await waitForText(page, 'Import data');
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/customers`, { waitUntil: 'networkidle' });
+    const twice = `Twice ${stamp}`;
+    await upload('twice.csv', `Name *,City\n${twice},Riyadh\n`);
+    await page.locator('#imp-run').dblclick();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, twice])).toBe(1);
   });
 });

@@ -8,14 +8,14 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
-import { COLUMNS, IMPORT_KINDS, mapRows, template, type ImportKind } from '../../../src/books/importRules.ts';
+import { COLUMNS, IMPORT_KINDS, csvSafe, mapRows, template, type DateNote, type DateOrder, type ImportKind } from '../../../src/books/importRules.ts';
 import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { readDocx } from '../../../src/bank/docx.ts';
 
 interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
 interface Preview { missing: string[]; rows: PreviewRow[]; counts: { new: number; exists: number; error: number };
-  opening: { debit: string; credit: string; difference: string; date: string | null; problems: string[]; warnings: string[] } | null }
+  opening: { debit: string; credit: string; difference: string; date: string | null; problems: string[]; warnings: string[] } | null; dates?: DateNote | null }
 const TONE = { new: 'good', exists: '', error: 'bad' } as const;
 const WHERE: Record<ImportKind, [string, string]> = { customers: ['Sales', 'customers'], suppliers: ['Purchases', 'suppliers'], items: ['Inventory', 'items'],
   accounts: ['Ledger', 'chart-of-accounts'], opening: ['Reports', 'trial-balance'],
@@ -30,7 +30,7 @@ function save(name: string, text: string, type: string) {
 
 type Step = 'pick' | 'match' | 'fix' | 'review' | 'check';
 interface Health { checks: { key: string; ok: boolean; count: number; examples: string[]; where?: [string, string] }[] }
-const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const MAX_FILE = 15 * 1024 * 1024;   // a spreadsheet of 5,000 rows is well under 1 MB; a bigger file is not one
 
 /** One row with a problem: what is wrong, and the fields to correct right here. */
 function FixRow({ row, kind, onSave, onSkip, busy }: { row: PreviewRow; kind: ImportKind; onSave: (v: Record<string, string>) => void; onSkip: () => void; busy: boolean }) {
@@ -63,6 +63,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [fixAt, setFixAt] = useState(0);
   const [date, setDate] = useState(`${new Date().getFullYear()}-01-01`);
   const [toEquity, setToEquity] = useState(false);
+  const [dateOrder, setDateOrder] = useState<DateOrder>('dmy');
   const [p, setP] = useState<Preview>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -73,8 +74,8 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [consent, setConsent] = useState(false);
   const mapped = useMemo(() => (file && kind ? mapRows(kind, file.rows) : null), [file, kind]);
   const h = mapped && mapped.header >= 0 ? mapped.header : 0;
-  const body = (rows: string[][], o: { date?: string; eq?: boolean } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity });
-  const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean } = {}): Promise<Preview | undefined> => {
+  const body = (rows: string[][], o: { date?: string; eq?: boolean; order?: DateOrder } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity, dateOrder: o.order ?? dateOrder });
+  const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean; order?: DateOrder } = {}): Promise<Preview | undefined> => {
     setBusy(true); setErr(undefined); setDone(undefined);
     try { const r = await api<Preview>(`/api/companies/${books.company.id}/import/${k}/preview`, { body: body(rows, o) }); setP(r); return r; }
     catch (e) { setErr(errorText(t, has, e)); return undefined; } finally { setBusy(false); }
@@ -89,6 +90,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const pick = async (f: File | undefined) => {
     if (!f) return;
     setErr(undefined); setP(undefined); setDone(undefined); setHealth(undefined);
+    if (f.size > MAX_FILE) { setErr(t('imp.w.tooBig')); return; }
     try {
       const name = f.name.toLowerCase();
       let rows: string[][];
@@ -155,7 +157,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const downloadSkipped = () => {
     const head = [t('imp.line'), ...cols.map((c) => (lang === 'ar' ? c.ar : c.en)), t('imp.what')];
     const lines = errors.map((r) => [String(r.line), ...cols.map((c) => r.values[c.key] ?? ''), r.problems.map((x) => t(x as Key)).join(' · ')]);
-    save(`nusuh-${kind}-skipped-rows.csv`, '﻿' + [head, ...lines].map((r) => r.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+    save(`nusuh-${kind}-skipped-rows.csv`, '﻿' + [head, ...lines].map((r) => r.map(csvSafe).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
   };
   const steps: [Step, string][] = [['pick', t('imp.w.s1')], ['match', t('imp.w.s2')], ['fix', t('imp.w.s3')], ['review', t('imp.w.s4')], ['check', t('imp.w.s5')]];
   return (
@@ -234,6 +236,10 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
             {kind !== 'opening' && <span className="badge">{t('imp.c.exists', { n: p.counts.exists })}</span>}
             <span className={`badge ${p.counts.error ? 'bad' : ''}`}>{t('imp.c.error', { n: p.counts.error })}</span>
           </div>
+          {p.dates && <div className="notice" id="imp-dates">{t('imp.w.datesRead', { order: t(p.dates.order === 'dmy' ? 'imp.w.dayFirst' : 'imp.w.monthFirst') })}
+            {p.dates.ambiguous && <> <label className="small">{t('imp.w.dateSwitch')} <select id="imp-date-order" value={dateOrder} disabled={busy} onChange={(e) => { const o = e.target.value as DateOrder; setDateOrder(o); if (file) void check(file.rows, kind, { order: o }); }}>
+              <option value="dmy">{t('imp.w.dayFirst')}</option><option value="mdy">{t('imp.w.monthFirst')}</option></select></label></>}
+          </div>}
           {p.opening && <div className={`notice ${p.opening.problems.length ? 'warn' : ''}`}>
             {t('imp.totals', { debit: fmt(p.opening.debit), credit: fmt(p.opening.credit), diff: fmt(p.opening.difference) })}
             {[...p.opening.problems, ...p.opening.warnings].map((x) => <div key={x} className="small">• {t(x as Key)}</div>)}

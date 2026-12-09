@@ -332,6 +332,8 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
       if ((sub === 'customers' || sub === 'suppliers') && item === 'import') return <ImportData key={sub} books={books} initial={sub} only />;
+      // Past and open invoices and bills: the same import, started from the list, with every kind one tap away (past documents need the migration open).
+      if ((sub === 'invoices' || sub === 'bills') && item === 'import') return <ImportData key={sub} books={books} initial={sub === 'invoices' ? 'open-invoices' : 'open-bills'} />;
       if (sub === 'customers' || sub === 'suppliers') {
         return item ? <ContactPage key={item} books={books} side={side} id={item} /> : <ContactList books={books} side={side} />;
       }

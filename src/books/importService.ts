@@ -16,7 +16,7 @@ import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, 
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
-export interface Options { date?: string; balanceToEquity?: boolean }
+export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown }
 export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
 
 export function kindOf(v: unknown): ImportKind {
@@ -28,7 +28,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
   const cells = (rows as unknown[][]).map((r) => r.map((c) => (c == null ? '' : String(c))));
   if (cells.length > MAX_ROWS + 20) bad(`Import up to ${MAX_ROWS} rows at a time.`, 'err.importTooMany');
   const co = (await db.query('SELECT country, currency FROM companies WHERE id = $1', [companyId])).rows[0] ?? bad('Not found.', 'err.notFound');
-  const m = mapRows(kind, cells);
+  const m = mapRows(kind, cells, o.dateOrder === 'mdy' ? 'mdy' : 'dmy');
   const out: PreviewRow[] = [];
   const seen = new Set<string>();
   const existing = await existingKeys(db, companyId, kind);
@@ -84,7 +84,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     if ((await db.query(`SELECT 1 FROM journal_entries WHERE company_id = $1 AND memo = 'Opening balances (imported)'`, [companyId])).rows[0]) warnings.push('imp.w.again');
     opening = { debit: fromMinor(dr), credit: fromMinor(cr), difference: fromMinor(dr - cr), date, problems, warnings };
   }
-  return { kind, columns: m.columns, missing: m.missing, rows: out, counts, opening };
+  return { kind, columns: m.columns, missing: m.missing, rows: out, counts, opening, dates: m.dates ?? null };
 }
 
 function keyOf(kind: ImportKind, v: Record<string, string>): string {
@@ -220,6 +220,9 @@ function historyProblems(h: HistoryContext, kind: ImportKind, v: Record<string, 
 const METHODS: Record<string, string> = { banktransfer: 'bank_transfer', cash: 'cash', cheque: 'cheque', check: 'cheque', card: 'card', other: 'other' };
 
 export async function run(db: Db, companyId: string, kind: ImportKind, rows: unknown, o: Options = {}) {
+  // One import of a kind at a time per company: the same file sent twice at once (a double click, two tabs) must not add everything twice.
+  // The lock lasts to the end of this request's transaction, so the second one waits, then sees what the first added and adds nothing.
+  await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`import:${companyId}:${kind}`]);
   const p = await preview(db, companyId, kind, rows, o);
   if (p.missing.length) bad('Some required columns are missing.', 'err.importColumns', p.missing);
   if (kind === 'opening') {

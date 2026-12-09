@@ -63,7 +63,7 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
 // ---------------------------------------------------------------- bulk import (rows read from the file in the browser)
 import * as Imp from '../books/importService.js';
 import * as Health from '../books/importHealth.js';
-type ImportBody = { rows?: unknown; date?: string; balanceToEquity?: boolean };
+type ImportBody = { rows?: unknown; date?: string; balanceToEquity?: boolean; dateOrder?: unknown };
 export function registerImportRoutes(app: FastifyInstance, { as }: Ctx) {
   const opts = { bodyLimit: 8 * 1024 * 1024 };
   app.post<{ Params: { id: string; kind: string }; Body: ImportBody }>('/api/companies/:id/import/:kind/preview', opts, async (req) => {

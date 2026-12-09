@@ -97,6 +97,26 @@ describe('tax documents', () => {
   });
 });
 
+describe('what a draft tax document shows before it is issued', () => {
+  it('today\'s date, not the day the draft was last saved, in the document and in the list; the due date moves the same way', async () => {
+    const id = await as(f.staff, (db) => S.saveDraft(db, f.a.id, { type: 'invoice', contactId: customer, issueDate: day(0), dueDate: day(30), lines: lines() }));
+    await owner.query(`UPDATE documents SET issue_date = '2026-03-10', due_date = '2026-04-09' WHERE id = $1`, [id]);   // a draft saved long ago
+    const shown = await as(f.partner, (db) => S.getDocument(db, id));
+    expect(shown.issueDate).toBe(day(0));
+    expect(shown.dueDate).toBe(shiftDue('2026-04-09', '2026-03-10', day(0)));
+    const inList = (await as(f.partner, (db) => S.listDocuments(db, f.a.id, 'invoice'))).find((r) => r.id === id)!;
+    expect([inList.issueDate, inList.dueDate]).toEqual([day(0), shiftDue('2026-04-09', '2026-03-10', day(0))]);
+    expect((await row(id)).issue).toBe('2026-03-10');   // only what is shown changes; the day is stamped when it is issued
+    await as(f.staff, (db) => S.issueDocument(db, id));
+    expect((await as(f.partner, (db) => S.getDocument(db, id))).issueDate).toBe(day(0));
+    expect((await row(id)).issue).toBe(day(0));
+  });
+  it('a draft supplier bill keeps its own date on screen', async () => {
+    const bill = await as(f.staff, (db) => S.saveDraft(db, f.a.id, { type: 'bill', contactId: supplier, issueDate: '2026-02-14', dueDate: '2026-03-14', reference: 'SUP-2', lines: [{ description: 'Goods', quantity: '1', unitPrice: '50.00', accountId: f.a.rent, vatCode: 'standard' as const }] }));
+    expect((await as(f.partner, (db) => S.getDocument(db, bill))).issueDate).toBe('2026-02-14');
+  });
+});
+
 describe('documents that keep their own dates', () => {
   it('a supplier bill keeps the date on the supplier\'s paper, even in the past', async () => {
     const id = await as(f.staff, async (db) => {

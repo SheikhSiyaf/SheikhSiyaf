@@ -10,7 +10,7 @@ import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
-  numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
+  numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, rateToTidy, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
   type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine, type VatCode,
 } from './documents.js';
 
@@ -19,6 +19,16 @@ const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notF
 const today = () => new Date().toISOString().slice(0, 10);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * A draft tax document (invoice, credit note, debit note) has no issue date of its own: the system stamps today's date,
+ * in the company's local time, at the moment it is issued. What the stored draft holds is only the day it was last saved,
+ * so screens and previews show today's date (and the due date moved the same way) instead of that old day.
+ */
+function shownDates<T extends { type: string; status: string; issueDate: string; dueDate: string | null }>(r: T, country: string): T {
+  if (r.status !== 'draft' || !isZatcaType(r.type) || historicalDatesAllowed()) return r;
+  const day = localNow(country).date;
+  return r.issueDate === day ? r : { ...r, issueDate: day, dueDate: shiftDue(r.dueDate, r.issueDate, day) };
+}
 async function companyInfo(db: Db, companyId: string) {
   const { rows } = await db.query(
     `SELECT id, currency, country, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
@@ -150,7 +160,7 @@ function currencyOf(given: string | null | undefined, companyCurrency: string): 
 function ratePart(given: string | null | undefined): bigint {
   if (!String(given ?? '').trim()) bad('Enter the exchange rate for this currency.', 'err.fxRate');
   try {
-    return rateToScaled(String(given));
+    return rateToTidy(String(given));   // kept as #.## (4 decimals under 1): the rounded rate is the one used and printed
   } catch {
     return bad('The exchange rate must be more than 0, with at most 8 decimals.', 'err.fxRate');
   }
@@ -455,7 +465,8 @@ export async function listDocuments(db: Db, companyId: string, type: DocType, f:
      ORDER BY (d.status = 'draft') DESC, d.issue_date DESC, d.created_at DESC LIMIT 500`,
     [companyId, type, (f.q ?? '').trim(), f.contactId || null]);
   const t = today();
-  return rows.map((r) => ({ ...r, state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
+  const country = (await companyInfo(db, companyId)).country as string;
+  return rows.map((r) => ({ ...shownDates(r, country), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
     || (f.status === 'unpaid' && ['unpaid', 'partly_paid', 'overdue'].includes(r.state)));
 }
 
@@ -505,7 +516,7 @@ export async function getDocument(db: Db, id: string) {
   const now = localNow(sellerRow?.country ?? 'SA');
   const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
-  return { ...d, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA'), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

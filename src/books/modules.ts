@@ -1,6 +1,6 @@
 // Industries and the optional modules they turn on. Core modules (Home, Sales, Purchases, Expenses, Bank,
 // Journal, Ledger, Reports, Review) are always on. Shared by the API, the web app and the demo build.
-export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manufacturing', 'other'] as const;
+export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manpower', 'manufacturing', 'other'] as const;
 export type Industry = (typeof INDUSTRIES)[number];
 export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Portal'] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
@@ -16,6 +16,7 @@ export const DEFAULT_MODULES: Record<Industry, OptionalModule[]> = {
   hospitality: ['Rooms', 'Restaurant', 'Assets', 'HRM', 'CRM'],
   services: ['Projects', 'Assets', 'HRM', 'CRM'],
   construction: ['Inventory', 'Projects', 'Assets', 'Rentals', 'HRM'],
+  manpower: ['Manpower', 'HRM', 'CRM', 'Assets'],
   manufacturing: ['Inventory', 'Assets', 'Projects', 'HRM', 'CRM'],
   other: ['Inventory', 'Assets', 'Projects', 'HRM', 'CRM'],
 };

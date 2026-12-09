@@ -1088,3 +1088,9 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `trusted_devices` (user, label such as "Chrome on Windows", created, last used, expires) with row-level security enabled and no policy and no grant: only the functions below read or write it | "Trust this device for 30 days" leaves a row so Settings can list each device and remove one. |
 | New functions `trusted_device_add`, `trusted_device_ok` (server only) and `my_trusted_devices`, `remove_my_trusted_device` (the signed-in person, only their own rows); `sign_out_everywhere` also deletes the rows | A removed or expired device is asked for the code again at once. |
 | No change to row-level security on any existing table, journal entries or the audit trigger | |
+
+## 0137 manpower_industry
+| Change | Why |
+|---|---|
+| `companies_industry_check` also allows `manpower` | Manpower rental is an industry of its own; its companies start with the Manpower, Human resources, CRM and Assets modules. |
+| No change to row-level security, journal entries or the audit trigger | |

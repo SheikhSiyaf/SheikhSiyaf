@@ -28,6 +28,25 @@ export function rateText(r: bigint): string {
   return `${w}.${f.padEnd(2, '0')}`;
 }
 
+/**
+ * The rate as it is kept on a document or payment: two decimals (3.75, 4.12). A currency worth less than 1 riyal would
+ * lose too much at two (yen about 0.0245), so from 0.01 to 1 it keeps four decimals, and a rate under 0.01 (rupiah,
+ * dong) is kept as given. Rounded half up. Conversions use this rounded rate, so the rate printed on the document times
+ * the foreign amount is the amount in the company's currency, exactly.
+ */
+export function tidyRate(r: bigint): bigint {
+  const unit = r >= RATE_SCALE ? 1_000_000n : r >= RATE_SCALE / 100n ? 10_000n : 1n;
+  return divRoundHalfUp(r, unit) * unit;
+}
+
+/** A stored rate for people: "3.75000000" -> "3.75", "3.67250000" -> "3.6725", never a long tail of zeros. */
+export function rateDisplay(v: string | null | undefined): string {
+  const s = String(v ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return s;
+  const [w, f = ''] = s.split('.');
+  return `${w}.${f.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
 /** Foreign minor units at a rate -> company currency minor units, rounded half up. */
 export const toBase = (fxMinor: bigint, rate: bigint): bigint => (fxMinor < 0n ? -divRoundHalfUp(-fxMinor * rate, RATE_SCALE) : divRoundHalfUp(fxMinor * rate, RATE_SCALE));
 

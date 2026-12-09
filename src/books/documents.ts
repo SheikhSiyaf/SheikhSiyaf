@@ -1,6 +1,7 @@
 // Sales and purchase documents: line maths, totals and the journal entry each one posts.
 // Pure functions shared by the API (src/books/documentsService.ts) and the demo build.
 // The database re-checks the same maths (db/migrations/0005_sales_purchases.sql).
+import { tidyRate } from './fx.js';
 import { divRoundHalfUp, fromMinor, toMinor, type Minor } from '../money.js';
 import { rateToBasisPoints, vatForLine } from '../vat/vat.js';
 
@@ -67,6 +68,12 @@ export function rateToScaled(rate: string): bigint {
   const m = /^(\d{1,10})(?:\.(\d{1,8}))?$/.exec(String(rate).trim());
   if (!m) throw new Error('rate');
   const v = BigInt(m[1]!) * RATE_SCALE + BigInt((m[2] ?? '').padEnd(8, '0'));
+  if (v <= 0n) throw new Error('rate');
+  return v;
+}
+/** What the document keeps of a typed or suggested rate: see tidyRate. Throws when the rate is not above 0. */
+export function rateToTidy(rate: string): bigint {
+  const v = tidyRate(rateToScaled(rate));
   if (v <= 0n) throw new Error('rate');
   return v;
 }

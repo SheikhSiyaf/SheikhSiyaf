@@ -10,7 +10,7 @@ import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
-  numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
+  numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, rateToTidy, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
   type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine, type VatCode,
 } from './documents.js';
 
@@ -160,7 +160,7 @@ function currencyOf(given: string | null | undefined, companyCurrency: string): 
 function ratePart(given: string | null | undefined): bigint {
   if (!String(given ?? '').trim()) bad('Enter the exchange rate for this currency.', 'err.fxRate');
   try {
-    return rateToScaled(String(given));
+    return rateToTidy(String(given));   // kept as #.## (4 decimals under 1): the rounded rate is the one used and printed
   } catch {
     return bad('The exchange rate must be more than 0, with at most 8 decimals.', 'err.fxRate');
   }

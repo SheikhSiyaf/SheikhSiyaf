@@ -465,7 +465,8 @@ export async function listDocuments(db: Db, companyId: string, type: DocType, f:
      ORDER BY (d.status = 'draft') DESC, d.issue_date DESC, d.created_at DESC LIMIT 500`,
     [companyId, type, (f.q ?? '').trim(), f.contactId || null]);
   const t = today();
-  const country = (await companyInfo(db, companyId)).country as string;
+  // A company the person cannot see has no rows and no country: the list is simply empty (no 'not found').
+  const country = ((await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country as string | undefined) ?? 'SA';
   return rows.map((r) => ({ ...shownDates(r, country), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
     || (f.status === 'unpaid' && ['unpaid', 'partly_paid', 'overdue'].includes(r.state)));
 }

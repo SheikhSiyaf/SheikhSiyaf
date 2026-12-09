@@ -8,7 +8,7 @@ import { fmt } from '../money.ts';
 import { errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 import { COLUMNS, IMPORT_KINDS, template, type ImportKind } from '../../../src/books/importRules.ts';
-import { parseCsv } from '../../../src/bank/statement.ts';
+import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { readDocx } from '../../../src/bank/docx.ts';
 
@@ -55,7 +55,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
       const name = f.name.toLowerCase();
       let rows: string[][];
       if (name.endsWith('.xlsx')) rows = await readXlsx(new Uint8Array(await f.arrayBuffer()));
-      else if (name.endsWith('.csv') || name.endsWith('.txt')) rows = parseCsv((await f.text()).replace(/^﻿/, ''));
+      else if (name.endsWith('.csv') || name.endsWith('.txt')) rows = parseCsv(decodeText(new Uint8Array(await f.arrayBuffer())));
       else if (name.endsWith('.docx')) {
         try { rows = await readDocx(new Uint8Array(await f.arrayBuffer())); } catch { setErr(t('imp.noTable')); return; }
       } else if (canRead && /\.(pdf|png|jpe?g|webp)$/.test(name)) {

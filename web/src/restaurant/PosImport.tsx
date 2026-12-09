@@ -7,7 +7,7 @@ import { fmt } from '../money.ts';
 import { ErrorNote, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 import type { BankAccount } from '../bank/Bank.tsx';
-import { parseCsv } from '../../../src/bank/statement.ts';
+import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 
 type Method = 'cash' | 'card' | 'bank_transfer';
@@ -69,7 +69,7 @@ export function PosImport({ books }: { books: CompanyBooks }) {
       const name = f.name.toLowerCase();
       let rows: string[][];
       if (name.endsWith('.xlsx')) rows = await readXlsx(new Uint8Array(await f.arrayBuffer()));
-      else if (name.endsWith('.csv') || name.endsWith('.txt')) rows = parseCsv((await f.text()).replace(/^﻿/, ''));
+      else if (name.endsWith('.csv') || name.endsWith('.txt')) rows = parseCsv(decodeText(new Uint8Array(await f.arrayBuffer())));
       else { setErr(t('pos.fileType')); return; }
       if (rows.length < 2) { setErr(t('pos.empty')); return; }
       if (rows.length > 5001) { setErr(t('pos.tooMany')); return; }

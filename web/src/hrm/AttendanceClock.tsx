@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
-import { parseCsv } from '../../../src/bank/statement.ts';
+import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { attendanceTemplate, clock, defaultWeekend, hoursText } from '../../../src/books/attendanceRules.ts';
 
@@ -53,7 +53,7 @@ export function ClockImport({ books, periodEnd, onDone }: { books: CompanyBooks;
     setErr(undefined); setP(undefined); setDone(undefined);
     try {
       const n = f.name.toLowerCase();
-      const rows = n.endsWith('.xlsx') ? await readXlsx(new Uint8Array(await f.arrayBuffer())) : n.endsWith('.csv') || n.endsWith('.txt') ? parseCsv((await f.text()).replace(/^﻿/, '')) : null;
+      const rows = n.endsWith('.xlsx') ? await readXlsx(new Uint8Array(await f.arrayBuffer())) : n.endsWith('.csv') || n.endsWith('.txt') ? parseCsv(decodeText(new Uint8Array(await f.arrayBuffer()))) : null;
       if (!rows) { setErr(t('imp.fileType')); return; }
       setFile({ name: f.name, rows });
       await check(rows);

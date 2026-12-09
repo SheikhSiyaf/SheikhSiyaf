@@ -1691,3 +1691,18 @@ main > .top .banner-slot .b.p:focus-visible { outline: 3px solid #fff; outline-o
 /* Invoice line editor: the discount box was too narrow to show its own hint ("10%"), and the description too tight. */
 td.dl-disc { min-width: 96px; width: 96px; }
 td.dl-disc input { min-width: 84px; }
+
+/* Owner Payment review: the figures are their own row of cards, as on the board, not boxes inside one card. */
+#rv-figures { background: none; border: 0; box-shadow: none; padding: 0; }
+#rv-figures .stats { margin: 0 0 14px; gap: 14px; }
+#rv-figures .stats .stat, #rv-figures .stats > a, #rv-figures .stats > button { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+#rv-figures > .mut.small { margin: 6px 4px; }
+#rv-figures + .notice { margin-top: 14px; }
+
+/* Setup dialog: the language and theme buttons sit side by side with a gap (they were touching). */
+.wiz-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.wiz-head { gap: 16px; }
+/* Buy page inside the sign-in frame. */
+.buy-card { width: 100%; max-width: 640px; background: none; border: 0; box-shadow: none; padding: 0; }
+.buy-card .actions { margin-top: 16px; }
+.buy-card table { width: 100%; }

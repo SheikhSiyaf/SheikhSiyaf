@@ -7,6 +7,7 @@ import { navigate, usePath } from '../router.ts';
 import { BuyPanel } from './BuyPanel.tsx';
 import { useI18n, type Key } from '../i18n.tsx';
 import { TopControls } from '../ui.tsx';
+import { AuthShell } from '../pages/AuthShell.tsx';
 
 export interface TrialInfo {
   level: 'full' | 'locked' | 'export_only' | 'closed';
@@ -176,13 +177,12 @@ export function TrialEnded({ me, trial, onSignOut }: { me: Me; trial: TrialInfo;
 export function BuyPage({ trial }: { trial: TrialInfo }) {
   const { t } = useI18n();
   return (
-    <main className="trial-ended" id="buy-page">
-      <div className="card" style={{ maxWidth: 720, margin: '24px auto' }}>
-        <div className="top"><TopControls /></div>
+    <AuthShell variant="login" wide>
+      <div className="auth-card buy-card" id="buy-page">
         <BuyPanel trial={trial} />
         <div className="actions"><button className="b" id="buy-back" onClick={() => navigate('/')}>{t('buy.back')}</button></div>
       </div>
-    </main>
+    </AuthShell>
   );
 }
 

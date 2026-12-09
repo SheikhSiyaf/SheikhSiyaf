@@ -119,6 +119,6 @@ export function registerHardening(app: FastifyInstance, o: { pool: pg.Pool; http
     });
     const healthy = database === 'ok' && !jobs.some((j) => j.on && (j.late || j.ok === false));
     reply.status(database === 'ok' ? (healthy ? 200 : 503) : 503);
-    return { status: healthy ? 'ok' : database === 'ok' ? 'degraded' : 'down', database, time: new Date(now).toISOString(), jobs };
+    return { status: healthy ? 'ok' : database === 'ok' ? 'degraded' : 'down', database, build: process.env.RENDER_GIT_COMMIT?.slice(0, 7) ?? null, time: new Date(now).toISOString(), jobs };
   });
 }

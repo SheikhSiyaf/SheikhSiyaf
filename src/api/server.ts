@@ -6,8 +6,12 @@ import { googleAvailable } from './google.js';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as zlibConstants, gzip as gzipCb } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+const brotli = promisify(brotliCompress), gzip = promisify(gzipCb);
+const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
 import { checkEntry, postEntry, reverseEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
 import { SESSION_COOKIE, readCookie, verifySession } from '../auth/session.js';
@@ -357,6 +361,22 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       const ext = path.extname(file);
       reply.header('content-type', types[ext] ?? 'application/octet-stream');
       if (ext !== '.html') reply.header('cache-control', 'public, max-age=31536000, immutable');
+      // The 2 MB script and the stylesheet are sent compressed (about a quarter of the size), made once and kept in memory.
+      if (['.js', '.css', '.html', '.svg', '.json'].includes(ext)) {
+        const accept = String(req.headers['accept-encoding'] ?? '');
+        const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
+        reply.header('vary', 'Accept-Encoding');
+        if (enc) {
+          const key = `${file}|${enc}`;
+          let body = staticCompressed.get(key);
+          if (!body) {
+            const raw = await readFile(file);
+            body = enc === 'br' ? await brotli(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } }) : await gzip(raw, { level: 9 });
+            staticCompressed.set(key, body);
+          }
+          return reply.header('content-encoding', enc).send(body);
+        }
+      }
       return reply.send(await readFile(file));
     });
   }

@@ -37,11 +37,13 @@ export function GoogleButton({ clientId, onCredential, text = 'continue_with' }:
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [round, setRound] = useState(0);   // each use needs a fresh one-time value, so the button is set up again after every answer
+  const tries = useRef(0);
   const handler = useRef(onCredential);
   handler.current = onCredential;
 
   useEffect(() => {
     let dead = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void (async () => {
       try {
         const [id, { nonce }] = await Promise.all([loadGoogle(), api<{ nonce: string }>('/api/google/nonce')]);
@@ -52,10 +54,17 @@ export function GoogleButton({ clientId, onCredential, text = 'continue_with' }:
         });
         box.current.innerHTML = '';
         id.renderButton(box.current, { type: 'standard', theme: 'outline', size: 'large', text, shape: 'rectangular', logo_alignment: 'left', locale: lang, width: Math.min(400, Math.max(200, Math.round(box.current.clientWidth || 320))) });
+        tries.current = 0;
         setState('ready');
-      } catch { if (!dead) setState('failed'); }
+        // The one-time value lasts 10 minutes on the server: set the button up again before a page left open runs past it.
+        timer = setTimeout(() => { if (!dead) setRound((n) => n + 1); }, 8 * 60_000);
+      } catch {
+        // A slow or dropped connection should not leave the button dead until the page is reloaded: try again a few times.
+        if (dead) return;
+        if (tries.current < 3) { tries.current += 1; timer = setTimeout(() => { if (!dead) setRound((n) => n + 1); }, 2500 * tries.current); } else setState('failed');
+      }
     })();
-    return () => { dead = true; };
+    return () => { dead = true; if (timer) clearTimeout(timer); };
   }, [clientId, lang, text, round]);
 
   return (

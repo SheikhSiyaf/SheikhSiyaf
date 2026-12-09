@@ -1127,3 +1127,6 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | Standard Finance and Owner job titles carry `vacationApproval` (finance / owner) in `add_default_client_roles`; existing Finance and Owner titles get it if they do not have the key | New and existing firms work the same |
 | `app_client_role()` replaced: a job title with `requires_module` (Salesman needs CRM) returns no permissions and cannot approve while the company's modules do not include it | Switching CRM off takes the Salesman role's access away; switching it on gives it back |
 | No change to any existing table, journal entry, or the audit trigger | |
+
+## 0142 public_document_discounts
+`document_public` (the customer's link) also returns the document's discount percentage and, per line, its own discount (with the percentage when typed) and its share of the document discount, so the printed page adds up. Replaces the function only; no table or stored data changes. The in-app and customer-link printouts of invoices, credit notes, quotations and purchase documents now show a Discount column and totals (before discount, discount, taxable amount) when a document has a discount, and look as before when it has none.

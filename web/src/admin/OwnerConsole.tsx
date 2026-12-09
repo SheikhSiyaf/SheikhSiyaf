@@ -1,7 +1,7 @@
 // Owner console (the seller of Nusuh Books): customers are accounting firms or companies that run their own books.
 // The owner creates each customer with its first Administrator, opens its Administrator console to add companies,
 // and suspends or reactivates it. The owner never sees anyone's books.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, setActingTenant, useApi, type Me } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
@@ -57,7 +57,9 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
         <button id="demo-mode" className="side-extra" onClick={() => void openDemo()}>▶ {t('demoSite.button')}</button>
       </Sidebar>
       <main>
-        <div className="top"><h1>{title}</h1><TopControls /></div>
+        {full && tab === 'customers'
+          ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t('own.hint')}</p></div><TopControls keep={<button className="b top-action" id="own-new" onClick={() => window.dispatchEvent(new Event('own:new'))}>{t('own.new')}</button>} /></div>
+          : <div className="top"><h1>{title}</h1><TopControls /></div>}
         {demoMsg && <div className="notice bad" role="alert" id="demo-msg">{demoMsg}</div>}
         {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : <Customers />}
       </main>
@@ -69,6 +71,8 @@ function Customers() {
   const { t, has } = useI18n();
   const list = useApi<Tenant[]>('/api/owner/tenants');
   const [form, setForm] = useState<{ name: string; kind: 'firm' | 'company'; adminName: string; adminEmail: string }>();
+  // The banner's amber "New customer" button (as on the design board) opens this form.
+  useEffect(() => { const open = () => setForm({ name: '', kind: 'company', adminName: '', adminEmail: '' }); window.addEventListener('own:new', open); return () => window.removeEventListener('own:new', open); }, []);
   const [invite, setInvite] = useState<Invite>();
   const [addAdmin, setAddAdmin] = useState<{ id: string; name: string; email: string }>();
   const [confirm, setConfirm] = useState<Tenant>();
@@ -102,7 +106,6 @@ function Customers() {
           <div className="card fig"><small>{t('own.companies')}</small><b>{live.filter((x) => x.kind === 'company').length}</b><small>{t('own.companiesSub')}</small></div>
           <div className="card fig"><small>{t('own.booksTotal')}</small><b>{live.reduce((s, x) => s + x.companies, 0)}</b><small>{t('own.usersN', { n: live.reduce((s, x) => s + x.users, 0) })}</small></div>
         </div>
-        <div className="mut small" style={{ marginBottom: 10 }}>{t('own.hint')}</div>
         {msg.ok && <div className="notice">{msg.ok}</div>}
         {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
         {invite && <InviteBox invite={invite} onClose={() => setInvite(undefined)} />}
@@ -127,7 +130,6 @@ function Customers() {
         <div className="actions" style={{ marginBottom: 10 }}>
           {removedCount > 0 && <label className="small mut"><input type="checkbox" id="own-show-removed" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} /> {t('own.showRemoved', { n: removedCount })}</label>}
           <span className="spacer" />
-          {!form && <button className="b p" id="own-new" onClick={() => setForm({ name: '', kind: 'company', adminName: '', adminEmail: '' })}>{t('own.new')}</button>}
         </div>
         {form && form.kind === 'company' && (
           <div className="card inset">

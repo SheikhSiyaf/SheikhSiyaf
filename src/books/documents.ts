@@ -1,7 +1,7 @@
 // Sales and purchase documents: line maths, totals and the journal entry each one posts.
 // Pure functions shared by the API (src/books/documentsService.ts) and the demo build.
 // The database re-checks the same maths (db/migrations/0005_sales_purchases.sql).
-import { tidyRate } from './fx.js';
+import { rateDisplay, tidyRate } from './fx.js';
 import { divRoundHalfUp, fromMinor, toMinor, type Minor } from '../money.js';
 import { rateToBasisPoints, vatForLine } from '../vat/vat.js';
 
@@ -77,6 +77,8 @@ export function rateToTidy(rate: string): bigint {
   if (v <= 0n) throw new Error('rate');
   return v;
 }
+/** A typed or suggested rate as the person sees it once kept: "3.7500123" -> "3.75", never a long tail of digits. */
+export const rateTidyText = (rate: string): string => rateDisplay(`${rateToTidy(rate) / RATE_SCALE}.${(rateToTidy(rate) % RATE_SCALE).toString().padStart(8, '0')}`);
 export const rateToString = (v: bigint) => `${v / RATE_SCALE}.${(v % RATE_SCALE).toString().padStart(8, '0')}`;
 
 /** An amount in the document's currency, in the company's currency. Rounded half away from zero, like all money. */

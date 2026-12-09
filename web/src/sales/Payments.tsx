@@ -6,7 +6,7 @@ import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
 import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
-import { autoAllocate, convertMinor, rateToScaled, rateToString } from '../../../src/books/documents.ts';
+import { autoAllocate, convertMinor, rateToTidy, rateTidyText, rateToString } from '../../../src/books/documents.ts';
 import { CURRENCIES } from '../../../src/books/fx.ts';
 import { useApprovalRules } from '../approvals/Approvals.tsx';
 import { StateBadge, bankAccounts, moduleOfSide, useGo, type Contact, type Direction, type PaymentRow } from './common.tsx';
@@ -110,7 +110,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   // that same currency.
   const openList = (open.data ?? []).filter((d) => (d.currency ?? '') === currency);
   const dueOf = (d: OpenDoc) => (currency ? d.fxAmountDue ?? '0.00' : d.amountDue);
-  const rateOk = (() => { try { return currency ? rateToScaled(fxRate) : null; } catch { return null; } })();
+  const rateOk = (() => { try { return currency ? rateToTidy(fxRate) : null; } catch { return null; } })();
   const suggested = useApi<{ rate: { rate: string; rateDate: string; source: string } | null }>(
     currency ? `/api/companies/${books.company.id}/fx/rate?currency=${currency}&date=${date}` : null);
 
@@ -126,7 +126,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
 
   // The feed's rate is offered, not imposed: once the person has touched the field it is theirs to clear and retype.
   useEffect(() => {
-    if (currency && !rateTouched && !fxRate && suggested.data?.rate) setFxRate(suggested.data.rate.rate);
+    if (currency && !rateTouched && !fxRate && suggested.data?.rate) setFxRate(rateTidyText(suggested.data.rate.rate));
   }, [suggested.data, currency]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toEmployee = Boolean(contacts.data?.find((c) => c.id === contactId)?.isEmployee);
@@ -216,7 +216,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
           {currency && (
             <label className="f">{t('doc.fxRate', { cur: currency, base: cur })}
               <input id="pay-fx-rate" inputMode="decimal" className="num ltr" value={fxRate} onChange={(e) => { setFxRate(e.target.value); setRateTouched(true); }} placeholder="0.00000000" />
-              {suggested.data?.rate && <span className="mut small">{t('doc.fxRateFeed', { rate: suggested.data.rate.rate, date: suggested.data.rate.rateDate })}</span>}
+              {suggested.data?.rate && <span className="mut small">{t('doc.fxRateFeed', { rate: rateTidyText(suggested.data.rate.rate), date: suggested.data.rate.rateDate })}</span>}
             </label>
           )}
         </div>

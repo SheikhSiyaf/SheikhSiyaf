@@ -1,5 +1,6 @@
 // Inventory: items, goods received notes (GRN), goods delivery notes (GDN) and stock value.
 // Every function runs inside withUser(); db/migrations/0011_inventory.sql re-checks the stock and its value.
+import { suggestArabicName } from './arabicName.js';
 import type { Db } from '../db/session.js';
 import { postEntry } from '../ledger/ledger.js';
 import { fromMinor, toMinor, type Minor } from '../money.js';
@@ -76,7 +77,7 @@ export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: str
   // Barcode: the supplier's code, or empty for one made by Nusuh. When editing, leaving it out keeps the code.
   const barcode = i.barcode === undefined && id ? undefined : cleanBarcode(i.barcode);
   if (barcode && !validBarcode(barcode)) bad('Check the barcode: its last digit does not match, or it has characters a label cannot print.', 'err.barcode');
-  const v = [sku, name, i.nameAr?.trim() || null, i.unit?.trim() || 'pcs', price, reorder, i.status === 'archived' ? 'archived' : 'active'];
+  const v = [sku, name, i.nameAr?.trim() || suggestArabicName(name) || null, i.unit?.trim() || 'pcs', price, reorder, i.status === 'archived' ? 'archived' : 'active'];
   if (id) {
     const { rowCount } = await db.query(
       `UPDATE items SET sku=$2, name=$3, name_ar=$4, unit=$5, sale_price=$6, reorder_level=$7, status=$8${barcode === undefined ? '' : ', barcode=$9'} WHERE id = $1`,

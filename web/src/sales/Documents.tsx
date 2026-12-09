@@ -10,8 +10,9 @@ import { today } from '../router.ts';
 import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { moduleForType, pageForType } from '../books/nav.ts';
-import { applyDocumentDiscount, convertLine, documentTotals, priceLine, roundVatByCategory, rateToScaled, rateToString, type VatCode } from '../../../src/books/documents.ts';
-import { CURRENCIES } from '../../../src/books/fx.ts';
+import { applyDocumentDiscount, convertLine, documentTotals, priceLine, roundVatByCategory, rateToTidy, rateTidyText, rateToString, type VatCode } from '../../../src/books/documents.ts';
+import { ArabicTextHint, followArabicText } from '../arabic.tsx';
+import { CURRENCIES, rateDisplay } from '../../../src/books/fx.ts';
 import { AttachmentsCard, PdfButton, printDocument } from '../print/Attachments.tsx';
 import { docTitle } from '../print/Pdf.tsx';
 import { DocFieldInputs, DocFieldsView, useDocFields } from './DocFields.tsx';
@@ -240,7 +241,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const canFx = !isClaim;   // an expense can be in another currency (0093); an employee claim stays in the company's
   const docCur = canFx ? form?.currency ?? '' : '';
   const discountOk = !isExpense && !isClaim && !docCur;   // an expense is what was paid; another currency has no discounts yet (0125)
-  const rateOk = (() => { try { return docCur ? rateToScaled(form!.fxRate) : null; } catch { return null; } })();
+  const rateOk = (() => { try { return docCur ? rateToTidy(form!.fxRate) : null; } catch { return null; } })();
   const suggested = useApi<{ rate: { rate: string; rateDate: string; source: string } | null }>(
     docCur ? `/api/companies/${books.company.id}/fx/rate?currency=${docCur}&date=${form?.issueDate ?? today()}` : null);
   const converted = useMemo(() => (rateOk
@@ -254,7 +255,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   // Offer the rate the daily feed has, so the usual case needs no typing. Only until the person touches the field:
   // once they have, it is theirs, and clearing it to retype must not be undone under their hands.
-  if (docCur && !form.rateTouched && !form.fxRate && suggested.data?.rate) setForm({ ...form, fxRate: suggested.data.rate.rate });
+  if (docCur && !form.rateTouched && !form.fxRate && suggested.data?.rate) setForm({ ...form, fxRate: rateTidyText(suggested.data.rate.rate) });
   const setLine = (i: number, patch: Partial<EditLine>) => set({ lines: form.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
   const setContact = (contactId: string) => {
     // A claim takes the employee's usual cost centre on lines that have none yet.
@@ -399,9 +400,9 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           {canFx && docCur && (
             <label className="f">{t('doc.fxRate', { cur: docCur, base: books.company.currency })}
               <input id="doc-fx-rate" inputMode="decimal" className="num ltr" value={form.fxRate} disabled={isCreditDoc}
-                onChange={(e) => set({ fxRate: e.target.value, rateTouched: true })} placeholder="0.00000000" />
+                onChange={(e) => set({ fxRate: e.target.value, rateTouched: true })} placeholder="0.00" />
               {suggested.data?.rate && (
-                <span className="mut small">{t('doc.fxRateFeed', { rate: suggested.data.rate.rate, date: suggested.data.rate.rateDate })}</span>
+                <span className="mut small">{t('doc.fxRateFeed', { rate: rateTidyText(suggested.data.rate.rate), date: suggested.data.rate.rateDate })}</span>
               )}
             </label>
           )}
@@ -422,8 +423,9 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                 const acct = books.accounts.find((a) => a.id === l.accountId);
                 return (
                   <tr key={i}>
-                    <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
-                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t('doc.descriptionAr')} aria-label={t('doc.descriptionAr')} /></td>
+                    <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, descriptionAr: followArabicText(l.description, e.target.value, l.descriptionAr) })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
+                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t('doc.descriptionAr')} aria-label={t('doc.descriptionAr')} />
+                      <ArabicTextHint english={l.description} arabic={l.descriptionAr} /></td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
                       <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>
                     <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} aria-label={t('doc.price')} placeholder={t('doc.price')} /></td>
@@ -713,7 +715,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           gross={x.currency ? x.fxGrossTotal ?? x.grossTotal : x.grossTotal} cur={x.currency ?? cur}
           due={due || (isClaim && x.status === 'issued') ? (x.currency ? x.fxAmountDue ?? x.amountDue : x.amountDue) : undefined}
           advances={x.advances} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />
-        {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: x.fxRate ?? '', base: cur, total: fmt(x.grossTotal) })}</p>}
+        {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: rateDisplay(x.fxRate), base: cur, total: fmt(x.grossTotal) })}</p>}
         {x.notes && <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{x.notes}</p>}
         {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}
       </div>

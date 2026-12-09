@@ -1,6 +1,7 @@
 // A4 layouts for PDFs: tax invoice (ZATCA phase 1 layout and QR code in Saudi Arabia), credit note, quotation,
 // purchase bill, supplier credit, expense voucher, expense claim, goods received / delivery notes, and reports.
 // Every label is shown in English and Arabic, as tax invoices in Saudi Arabia usually are.
+import { rateDisplay } from '../../../src/books/fx.ts';
 import type { ReactNode } from 'react';
 import type { CompanyBooks } from '../api.ts';
 import { translate, type Key } from '../i18n.tsx';
@@ -149,7 +150,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
             ['pdf.issueDate', d.issueDate], [d.type === 'quotation' ? 'pdf.validUntil' : 'pdf.supplyDate', d.type === 'quotation' ? d.dueDate : d.issueDate],
             ['pdf.dueDate', d.type === 'invoice' ? d.dueDate : null], ['pdf.originalInvoice', d.type === 'credit_note' ? d.seller.originalNumber ?? d.reference : null],
             ['pdf.customerRef', d.type !== 'credit_note' ? d.reference : null], ['pdf.currency', docCur],
-            ['pdf.fxRate', d.currency ? `1 ${d.currency} = ${d.fxRate ?? ''} ${d.seller.currency}` : null],
+            ['pdf.fxRate', d.currency ? `1 ${d.currency} = ${rateDisplay(d.fxRate)} ${d.seller.currency}` : null],
           ]} />
         </div>
       </Head>

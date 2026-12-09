@@ -1,5 +1,7 @@
 // Sales and purchases: database operations. Every function runs inside withUser(), so row-level
 // security and the database rules (db/migrations/0005) apply on top of the checks made here.
+import { suggestArabicName } from './arabicName.js';
+import { suggestArabicText } from './arabicText.js';
 import { randomUUID } from 'node:crypto';
 import { afterIssue } from './einvoiceService.js';
 import type { Db } from '../db/session.js';
@@ -85,7 +87,7 @@ function contactValues(c: ContactInput) {
   const building = t(c.buildingNumber), postal = t(c.postalCode);
   if (building && !/^\d{4}$/.test(building)) bad('The building number has 4 digits.', 'err.buildingNumber');
   if (postal && !/^\d{5}$/.test(postal)) bad('The postal code has 5 digits.', 'err.postalCode');
-  return [Boolean(c.isCustomer), Boolean(c.isSupplier), t(c.name), t(c.nameAr), t(c.vatNumber)?.replace(/\s/g, '') ?? null, t(c.crNumber),
+  return [Boolean(c.isCustomer), Boolean(c.isSupplier), t(c.name), t(c.nameAr) ?? (t(c.name) ? suggestArabicName(t(c.name)!) || null : null), t(c.vatNumber)?.replace(/\s/g, '') ?? null, t(c.crNumber),
     email, t(c.phone), t(c.address), t(c.city), country, terms, c.status === 'archived' ? 'archived' : 'active',
     Boolean(c.isEmployee), c.isEmployee ? t(c.employeeNo) : null, c.isEmployee ? t(c.jobTitle) : null, c.isEmployee ? c.defaultCostCentreId || null : null,
     building, t(c.district), postal];
@@ -172,7 +174,7 @@ function priceAll(lines: LineInput[] | undefined, vatRate: string): PricedLine[]
     if (!l.accountId) bad(`Line ${i + 1}: choose an account.`, 'err.lineAccount');
     if (!VAT_CODES.includes(l.vatCode)) bad(`Line ${i + 1}: choose the VAT treatment.`, 'err.lineVat');
     try {
-      const descriptionAr = String(l.descriptionAr ?? '').trim() || null, unit = String(l.unit ?? '').trim() || null;
+      const descriptionAr = String(l.descriptionAr ?? '').trim() || suggestArabicText(String(l.description ?? '')) || null, unit = String(l.unit ?? '').trim() || null;
       if (descriptionAr && descriptionAr.length > 500) bad(`Line ${i + 1}: the Arabic description can be at most 500 characters.`, 'err.lineDescriptionAr');
       if (unit && unit.length > 20) bad(`Line ${i + 1}: the unit can be at most 20 characters.`, 'err.lineUnit');
       return priceLine({ ...l, description: String(l.description).trim(), descriptionAr, unit }, vatRate);

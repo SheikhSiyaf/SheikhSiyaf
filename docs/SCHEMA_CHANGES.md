@@ -1170,3 +1170,13 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 |---|---|
 | `go_live_ticks.key` also accepts `no_contacts`, `no_opening`, `no_open_documents`; `go_live_tick` accepts the same keys | A company with nothing to import can say so on the import step and move ahead. The tick is kept and audited like the others |
 | No change to journal entries or the audit trigger | |
+
+## 0146 Cancel a recorded vacation; opening provisions for existing staff (2026-12-09)
+
+| Change | Why |
+|---|---|
+| `employee_profiles.opening_leave_provision`, `opening_ticket_provision` (NUMERIC(18,2), default 0, never negative) | Staff who worked before the books started already have leave and ticket entitlement held; the provision they take from starts at that balance |
+| New table `vacation_cancellations` (company_id, vacation_id unique, reason, reversal entry, cancelled_by, RLS, audit, no update or delete) | A recorded vacation is never changed; a cancellation is its own record with a reason |
+| New view `live_vacations` (`security_invoker`) | Every report reads vacations that were not cancelled |
+| New function `cancel_vacation(vacation, reason, date)` (SECURITY DEFINER, posting roles only) and trigger `vacation_cancellations_leave` | Reverses the vacation's entry with `reverse_entry`, records the cancellation, then turns the leave to cancelled. Refused when payroll is already posted for those days |
+| No posted entry is edited | The reversal is a new entry |

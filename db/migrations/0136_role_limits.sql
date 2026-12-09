@@ -8,7 +8,7 @@
 --                    people of a company without it.
 --   compliance_custom.audience  a person's own calendar entry is private ('me') unless they share it with everyone.
 -- New preset roles: Operations, HR, Salesman. Commercial may only prepare quotations; accountants no longer see reports by default;
--- Finance gets the owner reports to look at. Existing roles an Administrator has already edited are left alone.
+-- Finance also looks at sales leads (the owner reports stay the Owner's, as before). Existing roles an Administrator has already edited are left alone.
 
 ALTER TABLE client_roles ADD COLUMN limits jsonb NOT NULL DEFAULT '{}'::jsonb
   CHECK (jsonb_typeof(limits) = 'object' AND pg_column_size(limits) <= 4000);
@@ -31,14 +31,14 @@ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT p_firm, v.name, v.name_ar, v.description,
          (SELECT jsonb_object_agg(k, coalesce(v.perm ->> k, v.base))
           FROM unnest(ARRAY['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects',
-                            'HRM', 'CRM', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports']) k),
+                            'HRM', 'CRM', 'Manpower', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports']) k),
          v.can_approve, v.default_for::user_role, v.manages, v.limits, v.requires
   FROM (VALUES
     ('Client accountant', 'محاسب العميل', 'Daily entry in every module the client has, except reports and ownership', 'edit', '{"Ownership":"none","OwnerReports":"none","Reports":"none"}'::jsonb, true, 'client_accountant', false, '{}'::jsonb, NULL, 1),
     ('Client management', 'إدارة العميل', 'Sees everything, changes nothing', 'view', '{}'::jsonb, false, 'client_viewer', false, '{}'::jsonb, NULL, 2),
     ('Owner', 'المالك', 'Sees everything including the owner reports, records ownership money, approves. Does not manage users: the company''s separate Administrator does that', 'view', '{"Ownership":"edit"}'::jsonb, true, NULL, false, '{}'::jsonb, NULL, 3),
-    ('Finance', 'المالية', 'The money side of every department and all the reports; looks at payroll, stock, projects and sales leads; approves', 'none',
-      '{"Sales":"edit","Purchases":"edit","Expenses":"edit","Bank":"edit","Journal":"edit","Ledger":"edit","Assets":"edit","Reports":"edit","OwnerReports":"view","HRM":"view","Inventory":"view","Projects":"view","Restaurant":"view","Rentals":"view","Rooms":"view","CRM":"view"}'::jsonb, true, NULL, false, '{}'::jsonb, NULL, 4),
+    ('Finance', 'المالية', 'The money side of every department and the finance reports; looks at payroll, stock, projects and sales leads; approves', 'none',
+      '{"Sales":"edit","Purchases":"edit","Expenses":"edit","Bank":"edit","Journal":"edit","Ledger":"edit","Assets":"edit","Reports":"edit","HRM":"view","Inventory":"view","Projects":"view","Restaurant":"view","Rentals":"view","Rooms":"view","CRM":"view","Manpower":"view"}'::jsonb, true, NULL, false, '{}'::jsonb, NULL, 4),
     ('Sales', 'المبيعات', 'Customers, quotations, invoices, CRM and the selling side of rooms, restaurant and rentals', 'none',
       '{"Sales":"edit","CRM":"edit","Rooms":"edit","Restaurant":"edit","Rentals":"edit","Inventory":"view","Projects":"view"}'::jsonb, false, NULL, false, '{}'::jsonb, NULL, 5),
     ('Commercial', 'التجاري', 'Purchasing and stock: suppliers, purchase orders, bills, inventory, rentals and projects; prepares quotations but cannot issue invoices', 'none',
@@ -67,11 +67,11 @@ WHERE name = 'Client accountant' AND default_for = 'client_accountant'
   AND permissions ->> 'OwnerReports' = 'none' AND permissions ->> 'Reports' = 'edit';
 
 UPDATE client_roles SET
-  permissions = permissions || '{"OwnerReports":"view","CRM":"view"}'::jsonb,
-  description = 'The money side of every department and all the reports; looks at payroll, stock, projects and sales leads; approves'
+  permissions = permissions || '{"CRM":"view"}'::jsonb,
+  description = 'The money side of every department and the finance reports; looks at payroll, stock, projects and sales leads; approves'
 WHERE name = 'Finance' AND default_for IS NULL
   AND description = 'The money side of every department and the finance reports; looks at payroll, stock and projects; approves'
-  AND permissions ->> 'OwnerReports' = 'none';
+  AND permissions ->> 'CRM' = 'none';
 
 UPDATE client_roles SET
   permissions = permissions || '{"Sales":"edit"}'::jsonb,

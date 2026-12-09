@@ -61,7 +61,7 @@ describe('Preset roles', () => {
     expect(by('Commercial').permissions.Sales).toBe('edit');
     expect(by('Commercial').limits.docTypes).not.toContain('invoice');
     expect(by('Commercial').limits.docTypes).toContain('quotation');
-    expect(by('Finance').permissions).toMatchObject({ Reports: 'edit', OwnerReports: 'view', Sales: 'edit', Bank: 'edit' });
+    expect(by('Finance').permissions).toMatchObject({ Reports: 'edit', OwnerReports: 'none', Sales: 'edit', Bank: 'edit', CRM: 'view' });
     expect(by('Client accountant').permissions.Reports).toBe('none');
   });
 });

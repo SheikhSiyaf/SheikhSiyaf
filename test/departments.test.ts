@@ -45,7 +45,7 @@ const co = () => `/api/companies/${f.a.id}`;
 
 describe('The job titles every customer starts with', () => {
   it('has Owner, Finance, Sales and Commercial next to the two original titles, and adding them again changes nothing', async () => {
-    for (const n of ['Client accountant', 'Client management', 'Owner', 'Finance', 'Sales', 'Commercial']) expect(roleId[n], n).toBeTruthy();
+    for (const n of ['Client accountant', 'Client management', 'Owner', 'Finance', 'Sales', 'Commercial', 'Salesman', 'Operations', 'HR']) expect(roleId[n], n).toBeTruthy();
     const firm = (await owner.query('SELECT firm_id FROM users WHERE id = $1', [f.a.clientAccountant])).rows[0].firm_id;
     const before = (await owner.query('SELECT count(*)::int AS n FROM client_roles WHERE firm_id = $1', [firm])).rows[0].n;
     await owner.query('SELECT add_default_client_roles($1)', [firm]);
@@ -55,7 +55,7 @@ describe('The job titles every customer starts with', () => {
   it('gives each title the modules its department needs, and only the Owner (and the view-only management title) the owner reports', () => {
     const p = (n: string) => roles.find((r) => r.name === n)!.permissions;
     expect(p('Sales')).toMatchObject({ Sales: 'edit', CRM: 'edit', Purchases: 'none', Bank: 'none', Journal: 'none', Ledger: 'none', HRM: 'none', Reports: 'none', Ownership: 'none', OwnerReports: 'none' });
-    expect(p('Commercial')).toMatchObject({ Purchases: 'edit', Inventory: 'edit', Projects: 'edit', Sales: 'view', Bank: 'none', Journal: 'none', HRM: 'none', OwnerReports: 'none', Ownership: 'none' });
+    expect(p('Commercial')).toMatchObject({ Purchases: 'edit', Inventory: 'edit', Projects: 'edit', Sales: 'edit', Bank: 'none', Journal: 'none', HRM: 'none', OwnerReports: 'none', Ownership: 'none' });
     expect(p('Finance')).toMatchObject({ Bank: 'edit', Journal: 'edit', Ledger: 'edit', Sales: 'edit', Purchases: 'edit', Expenses: 'edit', Reports: 'edit', HRM: 'view', Ownership: 'none', OwnerReports: 'none' });
     expect(p('Owner')).toMatchObject({ OwnerReports: 'view', Ownership: 'edit', Sales: 'view', Bank: 'view', HRM: 'view', Journal: 'view' });
     expect(p('Client accountant')).toMatchObject({ Journal: 'edit', OwnerReports: 'none', Ownership: 'none' });
@@ -79,13 +79,15 @@ describe('Sales', () => {
 });
 
 describe('Commercial', () => {
-  it('handles suppliers, purchasing and stock, can look at sales prices, and cannot change sales or touch the books', async () => {
+  it('handles suppliers, purchasing and stock, prepares quotations but cannot issue invoices, and cannot touch the books', async () => {
     const c = await as('Commercial');
     expect((await post(c, `${co()}/contacts`, { isSupplier: true, name: 'Commercial supplier' })).statusCode).toBe(200);
     expect((await get(c, `${co()}/documents?type=bill`)).statusCode).toBe(200);
     expect((await get(c, `${co()}/items`)).statusCode).toBe(200);
-    expect((await get(c, `${co()}/documents?type=invoice`)).statusCode).toBe(200);   // view
-    expect((await post(c, `${co()}/contacts`, { isCustomer: true, name: 'Commercial cannot' })).statusCode).toBe(403);
+    // Commercial prepares quotations but cannot see, make or issue invoices (role limits, 0136)
+    expect((await get(c, `${co()}/documents?type=quotation`)).statusCode).toBe(200);
+    expect((await get(c, `${co()}/documents?type=invoice`)).statusCode).toBe(403);
+    expect((await post(c, `${co()}/documents`, { type: 'invoice', lines: [] })).statusCode).toBe(403);
     for (const url of [`${co()}/bank-accounts`, `${co()}/reports/trial-balance`, `${co()}/entries`, `${co()}/hr/employees`, `${co()}/ownership`]) expect((await get(c, url)).statusCode, url).toBe(403);
   });
 });
@@ -127,9 +129,10 @@ describe('Owner', () => {
 });
 
 describe('The original titles', () => {
-  it('Client accountant works as before but no longer reads the owner reports; Client management still sees them', async () => {
+  it('Client accountant works as before but no longer reads reports; Client management still sees them', async () => {
     const c = await as('Client accountant');
-    expect((await get(c, `${co()}/reports/trial-balance`)).statusCode).toBe(200);
+    expect((await get(c, `${co()}/documents?type=invoice`)).statusCode).toBe(200);
+    expect((await get(c, `${co()}/reports/trial-balance`)).statusCode).toBe(403);   // accountants no longer read reports by default (0136); the Administrator can grant it
     expect((await get(c, `${co()}/reports/profit-and-loss?from=2027-01-01&to=2027-12-31`)).statusCode).toBe(403);
     const m = await as('Client management');
     expect((await get(m, `${co()}/reports/profit-and-loss?from=2027-01-01&to=2027-12-31`)).statusCode).toBe(200);

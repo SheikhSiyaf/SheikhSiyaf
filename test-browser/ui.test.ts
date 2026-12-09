@@ -3716,5 +3716,21 @@ describe('HR: contract leave and ticket terms, the next vacation date, and recor
     expect(lines).toHaveLength(2);
     expect(lines.map((l) => l.code)).toContain('5226');
     await q.context().close();
+    // Arabic, right to left, phone width: the contract block and the balances table fit the screen
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/HRM/employees/${emp}`, { waitUntil: 'networkidle' });
+    await ph.locator('#hr-leave-months').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('main').innerText()).toContain('العقد: الإجازة وتذكرة السفر');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'hr-contract-terms-ar-phone');
+    await ph.goto(`${BASE}/c/${company}/HRM/leave`, { waitUntil: 'networkidle' });
+    await ph.getByRole('button', { name: 'الأرصدة' }).click();
+    await ph.locator('tr', { hasText: `Vacation Driver ${stamp}` }).waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'hr-next-vacation-ar-phone');
+    await ph.context().close();
   }, 120000);
 });

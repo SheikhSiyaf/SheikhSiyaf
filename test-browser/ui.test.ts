@@ -229,6 +229,18 @@ describe('Migration and go-live', () => {
     await page.waitForFunction((b: string) => document.querySelector('#golive-progress')!.textContent !== b, before);
     expect((await db.query(`SELECT done FROM go_live_ticks WHERE company_id = $1 AND key = 'old_reports'`, [company])).rows[0]).toEqual({ done: true });
     expect(await page.locator('[data-step="old_reports"]').innerText()).toContain('Ticked on');
+    // An import step the company has nothing for can be marked "No data to import", shown as skipped, and undone.
+    // (the demo company has customers and entries; the open documents step is the one that offers "No data")
+    const none = page.locator('[id^="golive-none-"]').first();
+    if (await none.count()) {
+      const id = (await none.getAttribute('id'))!.replace('golive-none-', '');
+      await none.click();
+      await page.locator(`#golive-skipped-${id}`).waitFor({ timeout: 15000 });
+      expect((await db.query(`SELECT done FROM go_live_ticks WHERE company_id = $1 AND key = $2`, [company, `no_${id}`])).rows[0]).toEqual({ done: true });
+      expect(await page.locator(`[data-step="${id}"]`).innerText()).toContain('nothing to import');
+      await page.locator(`#golive-has-${id}`).click();
+      await page.locator(`#golive-none-${id}`).waitFor({ timeout: 15000 });
+    }
     const rep = await page.locator('#golive-report').innerText();
     expect(rep).toContain('Migration Report');
     expect((await db.query('SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1', [company])).rows[0]).toEqual({ status: 'migrating', d: '2027-01-01' });

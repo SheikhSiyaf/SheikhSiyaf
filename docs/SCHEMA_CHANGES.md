@@ -1154,3 +1154,10 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `month_closings` (company, month end, every answer, note, who and when closed, who and when reopened, the reopen reason). RLS on, audited; read by members of the company, written only by the two functions below | The record of a month-end close; one standing closing per company and month |
 | New functions `close_month` and `reopen_month` (definer rights, check the caller's role) and `month_close_roles()` | Closing writes the record and locks the month in one step; reopening needs a reason; a month with a standing sign-off or in a closed year stays locked |
 | No change to journal entries or the audit trigger | Tax invoices and credit notes are dated the day they are issued, so they post to the open month |
+
+## 0144 go_live_nothing_to_import
+
+| Change | Why |
+|---|---|
+| `go_live_ticks.key` also accepts `no_contacts`, `no_opening`, `no_open_documents`; `go_live_tick` accepts the same keys | A company with nothing to import can say so on the import step and move ahead. The tick is kept and audited like the others |
+| No change to journal entries or the audit trigger | |

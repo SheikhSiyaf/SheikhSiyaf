@@ -3676,3 +3676,45 @@ describe('Role limits: an Operations person sees no figures, and plans on their 
     await db.query(`UPDATE memberships SET client_role_id = NULL WHERE user_id = $1`, [uid]).catch(() => undefined);
   }, 120000);
 });
+
+describe('HR: contract leave and ticket terms, the next vacation date, and recording a vacation with its air ticket', () => {
+  it('the form warns below the law, the balances show when the next vacation is due, and the vacation posts the ticket from the provision', async () => {
+    const stamp = Date.now();
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['HRM']) m) WHERE id = $1`, [company]);
+    const joined = new Date(Date.now() - 17 * 30.4 * 864e5).toISOString().slice(0, 10);          // 17 months ago: the 18-month vacation is due in about a month
+    const emp = (await db.query(`INSERT INTO contacts (company_id, is_employee, name, employee_no, job_title) VALUES ($1, true, $2, $3, 'Driver') RETURNING id`, [company, `Vacation Driver ${stamp}`, `VD-${stamp}`])).rows[0].id as string;
+    await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic, housing, transport, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount)
+      VALUES ($1, $2, 'SA', $3, 9000, 2250, 750, 18, 45, 18, 3000)`, [emp, company, joined]);
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    // the contract block on the details form, with the law's minimum beside it
+    await q.goto(`${BASE}/c/${company}/HRM/employees/${emp}`, { waitUntil: 'networkidle' });
+    await q.locator('#hr-leave-months').waitFor({ timeout: 15000 });
+    await q.locator('#hr-leave-cycle-days').fill('30');
+    expect(await q.locator('#hr-law-min').innerText()).toMatch(/at least 32 days for 18 months/);
+    expect(await q.locator('#hr-law-min').innerText()).toMatch(/below the law/);
+    await q.locator('#hr-leave-cycle-days').fill('45');
+    expect(await q.locator('#hr-law-min').innerText()).not.toMatch(/below the law/);
+    // the balances tab says when the next vacation is due
+    await q.goto(`${BASE}/c/${company}/HRM/leave`, { waitUntil: 'networkidle' });
+    await q.getByRole('button', { name: 'Balances' }).click();
+    const row = q.locator('tr', { hasText: `Vacation Driver ${stamp}` });
+    await row.waitFor({ timeout: 15000 });
+    expect(await row.innerText()).toMatch(/45 days every 18 months/);
+    expect(await row.innerText()).toMatch(/in \d+ days/);
+    await screenshotTo(q, 'hr-next-vacation');
+    // record the vacation: the leave is approved and the ticket is posted
+    await row.locator(`#vac-new-${emp}`).click();
+    await q.locator('#vac-ticket').fill('1500.00');
+    await q.locator('#vac-save').click();
+    await q.getByText('Vacation saved.').first().waitFor({ timeout: 15000 });
+    const v = (await db.query(`SELECT days, ticket_cost::text AS cost, ticket_from_provision::text AS prov, entry_id FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0];
+    expect(v).toMatchObject({ days: 45, cost: '1500.00', prov: '0.00' });                          // no payroll has run yet, so nothing was set aside: it is all expense
+    const leave = (await db.query(`SELECT kind, status FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0];
+    expect(leave).toMatchObject({ kind: 'annual', status: 'approved' });
+    const lines = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [v.entry_id])).rows;
+    expect(lines).toHaveLength(2);
+    expect(lines.map((l) => l.code)).toContain('5226');
+    await q.context().close();
+  }, 120000);
+});

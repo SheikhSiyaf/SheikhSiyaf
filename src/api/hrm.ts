@@ -70,6 +70,9 @@ export function registerHrmRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<Q>('/api/companies/:id/hr/leave', async (req) => inCompany(req, req.params.id, (db, c) => H.listLeave(db, c, req.query.status ?? '')));
   app.get<Q>('/api/companies/:id/hr/leave-balances', async (req) => inCompany(req, req.params.id, (db, c) => H.leaveBalances(db, c, req.query.asOf || today())));
   app.post<{ Params: P; Body: Parameters<typeof H.saveLeave>[2] }>('/api/companies/:id/hr/leave', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await H.saveLeave(db, c, req.body ?? {}) })));
+  // vacations: the annual leave and the air ticket for it, posted against the ticket provision (0138)
+  app.get<Q>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, (db, c) => H.listVacations(db, c)));
+  app.post<{ Params: P; Body: H.VacationInput }>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await H.recordVacation(db, c, req.body ?? {}) })));
   app.post<{ Params: P; Body: { status?: string } }>('/api/leave/:id/status', async (req) => as(req, async (db) => { await H.decideLeave(db, uuidParam(req.params.id), String(req.body?.status)); return ok; }));
 
   // loans

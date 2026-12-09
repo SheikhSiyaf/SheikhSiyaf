@@ -30,6 +30,9 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
     otherAllowance: x.hasProfile && toMinor(x.otherAllowance) ? x.otherAllowance : '', iban: x.iban ?? '', bankRouting: x.bankRouting ?? '', wpsPersonId: x.wpsPersonId ?? '',
     insuranceNo: x.insuranceNo ?? '', insuranceRegistered: x.insuranceRegistered ?? '', annualLeaveDays: x.annualLeaveDays == null ? '' : String(x.annualLeaveDays),
     openingLeaveDays: x.hasProfile && Number(x.openingLeaveDays) ? x.openingLeaveDays : '', openingAsOf: x.openingAsOf ?? '', openingEos: x.hasProfile && toMinor(x.openingEos) ? x.openingEos : '',
+    // a new employee starts from the law (a vacation every 12 months of 21 days); an older profile with no terms stays without a provision until HR fills these in
+    leaveCycleMonths: x.hasProfile ? (x.leaveCycleMonths == null ? '' : String(x.leaveCycleMonths)) : '12', leaveCycleDays: x.hasProfile ? (x.leaveCycleDays == null ? '' : String(x.leaveCycleDays)) : '21',
+    ticketCycleMonths: x.hasProfile ? (x.ticketCycleMonths == null ? '' : String(x.ticketCycleMonths)) : '12', ticketAmount: x.hasProfile && toMinor(x.ticketAmount ?? '0') ? (x.ticketAmount ?? '') : '',
   };
   const set = (k: string, v: string) => setF({ ...form, [k]: v });
   const names = new Intl.DisplayNames([lang], { type: 'region' });
@@ -82,6 +85,17 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
             <label className="f">{t('hr.insuranceNo')}<input id="hr-ins-no" dir="ltr" value={form.insuranceNo} onChange={(ev) => set('insuranceNo', ev.target.value)} /></label>
             {national && <label className="f">{t('hr.insuranceRegistered')}<input id="hr-ins-date" type="date" value={form.insuranceRegistered} onChange={(ev) => set('insuranceRegistered', ev.target.value)} /></label>}
           </div>
+          <h3 style={{ margin: '12px 0 4px' }}>{t('hr.contractTerms')}</h3>
+          <div className="small mut" style={{ margin: '0 0 6px' }}>{t('hr.contractHint')}</div>
+          <div className="row">
+            <label className="f">{t('hr.leaveEvery')}<input id="hr-leave-months" inputMode="numeric" className="num ltr" value={form.leaveCycleMonths} onChange={(ev) => set('leaveCycleMonths', ev.target.value.replace(/\D/g, ''))} /></label>
+            <label className="f">{t('hr.leaveDaysEach')}<input id="hr-leave-cycle-days" inputMode="numeric" className="num ltr" value={form.leaveCycleDays} onChange={(ev) => set('leaveCycleDays', ev.target.value.replace(/\D/g, ''))} /></label>
+            <label className="f">{t('hr.ticketEvery')}<input id="hr-ticket-months" inputMode="numeric" className="num ltr" value={form.ticketCycleMonths} onChange={(ev) => set('ticketCycleMonths', ev.target.value.replace(/\D/g, ''))} /></label>
+            {amount('ticketAmount', 'hr.ticketValue')}
+          </div>
+          {Number(form.leaveCycleMonths) > 0 && <div className="small mut" id="hr-law-min" style={{ margin: '0 0 6px' }}>
+            {t('hr.lawMin', { days: String(Math.ceil((21 * Number(form.leaveCycleMonths)) / 12)), months: form.leaveCycleMonths ?? '' })}
+            {Number(form.leaveCycleDays) > 0 && Number(form.leaveCycleDays) < Math.ceil((21 * Number(form.leaveCycleMonths)) / 12) && <b className="neg"> {t('hr.belowLaw')}</b>}</div>}
           <details style={{ margin: '8px 0 12px' }}>
             <summary className="small">{t('hr.openingTitle')}</summary>
             <div className="small mut" style={{ margin: '6px 0' }}>{t('hr.openingHint')}</div>

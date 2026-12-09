@@ -9,6 +9,7 @@ import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { nextNumber } from './documentsService.js';
 import { monthEnd } from './assets.js';
 import * as P from './payroll.js';
+import * as LT from './leaveTerms.js';
 import * as MA from './manpowerAdvances.js';
 import { rules as manpowerRules } from './manpowerService.js';
 
@@ -48,6 +49,7 @@ export interface Emp {
   basic: string; housing: string; transport: string; otherAllowance: string; wage: string;
   iban: string | null; bankRouting: string | null; wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null;
   annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; openingEos: string;
+  leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketCycleMonths: number | null; ticketAmount: string;
   leavingDate: string | null; leavingReason: string | null; settled: boolean; country: P.Country;
 }
 const EMP_SQL = `SELECT c.id, c.company_id AS "companyId", c.name, c.name_ar AS "nameAr", c.employee_no AS "employeeNo", c.job_title AS "jobTitle", c.status,
@@ -57,7 +59,9 @@ const EMP_SQL = `SELECT c.id, c.company_id AS "companyId", c.name, c.name_ar AS 
     coalesce(p.basic, 0)::text AS basic, coalesce(p.housing, 0)::text AS housing, coalesce(p.transport, 0)::text AS transport, coalesce(p.other_allowance, 0)::text AS "otherAllowance",
     p.iban, p.bank_routing AS "bankRouting", p.wps_person_id AS "wpsPersonId", p.insurance_no AS "insuranceNo", p.insurance_registered::text AS "insuranceRegistered",
     p.annual_leave_days AS "annualLeaveDays", coalesce(p.opening_leave_days, 0)::text AS "openingLeaveDays", p.opening_as_of::text AS "openingAsOf",
-    coalesce(p.opening_eos, 0)::text AS "openingEos", p.leaving_date::text AS "leavingDate", p.leaving_reason AS "leavingReason",
+    coalesce(p.opening_eos, 0)::text AS "openingEos",
+    p.leave_cycle_months AS "leaveCycleMonths", p.leave_cycle_days AS "leaveCycleDays", p.ticket_cycle_months AS "ticketCycleMonths", coalesce(p.ticket_amount, 0)::text AS "ticketAmount",
+    p.leaving_date::text AS "leavingDate", p.leaving_reason AS "leavingReason",
     EXISTS (SELECT 1 FROM eos_settlements s WHERE s.contact_id = c.id) AS settled
   FROM contacts c JOIN companies co ON co.id = c.company_id LEFT JOIN employee_profiles p ON p.contact_id = c.id`;
 const shape = (r: Record<string, unknown>): Emp => {
@@ -78,6 +82,7 @@ export interface ProfileInput {
   nationality?: string | null; idNumber?: string | null; passportNo?: string | null; dateOfBirth?: string | null; joinDate?: string | null; contractType?: string | null; contractEnd?: string | null;
   basic?: string | null; housing?: string | null; transport?: string | null; otherAllowance?: string | null; iban?: string | null; bankRouting?: string | null; wpsPersonId?: string | null;
   insuranceNo?: string | null; insuranceRegistered?: string | null; annualLeaveDays?: string | number | null; openingLeaveDays?: string | null; openingAsOf?: string | null; openingEos?: string | null;
+  leaveCycleMonths?: string | number | null; leaveCycleDays?: string | number | null; ticketCycleMonths?: string | number | null; ticketAmount?: string | null;
 }
 
 export async function saveProfile(db: Db, contactId: string, p: ProfileInput): Promise<void> {
@@ -91,19 +96,30 @@ export async function saveProfile(db: Db, contactId: string, p: ProfileInput): P
   if (iban && !/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(iban)) bad('Check the IBAN.', 'err.iban');
   const leaveDays = p.annualLeaveDays === '' || p.annualLeaveDays == null ? null : Number(p.annualLeaveDays);
   if (leaveDays !== null && (!Number.isInteger(leaveDays) || leaveDays < 0 || leaveDays > 60)) bad('Annual leave is 0 to 60 days a year.', 'err.leaveDays');
+  const whole = (v: unknown) => (v === '' || v == null ? null : Number(v));
+  const cycleMonths = whole(p.leaveCycleMonths), cycleDays = whole(p.leaveCycleDays), ticketMonths = whole(p.ticketCycleMonths), ticketAmount = money(p.ticketAmount);
+  const problem = LT.leaveTermsProblem(cycleMonths, cycleDays);
+  if (problem === 'both') bad('Enter both how often the vacation is due and how many days it is.', 'err.leaveTermsBoth');
+  if (problem === 'range') bad('A vacation is due every 6 to 60 months and lasts 1 to 120 days.', 'err.leaveTermsRange');
+  if (problem === 'law') bad(`The contract cannot give less than the law: at least ${LT.legalMinDays(cycleMonths!)} days every ${cycleMonths} months (21 days a year).`, 'err.leaveTermsLaw');
+  if (ticketMonths !== null && (!Number.isInteger(ticketMonths) || ticketMonths < 6 || ticketMonths > LT.MAX_CYCLE_MONTHS)) bad('An air ticket is due every 6 to 60 months.', 'err.ticketTermsRange');
+  if (ticketAmount < 0n) bad('The ticket value cannot be negative.', 'err.amount');
+  if (ticketAmount > 0n && ticketMonths === null) bad('Enter how often the air ticket is due.', 'err.ticketTermsRange');
   const opening = String(p.openingLeaveDays ?? '').trim() || '0';
   if (!/^-?\d+(\.\d{1,2})?$/.test(opening)) bad('Leave days have at most 2 decimals.', 'err.leaveDays');
   const v = [contactId, e.companyId, nationality, t(p.idNumber), t(p.passportNo), dateOrNull(p.dateOfBirth), join, p.contractType === 'limited' ? 'limited' : 'unlimited',
     dateOrNull(p.contractEnd), fromMinor(basic), fromMinor(money(p.housing)), fromMinor(money(p.transport)), fromMinor(money(p.otherAllowance)), iban,
-    t(p.bankRouting), t(p.wpsPersonId), t(p.insuranceNo), dateOrNull(p.insuranceRegistered), leaveDays, opening, dateOrNull(p.openingAsOf), fromMinor(money(p.openingEos))];
+    t(p.bankRouting), t(p.wpsPersonId), t(p.insuranceNo), dateOrNull(p.insuranceRegistered), leaveDays, opening, dateOrNull(p.openingAsOf), fromMinor(money(p.openingEos)),
+    cycleMonths, cycleDays, ticketMonths, fromMinor(ticketAmount)];
   await db.query(
     `INSERT INTO employee_profiles (contact_id, company_id, nationality, id_number, passport_no, date_of_birth, join_date, contract_type, contract_end,
        basic, housing, transport, other_allowance, iban, bank_routing, wps_person_id, insurance_no, insurance_registered, annual_leave_days,
-       opening_leave_days, opening_as_of, opening_eos)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+       opening_leave_days, opening_as_of, opening_eos, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
      ON CONFLICT (contact_id) DO UPDATE SET nationality=$3, id_number=$4, passport_no=$5, date_of_birth=$6, join_date=$7, contract_type=$8, contract_end=$9,
        basic=$10, housing=$11, transport=$12, other_allowance=$13, iban=$14, bank_routing=$15, wps_person_id=$16, insurance_no=$17, insurance_registered=$18,
-       annual_leave_days=$19, opening_leave_days=$20, opening_as_of=$21, opening_eos=$22`, v);
+       annual_leave_days=$19, opening_leave_days=$20, opening_as_of=$21, opening_eos=$22,
+       leave_cycle_months=$23, leave_cycle_days=$24, ticket_cycle_months=$25, ticket_amount=$26`, v);
 }
 
 export async function hrSettings(db: Db, companyId: string) {
@@ -141,20 +157,24 @@ export async function saveLeave(db: Db, companyId: string, x: { contactId?: stri
 }
 export async function decideLeave(db: Db, id: string, status: string): Promise<void> {
   if (!['approved', 'rejected', 'cancelled'].includes(status)) bad('Choose approve, reject or cancel.', 'err.leaveStatus');
+  if (status !== 'approved' && (await db.query('SELECT 1 FROM employee_vacations WHERE leave_id = $1', [id])).rows.length)
+    bad('This leave is a recorded vacation with its air ticket posted, so it is not cancelled here.', 'err.vacationRecorded');
   const { rowCount } = await db.query('UPDATE leave_requests SET status = $2 WHERE id = $1', [id, status]);
   if (!rowCount) notFound();
 }
 
 /** What the leave balance needs of a person: the same fields whether it is read in HR or on the employee's own page. */
-export interface LeaveBasis { joinDate: string | null; leavingDate: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; country: P.Country }
+export interface LeaveBasis { joinDate: string | null; leavingDate: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; country: P.Country;
+  leaveCycleMonths?: number | null; leaveCycleDays?: number | null }
 const dayNo = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 86_400_000);
 /** Annual leave: earned to the date (by law or the person's own days a year), plus the opening balance, less approved annual leave. `approved` are the days of approved annual leave, each a first and last day. */
 export function leaveBalanceFrom(e: LeaveBasis, asOf: string, approved: { start: string; end: string }[]): { earned: number; opening: number; taken: number; balance: number } {
   if (!e.joinDate) return { earned: 0, opening: 0, taken: 0, balance: 0 };
   const from = e.openingAsOf && e.openingAsOf > e.joinDate ? addDays(e.openingAsOf, 1) : e.joinDate;
   const until = e.leavingDate && e.leavingDate < asOf ? e.leavingDate : asOf;
-  const earnedAll = P.leaveEarnedHundredths(e.country, e.joinDate, until, e.annualLeaveDays);
-  const earnedBefore = from > e.joinDate ? P.leaveEarnedHundredths(e.country, e.joinDate, prevDay(from), e.annualLeaveDays) : 0;
+  const terms = { leaveCycleMonths: e.leaveCycleMonths ?? null, leaveCycleDays: e.leaveCycleDays ?? null };    // the contract, never below the law
+  const earnedAll = LT.earnedWithTerms(e.joinDate, until, e.annualLeaveDays, terms);
+  const earnedBefore = from > e.joinDate ? LT.earnedWithTerms(e.joinDate, prevDay(from), e.annualLeaveDays, terms) : 0;
   const earned = Math.max(earnedAll - earnedBefore, 0);
   const opening = Math.round(Number(e.openingLeaveDays) * 100);
   let days = 0;
@@ -170,7 +190,8 @@ export async function leaveBalance(db: Db, e: Emp, asOf: string): Promise<{ earn
 export async function leaveBalances(db: Db, companyId: string, asOf = today()) {
   const out = [];
   for (const e of (await employees(db, companyId)).filter((x) => x.hasProfile && !x.settled)) {
-    out.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, perYear: e.annualLeaveDays ?? P.annualLeaveDays(e.country, e.joinDate!, asOf), ...(await leaveBalance(db, e, asOf)) });
+    out.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, perYear: e.annualLeaveDays ?? P.annualLeaveDays(e.country, e.joinDate!, asOf), ...(await leaveBalance(db, e, asOf)),
+      leaveCycleMonths: e.leaveCycleMonths, leaveCycleDays: e.leaveCycleDays, ticketAmount: e.ticketAmount, ticketCycleMonths: e.ticketCycleMonths, ...(await vacationOutlook(db, e, asOf)) });
   }
   return out;
 }
@@ -283,6 +304,80 @@ async function provisionHeld(db: Db, e: Emp): Promise<Minor> {
   return toMinor(e.openingEos) + toMinor(r);
 }
 
+// ------------------------------------------------------------------ leave and air-ticket provisions, vacations (0138)
+/** Only people whose contract gives terms have these provisions; with none, nothing is booked and the books already posted do not move. */
+const hasLeaveTerms = (e: Emp) => e.leaveCycleMonths != null && e.leaveCycleDays != null;
+const hasTicketTerms = (e: Emp) => toMinor(e.ticketAmount) > 0n && e.ticketCycleMonths != null;
+const postedSum = async (db: Db, col: 'leave_accrual' | 'ticket_accrual', contactId: string): Promise<Minor> =>
+  toMinor((await db.query(`SELECT coalesce(sum(l.${col}), 0)::text AS v FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id WHERE l.contact_id = $1 AND r.status <> 'draft'`, [contactId])).rows[0].v);
+async function leaveProvisionHeld(db: Db, e: Emp): Promise<Minor> { return postedSum(db, 'leave_accrual', e.id); }
+async function ticketProvisionHeld(db: Db, e: Emp): Promise<Minor> {
+  const used = toMinor((await db.query(`SELECT coalesce(sum(ticket_from_provision), 0)::text AS v FROM employee_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
+  return (await postedSum(db, 'ticket_accrual', e.id)) - used;
+}
+/** The vacation last taken (first and last day), or null. */
+async function lastVacation(db: Db, contactId: string): Promise<{ start: string; end: string } | null> {
+  return (await db.query(`SELECT start_date::text AS start, end_date::text AS "end" FROM employee_vacations WHERE contact_id = $1 ORDER BY start_date DESC LIMIT 1`, [contactId])).rows[0] ?? null;
+}
+/** What a payroll month books for one person: each provision's target at the month end less what is already held (negative releases it). */
+async function provisionAccruals(db: Db, e: Emp, periodEnd: string): Promise<{ leave: Minor; ticket: Minor }> {
+  if (e.settled || !e.joinDate) return { leave: 0n, ticket: 0n };
+  const end = e.leavingDate && e.leavingDate < periodEnd ? e.leavingDate : periodEnd;
+  let leave = 0n, ticket = 0n;
+  if (hasLeaveTerms(e)) {
+    const bal = await leaveBalance(db, e, end);
+    leave = LT.leaveTarget(Math.round(bal.balance * 100), toMinor(e.wage)) - await leaveProvisionHeld(db, e);
+  }
+  if (hasTicketTerms(e)) {
+    const last = await lastVacation(db, e.id);
+    ticket = LT.ticketTarget(toMinor(e.ticketAmount), e.ticketCycleMonths!, last && last.start >= e.joinDate ? last.start : e.joinDate, end) - await ticketProvisionHeld(db, e);
+  }
+  return { leave, ticket };
+}
+
+/** When each person's next vacation is due: a cycle after the join date or after the return from the last one. Only for people with contract terms. */
+export async function vacationOutlook(db: Db, e: Emp, asOf: string) {
+  if (!e.joinDate || !hasLeaveTerms(e)) return { nextDue: null as string | null, dueInDays: null as number | null, lastStart: null as string | null, lastEnd: null as string | null };
+  const last = await lastVacation(db, e.id);
+  const nextDue = LT.nextVacationDue(e.joinDate, last?.end ?? null, e.leaveCycleMonths!);
+  return { nextDue, dueInDays: P.daysBetween(asOf, nextDue) - 1, lastStart: last?.start ?? null, lastEnd: last?.end ?? null };
+}
+
+export interface VacationInput { contactId?: string; startDate?: string; endDate?: string; ticketCost?: string | null; bankAccountId?: string; ticketDate?: string }
+/** Records a vacation: the annual leave is approved for those days, and the air ticket is posted as an expense using the ticket provision first. */
+export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+  const e = x.contactId ? await employee(db, x.contactId) : bad('Choose the employee.', 'err.employee');
+  if (e.companyId !== companyId) notFound();
+  if (!e.hasProfile || !e.joinDate) bad('Enter this person\'s HR details first.', 'err.noProfile');
+  if (e.settled) bad('This person\'s final settlement is already done.', 'err.settled');
+  const start = dateOrNull(x.startDate) ?? bad('Enter the dates.', 'err.date');
+  const end = dateOrNull(x.endDate) ?? bad('Enter the dates.', 'err.date');
+  const cost = x.ticketCost === undefined || x.ticketCost === null || x.ticketCost === '' ? toMinor(e.ticketAmount) : money(x.ticketCost);
+  if (cost < 0n) bad('The ticket cannot cost less than nothing.', 'err.amount');
+  const leaveId = await saveLeave(db, companyId, { contactId: e.id, kind: 'annual', startDate: start, endDate: end, approve: true, reason: 'Vacation' });
+  const id = randomUUID();
+  let entryId: string | null = null, fromProvision = 0n, bank: string | null = null;
+  if (cost > 0n) {
+    bank = await bankAccount(db, companyId, x.bankAccountId);
+    const held = await ticketProvisionHeld(db, e);
+    fromProvision = held > 0n ? (held < cost ? held : cost) : 0n;
+    const lines = [
+      ...(fromProvision > 0n ? [{ accountId: await accountByCode(db, companyId, SYSTEM_ACCOUNTS.ticketProvision), debit: fromMinor(fromProvision) }] : []),
+      ...(cost - fromProvision > 0n ? [{ accountId: await accountByCode(db, companyId, SYSTEM_ACCOUNTS.ticketExpense), costCentreId: e.costCentreId, debit: fromMinor(cost - fromProvision) }] : []),
+      { accountId: bank, credit: fromMinor(cost) },
+    ];
+    entryId = await postEntry(db, { companyId, entryDate: dateOrNull(x.ticketDate) ?? today(), memo: `Air ticket · ${e.name}`, sourceType: 'employee_vacation', sourceId: id, lines });
+  }
+  await db.query(`INSERT INTO employee_vacations (id, company_id, contact_id, leave_id, start_date, end_date, days, ticket_cost, ticket_from_provision, paid_from, entry_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, companyId, e.id, leaveId, start, end, P.daysBetween(start, end), fromMinor(cost), fromMinor(fromProvision), bank, entryId]);
+  return id;
+}
+export async function listVacations(db: Db, companyId: string) {
+  return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,
+      v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId"
+    FROM employee_vacations v JOIN contacts c ON c.id = v.contact_id WHERE v.company_id = $1 ORDER BY v.start_date DESC`, [companyId])).rows;
+}
+
 /** End of service for everyone: what the law gives today (and on resignation) next to the provision in the books. */
 export async function eosSummary(db: Db, companyId: string, asOf = today()) {
   const rows = [];
@@ -338,6 +433,12 @@ export async function settle(db: Db, contactId: string, x: { leavingDate?: strin
     ...(advance > 0n ? [{ accountId: await acc('1155'), credit: fromMinor(advance) }] : []),
     ...(due > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.salariesPayable), credit: fromMinor(due) }] : []),
   ];
+  // the leave and air-ticket provisions held for this person are released now (0138): the leave pay above is charged to salaries, so the provision comes back to the accrual expense
+  for (const [held, prov, exp] of [[await leaveProvisionHeld(db, e), SYSTEM_ACCOUNTS.leaveProvision, SYSTEM_ACCOUNTS.leaveExpense], [await ticketProvisionHeld(db, e), SYSTEM_ACCOUNTS.ticketProvision, SYSTEM_ACCOUNTS.ticketExpense]] as const) {
+    if (held === 0n) continue;
+    const mag = fromMinor(held < 0n ? -held : held), [p, x] = [await acc(prov), await acc(exp)];
+    lines.push(held > 0n ? { accountId: p, debit: mag } : { accountId: p, credit: mag }, held > 0n ? { accountId: x, costCentreId: e.costCentreId, credit: mag } : { accountId: x, costCentreId: e.costCentreId, debit: mag });
+  }
   if (lines.length < 2) bad('There is nothing to settle for this person.', 'err.nothingToSettle');
   const entryId = await postEntry(db, { companyId: e.companyId, entryDate: s.leavingDate, memo: `Final settlement · ${e.name}`, sourceType: 'eos_settlement', sourceId: id, lines });
   await db.query(`INSERT INTO eos_settlements (id, company_id, contact_id, leaving_date, reason, service_days, eos_amount, provision, leave_days, leave_pay, loan_id,
@@ -357,7 +458,7 @@ const LINE_COLS = `l.id, l.contact_id AS "contactId", c.name, c.name_ar AS "name
   l.unpaid_days AS "unpaidDays", l.absent_days AS "absentDays", l.sick_unpaid AS "sickUnpaid", l.overtime_hours::text AS "overtimeHours", l.loan_id AS "loanId", l.note,
   l.basic::text, l.housing::text, l.transport::text, l.other_allowance::text AS "otherAllowance", l.overtime::text, l.bonus::text, l.gross::text, l.absence::text, l.sick::text,
   l.insurance_employee::text AS "insuranceEmployee", l.insurance_employer::text AS "insuranceEmployer", l.loan::text, l.advance::text, l.other_deductions::text AS "otherDeductions",
-  l.net::text, l.eos_accrual::text AS "eosAccrual"`;
+  l.net::text, l.eos_accrual::text AS "eosAccrual", l.leave_accrual::text AS "leaveAccrual", l.ticket_accrual::text AS "ticketAccrual"`;
 const RUN_COLS = `r.id, r.period_end::text AS "periodEnd", r.status, r.total_gross::text AS "totalGross", r.total_net::text AS "totalNet", r.total_employer::text AS "totalEmployer",
   r.entry_id AS "entryId", r.payment_entry_id AS "paymentEntryId", r.paid_on::text AS "paidOn", person_name(r.created_by) AS "createdBy", person_name(r.posted_by) AS "postedBy",
   (SELECT count(*) FROM payroll_lines l WHERE l.run_id = r.id)::int AS people`;
@@ -371,7 +472,7 @@ export async function getRun(db: Db, id: string) {
   for (const l of lines as Record<string, string>[]) l.advanceBalance = fromMinor(await MA.balanceAfter(db, l.contactId!, run.status, toMinor(l.advance!)));
   const sum = (k: string) => fromMinor(lines.reduce((s: Minor, l: Record<string, string>) => s + toMinor(l[k]!), 0n));
   const totals = Object.fromEntries(['basic', 'housing', 'transport', 'otherAllowance', 'overtime', 'bonus', 'gross', 'absence', 'sick', 'insuranceEmployee', 'insuranceEmployer',
-    'loan', 'advance', 'otherDeductions', 'net', 'eosAccrual'].map((k) => [k, sum(k)]));
+    'loan', 'advance', 'otherDeductions', 'net', 'eosAccrual', 'leaveAccrual', 'ticketAccrual'].map((k) => [k, sum(k)]));
   const missing = (await employees(db, run.companyId)).filter((e) => !e.hasProfile && e.status === 'active').map((e) => e.name);
   return { ...run, lines, totals, missingDetails: missing };
 }
@@ -406,7 +507,9 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
     const target = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: end, pay, reason: 'termination' }, true).amount;
     eos = target - await provisionHeld(db, e);
   }
-  return { l, advance, netFinal: l.net - advance, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos, ...kept };
+  const prov = await provisionAccruals(db, e, periodEnd);                    // leave and air ticket: booked by payroll, never on the payslip
+  return { l, advance, netFinal: l.net - advance, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos,
+    leaveAcc: prov.leave, ticketAcc: prov.ticket, ...kept };
 }
 
 /** What the manpower adjustments already counted in this draft added to a person's bonus or took off (so a recalculation never counts them twice). */
@@ -427,10 +530,11 @@ async function writeLines(db: Db, runId: string, companyId: string, periodEnd: s
     await db.query(`UPDATE manpower_payroll_adjustments SET draft_run_id = $1 WHERE contact_id = $2 AND applied_run_id IS NULL AND month < $3::date AND (draft_run_id IS NULL OR draft_run_id = $1)`, [runId, e.id, monthStartOf(periodEnd)]);
     const l = c.l;
     await db.query(`INSERT INTO payroll_lines (company_id, run_id, contact_id, cost_centre_id, unpaid_days, absent_days, sick_unpaid, overtime_hours, loan_id, note,
-        basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, advance, other_deductions, net, eos_accrual)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+        basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, advance, other_deductions, net, eos_accrual,
+        leave_accrual, ticket_accrual)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
       [companyId, runId, e.id, e.costCentreId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross,
-        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos].map(fromMinor)]);
+        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor)]);
   }
 }
 
@@ -455,9 +559,10 @@ export async function updateLine(db: Db, lineId: string, x: { bonus?: string; ot
   const c = await computeLine(db, e, r.pe, { bonus: take(money(x.bonus), counted > 0n ? counted : 0n), otherDeductions: take(money(x.otherDeductions), counted < 0n ? -counted : 0n), note: t(x.note) }, r.run_id);
   const l = c.l;
   await db.query(`UPDATE payroll_lines SET unpaid_days=$2, absent_days=$3, sick_unpaid=$4, overtime_hours=$5, loan_id=$6, note=$7, basic=$8, housing=$9, transport=$10,
-      other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, advance=$20, other_deductions=$21, net=$22, eos_accrual=$23
+      other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, advance=$20, other_deductions=$21, net=$22, eos_accrual=$23,
+      leave_accrual=$24, ticket_accrual=$25
     WHERE id = $1`, [lineId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross, l.absence, l.sick,
-      l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos].map(fromMinor)]);
+      l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor)]);
 }
 
 export async function deleteDraft(db: Db, id: string) {
@@ -479,23 +584,32 @@ export async function postRun(db: Db, id: string): Promise<string> {
     const none = run.lines.filter((l: { costCentreId: string | null }) => !l.costCentreId).map((l: { name: string }) => l.name);
     if (none.length) bad('Salaries need a cost centre. Give these employees a cost centre first.', 'err.payrollCostCentre', none);
   }
-  type G = { cc: string | null; salary: Minor; employer: Minor; eos: Minor };
+  type G = { cc: string | null; salary: Minor; employer: Minor; eos: Minor; leave: Minor; ticket: Minor };
   const groups = new Map<string, G>();
-  let insurance = 0n, loans = 0n, advances = 0n, net = 0n, eos = 0n;
+  let insurance = 0n, loans = 0n, advances = 0n, net = 0n, eos = 0n, leaveTotal = 0n, ticketTotal = 0n;
   for (const l of run.lines as Record<string, string>[]) {
     const k = l.costCentreId ?? '';
-    const g = groups.get(k) ?? { cc: l.costCentreId ?? null, salary: 0n, employer: 0n, eos: 0n };
+    const g = groups.get(k) ?? { cc: l.costCentreId ?? null, salary: 0n, employer: 0n, eos: 0n, leave: 0n, ticket: 0n };
     g.salary += toMinor(l.gross!) - toMinor(l.absence!) - toMinor(l.sick!) - toMinor(l.otherDeductions!);
     g.employer += toMinor(l.insuranceEmployer!); g.eos += toMinor(l.eosAccrual!);
+    g.leave += toMinor(l.leaveAccrual!); g.ticket += toMinor(l.ticketAccrual!); leaveTotal += toMinor(l.leaveAccrual!); ticketTotal += toMinor(l.ticketAccrual!);
     groups.set(k, g);
     insurance += toMinor(l.insuranceEmployee!) + toMinor(l.insuranceEmployer!); loans += toMinor(l.loan!); advances += toMinor(l.advance!); net += toMinor(l.net!); eos += toMinor(l.eosAccrual!);
   }
   const side = (accountId: string, v: Minor, cc?: string | null) => (v > 0n ? [{ accountId, costCentreId: cc ?? null, debit: fromMinor(v) }] : v < 0n ? [{ accountId, costCentreId: cc ?? null, credit: fromMinor(-v) }] : []);
   const [ins, eosExp, eosProv, loanAcc, payable] = [await acc(SYSTEM_ACCOUNTS.insuranceExpense), await acc(SYSTEM_ACCOUNTS.eosExpense), await acc(SYSTEM_ACCOUNTS.eosProvision),
     await acc(SYSTEM_ACCOUNTS.employeeLoans), await acc(SYSTEM_ACCOUNTS.salariesPayable)];
+  // leave and air-ticket provisions (0138): the accounts are only looked up when something is booked, so a company with no contract terms needs neither
+  const anyLeave = [...groups.values()].some((g) => g.leave !== 0n), anyTicket = [...groups.values()].some((g) => g.ticket !== 0n);
+  const [leaveExp, leaveProv] = anyLeave ? [await acc(SYSTEM_ACCOUNTS.leaveExpense), await acc(SYSTEM_ACCOUNTS.leaveProvision)] : ['', ''];
+  const [ticketExp, ticketProv] = anyTicket ? [await acc(SYSTEM_ACCOUNTS.ticketExpense), await acc(SYSTEM_ACCOUNTS.ticketProvision)] : ['', ''];
+  for (const [accountId, needs] of [[leaveExp, anyLeave], [ticketExp, anyTicket]] as const) {
+    if (needs && (await db.query('SELECT cost_centre_required FROM accounts WHERE id = $1', [accountId])).rows[0].cost_centre_required && [...groups.values()].some((g) => !g.cc))
+      bad('Leave and ticket expenses need a cost centre. Give these employees a cost centre first.', 'err.payrollCostCentre', run.lines.filter((l: { costCentreId: string | null }) => !l.costCentreId).map((l: { name: string }) => l.name));
+  }
   const lines = [
-    ...[...groups.values()].flatMap((g) => [...side(salaries, g.salary, g.cc), ...side(ins, g.employer, g.cc), ...side(eosExp, g.eos, g.cc)]),
-    ...side(eosProv, -eos), ...side(await acc(SYSTEM_ACCOUNTS.insurancePayable), -insurance), ...side(loanAcc, -loans), ...(advances > 0n ? side(await acc('1155'), -advances) : []), ...side(payable, -net),
+    ...[...groups.values()].flatMap((g) => [...side(salaries, g.salary, g.cc), ...side(ins, g.employer, g.cc), ...side(eosExp, g.eos, g.cc), ...side(leaveExp, g.leave, g.cc), ...side(ticketExp, g.ticket, g.cc)]),
+    ...side(eosProv, -eos), ...side(leaveProv, -leaveTotal), ...side(ticketProv, -ticketTotal), ...side(await acc(SYSTEM_ACCOUNTS.insurancePayable), -insurance), ...side(loanAcc, -loans), ...(advances > 0n ? side(await acc('1155'), -advances) : []), ...side(payable, -net),
   ];
   const entryId = await postEntry(db, { companyId, entryDate: periodEnd, memo: `Payroll ${periodEnd.slice(0, 7)}`, sourceType: 'payroll', sourceId: id, lines });
   await db.query(`UPDATE payroll_runs SET status = 'posted', entry_id = $2, total_gross = $3, total_net = $4, total_employer = $5 WHERE id = $1`,

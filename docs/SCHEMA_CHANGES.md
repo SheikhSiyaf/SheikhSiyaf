@@ -1098,3 +1098,13 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New function `app_client_limits(company)` (security definer, caller's own role only) | The API reads the caller's limits without a second route to the roles table. |
 | `add_default_client_roles` now also creates Operations, HR and Salesman, and Commercial may only prepare quotations; the migration runs it for every firm and updates Client accountant (no Reports), Finance (CRM to view) and Commercial only where they are still exactly the earlier defaults | New presets for every firm without touching a role an Administrator has edited. |
 | No change to row-level security, journal entries or the audit trigger | |
+
+## 0138 hr_leave_ticket_provisions
+| Change | Why |
+|---|---|
+| `employee_profiles.leave_cycle_months`, `leave_cycle_days`, `ticket_cycle_months`, `ticket_amount` with checks: both leave terms or neither, 6 to 60 months, and `days * 12 >= 21 * months` (the law's 21 days a year is enforced by the database) | The contract says when a vacation is due, how long it is and what the air ticket is worth. No terms means no provision, so books already posted do not move. |
+| `payroll_lines.leave_accrual`, `ticket_accrual` (signed, default 0) | What payroll booked for the month. Not part of gross or net, so never on the payslip or in the bank file. |
+| New function `add_hr_provision_accounts(company)`; accounts 2240 Leave provision, 2245 Air ticket provision, 5225 Leave accrual expense, 5226 Air ticket expense added to every existing company (and to the chart template). 2240 and 5225 already exist for Manpower companies and keep one meaning. | The provisions need their own liability and expense accounts. |
+| New table `employee_vacations` (company_id, RLS on, insert only, audited): the vacation, its approved annual leave, the air ticket cost, how much came from the provision, and the journal entry | The vacation process. A recorded vacation is never changed or deleted. |
+| `employee_link_peek` also returns the contract leave terms | The employee's own page shows the same leave balance as HR. |
+| No change to row-level security on any existing table, journal entries or the audit trigger | |

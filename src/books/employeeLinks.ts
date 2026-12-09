@@ -118,8 +118,9 @@ export async function peek(pool: pg.Pool, token: unknown): Promise<(Record<strin
   if (!h) return null;
   const v = (await pool.query('SELECT employee_link_peek($1) AS v', [h])).rows[0]?.v as Record<string, unknown> | null;
   if (!v) return null;
-  const p = v.profile as { joinDate: string; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null };
-  const basis: LeaveBasis = { joinDate: p.joinDate, leavingDate: null, annualLeaveDays: p.annualLeaveDays, openingLeaveDays: p.openingLeaveDays, openingAsOf: p.openingAsOf, country: String(v.country) as LeaveBasis['country'] };
+  const p = v.profile as { joinDate: string; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; leaveCycleMonths?: number | null; leaveCycleDays?: number | null };
+  const basis: LeaveBasis = { joinDate: p.joinDate, leavingDate: null, annualLeaveDays: p.annualLeaveDays, openingLeaveDays: p.openingLeaveDays, openingAsOf: p.openingAsOf, country: String(v.country) as LeaveBasis['country'],
+    leaveCycleMonths: p.leaveCycleMonths ?? null, leaveCycleDays: p.leaveCycleDays ?? null };
   const asOf = String(v.today);
   const bal = leaveBalanceFrom(basis, asOf, v.approvedAnnual as { start: string; end: string }[]);
   const { profile: _p, approvedAnnual: _a, country: _c, ...rest } = v;

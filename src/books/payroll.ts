@@ -47,10 +47,10 @@ export function serviceBetween(join: string, end: string): Service {
   return { months, days: dayNo(end) - dayNo(anchor), monthDays: dayNo(next) - dayNo(anchor) };
 }
 /** Service as an exact fraction of years: num / den. */
-const yearsFraction = (sv: Service) => ({ num: BigInt(sv.months * sv.monthDays + sv.days), den: BigInt(12 * sv.monthDays) });
+export const yearsFraction = (sv: Service) => ({ num: BigInt(sv.months * sv.monthDays + sv.days), den: BigInt(12 * sv.monthDays) });
 /** Whole years completed (a person is "2 years" from the second anniversary of the join date). */
 export const wholeYears = (sv: Service) => Math.floor(sv.months / 12);
-const nextDay = (d: string) => iso(dayNo(d) + 1);
+export const nextDay = (d: string) => iso(dayNo(d) + 1);
 
 // ------------------------------------------------------------------ social insurance
 export type Scheme = 'gosi' | 'none';

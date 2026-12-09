@@ -358,7 +358,6 @@ export function PayslipPdf({ seller, periodEnd, paidOn, lines }: { seller: Selle
             </div>
             <div className="pdf-row bottom">
               <div className="pdf-left">
-                {nonZero(l.insuranceEmployer) && <div className="pdf-box pdf-small"><Bi k="pdf.employerInsurance" />: <b><Num v={l.insuranceEmployer} /></b> {seller.currency}</div>}
                 {l.note && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{l.note}</div></div>}
               </div>
               <Totals currency={seller.currency} rows={[['pdf.netPay', l.net, true]]} />

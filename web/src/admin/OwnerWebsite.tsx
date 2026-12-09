@@ -50,7 +50,7 @@ export function OwnerWebsite() {
         <div className="small mut" style={{ marginBottom: 8 }}>{t('wedit.hint', { n: data.loopAbove })}</div>
         {msg.ok && <div className="notice" id="web-msg">{msg.ok}</div>}
         {msg.bad && <div className="notice bad" role="alert" id="web-error">{msg.bad}</div>}
-        <div className="actions" style={{ flexWrap: 'wrap' }}>
+        <div className="actions web-limit-row" style={{ flexWrap: 'wrap' }}>
           <b id="web-count">{t('wedit.count', { n: data.items.length, max: data.limit })}</b>
           <span className="small mut">{t('wedit.shown', { n: shown })}</span>
           <span className="spacer" />

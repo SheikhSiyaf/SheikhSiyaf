@@ -48,7 +48,6 @@ export function OwnerStaff() {
 
   return (
     <>
-      <div className="mut small" style={{ marginBottom: 10 }}>{t('staff.hint')}</div>
       {msg.ok && <div className="notice">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert" id="staff-error">{msg.bad}</div>}
       {invite && <InviteBox invite={invite} onClose={() => setInvite(undefined)} />}

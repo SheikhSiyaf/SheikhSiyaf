@@ -28,7 +28,7 @@ export function openTenant(t: { id: string; name: string; kind: string }, to = '
 
 const ICON_OF: Record<string, string> = { dashboard: 'Dashboard', customers: 'Customers', support: 'Support', billing: 'Billing', trials: 'Trials', health: 'Health', website: 'Website', review: 'Review', payments: 'Payments', users: 'Users', staff: 'Users', settings: 'Settings' };
 /** The one-line explanation each page shows under its banner title (the design boards put it there, not in the page body). */
-const SUB_OF: Record<string, Key | undefined> = { billing: 'bill.hint', trials: 'trials.hint', health: 'sh.note', support: 'sup.ownerHint' };
+const SUB_OF: Record<string, Key | undefined> = { billing: 'bill.hint', trials: 'trials.hint', health: 'sh.note', support: 'sup.ownerHint', staff: 'staff.hint' };
 const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
 
 export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; onSignOut: () => void }) {

@@ -1662,3 +1662,15 @@ main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: 
 /* Owner Trials, Billing: the counters are their own row of cards above the table, as on the boards. */
 .trial-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 #owner-signups { margin-top: 0 !important; }
+
+/* Owner Website: the count on the left, the limit chooser and its button level with each other on the right. */
+.web-limit-row { align-items: flex-end !important; gap: 12px; }
+.web-limit-row label.f { display: flex; flex-direction: column; gap: 6px; }
+.web-limit-row select { min-width: 96px; }
+
+/* Roles list on a phone: each role is one card (title, then the access chips across the full width), not a squeezed table. */
+@media (max-width: 640px) {
+  table.roles.stack td:nth-child(2) { flex: 1 1 100%; order: 2; }
+  table.roles.stack td:nth-child(2) .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+}
+@media (max-width: 640px) { table.roles.stack td:first-child::before { content: none; } }

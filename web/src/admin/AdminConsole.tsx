@@ -83,10 +83,10 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
             <button className="b small" id="own-back" onClick={() => { setActingTenant(null); navigate('/owner'); }}>{t('own.back')}</button>
           </div>
         )}
-        <div className="top">
-          <h1>{clientId || ownCompany ? '' : title}</h1>
+        {!(clientId || ownCompany) && <div className="top">
+          <h1>{title}</h1>
           <TopControls />
-        </div>
+        </div>}
         <TenantCtx.Provider value={tenant}>
         {tab === 'Staff' ? <Staff /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
           : adding && tenant.owner ? <AddClient /> : clientId ? <ClientPage id={clientId} /> : ownCompany ? <OwnCompany /> : <Clients />}
@@ -461,6 +461,7 @@ function ClientPage({ id }: { id: string }) {
         {!editable ? null : suspended
           ? <button className="b" disabled={busy} onClick={() => void run(() => api(`/api/admin/companies/${id}/status`, { body: { active: true } }))}>{t('admin.reactivate')}</button>
           : <button className="b" disabled={busy} onClick={() => setConfirmSuspend(true)}>{t('admin.suspend')}</button>}
+        <TopControls />
       </div>
       {confirmSuspend && (
         <ConfirmBar message={t('admin.suspendClientConfirm', { client: c.name })} busy={busy}
@@ -894,7 +895,7 @@ function Roles() {
       {edit && !edit.id && form}
       <div className="card">
         <div className="wrap">
-          <table className="roles">
+          <table className="roles stack">
             <thead><tr><th>{t('roles.title')}</th><th>{t('roles.access')}</th><th>{t('roles.approves')}</th><th className="num">{t('roles.people')}</th><th /></tr></thead>
             <tbody>
               {list.data.map((r) => (

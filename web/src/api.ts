@@ -43,7 +43,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 }
 
 /** Finer limits on a client role (see src/books/roleLimits.ts). */
-export interface RoleLimits { hideAmounts?: string[]; docTypes?: string[]; hideReports?: string[]; hideDeadlines?: string[]; vacationApproval?: 'finance' | 'owner' }
+export interface RoleLimits { hideAmounts?: string[]; docTypes?: string[]; hideReports?: string[]; hideDeadlines?: string[] }
 export interface Loaded<T> { data: T | undefined; error: ApiError | undefined; loading: boolean; reload: () => void }
 
 export function useApi<T>(path: string | null): Loaded<T> {

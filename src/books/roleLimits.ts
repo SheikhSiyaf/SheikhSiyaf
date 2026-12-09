@@ -11,8 +11,6 @@ export interface Limits {
   hideReports?: string[];
   /** Calendar deadline kinds they do not see, on top of the ones their modules already hide. */
   hideDeadlines?: string[];
-  /** The vacation approval step this job title is: 'finance' approves a vacation for posting, 'owner' approves the vacation (0140). */
-  vacationApproval?: 'finance' | 'owner';
 }
 
 export const DOC_TYPES = ['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'purchase_order', 'expense', 'claim'] as const;
@@ -44,7 +42,6 @@ export function cleanLimits(raw: unknown): Limits {
   if (docTypes) out.docTypes = docTypes;
   if (hideReports) out.hideReports = hideReports;
   if (hideDeadlines) out.hideDeadlines = hideDeadlines;
-  if (r.vacationApproval === 'finance' || r.vacationApproval === 'owner') out.vacationApproval = r.vacationApproval;
   return out;
 }
 

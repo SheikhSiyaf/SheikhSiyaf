@@ -9,6 +9,7 @@ import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
+import { VacationRequestsTable } from '../hrm/VacationRequests.tsx';
 
 export interface ApprovalRequest {
   id: string; kind: 'bill' | 'payment' | 'credit_note'; status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'done'; amount: string; note: string | null; reason: string | null;
@@ -100,7 +101,7 @@ function RequestList({ books, history }: { books: CompanyBooks; history: boolean
   const [status, setStatus] = useState('');
   const [done, setDone] = useState<string>();
   const list = useApi<ApprovalRequest[]>(`/api/companies/${books.company.id}/approvals?status=${history ? status : 'open'}`);
-  const w = useApi<{ canApprove: boolean; toDecide: number; claims: number; approvedToAction: number; corrections?: number }>(`/api/companies/${books.company.id}/approvals/waiting`);
+  const w = useApi<{ canApprove: boolean; toDecide: number; vacations?: number; claims: number; approvedToAction: number; corrections?: number }>(`/api/companies/${books.company.id}/approvals/waiting`);
   const hrm = (books.company.modules ?? []).includes('HRM') && accessTo(books.access?.permissions, 'HRM') !== 'none';
   const corr = useApi<Correction[]>(!history && hrm ? `/api/companies/${books.company.id}/hr/corrections?status=requested` : null);
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
@@ -122,6 +123,7 @@ function RequestList({ books, history }: { books: CompanyBooks; history: boolean
           <option value="">{t('apr.all')}</option>{['pending', 'approved', 'done', 'rejected', 'withdrawn'].map((s) => <option key={s} value={s}>{t(`apr.s.${s}` as Key)}</option>)}</select>
       </div>}
       {done && <div className="notice" role="status">{done}</div>}
+      {!history && (hrm || (w.data?.vacations ?? 0) > 0) && <VacationRequestsTable books={books} onlyOpen onChanged={reload} />}
       <div className="card">
         {!history && <div className="mut small" style={{ marginBottom: 8 }}>{t('apr.hint')}</div>}
         {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t(history ? 'apr.noneHistory' : 'apr.none')}</div> : (
@@ -172,6 +174,47 @@ function Rules({ books }: { books: CompanyBooks }) {
           </tr>
         );
       })}</tbody></table>
+      {(books.company.modules ?? []).includes('HRM') && <VacationSteps books={books} />}
+    </div>
+  );
+}
+
+/** Who approves a vacation, step by step: the people chosen here, in this order. Only people who can approve may change it. */
+function VacationSteps({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const r = useApi<{ canEdit: boolean; steps: { position: number; label: string; approvers: { userId: string; name: string }[] }[]; people: { userId: string; name: string; role: string }[] }>(`/api/companies/${books.company.id}/approvals/vacation-steps`);
+  const [draft, setDraft] = useState<{ label: string; userIds: string[] }[]>();
+  const { run, busy, notes } = useActions(r.reload);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  const can = r.data.canEdit;
+  const steps = draft ?? r.data.steps.map((x) => ({ label: x.label, userIds: x.approvers.map((a) => a.userId) }));
+  const set = (next: typeof steps) => setDraft(next);
+  const toggle = (i: number, id: string, on: boolean) => set(steps.map((x, j) => (j === i ? { ...x, userIds: on ? [...new Set([...x.userIds, id])] : x.userIds.filter((u) => u !== id) } : x)));
+  return (
+    <div id="vacation-steps" style={{ marginTop: 18 }}>
+      <h3>{t('apr.vacSteps')}</h3>
+      <p className="mut small">{t('apr.vacStepsHint')}</p>
+      {!can && <div className="notice small">{t('apr.rulesViewOnly')}</div>}
+      {notes}
+      {steps.length === 0 && <div className="notice small">{t('apr.vacNoSteps')}</div>}
+      {steps.map((st, i) => (
+        <div key={i} className="card inset" data-step={i + 1}>
+          <div className="actions">
+            <b>{i + 1}.</b>
+            <label className="f" style={{ margin: 0, flex: 1 }}>{t('apr.vacStepLabel')}<input id={`vs-label-${i}`} disabled={!can} value={st.label} maxLength={60} onChange={(e) => set(steps.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} /></label>
+            {can && <button type="button" className="b small" id={`vs-remove-${i}`} onClick={() => set(steps.filter((_, j) => j !== i))}>{t('apr.vacRemoveStep')}</button>}
+          </div>
+          <div className="small mut" style={{ marginTop: 6 }}>{t('apr.vacWho')}</div>
+          <div className="chips">{r.data!.people.map((p) => (
+            <label key={p.userId} className="check-one" style={{ marginTop: 4 }}><input type="checkbox" id={`vs-${i}-${p.userId}`} disabled={!can} checked={st.userIds.includes(p.userId)} onChange={(e) => toggle(i, p.userId, e.target.checked)} />{p.name}</label>
+          ))}</div>
+        </div>
+      ))}
+      {can && <div className="actions" style={{ marginTop: 8 }}>
+        {steps.length < 5 && <button type="button" className="b" id="vs-add" onClick={() => set([...steps, { label: '', userIds: [] }])}>{t('apr.vacAddStep')}</button>}
+        {draft && <button type="button" className="b p" id="vs-save" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/approvals/vacation-steps`, { body: { steps: steps.map((x) => ({ label: x.label, userIds: x.userIds })) } }), t('apr.vacSaved')).then((ok) => { if (ok) setDraft(undefined); })}>{t('save')}</button>}
+      </div>}
     </div>
   );
 }

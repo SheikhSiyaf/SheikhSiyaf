@@ -1127,3 +1127,15 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | Standard Finance and Owner job titles carry `vacationApproval` (finance / owner) in `add_default_client_roles`; existing Finance and Owner titles get it if they do not have the key | New and existing firms work the same |
 | `app_client_role()` replaced: a job title with `requires_module` (Salesman needs CRM) returns no permissions and cannot approve while the company's modules do not include it | Switching CRM off takes the Salesman role's access away; switching it on gives it back |
 | No change to any existing table, journal entry, or the audit trigger | |
+
+## 0141 vacation_approval_steps
+
+| Change | Why |
+|---|---|
+| New tables `vacation_approval_steps` (company, position 1-5, name) and `vacation_step_approvers` (who may approve each step). RLS on, audited; read by members, written only by people who can approve (`app_can_approve`). An approver must be an active member who can post | The company chooses who approves a vacation, under Approvals > Rules, instead of fixed Finance / Owner job titles |
+| New table `vacation_request_steps` (a copy of the steps for each request, with who approved each). Written only by the trigger; read by members | Changing the setup never changes a request already on its way |
+| `vacation_requests`: new `current_step`; status is now requested / approved / rejected / cancelled (`finance_approved` rows become requested at step 2); `finance_by/at` and `owner_by/at` are replaced by the per-step rows (existing requests are migrated to two steps, Finance and Owner, with their history) | A request moves through any number of steps |
+| Trigger `before_vacation_request` rewritten: only a person on the current step approves or rejects; nobody approves their own request or two steps of the same request; the last approval approves the vacation; a request cannot be asked for when no steps are set, or when a step has nobody but the asker; only the asker cancels. Update policy is now "member", the trigger decides who may do what | The rules stay in the database |
+| New functions `vacation_candidates`, `vacation_step_people` (definer rights, to read people the caller cannot read directly) | Names and email addresses for the step people |
+| `app_vacation_step()` and the `vacationApproval` job-title limit (0140) are removed; the default roles no longer carry it | Replaced by the steps above |
+| No change to journal entries or the audit trigger | |

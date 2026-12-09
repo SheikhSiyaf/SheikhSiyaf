@@ -4,6 +4,7 @@ import type { Db } from '../db/session.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { toMinor, fromMinor } from '../money.js';
 import { recordPayment, type PaymentInput } from './documentsService.js';
+import { vacationsToDecide } from './hrmService.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -109,5 +110,6 @@ export async function waiting(db: Db, companyId: string) {
   const claims = (await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'claim' AND status = 'submitted' AND submitted_by IS DISTINCT FROM app_user_id()`, [companyId])).rows[0].n;
   const approved = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'approved'`, [companyId])).rows[0].n;
   const corrections = (await db.query(`SELECT count(*)::int AS n FROM hr_attendance_corrections WHERE company_id = $1 AND status = 'requested' AND created_by <> app_user_id()`, [companyId])).rows[0].n;
-  return { canApprove, toDecide: canApprove ? requests : 0, claims, approvedToAction: approved, corrections: canApprove ? corrections : 0 };
+  const vacations = await vacationsToDecide(db, companyId);
+  return { canApprove, toDecide: (canApprove ? requests : 0) + vacations, vacations, claims, approvedToAction: approved, corrections: canApprove ? corrections : 0 };
 }

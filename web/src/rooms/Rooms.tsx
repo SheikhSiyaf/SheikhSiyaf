@@ -6,7 +6,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { today } from '../router.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { bankAccounts, useGo, type Contact } from '../sales/common.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 import { addDays, groupNights, nights as nightsOf, nightsLine } from '../../../src/books/rooms.ts';
@@ -183,7 +183,7 @@ function Bookings({ books, canEdit }: { books: CompanyBooks; canEdit: boolean })
         <label className="f">{t('room.status')}<select value={status} onChange={(e) => setStatus(e.target.value as Status | '')}>
           <option value="">{t('room.all')}</option>{(['reserved', 'in_house', 'departed', 'cancelled', 'no_show'] as Status[]).map((s) => <option key={s} value={s}>{t(`room.st.${s}` as Key)}</option>)}</select></label>
         <span className="spacer" />
-        {canEdit && <button className="b p" id="booking-new" onClick={() => go('Rooms', 'bookings', 'new')}>{t('room.newBooking')}</button>}
+        {canEdit && <BannerAction><button className="b p" id="booking-new" onClick={() => go('Rooms', 'bookings', 'new')}>{t('room.newBooking')}</button></BannerAction>}
       </div>
       <div className="card">
         {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t('room.noBookings')}</div> : (

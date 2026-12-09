@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { lineAccounts, useGo, type Contact } from './common.tsx';
 import type { VatCode } from '../../../src/books/documents.ts';
 
@@ -37,7 +37,7 @@ function RecurringInvoiceList({ books }: { books: CompanyBooks }) {
     <>
       <div className="top" style={{ marginBottom: 10 }}>
         <p className="mut small" style={{ flex: '1 1 300px', margin: 0 }}>{t('ri.hint')}</p>
-        {books.canPost && <button className="b p" id="ri-new" onClick={() => go('Sales', 'recurring-invoices', 'new')}>{t('ri.new')}</button>}
+        {books.canPost && <BannerAction><button className="b p" id="ri-new" onClick={() => go('Sales', 'recurring-invoices', 'new')}>{t('ri.new')}</button></BannerAction>}
       </div>
       {msg.ok && <div className="notice" role="status" id="ri-msg">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}

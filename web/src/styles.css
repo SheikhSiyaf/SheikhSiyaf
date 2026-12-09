@@ -1680,3 +1680,9 @@ main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: 
   table.stack td:has(> input[type="checkbox"]:only-child) { flex: 0 0 auto !important; }
   table.stack td:has(> input[type="checkbox"]:only-child) + td { flex: 1 1 0 !important; min-width: 0; }
 }
+
+/* A page's main "New …" button, placed in the banner (see BannerAction): the amber action of the design boards. */
+.banner-slot { display: contents; }
+main > .top .banner-slot .b.p, main > .top .banner-slot .b.p:hover { background: #F5B942; color: #2B1B00; border-color: #F5B942; font-weight: 800; min-height: 48px; padding: 0 22px; box-shadow: 0 10px 24px rgba(6,34,43,.28); text-shadow: none; order: 5; }
+main > .top .banner-slot .b.p:hover { background: #ffc85a; }
+main > .top .banner-slot .b.p:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }

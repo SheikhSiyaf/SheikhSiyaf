@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { StateBadge, moduleOfSide, useGo, type Contact, type DocRow, type PaymentRow, type Side } from './common.tsx';
 
@@ -33,7 +33,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('contact.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
         {books.canPost && <button className="b" id="import-contacts" onClick={() => go(m, pageOf(side), 'import')}>{t('imp.fromExcel')}</button>}
-        {books.canPost && <button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button>}
+        {books.canPost && <BannerAction><button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}

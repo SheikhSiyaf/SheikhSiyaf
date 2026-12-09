@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { isLocked } from '../books/Workspace.tsx';
@@ -53,7 +53,7 @@ export function FoodSales({ books }: { books: CompanyBooks }) {
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <span className="spacer" />
         {books.canPost && <button id="fs-import" className="b" onClick={() => go('Restaurant', 'pos-import')}>{t('rest.importPos')}</button>}
-        {books.canPost && <button id="fs-new" className="b p" onClick={() => go('Restaurant', 'food-sales', 'new')}>{t('rest.newSalePlus')}</button>}
+        {books.canPost && <BannerAction><button id="fs-new" className="b p" onClick={() => go('Restaurant', 'food-sales', 'new')}>{t('rest.newSalePlus')}</button></BannerAction>}
       </div>
       {r.error && <ErrorNote error={r.error} onRetry={r.reload} />}
       {!r.data ? <Loading /> : (

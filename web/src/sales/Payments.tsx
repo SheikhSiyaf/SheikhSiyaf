@@ -4,7 +4,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { autoAllocate, convertMinor, rateToScaled, rateToString } from '../../../src/books/documents.ts';
 import { CURRENCIES } from '../../../src/books/fx.ts';
@@ -26,7 +26,7 @@ export function PaymentList({ books, direction }: { books: CompanyBooks; directi
     <>
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('pay.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
-        {books.canPost && <button className="b p" onClick={() => go(m, pageOf(direction), 'new')}>{t(direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</button>}
+        {books.canPost && <BannerAction><button className="b p" onClick={() => go(m, pageOf(direction), 'new')}>{t(direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}

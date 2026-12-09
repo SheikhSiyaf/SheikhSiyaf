@@ -1,5 +1,6 @@
 // Shared bits: top bar controls, error and loading states.
 import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError, api, useApi } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { Icon } from './icons.tsx';
@@ -228,4 +229,11 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
       </button>
     </span>
   );
+}
+
+/** Puts a page's main "New …" button in the banner (the amber action on the design boards). Where the page has no banner slot it stays where it is. */
+export function BannerAction({ children }: { children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => { setSlot(document.getElementById('banner-slot')); }, []);
+  return slot ? createPortal(children, slot) : <>{children}</>;
 }

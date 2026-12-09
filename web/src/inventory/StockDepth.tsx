@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { isLocked } from '../books/Workspace.tsx';
 import { qty, type Item } from './Inventory.tsx';
@@ -56,7 +56,7 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
       {note}
       <div className="top" style={{ marginBottom: 10 }}>
         <span className="spacer" />
-        {books.canPost && !form && <button id="wh-new" className="b p" onClick={() => setForm({ name: '', nameAr: '' })}>{t('sd.whNew')}</button>}
+        {books.canPost && !form && <BannerAction><button id="wh-new" className="b p" onClick={() => setForm({ name: '', nameAr: '' })}>{t('sd.whNew')}</button></BannerAction>}
       </div>
       {form && (
         <form className="card" onSubmit={save}>
@@ -108,7 +108,7 @@ export function TransferList({ books }: { books: CompanyBooks }) {
     <>
       <p className="mut small">{t('sd.trHint')}</p>
       <div className="top" style={{ marginBottom: 10 }}><span className="spacer" />
-        {books.canPost && <button id="tr-new" className="b p" onClick={() => go('Inventory', 'stock-transfers', 'new')}>{t('sd.trNew')}</button>}</div>
+        {books.canPost && <BannerAction><button id="tr-new" className="b p" onClick={() => go('Inventory', 'stock-transfers', 'new')}>{t('sd.trNew')}</button></BannerAction>}</div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t('none')}</div> : (
@@ -253,7 +253,7 @@ export function CountList({ books }: { books: CompanyBooks }) {
     <>
       <p className="mut small">{t('sd.ctHint')}</p>
       <div className="top" style={{ marginBottom: 10 }}><span className="spacer" />
-        {books.canPost && <button id="ct-new" className="b p" onClick={() => go('Inventory', 'stock-counts', 'new')}>{t('sd.ctNew')}</button>}</div>
+        {books.canPost && <BannerAction><button id="ct-new" className="b p" onClick={() => go('Inventory', 'stock-counts', 'new')}>{t('sd.ctNew')}</button></BannerAction>}</div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t('none')}</div> : (
@@ -414,7 +414,7 @@ export function PriceLists({ books }: { books: CompanyBooks }) {
     <>
       <p className="mut small">{t('sd.plHint')}</p>
       <div className="top" style={{ marginBottom: 10 }}><span className="spacer" />
-        {books.canPost && <button id="pl-new" className="b p" onClick={() => go('Inventory', 'price-lists', 'new')}>{t('sd.plNew')}</button>}</div>
+        {books.canPost && <BannerAction><button id="pl-new" className="b p" onClick={() => go('Inventory', 'price-lists', 'new')}>{t('sd.plNew')}</button></BannerAction>}</div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? <Loading /> : list.data.length === 0 ? <div className="mut">{t('none')}</div> : (

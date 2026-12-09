@@ -7,7 +7,7 @@ import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { moduleForType, pageForType } from '../books/nav.ts';
 import { applyDocumentDiscount, convertLine, documentTotals, priceLine, roundVatByCategory, rateToScaled, rateToString, type VatCode } from '../../../src/books/documents.ts';
@@ -73,7 +73,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
     <>
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('doc.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
-        {canCreate && <button className="b p" onClick={() => go(m, page, 'new')}>{t(`doc.new.${type}` as Key)}</button>}
+        {canCreate && <BannerAction><button className="b p" onClick={() => go(m, page, 'new')}>{t(`doc.new.${type}` as Key)}</button></BannerAction>}
         {(type === 'invoice' || type === 'bill') && books.canPost && <button className="b" id="import-docs" onClick={() => go(m, page, 'import')}>{t('imp.fromExcel')}</button>}
         {type === 'invoice' && <button className="b" id="recurring-link" onClick={() => go('Sales', 'recurring-invoices')}>{t('sub.recurring-invoices')}</button>}
       </div>

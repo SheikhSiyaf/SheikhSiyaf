@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 
@@ -66,7 +66,7 @@ function LeadList({ books }: { books: CompanyBooks }) {
         <select aria-label={t('crm.status')} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="open">{t('crm.openLeads')}</option>{['new', 'contacted', 'qualified', 'converted', 'lost'].map((s) => <option key={s} value={s}>{t(`crm.lead.${s}` as Key)}</option>)}<option value="">{t('crm.all')}</option>
         </select>
-        {books.canPost && <button className="b p" id="lead-new" onClick={() => go('CRM', 'leads', 'new')}>{t('crm.leadNew')}</button>}
+        {books.canPost && <BannerAction><button className="b p" id="lead-new" onClick={() => go('CRM', 'leads', 'new')}>{t('crm.leadNew')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -197,7 +197,7 @@ function Board({ books }: { books: CompanyBooks }) {
       <div className="top" style={{ marginBottom: 10 }}>
         <label className="f">{t('crm.owner')}<OwnerSelect id="pl-owner" value={owner} onChange={setOwner} people={people} filter /></label>
         <span className="spacer" />
-        {books.canPost && <button className="b p" id="deal-new" onClick={() => go('CRM', 'pipeline', 'new')}>{t('crm.dealNew')}</button>}
+        {books.canPost && <BannerAction><button className="b p" id="deal-new" onClick={() => go('CRM', 'pipeline', 'new')}>{t('crm.dealNew')}</button></BannerAction>}
       </div>
       <div className="grid">
         <Fig label={t('crm.openPipeline')} value={<span className="ltr">{fmt(p.data.openTotal)}</span>} sub={c} />

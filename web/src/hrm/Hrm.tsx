@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, toMinor, fromMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { bankAccounts, useGo } from '../sales/common.tsx';
 import { download, printPdf } from '../print/Print.tsx';
 import { PayslipPdf, type PayslipLine, type Seller } from '../print/Pdf.tsx';
@@ -226,7 +226,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
           <button className={tab === 'vacations' ? 'on' : ''} id="tab-vacations" onClick={() => setTab('vacations')}>{t('hr.vacationRequests')}</button>
         </div>
         <span className="spacer" />
-        {books.canPost && !form && <button className="b p" id="leave-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', kind: 'annual', startDate: today(), endDate: today(), reason: '', approve: canApprove })}>{t('hr.leaveNew')}</button>}
+        {books.canPost && !form && <BannerAction><button className="b p" id="leave-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', kind: 'annual', startDate: today(), endDate: today(), reason: '', approve: canApprove })}>{t('hr.leaveNew')}</button></BannerAction>}
       </div>
       {notes}
       {giveBack && <CorrectionForm books={books} day={{ day: giveBack.startDate, status: 'leave', leaveId: giveBack.id }} range={[giveBack.startDate, giveBack.endDate]}
@@ -569,7 +569,7 @@ export function Loans({ books }: { books: CompanyBooks }) {
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
         <div className="mut small" style={{ flex: '1 1 300px' }}>{t('hr.loansHint')}</div>
-        {books.canPost && !form && <button className="b p" id="loan-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', date: today(), amount: '', installment: '', bankAccountId: banks[0]?.id ?? '', notes: '' })}>{t('hr.loanNew')}</button>}
+        {books.canPost && !form && <BannerAction><button className="b p" id="loan-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', date: today(), amount: '', installment: '', bankAccountId: banks[0]?.id ?? '', notes: '' })}>{t('hr.loanNew')}</button></BannerAction>}
       </div>
       {notes}
       {form && (

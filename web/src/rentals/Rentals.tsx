@@ -6,7 +6,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { today } from '../router.ts';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 
@@ -178,7 +178,7 @@ function Contracts({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }
       <div className="actions" style={{ marginBottom: 10 }}>
         <div className="seg" role="radiogroup">{(['open', 'all'] as const).map((k) => <button key={k} role="radio" aria-checked={status === k} className={status === k ? 'on' : ''} onClick={() => setStatus(k)}>{t(`rent.filter.${k}` as Key)}</button>)}</div>
         <span className="spacer" />
-        {canEdit && !f && <button className="b p" id="rent-new" onClick={() => setF({ contactId: '', site: '', reference: '', costCentreId: '' })}>{t('rent.newContract')}</button>}
+        {canEdit && !f && <BannerAction><button className="b p" id="rent-new" onClick={() => setF({ contactId: '', site: '', reference: '', costCentreId: '' })}>{t('rent.newContract')}</button></BannerAction>}
       </div>
       {f && (
         <form className="card inset" onSubmit={(e) => { e.preventDefault(); void run(async () => {

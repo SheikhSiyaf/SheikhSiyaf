@@ -154,6 +154,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
       <main>
         <div className="top">
           <h1>{title}</h1>
+          <div id="banner-slot" className="banner-slot" />
           <TopControls keep={b && <Bell books={b} />}>
             {me.user.kind === 'firm_staff' && <button className="b" onClick={() => navigate('/')}>{t('clients.back')}</button>}
             {b && me.user.kind !== 'owner' && <GuideButton guide={mod.key} />}

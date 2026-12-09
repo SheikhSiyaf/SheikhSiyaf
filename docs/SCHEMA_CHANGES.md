@@ -1141,3 +1141,8 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | No change to journal entries or the audit trigger | |
 ## 0142 public_document_discounts
 `document_public` (the customer's link) also returns the document's discount percentage and, per line, its own discount (with the percentage when typed) and its share of the document discount, so the printed page adds up. Replaces the function only; no table or stored data changes. The in-app and customer-link printouts of invoices, credit notes, quotations and purchase documents now show a Discount column and totals (before discount, discount, taxable amount) when a document has a discount, and look as before when it has none.
+## 0137 manpower_industry
+| Change | Why |
+|---|---|
+| `companies_industry_check` also allows `manpower` | Manpower rental is an industry of its own; its companies start with the Manpower, Human resources, CRM and Assets modules. |
+| No change to row-level security, journal entries or the audit trigger | |

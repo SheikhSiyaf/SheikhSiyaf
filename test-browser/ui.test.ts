@@ -3863,3 +3863,45 @@ describe('Month-end closing: the guided questions, the lock, and reopening with 
     await ph.context().close();
   }, 120000);
 });
+
+describe('Journal lines for people, and an opening balance on a customer', () => {
+  it('the journal picker lists every account and the customers, suppliers and employees by name; a customer line carries the person; the customer page takes an opening balance', async () => {
+    const stamp = Date.now();
+    const cust = (await db.query(`INSERT INTO contacts (company_id, name, is_customer) VALUES ($1, $2, true) RETURNING id`, [company, `Picker Customer ${stamp}`])).rows[0].id as string;
+    await db.query(`INSERT INTO contacts (company_id, name, is_supplier) VALUES ($1, $2, true)`, [company, `Picker Supplier ${stamp}`]);
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    await q.goto(`${BASE}/c/${company}/Journal/new`, { waitUntil: 'networkidle' });
+    const sel = q.locator('select[aria-label="Account"]').first();
+    await sel.waitFor({ timeout: 15000 });
+    await q.waitForFunction((n: string) => [...document.querySelectorAll('select[aria-label="Account"] option')].some((o) => o.textContent === n), `Picker Customer ${stamp}`, { timeout: 15000 });
+    const groups = await sel.locator('optgroup').evaluateAll((els) => els.map((e) => e.getAttribute('label')));
+    expect(groups).toEqual(expect.arrayContaining(['Accounts', 'Customers', 'Suppliers']));
+    // a debit to the customer, the credit to the bank
+    await sel.selectOption({ label: `Picker Customer ${stamp}` });
+    const rows = q.locator('tbody tr');
+    await rows.nth(0).locator('input.num').first().fill('125.50');
+    await q.locator('select[aria-label="Account"]').nth(1).selectOption({ value: bank });
+    await q.locator('tbody tr').nth(1).locator('input.num').nth(1).fill('125.50');
+    await q.getByRole('button', { name: 'Post entry' }).click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM journal_lines WHERE contact_id = $1 AND debit = 125.50`, [cust])).rows[0].n, { timeout: 15000 }).toBe(1);
+    // the customer page: an opening balance becomes one opening invoice
+    await q.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+    await q.locator('#ob-open').click();
+    await q.locator('#ob-amount').fill('900');
+    await q.locator('#ob-date').fill('2025-12-31');
+    await q.locator('#ob-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM documents WHERE contact_id = $1 AND is_opening AND gross_total = 900`, [cust])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await screenshotTo(q, 'journal-people-opening-balance');
+    await q.context().close();
+    // Arabic, phone width: the picker and the opening balance card fit
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+    await ph.locator('#opening-balance').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'opening-balance-ar-phone');
+    await ph.context().close();
+  }, 120000);
+});

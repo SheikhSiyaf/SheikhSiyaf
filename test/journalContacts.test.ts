@@ -22,6 +22,8 @@ beforeAll(async () => {
   ap = await acct(f.a.id, '2000', 'Payables', 'liability');
   claims = await acct(f.a.id, '2200', 'Claims payable', 'liability');
   eq = await acct(f.a.id, '3000', 'Opening balances', 'equity');
+  await acct(f.a.id, '1200', 'Input VAT', 'asset');
+  await acct(f.a.id, '2100', 'Output VAT', 'liability');
   cust = await contact(f.a.id, 'Journal Customer', 'is_customer');
   supp = await contact(f.a.id, 'Journal Supplier', 'is_supplier');
   emp = await contact(f.a.id, 'Journal Employee', 'is_employee');
@@ -56,7 +58,7 @@ describe('Manual journal lines for a customer, supplier or employee', () => {
   });
   it('a reversal puts the balance back', async () => {
     const id = await post([{ accountId: ar, contactId: cust, debit: '70.00' }, { accountId: eq, credit: '70.00' }]);
-    expect(await bal('customer', cust)).toBe('175.00');
+    expect(await bal('customer', cust)).toBe('170.00');
     await as(f.staff, (db) => reverseEntry(db, id, DAY));
     expect(await bal('customer', cust)).toBe('100.00');
   });

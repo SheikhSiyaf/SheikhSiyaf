@@ -1139,3 +1139,5 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New functions `vacation_candidates`, `vacation_step_people` (definer rights, to read people the caller cannot read directly) | Names and email addresses for the step people |
 | `app_vacation_step()` and the `vacationApproval` job-title limit (0140) are removed; the default roles no longer carry it | Replaced by the steps above |
 | No change to journal entries or the audit trigger | |
+## 0142 public_document_discounts
+`document_public` (the customer's link) also returns the document's discount percentage and, per line, its own discount (with the percentage when typed) and its share of the document discount, so the printed page adds up. Replaces the function only; no table or stored data changes. The in-app and customer-link printouts of invoices, credit notes, quotations and purchase documents now show a Discount column and totals (before discount, discount, taxable amount) when a document has a discount, and look as before when it has none.

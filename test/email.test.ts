@@ -72,6 +72,25 @@ describe('Invoices to customers', () => {
     await as(f.staff, (db) => E.revokeLinks(db, invoice));
     expect((await app.query('SELECT document_public($1) AS d', [E.hashLinkToken(token)])).rows[0].d).toBeNull();
   });
+  it('the link states the discounts, and the figures add up: line discount, share of the document discount, document percentage', async () => {
+    const id = await as(f.staff, async (db) => {
+      const d = await S.saveDraft(db, f.a.id, { type: 'invoice', contactId: customer, issueDate: '2026-03-12', dueDate: '2026-04-11', discountPct: '10',
+        lines: [{ description: 'Beams', quantity: '2', unitPrice: '1000.00', accountId: f.a.sales, vatCode: 'standard', discountPct: '5' },
+                { description: 'Plates', quantity: '1', unitPrice: '500.00', accountId: f.a.sales, vatCode: 'standard' }] });
+      await S.issueDocument(db, d);
+      return d;
+    });
+    const r = await as(f.staff, (db) => E.emailDocument(db, id, {}, 'https://books.example'));
+    const tok = /\/i\/([\w-]+)/.exec((await owner.query('SELECT body_text FROM email_outbox WHERE id = $1', [r.id])).rows[0].body_text)![1]!;
+    const d = (await app.query('SELECT document_public($1) AS d', [E.hashLinkToken(tok)])).rows[0].d;
+    // Beams 2000 less 5% = 1900; Plates 500; the 10% on the document = 240, shared 190 + 50. Net 2160, VAT 324, total 2484.
+    expect(d.discountPct).toBe('10.0000');
+    expect(d).toMatchObject({ netTotal: '2160.00', vatTotal: '324.00', grossTotal: '2484.00' });
+    expect(d.lines[0]).toMatchObject({ discountPct: '5.0000', discountAmount: '100.00', docDiscount: '190.00', netAmount: '1710.00' });
+    expect(d.lines[1]).toMatchObject({ discountAmount: '0.00', docDiscount: '50.00', netAmount: '450.00' });
+    // Per line: quantity x unit price - its own discount - its share = the net printed; and the totals are the sums.
+    for (const l of d.lines) expect((Number(l.quantity) * Number(l.unitPrice) - Number(l.discountAmount) - Number(l.docDiscount)).toFixed(2)).toBe(l.netAmount);
+  });
   it('drafts are not sent; other companies cannot queue or see', async () => {
     const draft = await as(f.staff, (db) => S.saveDraft(db, f.a.id, { type: 'invoice', contactId: customer, issueDate: '2026-03-11', lines: [{ description: 'x', quantity: '1', unitPrice: '1.00', accountId: f.a.sales, vatCode: 'standard' }] }));
     await expect(as(f.staff, (db) => E.emailDocument(db, draft, {}, 'https://b'))).rejects.toThrow(/Issue the document/);

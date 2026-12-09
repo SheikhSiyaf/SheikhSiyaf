@@ -97,6 +97,8 @@ function Totals({ rows, currency }: { rows: [Key, string, boolean?, string?][]; 
 export interface SaleDoc {
   type: string; status: string; number: string | null; issueDate: string; dueDate: string | null; reference: string | null; notes: string | null;
   netTotal: string; vatTotal: string; grossTotal: string; amountDue: string;
+  /** A discount on the whole document (0125), as typed: a percentage or an amount. Absent on older documents. */
+  discountPct?: string | null; discountAmount?: string | null;
   /** Written in another currency (0058): the invoice is PRINTED as written, and the VAT is also shown in the
    *  company's own currency, which is the currency the VAT is accounted for in. */
   currency?: string | null; fxRate?: string | null;
@@ -104,7 +106,9 @@ export interface SaleDoc {
   contact: { name: string; nameAr: string | null; vatNumber: string | null; crNumber: string | null; address: string | null; city: string | null } | null;
   seller: Seller & { originalNumber?: string | null };
   lines: { lineNo: number; description: string; quantity: string; unitPrice: string; vatCode: string; vatRate: string; net: string; vat: string;
-    fxUnitPrice?: string | null; fxNet?: string | null; fxVat?: string | null }[];
+    fxUnitPrice?: string | null; fxNet?: string | null; fxVat?: string | null;
+    /** The line's own discount (a percentage when one was typed) and its share of the document discount (0125). */
+    discountPct?: string | null; discountAmount?: string | null; docDiscount?: string | null }[];
   payments: { voidedAt: string | null; amount: string }[];
   /** An advance-payment invoice (ZATCA 386), and the advances deducted on a final invoice. */
   isAdvance?: boolean; advances?: { number: string; total: string }[];
@@ -133,6 +137,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
   const due = d.type === 'invoice' && d.status === 'issued';
   // The invoice is printed in the currency it was written in; the company's own currency when there is none (0058).
   const docCur = d.currency ?? d.seller.currency;
+  const disc = discountSummary(d);
   return (
     <div className="pdf" dir="ltr">
       <Head seller={d.seller} title={saleTitle(d)} number={d.number} status={d.status}>
@@ -150,6 +155,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
       </Head>
       <table className="pdf-lines">
         <thead><tr><th>#</th><th className="desc"><Bi k="pdf.description" /></th><th><Bi k="pdf.qty" /></th><th><Bi k="pdf.unitPrice" /></th>
+          {disc.any && <th><Bi k="pdf.discount" /></th>}
           <th><Bi k="pdf.taxable" /></th><th><Bi k="pdf.vatRate" /></th><th><Bi k="pdf.vatAmount" /></th><th><Bi k="pdf.lineTotal" /></th></tr></thead>
         <tbody>{d.lines.map((l) => {
           const price = d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice;
@@ -157,6 +163,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
           const vat = d.currency ? l.fxVat ?? l.vat : l.vat;
           return (
           <tr key={l.lineNo}><td>{l.lineNo}</td><td className="desc">{l.description}</td><td className="num">{qtyText(l.quantity)}</td><td><Num v={price} /></td>
+            {disc.any && <td><Num v={lineDiscount(l)} />{l.discountPct && Number(l.discountPct) > 0 && <div className="pdf-small">{Number(l.discountPct)}%</div>}</td>}
             <td><Num v={net} /></td><td className="num">{l.vatCode === 'standard' ? `${Number(l.vatRate)}%` : <Bi k={`vat.${l.vatCode}` as Key} v={{ rate: Number(l.vatRate) }} />}</td>
             <td><Num v={vat} /></td><td><Num v={addMoney(net, vat)} /></td></tr>
           );
@@ -172,7 +179,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
           {d.notes && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{d.notes}</div></div>}
         </div>
         <Totals currency={docCur} rows={[
-          ['pdf.totalExVat', d.currency ? d.fxNetTotal ?? d.netTotal : d.netTotal],
+          ...discountRows(disc, d.currency ? d.fxNetTotal ?? d.netTotal : d.netTotal),
           ['pdf.totalVat', d.currency ? d.fxVatTotal ?? d.vatTotal : d.vatTotal],
           ['pdf.totalIncVat', d.currency ? d.fxGrossTotal ?? d.grossTotal : d.grossTotal, true],
           ...(d.advances ?? []).map((a) => ['pdf.lessAdvance', `-${a.total}`, false, a.number] as [Key, string, boolean, string]),
@@ -194,6 +201,19 @@ function addMoney(a: string, b: string): string {
   return `${n ? '-' : ''}${x / 100n}.${(x % 100n).toString().padStart(2, '0')}`;
 }
 
+/** What was taken off a line (its own discount plus its share of the document discount), as the e-invoice states it. */
+const lineDiscount = (l: { discountAmount?: string | null; docDiscount?: string | null }) => addMoney(l.discountAmount || '0.00', l.docDiscount || '0.00');
+/** The first rows of the totals: with a discount, the total before it, the discount and the taxable amount that is left; without one, the single total excluding VAT as before. */
+function discountRows(disc: ReturnType<typeof discountSummary>, net: string): [Key, string, boolean?, string?][] {
+  if (!disc.any) return [['pdf.totalExVat', net]];
+  return [['pdf.totalBeforeDiscount', addMoney(net, disc.total)], ['pdf.totalDiscount', `-${disc.total}`, false, disc.pct ?? undefined], ['pdf.totalTaxable', net]];
+}
+/** The discount on a document: the total, whether there is any, and the percentage when the whole-document discount was typed as one. */
+function discountSummary(d: { lines: { discountAmount?: string | null; docDiscount?: string | null }[]; discountPct?: string | null }) {
+  const total = d.lines.reduce((a, l) => addMoney(a, lineDiscount(l)), '0.00');
+  return { total, any: Number(total) > 0, pct: d.discountPct && Number(d.discountPct) > 0 ? `${Number(d.discountPct)}%` : null };
+}
+
 // ------------------------------------------------------------------ purchases: bill, supplier credit, expense, claim
 export interface PurchaseDoc extends Omit<SaleDoc, 'lines'> {
   contactName: string; payee?: string | null; paidFromName?: string | null; submittedByName?: string | null; decidedByName?: string | null; journalEntryId: string | null;
@@ -204,6 +224,7 @@ const purchaseTitle = (t: string): Key => (t === 'purchase_order' ? 'pdf.purchas
 export function PurchasePdf({ d, attachments }: { d: PurchaseDoc; attachments: Attachment[] }) {
   const c = d.contact;
   const images = attachments.filter((a) => a.contentType.startsWith('image/'));
+  const disc = discountSummary(d);
   return (
     <div className="pdf" dir="ltr">
       <Head seller={d.seller} title={purchaseTitle(d.type)} number={d.number} status={d.status}>
@@ -218,11 +239,12 @@ export function PurchasePdf({ d, attachments }: { d: PurchaseDoc; attachments: A
       </Head>
       <table className="pdf-lines">
         <thead><tr><th>#</th><th className="desc"><Bi k="pdf.description" /></th><th className="desc"><Bi k="pdf.account" /></th><th><Bi k="pdf.qty" /></th>
-          <th><Bi k="pdf.unitPrice" /></th><th><Bi k="pdf.taxable" /></th><th><Bi k="pdf.vatAmount" /></th><th><Bi k="pdf.lineTotal" /></th></tr></thead>
+          <th><Bi k="pdf.unitPrice" /></th>{disc.any && <th><Bi k="pdf.discount" /></th>}<th><Bi k="pdf.taxable" /></th><th><Bi k="pdf.vatAmount" /></th><th><Bi k="pdf.lineTotal" /></th></tr></thead>
         <tbody>{d.lines.map((l) => (
           <tr key={l.lineNo}><td>{l.lineNo}</td><td className="desc">{l.description}</td>
             <td className="desc small">{l.accountCode} {l.accountName}{l.costCentre && <div className="pdf-small">{l.costCentre}</div>}</td>
-            <td className="num">{qtyText(l.quantity)}</td><td><Num v={l.unitPrice} /></td><td><Num v={l.net} /></td><td><Num v={l.vat} /></td><td><Num v={addMoney(l.net, l.vat)} /></td></tr>
+            <td className="num">{qtyText(l.quantity)}</td><td><Num v={l.unitPrice} /></td>
+            {disc.any && <td><Num v={lineDiscount(l)} />{l.discountPct && Number(l.discountPct) > 0 && <div className="pdf-small">{Number(l.discountPct)}%</div>}</td>}<td><Num v={l.net} /></td><td><Num v={l.vat} /></td><td><Num v={addMoney(l.net, l.vat)} /></td></tr>
         ))}</tbody>
       </table>
       <div className="pdf-row bottom">
@@ -233,7 +255,7 @@ export function PurchasePdf({ d, attachments }: { d: PurchaseDoc; attachments: A
           )}
           {d.notes && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{d.notes}</div></div>}
         </div>
-        <Totals currency={d.seller.currency} rows={[['pdf.totalExVat', d.netTotal], ['pdf.totalVat', d.vatTotal], ['pdf.totalIncVat', d.grossTotal, true],
+        <Totals currency={d.seller.currency} rows={[...discountRows(disc, d.netTotal), ['pdf.totalVat', d.vatTotal], ['pdf.totalIncVat', d.grossTotal, true],
           ...(['bill', 'claim'].includes(d.type) && d.status === 'issued' ? [['pdf.amountDue', d.amountDue] as [Key, string]] : [])]} />
       </div>
       <div className="pdf-signs">

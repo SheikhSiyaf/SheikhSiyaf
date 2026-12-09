@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { isLocked } from '../books/Workspace.tsx';
@@ -63,7 +63,7 @@ export function ItemList({ books, mod = 'Inventory' }: { books: CompanyBooks; mo
         {books.canPost && <button className="b" id="open-desk" onClick={() => go(mod, mod === 'Restaurant' ? 'stock-desk' : 'warehouse-desk')}>{t('wh.openDesk')}</button>}
         {books.canPost && <button className="b" onClick={() => go(mod, subOf('grn', mod), 'new')}>{w('inv.newGrn')}</button>}
         {books.canPost && <button className="b" onClick={() => go(mod, itemsOf(mod), 'import')}>{t('imp.fromExcel')}</button>}
-        {books.canPost && <button className="b p" onClick={() => go(mod, itemsOf(mod), 'new')}>{w('inv.newItemPlus')}</button>}
+        {books.canPost && <BannerAction><button className="b p" onClick={() => go(mod, itemsOf(mod), 'new')}>{w('inv.newItemPlus')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}

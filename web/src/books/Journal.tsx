@@ -1,4 +1,5 @@
 // Journal: post a manual entry (errors prevented before posting), list and reverse entries, lock periods.
+import { CloseMonth } from './CloseMonth.tsx';
 import { Fragment, useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Entry } from '../api.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
@@ -25,6 +26,7 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
   if (sub === 'new') {
     return books.canPost ? <NewEntry books={books} onPosted={() => undefined} onShowEntries={() => go('entries')} /> : <div className="notice warn">{t('viewOnly')}</div>;
   }
+  if (sub === 'close-month') return <CloseMonth books={books} onChanged={reloadBooks} />;
   if (sub === 'periods') return <Periods books={books} onChanged={reloadBooks} />;
   if (sub === 'year-end') return <YearEnd books={books} onChanged={reloadBooks} />;
   return (

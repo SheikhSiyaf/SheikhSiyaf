@@ -14,7 +14,7 @@ interface Report { date: string; asOf: string; trial: { debit: string; credit: s
   problems: string[]; ok: boolean }
 interface Status { state: 'not_started' | 'migrating' | 'submitted' | 'live'; goLiveDate: string | null; targetDate: string | null; daysLeft: number | null;
   signedAt: string | null; returnedNote: string | null; steps: Step[]; progress: { done: number; total: number }; complete: boolean; report: Report | null }
-interface Step { key: string; phase: string; kind: 'auto' | 'manual'; who: 'accountant' | 'client' | 'reviewer'; optional?: boolean; done: boolean; doneAt?: string | null; where: [string, string] | null }
+interface Step { key: string; phase: string; kind: 'auto' | 'manual'; who: 'accountant' | 'client' | 'reviewer'; optional?: boolean; canSkip?: boolean; skipped?: boolean; done: boolean; doneAt?: string | null; where: [string, string] | null }
 
 export function GoLive({ books }: { books: CompanyBooks }) {
   const { t, has } = useI18n();
@@ -80,6 +80,10 @@ export function GoLive({ books }: { books: CompanyBooks }) {
                       <span className="badge">{t(`golive.who.${x.who}` as Key)}</span>
                       <div className="mut small">{t(`golive.step.${x.key}.hint` as Key)}</div>
                       {x.done && x.doneAt && <div className="mut small">{t('golive.tickedOn', { date: x.doneAt.slice(0, 10) })}</div>}
+                      {x.canSkip && s.state === 'migrating' && (x.skipped
+                        ? <button className="link" id={`golive-has-${x.key}`} onClick={() => void tick(`no_${x.key}`, false)}>{t('golive.hasData')}</button>
+                        : !x.done && <button className="b" id={`golive-none-${x.key}`} onClick={() => void tick(`no_${x.key}`, true)}>{t('golive.noData')}</button>)}
+                      {x.skipped && <div className="mut small" id={`golive-skipped-${x.key}`}>{t('golive.skipped')}</div>}
                       {x.where && s.state === 'migrating' && <button className="link" onClick={() => go(x.where![0], x.where![1])}>{t('golive.open')}</button>}
                     </li>
                   ))}

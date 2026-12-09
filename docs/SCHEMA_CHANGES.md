@@ -1148,3 +1148,25 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | Trigger `journal_lines_contact_check`: the person must belong to the entry's company and the line must be on their control account (customer 1100, supplier 2000, employee 2200) | A person's line can never sit on the wrong account or in another company |
 | `reverse_entry` copies the person to each reversing line | A reversal puts the person's balance back |
 | No change to the audit trigger; posted lines remain unchangeable | |
+## 0142 public_document_discounts
+`document_public` (the customer's link) also returns the document's discount percentage and, per line, its own discount (with the percentage when typed) and its share of the document discount, so the printed page adds up. Replaces the function only; no table or stored data changes. The in-app and customer-link printouts of invoices, credit notes, quotations and purchase documents now show a Discount column and totals (before discount, discount, taxable amount) when a document has a discount, and look as before when it has none.
+## 0137 manpower_industry
+| Change | Why |
+|---|---|
+| `companies_industry_check` also allows `manpower` | Manpower rental is an industry of its own; its companies start with the Manpower, Human resources, CRM and Assets modules. |
+| No change to row-level security, journal entries or the audit trigger | |
+
+## 0143 month_closing
+
+| Change | Why |
+|---|---|
+| New table `month_closings` (company, month end, every answer, note, who and when closed, who and when reopened, the reopen reason). RLS on, audited; read by members of the company, written only by the two functions below | The record of a month-end close; one standing closing per company and month |
+| New functions `close_month` and `reopen_month` (definer rights, check the caller's role) and `month_close_roles()` | Closing writes the record and locks the month in one step; reopening needs a reason; a month with a standing sign-off or in a closed year stays locked |
+| No change to journal entries or the audit trigger | Tax invoices and credit notes are dated the day they are issued, so they post to the open month |
+
+## 0144 go_live_nothing_to_import
+
+| Change | Why |
+|---|---|
+| `go_live_ticks.key` also accepts `no_contacts`, `no_opening`, `no_open_documents`; `go_live_tick` accepts the same keys | A company with nothing to import can say so on the import step and move ahead. The tick is kept and audited like the others |
+| No change to journal entries or the audit trigger | |

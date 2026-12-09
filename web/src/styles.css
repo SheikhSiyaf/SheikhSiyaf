@@ -1535,3 +1535,17 @@ nav.side .side-items::-webkit-scrollbar { display: none; }
 .set-toggle:last-child { border-bottom: 0; }
 .set-toggle > span { display: grid; gap: 2px; }
 .set-toggle input { margin-top: 3px; flex: none; }
+
+/* Import data: the five steps, the matching table, the one-at-a-time fix and the health check */
+.imp-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 12px; padding: 0; }
+.imp-steps li { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 999px; background: var(--card, #fff); border: 1px solid var(--line, #d5e1de); color: var(--muted, #4b5b66); font-size: 14px; font-weight: 600; }
+.imp-steps li span { width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--line, #d5e1de); color: var(--ink, #0b1f2a); font-size: 13px; }
+.imp-steps li.on { color: var(--ink, #0b1f2a); border-color: #0f766e; }
+.imp-steps li.on span, .imp-steps li.past span { background: #0f766e; color: #fff; }
+#imp-fix .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+#imp-fix-count + progress { flex: 1; max-width: 260px; height: 8px; }
+.imp-health { list-style: none; margin: 8px 0 0; padding: 0; }
+.imp-health li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line, #d5e1de); }
+.imp-health .dot { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; background: #e3f1ee; color: #0b5b54; }
+.imp-health li.warn .dot { background: #fdf1d6; color: #7a4b00; }
+.imp-health li > span:nth-child(2) { flex: 1; min-width: 0; }

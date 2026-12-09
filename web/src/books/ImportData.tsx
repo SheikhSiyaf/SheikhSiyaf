@@ -1,13 +1,14 @@
 // Ledger > Import data: customers, suppliers, items, accounts and opening balances from a CSV or Excel file.
 // 1 choose what, 2 download the template (or use your own file: headers in English or Arabic, any order),
-// 3 see what will happen to every row and why, 4 import. The file is read here in the browser; only the rows are sent.
-import { useState } from 'react';
+// 3 match its columns to ours, 4 fix only the rows with a problem (one at a time, in place), 5 review the totals and import, then the books
+// check themselves and name anything that needs a look. The file is read here in the browser; only the rows are sent. No AI is involved.
+import { useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
-import { COLUMNS, IMPORT_KINDS, template, type ImportKind } from '../../../src/books/importRules.ts';
+import { COLUMNS, IMPORT_KINDS, mapRows, template, type ImportKind } from '../../../src/books/importRules.ts';
 import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { readDocx } from '../../../src/bank/docx.ts';
@@ -27,30 +28,67 @@ function save(name: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+type Step = 'pick' | 'match' | 'fix' | 'review' | 'check';
+interface Health { checks: { key: string; ok: boolean; count: number; examples: string[]; where?: [string, string] }[] }
+const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+
+/** One row with a problem: what is wrong, and the fields to correct right here. */
+function FixRow({ row, kind, onSave, onSkip, busy }: { row: PreviewRow; kind: ImportKind; onSave: (v: Record<string, string>) => void; onSkip: () => void; busy: boolean }) {
+  const { t, lang } = useI18n();
+  const cols = COLUMNS[kind].filter((c) => c.required || (row.values[c.key] ?? '') !== '');
+  const [v, setV] = useState<Record<string, string>>(() => ({ ...row.values }));
+  const changed = Object.fromEntries(cols.filter((c) => (v[c.key] ?? '') !== (row.values[c.key] ?? '')).map((c) => [c.key, v[c.key] ?? '']));
+  return (
+    <div id="imp-fix">
+      <div className="notice bad" role="alert"><b>{t('imp.w.row', { n: row.line })}.</b> {row.problems.map((x) => t(x as Key)).join(' · ')}</div>
+      <div className="row" style={{ marginTop: 10 }}>
+        {cols.map((c) => <label key={c.key} className="f">{lang === 'ar' ? c.ar : c.en}{c.required ? ' *' : ''}
+          <input data-col={c.key} value={v[c.key] ?? ''} onChange={(e) => setV({ ...v, [c.key]: e.target.value })} /></label>)}
+      </div>
+      <div className="actions" style={{ marginTop: 10 }}>
+        <button className="b p" id="imp-fix-save" disabled={busy || !Object.keys(changed).length} onClick={() => onSave(changed)}>{t('imp.w.saveNext')}</button>
+        <button className="b" id="imp-fix-skip" disabled={busy} onClick={onSkip}>{t('imp.w.skipRow')}</button>
+      </div>
+    </div>
+  );
+}
+
 export function ImportData({ books, initial, only }: { books: CompanyBooks; initial?: string; only?: boolean }) {
   const { t, has, lang } = useI18n();
   const go = useGo(books.company.id);
   const [kind, setKind] = useState<ImportKind | null>((IMPORT_KINDS as readonly string[]).includes(initial ?? '') ? initial as ImportKind : null);
   const [file, setFile] = useState<{ name: string; rows: string[][] }>();
+  const [titles, setTitles] = useState<string[]>([]);   // the file's own column headings, kept so the matching screen can show them
+  const [step, setStep] = useState<Step>('pick');
+  const [fixAt, setFixAt] = useState(0);
   const [date, setDate] = useState(`${new Date().getFullYear()}-01-01`);
   const [toEquity, setToEquity] = useState(false);
   const [p, setP] = useState<Preview>();
-  const [onlyProblems, setOnlyProblems] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [done, setDone] = useState<{ imported: number; skipped: number }>();
+  const [health, setHealth] = useState<Health>();
   const info = useApi<{ extractEnabled: boolean }>(books.company.id ? '/api/setup' : null);
   const canRead = Boolean(info.data?.extractEnabled);
   const [consent, setConsent] = useState(false);
+  const mapped = useMemo(() => (file && kind ? mapRows(kind, file.rows) : null), [file, kind]);
+  const h = mapped && mapped.header >= 0 ? mapped.header : 0;
   const body = (rows: string[][], o: { date?: string; eq?: boolean } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity });
-  const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean } = {}) => {
+  const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean } = {}): Promise<Preview | undefined> => {
     setBusy(true); setErr(undefined); setDone(undefined);
-    try { setP(await api<Preview>(`/api/companies/${books.company.id}/import/${k}/preview`, { body: body(rows, o) })); }
-    catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+    try { const r = await api<Preview>(`/api/companies/${books.company.id}/import/${k}/preview`, { body: body(rows, o) }); setP(r); return r; }
+    catch (e) { setErr(errorText(t, has, e)); return undefined; } finally { setBusy(false); }
+  };
+  /** Where to go after a check: columns if they need a look, then the problem rows, then the review. */
+  const route = (r: Preview | undefined, m: ReturnType<typeof mapRows> | null, headings: string[]) => {
+    if (!r) return;
+    const unmatched = headings.some((x, i) => x !== '' && !m?.columns.find((c) => c.index === i)?.key);
+    if (r.missing.length || unmatched) setStep('match');
+    else if (r.counts.error > 0) { setFixAt(0); setStep('fix'); } else setStep('review');
   };
   const pick = async (f: File | undefined) => {
     if (!f) return;
-    setErr(undefined); setP(undefined); setDone(undefined);
+    setErr(undefined); setP(undefined); setDone(undefined); setHealth(undefined);
     try {
       const name = f.name.toLowerCase();
       let rows: string[][];
@@ -67,37 +105,71 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
         finally { setBusy(false); }
       } else { setErr(t('imp.fileType')); return; }
       if (rows.length > 5020) { setErr(t('imp.tooMany')); return; }
-      setFile({ name: f.name, rows });
-      await check(rows);
+      const m = mapRows(kind!, rows);
+      const headings = [...(rows[m.header >= 0 ? m.header : 0] ?? [])];
+      setFile({ name: f.name, rows }); setTitles(headings);
+      route(await check(rows), m, headings);
     } catch (e) { setErr((e as { key?: string }).key ? errorText(t, has, e) : t('imp.unreadable')); }
+  };
+  /** The client chose which of its columns holds a field (or none): the heading cell is rewritten to our name, then everything is checked again. */
+  const setColumn = async (index: number, key: string) => {
+    if (!file || !mapped || !kind) return;
+    const rows = file.rows.map((r) => [...r]);
+    const head = rows[h] ?? (rows[h] = []);
+    const off = (j: number) => `(not imported ${j + 1})`;
+    titles.forEach((_, j) => { if (head[j] === undefined) head[j] = off(j); });
+    if (key) titles.forEach((_, j) => { if (j !== index && mapped.columns.find((c) => c.index === j)?.key === key) head[j] = off(j); });
+    head[index] = key ? COLUMNS[kind].find((c) => c.key === key)!.en : off(index);
+    const next = { ...file, rows }; setFile(next); await check(rows);
+  };
+  /** One corrected row: only the cells that changed are written back into the file's own rows, then everything is checked again. */
+  const saveRow = async (line: number, values: Record<string, string>) => {
+    if (!file || !mapped || !kind) return;
+    const rows = file.rows.map((r) => [...r]);
+    const head = rows[h]!;
+    for (const [key, val] of Object.entries(values)) {
+      let idx = mapped.columns.find((c) => c.key === key)?.index ?? -1;
+      if (idx < 0) { idx = head.length; head.push(COLUMNS[kind].find((c) => c.key === key)!.en); }
+      const row = rows[line - 1]!;
+      while (row.length <= idx) row.push('');
+      row[idx] = val;
+    }
+    setFile({ ...file, rows });
+    const r = await check(rows);
+    if (r && r.counts.error === 0) setStep('review');
   };
   const run = async () => {
     if (!file || !kind) return;
     setBusy(true); setErr(undefined);
     try {
       const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: body(file.rows) });
-      setDone(r); setP(undefined); setFile(undefined);
+      setDone(r); setP(undefined); setFile(undefined); setStep('check');
+      try { setHealth(await api<Health>(`/api/companies/${books.company.id}/import/${kind}/health`, { body: {} })); } catch { setHealth(undefined); }
     } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
   };
-  const reset = (k: ImportKind | null) => { setKind(k); setFile(undefined); setP(undefined); setErr(undefined); setDone(undefined); };
+  const reset = (k: ImportKind | null) => { setKind(k); setFile(undefined); setP(undefined); setErr(undefined); setDone(undefined); setHealth(undefined); setStep('pick'); };
   const cols = kind ? COLUMNS[kind] : [];
-  const shown = (p?.rows ?? []).filter((r) => !onlyProblems || r.status === 'error');
+  const errors = (p?.rows ?? []).filter((r) => r.status === 'error');
   const canImport = p && !p.missing.length && (kind === 'opening' ? !p.counts.error && !p.opening?.problems.length : p.counts.new > 0);
   const label = (key: string) => { const c = cols.find((x) => x.key === key); return c ? (lang === 'ar' ? c.ar : c.en) : key; };
+  const downloadSkipped = () => {
+    const head = [t('imp.line'), ...cols.map((c) => (lang === 'ar' ? c.ar : c.en)), t('imp.what')];
+    const lines = errors.map((r) => [String(r.line), ...cols.map((c) => r.values[c.key] ?? ''), r.problems.map((x) => t(x as Key)).join(' · ')]);
+    save(`nusuh-${kind}-skipped-rows.csv`, '﻿' + [head, ...lines].map((r) => r.map(csvCell).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
+  };
+  const steps: [Step, string][] = [['pick', t('imp.w.s1')], ['match', t('imp.w.s2')], ['fix', t('imp.w.s3')], ['review', t('imp.w.s4')], ['check', t('imp.w.s5')]];
   return (
     <>
       <div className="mut small" style={{ marginBottom: 10 }}>{t('imp.hint')}</div>
-      {!only && <div className="grid imp-kinds">
+      {kind && <ol className="imp-steps" id="imp-steps" aria-label={t('imp.w.steps')}>{steps.map(([k, name], i) => <li key={k} className={k === step ? 'on' : steps.findIndex(([x]) => x === step) > i ? 'past' : ''} aria-current={k === step ? 'step' : undefined}><span>{i + 1}</span>{name}</li>)}</ol>}
+      {!only && step === 'pick' && <div className="grid imp-kinds">
         {IMPORT_KINDS.map((k) => (
           <button key={k} id={`imp-${k}`} className={`card fig tile ${kind === k ? 'on' : ''}`} aria-pressed={kind === k} onClick={() => reset(k)}>
             <b style={{ fontSize: 16 }}>{t(`imp.k.${k}` as Key)}</b><small>{t(`imp.kHint.${k}` as Key)}</small>
           </button>
         ))}
       </div>}
-      {done && kind && (
-        <div className="notice" id="imp-done">{t('imp.done', { n: done.imported, skipped: done.skipped })} <button className="link" onClick={() => go(WHERE[kind][0], WHERE[kind][1])}>{t(`imp.open.${kind}` as Key)}</button></div>
-      )}
-      {kind && <div className="card">
+      {kind && step === 'pick' && <div className="card">
         <h2>{t('imp.step2', { what: t(`imp.k.${kind}` as Key) })}</h2>
         <p className="small">{t('imp.columns')} {cols.map((c, i) => <span key={c.key}>{i ? ', ' : ''}<b>{lang === 'ar' ? c.ar : c.en}</b>{c.required ? ' *' : ''}</span>)}</p>
         <p className="small mut">{t(`imp.notes.${kind}` as Key)}</p>
@@ -118,35 +190,81 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
         {err && <div className="notice bad" role="alert">{err}</div>}
         {busy && <div className="mut small">{t('imp.reading')}</div>}
       </div>}
-      {p && kind && <div className="card" id="imp-preview">
-        <h2>{t('imp.step3')}</h2>
+      {kind && step !== 'pick' && err && <div className="notice bad" role="alert">{err}</div>}
+      {kind && step === 'match' && file && mapped && p && <div className="card" id="imp-preview">
+        <h2>{t('imp.w.matchTitle')}</h2>
+        <p className="small mut">{t('imp.w.matchHint')}</p>
+        {p.missing.length > 0 && <div className="notice bad" id="imp-missing">{t('imp.w.missingReq', { cols: p.missing.map(label).join(', ') })}</div>}
+        <div className="wrap"><table className="mini imp-table" id="imp-match">
+          <thead><tr><th>{t('imp.w.yourCol')}</th><th>{t('imp.w.field')}</th></tr></thead>
+          <tbody>{titles.map((title, i) => {
+            if (title === '' && !file.rows.slice(h + 1).some((r) => (r[i] ?? '') !== '')) return null;
+            const key = mapped.columns.find((c) => c.index === i)?.key ?? '';
+            return <tr key={i}><td>{title || t('imp.w.noTitle', { n: i + 1 })}<div className="small mut">{file.rows[h + 1]?.[i] ?? ''}</div></td>
+              <td><select data-col-index={i} value={key} aria-label={title} disabled={busy} onChange={(e) => void setColumn(i, e.target.value)}>
+                <option value="">{t('imp.w.skipCol')}</option>
+                {cols.map((c) => <option key={c.key} value={c.key}>{lang === 'ar' ? c.ar : c.en}{c.required ? ' *' : ''}</option>)}
+              </select></td></tr>;
+          })}</tbody>
+        </table></div>
+        <div className="actions" style={{ marginTop: 10 }}>
+          <button className="b" onClick={() => setStep('pick')}>{t('imp.w.back')}</button>
+          <button className="b p" id="imp-match-next" disabled={busy || p.missing.length > 0} onClick={() => { if (p.counts.error > 0) { setFixAt(0); setStep('fix'); } else setStep('review'); }}>{t('imp.w.next')}</button>
+        </div>
+      </div>}
+      {kind && step === 'fix' && p && <div className="card" id="imp-preview">
+        <h2>{t('imp.w.fixTitle')}</h2>
+        {errors[fixAt] ? <>
+          <div className="actions" style={{ marginBottom: 8 }}>
+            <b id="imp-fix-count">{t('imp.w.fixOf', { n: fixAt + 1, total: errors.length })}</b>
+            <progress value={fixAt} max={errors.length} aria-hidden="true" />
+            <span className="spacer" />
+            <button className="link" id="imp-fix-skipall" onClick={() => setStep('review')}>{t('imp.w.skipRest')}</button>
+          </div>
+          <p className="small mut">{t('imp.w.fixHint')}</p>
+          <FixRow key={`${errors[fixAt]!.line}-${errors.length}`} row={errors[fixAt]!} kind={kind} busy={busy} onSave={(v) => void saveRow(errors[fixAt]!.line, v)} onSkip={() => (fixAt + 1 < errors.length ? setFixAt(fixAt + 1) : setStep('review'))} />
+        </> : <div className="notice good">{t('imp.w.noProblems')} <button className="b p" onClick={() => setStep('review')}>{t('imp.w.next')}</button></div>}
+        <div className="actions" style={{ marginTop: 10 }}><button className="b" onClick={() => setStep('match')}>{t('imp.w.changeCols')}</button></div>
+      </div>}
+      {kind && step === 'review' && p && <div className="card" id="imp-preview">
+        <h2>{t('imp.w.reviewTitle')}</h2>
         {p.missing.length > 0 ? <div className="notice bad">{t('imp.missing', { cols: p.missing.map(label).join(', ') })}</div> : <>
           <div className="actions" style={{ marginBottom: 8 }}>
             <span className="badge good">{t('imp.c.new', { n: p.counts.new })}</span>
             {kind !== 'opening' && <span className="badge">{t('imp.c.exists', { n: p.counts.exists })}</span>}
             <span className={`badge ${p.counts.error ? 'bad' : ''}`}>{t('imp.c.error', { n: p.counts.error })}</span>
-            <span className="spacer" />
-            {p.counts.error > 0 && <label className="check-one small"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />{t('imp.onlyProblems')}</label>}
           </div>
           {p.opening && <div className={`notice ${p.opening.problems.length ? 'warn' : ''}`}>
             {t('imp.totals', { debit: fmt(p.opening.debit), credit: fmt(p.opening.credit), diff: fmt(p.opening.difference) })}
             {[...p.opening.problems, ...p.opening.warnings].map((x) => <div key={x} className="small">• {t(x as Key)}</div>)}
           </div>}
-          <div className="wrap"><table className="mini imp-table">
-            <thead><tr><th>{t('imp.line')}</th>{cols.slice(0, 4).map((c) => <th key={c.key}>{lang === 'ar' ? c.ar : c.en}</th>)}<th>{t('imp.what')}</th></tr></thead>
-            <tbody>{shown.slice(0, 300).map((r) => (
-              <tr key={r.line} className={r.status === 'error' ? 'imp-bad' : ''}>
-                <td className="mut">{r.line}</td>{cols.slice(0, 4).map((c) => <td key={c.key}>{r.values[c.key] ?? ''}</td>)}
-                <td><span className={`badge ${TONE[r.status]}`}>{t(`imp.s.${r.status}` as Key)}</span>{r.problems.length > 0 && <div className="small bad">{r.problems.map((x) => t(x as Key)).join(' · ')}</div>}</td>
-              </tr>))}</tbody>
-          </table></div>
-          {shown.length > 300 && <p className="small mut">{t('imp.more', { n: shown.length - 300 })}</p>}
+          {p.counts.error > 0 && <div className="notice warn">{t('imp.w.stillErrors', { n: p.counts.error })}
+            <div className="actions" style={{ marginTop: 6 }}>
+              <button className="b" id="imp-back-fix" onClick={() => { setFixAt(0); setStep('fix'); }}>{t('imp.w.fixThem')}</button>
+              <button className="b" id="imp-download-skipped" onClick={downloadSkipped}>{t('imp.w.dlSkipped')}</button>
+            </div></div>}
           <div className="actions" style={{ marginTop: 10 }}>
+            <button className="b" onClick={() => setStep('match')}>{t('imp.w.changeCols')}</button>
             <button className="b p" id="imp-run" disabled={busy || !canImport} onClick={() => void run()}>
               {kind === 'opening' ? t('imp.postOpening') : t('imp.run', { n: p.counts.new })}</button>
             <span className="small mut">{kind === 'opening' ? t('imp.runHintOpening') : t('imp.runHint')}</span>
           </div>
         </>}
+      </div>}
+      {kind && step === 'check' && done && <div className="card" id="imp-done">
+        <div className="notice good">{t('imp.done', { n: done.imported, skipped: done.skipped })}</div>
+        <h2 style={{ marginTop: 12 }}>{t('imp.w.healthTitle')}</h2>
+        {!health ? <p className="small mut">{t('imp.w.healthNone')}</p> : <>
+          <p className="small mut">{health.checks.every((c) => c.ok) ? t('imp.w.allGood') : t('imp.w.healthHint')}</p>
+          <ul className="imp-health" id="imp-health">{health.checks.map((c) => <li key={c.key} data-ok={c.ok ? '1' : '0'} className={c.ok ? 'ok' : 'warn'}>
+            <span className="dot" aria-hidden="true">{c.ok ? '✓' : '!'}</span>
+            <span><b>{t(c.key as Key)}</b>{!c.ok && <span className="small"> · {t('imp.w.look', { n: c.count })}: {c.examples.join(', ')}{c.count > c.examples.length ? '…' : ''}</span>}</span>
+            {!c.ok && c.where && <button className="link" onClick={() => go(c.where![0], c.where![1])}>{t('imp.w.open')}</button>}
+          </li>)}</ul></>}
+        <div className="actions" style={{ marginTop: 10 }}>
+          <button className="b p" onClick={() => go(WHERE[kind][0], WHERE[kind][1])}>{t(`imp.open.${kind}` as Key)}</button>
+          <button className="b" id="imp-again" onClick={() => reset(kind)}>{t('imp.w.another')}</button>
+        </div>
       </div>}
     </>
   );

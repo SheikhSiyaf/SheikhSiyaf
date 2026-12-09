@@ -2,11 +2,11 @@
 // 1 choose what, 2 download the template (or use your own file: headers in English or Arabic, any order),
 // 3 match its columns to ours, 4 fix only the rows with a problem (one at a time, in place), 5 review the totals and import, then the books
 // check themselves and name anything that needs a look. The file is read here in the browser; only the rows are sent. No AI is involved.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
-import { errorText } from '../ui.tsx';
+import { ConfirmBar, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 import { COLUMNS, IMPORT_KINDS, csvSafe, mapRows, template, type DateNote, type DateOrder, type ImportKind } from '../../../src/books/importRules.ts';
 import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
@@ -74,7 +74,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [consent, setConsent] = useState(false);
   const mapped = useMemo(() => (file && kind ? mapRows(kind, file.rows) : null), [file, kind]);
   const h = mapped && mapped.header >= 0 ? mapped.header : 0;
-  const body = (rows: string[][], o: { date?: string; eq?: boolean; order?: DateOrder } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity, dateOrder: o.order ?? dateOrder });
+  const body = (rows: string[][], o: { date?: string; eq?: boolean; order?: DateOrder } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity, dateOrder: o.order ?? dateOrder, fileName: file?.name });
   const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean; order?: DateOrder } = {}): Promise<Preview | undefined> => {
     setBusy(true); setErr(undefined); setDone(undefined);
     try { const r = await api<Preview>(`/api/companies/${books.company.id}/import/${k}/preview`, { body: body(rows, o) }); setP(r); return r; }
@@ -163,6 +163,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   return (
     <>
       <div className="mut small" style={{ marginBottom: 10 }}>{t('imp.hint')}</div>
+      {!only && <ImportHistory books={books} refresh={done?.imported ?? 0} />}
       {kind && <ol className="imp-steps" id="imp-steps" aria-label={t('imp.w.steps')}>{steps.map(([k, name], i) => <li key={k} className={k === step ? 'on' : steps.findIndex(([x]) => x === step) > i ? 'past' : ''} aria-current={k === step ? 'step' : undefined}><span>{i + 1}</span>{name}</li>)}</ol>}
       {!only && step === 'pick' && <div className="grid imp-kinds">
         {IMPORT_KINDS.map((k) => (
@@ -273,5 +274,49 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
         </div>
       </div>}
     </>
+  );
+}
+
+interface Run { id: string; kind: string; fileName: string | null; imported: number; skipped: number; by: string | null; at: string; undone: boolean; undoReason: string | null; undoable: boolean }
+
+/** The imports so far, and taking one back where that can be done cleanly (the server decides and says why when it cannot). */
+function ImportHistory({ books, refresh }: { books: CompanyBooks; refresh: number }) {
+  const { t, has, lang } = useI18n();
+  const h = useApi<Run[]>(`/api/companies/${books.company.id}/import-history`);
+  const [open, setOpen] = useState<string>();
+  const [why, setWhy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  useEffect(() => { if (refresh) h.reload(); }, [refresh]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const runs = h.data ?? [];
+  if (!runs.length) return null;
+  const undo = async (id: string) => {
+    setBusy(true); setErr(undefined);
+    try { await api(`/api/import-runs/${id}/undo`, { body: { reason: why } }); setOpen(undefined); setWhy(''); h.reload(); }
+    catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+  };
+  return (
+    <details className="card" id="imp-history" style={{ marginBottom: 12 }}>
+      <summary><b>{t('imp.h.title')}</b> <span className="small mut">({runs.length})</span></summary>
+      <p className="small mut">{t('imp.h.hint')}</p>
+      {err && <div className="notice bad" role="alert">{err}</div>}
+      <ul className="imp-hist" style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 8 }}>
+        {runs.map((r) => <li key={r.id} data-undone={r.undone ? '1' : '0'} style={{ borderTop: '1px solid var(--line, #dde6e4)', paddingTop: 8 }}>
+          <div className="actions" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <b>{t(`imp.k.${r.kind}` as Key)}</b>
+            {r.fileName && <span className="small" dir="ltr">{r.fileName}</span>}
+            <span className="small mut">{t('imp.h.counts', { n: r.imported, skipped: r.skipped })}</span>
+            <span className="small mut">{new Date(r.at).toLocaleDateString(lang === 'ar' ? 'ar-SA' : 'en-GB')}{r.by ? ' · ' + t('imp.h.by', { name: r.by }) : ''}</span>
+            {r.undone && <span className="badge">{t('imp.h.undone')}{r.undoReason ? ` · ${r.undoReason}` : ''}</span>}
+            {r.undoable && open !== r.id && <button className="b" id={`imp-undo-${r.id}`} onClick={() => { setOpen(r.id); setWhy(''); setErr(undefined); }}>{t('imp.h.undo')}</button>}
+            {!r.undone && !r.undoable && <span className="small mut">{t('imp.h.posted')}</span>}
+          </div>
+          {open === r.id && <div style={{ marginTop: 8, display: 'grid', gap: 8 }}>
+            <label className="small">{t('imp.h.reason')}<input id="imp-undo-reason" value={why} maxLength={300} onChange={(e) => setWhy(e.target.value)} /></label>
+            {why.trim() && <ConfirmBar message={t('imp.h.confirm')} busy={busy} onYes={() => void undo(r.id)} onNo={() => setOpen(undefined)} />}
+          </div>}
+        </li>)}
+      </ul>
+    </details>
   );
 }

@@ -36,6 +36,10 @@ const c = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ comp
 /** Like c(), for actions that invoice customers: a role limited to quotations is refused. */
 const inv = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules, invoicing: true });
 
+/** The module each kind of import belongs to (view to preview, view and enter to import). Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work. */
+const IMPORT_MODULES: Record<string, string[]> = { customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
+      // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
+      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] };
 const FIGURES = ['Sales', 'Purchases', 'Ledger', 'Reports', 'Journal', 'Bank'];
 const RULES: Rule[] = [
   // Money that is not in its own module (found by the role audit): the open documents of a contact, the figures on contact lists, approvals, the Review and the migration report.
@@ -187,9 +191,13 @@ const RULES: Rule[] = [
   // The kind can carry a hyphen (open-invoices, open-bills), so the pattern must allow one: with [a-z]+ those two
   // matched no rule at all and fell through to the catch-all.
   ['POST', new RegExp(`^/api/companies/${UUID}/import/([a-z-]+)/(preview|run|health)$`), (_db, m) => ({ companyId: m[1]!,
-    modules: ({ customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
-      // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
-      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],
+    modules: IMPORT_MODULES[m[2]!] ?? ['Ledger'] })],
+  // the import history (any module an import can feed) and taking one back (the module of its kind)
+  ['GET', new RegExp(`^/api/companies/${UUID}/import-history$`), (_db, m): Need => ({ companyId: m[1]!, modules: [...new Set(Object.values(IMPORT_MODULES).flat())] })],
+  ['POST', new RegExp(`^/api/import-runs/${UUID}/undo$`), async (db, m) => {
+    const r = (await db.query('SELECT company_id, kind FROM import_runs WHERE id = $1', [m[1]])).rows[0];
+    return r ? { companyId: r.company_id, modules: IMPORT_MODULES[r.kind as string] ?? ['Ledger'] } : null;
+  }],
   // e-invoicing belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],

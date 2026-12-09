@@ -1180,3 +1180,11 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New view `live_vacations` (`security_invoker`) | Every report reads vacations that were not cancelled |
 | New function `cancel_vacation(vacation, reason, date)` (SECURITY DEFINER, posting roles only) and trigger `vacation_cancellations_leave` | Reverses the vacation's entry with `reverse_entry`, records the cancellation, then turns the leave to cancelled. Refused when payroll is already posted for those days |
 | No posted entry is edited | The reversal is a new entry |
+
+## 0147 Import history and undo (2026-12-09)
+
+| Change | Why |
+|---|---|
+| New tables `import_runs`, `import_run_items`, `import_run_undos` (RLS by company, audit, no update or delete) | Every import is written down (kind, file name, counts, who, when); what a customers, suppliers or items run created is kept so it can be taken back exactly; an undo is its own record with a reason |
+| New functions `record_import_run`, `undo_import_run` (SECURITY DEFINER, posting roles only) and `row_is_referenced` (not callable by the app directly) | Undo removes never-used customers and suppliers, archives never-used items (items are never deleted), and reverses an opening-balance import with `reverse_entry`. Anything used elsewhere, found from the database's own foreign keys, blocks the whole undo |
+| No posted entry is edited | An opening-balance undo is a reversal entry; other posted imports are refused |

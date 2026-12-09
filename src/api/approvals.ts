@@ -70,7 +70,7 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
 // ---------------------------------------------------------------- bulk import (rows read from the file in the browser)
 import * as Imp from '../books/importService.js';
 import * as Health from '../books/importHealth.js';
-type ImportBody = { rows?: unknown; date?: string; balanceToEquity?: boolean; dateOrder?: unknown };
+type ImportBody = { rows?: unknown; date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string };
 export function registerImportRoutes(app: FastifyInstance, { as }: Ctx) {
   const opts = { bodyLimit: 8 * 1024 * 1024 };
   app.post<{ Params: { id: string; kind: string }; Body: ImportBody }>('/api/companies/:id/import/:kind/preview', opts, async (req) => {
@@ -80,6 +80,15 @@ export function registerImportRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: { id: string; kind: string }; Body: ImportBody }>('/api/companies/:id/import/:kind/run', opts, async (req) => {
     const c = uuidParam(req.params.id); const kind = Imp.kindOf(req.params.kind);
     return as(req, async (db) => { await member(db, c); return Imp.run(db, c, kind, req.body?.rows, req.body ?? {}); });
+  });
+  // The imports so far, and taking one back (only where it can be done cleanly: see importService.undo).
+  app.get<{ Params: { id: string } }>('/api/companies/:id/import-history', async (req) => {
+    const c = uuidParam(req.params.id);
+    return as(req, async (db) => { await member(db, c); return Imp.history(db, c); });
+  });
+  app.post<{ Params: { id: string }; Body: { reason?: unknown; date?: unknown } }>('/api/import-runs/:id/undo', async (req) => {
+    const id = uuidParam(req.params.id);
+    return as(req, async (db) => Imp.undo(db, id, req.body?.reason, req.body?.date));
   });
   // After an import: the books check themselves and name what needs a look. Reads only.
   app.post<{ Params: { id: string; kind: string } }>('/api/companies/:id/import/:kind/health', async (req) => {

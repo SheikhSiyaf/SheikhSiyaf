@@ -14,7 +14,7 @@ export interface CalItem {
   status: 'done' | 'overdue' | 'soon' | 'later';
   done: { by: string | null; at: string; reference: string | null; note: string | null } | null;
 }
-interface Settings { vatFrequency: 'monthly' | 'quarterly'; vatQuarterEndMonth: number; zakat: boolean; corporateTax: boolean; payroll: boolean; socialInsurance: boolean; saved: boolean; canEdit: boolean }
+interface Settings { vatFrequency: 'monthly' | 'quarterly'; vatQuarterEndMonth: number; zakat: boolean; corporateTax: boolean; payroll: boolean; socialInsurance: boolean; saved: boolean; canChangeRules?: boolean; canEdit: boolean }
 interface Custom { id: string; title: string; titleAr: string | null; firstDue: string; repeat: string; notes: string | null; status: string; createdBy: string | null; audience?: 'me' | 'everyone'; mine?: boolean }
 
 const locale = (lang: string) => (lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB');
@@ -200,10 +200,11 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
   if (!s.data) return <Loading />;
   const v = edit ?? s.data;
   const canEdit = s.data.canEdit;
+  const canRules = s.data.canChangeRules ?? s.data.canEdit;   // the VAT, zakat and GOSI rules are the books' or HR's; anyone who keeps the calendar may add their own entries
   const country = books.company.country;
   const hrm = (books.company.modules ?? []).includes('HRM');
   const toggle = (k: 'zakat' | 'corporateTax' | 'payroll' | 'socialInsurance', label: string, hint: string) => (
-    <label className="check-one" key={k}><input type="checkbox" id={`cal-${k}`} disabled={!canEdit} checked={v[k]} onChange={(e) => setEdit({ ...v, [k]: e.target.checked })} />
+    <label className="check-one" key={k}><input type="checkbox" id={`cal-${k}`} disabled={!canRules} checked={v[k]} onChange={(e) => setEdit({ ...v, [k]: e.target.checked })} />
       <span>{label}<div className="small mut">{hint}</div></span></label>);
   const quarters = (q: number) => [0, 3, 6, 9].map((o) => dt.short(`2026-${String(q + o).padStart(2, '0')}-01`)).join(', ');
   const save = (e: FormEvent) => {
@@ -217,14 +218,14 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
       <form className="card" onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/calendar/settings`, { body: v }), t('cal.settingsSaved')).then((x) => x && setEdit(undefined)); }}>
         <h2>{t('cal.settingsTitle')}</h2>
-        {!canEdit && <div className="notice small">{t('cal.viewOnly')}</div>}
+        {!canRules && <div className="notice small">{t('cal.viewOnly')}</div>}
         {books.company.vatStatus === 'registered' ? <>
           <div className="small" style={{ marginBottom: 4 }}>{t('cal.vatFrequency')}</div>
           <div className="seg" role="radiogroup" style={{ marginBottom: 8 }}>
-            {(['quarterly', 'monthly'] as const).map((f) => <button type="button" key={f} id={`cal-vat-${f}`} role="radio" aria-checked={v.vatFrequency === f} disabled={!canEdit} className={v.vatFrequency === f ? 'on' : ''} onClick={() => setEdit({ ...v, vatFrequency: f })}>{t(`cal.vat.${f}` as Key)}</button>)}
+            {(['quarterly', 'monthly'] as const).map((f) => <button type="button" key={f} id={`cal-vat-${f}`} role="radio" aria-checked={v.vatFrequency === f} disabled={!canRules} className={v.vatFrequency === f ? 'on' : ''} onClick={() => setEdit({ ...v, vatFrequency: f })}>{t(`cal.vat.${f}` as Key)}</button>)}
           </div>
           {v.vatFrequency === 'quarterly' && <label className="f">{t('cal.quartersEnd')}
-            <select id="cal-quarter" disabled={!canEdit} value={v.vatQuarterEndMonth} onChange={(e) => setEdit({ ...v, vatQuarterEndMonth: Number(e.target.value) })}>
+            <select id="cal-quarter" disabled={!canRules} value={v.vatQuarterEndMonth} onChange={(e) => setEdit({ ...v, vatQuarterEndMonth: Number(e.target.value) })}>
               {[3, 1, 2].map((q) => <option key={q} value={q}>{quarters(q)}</option>)}
             </select></label>}
           <div className="small mut" style={{ marginBottom: 10 }}>{t('cal.vatHint.SA')}</div>
@@ -234,7 +235,7 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
           {hrm && toggle('socialInsurance', t('cal.k.si.SA'), t('cal.siHint.SA'))}
         </div>
         {!hrm && <div className="small mut">{t('cal.noHrm')}</div>}
-        {canEdit && <div className="actions" style={{ marginTop: 10 }}><button className="b p" id="cal-save-settings" disabled={busy || !edit}>{t('save')}</button></div>}
+        {canRules && <div className="actions" style={{ marginTop: 10 }}><button className="b p" id="cal-save-settings" disabled={busy || !edit}>{t('save')}</button></div>}
       </form>
       <div className="card">
         <div className="actions" style={{ marginBottom: 6 }}>

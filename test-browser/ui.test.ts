@@ -41,6 +41,8 @@ beforeAll(async () => {
   company = co.id;
   accountant = (await db.query(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id
     WHERE m.company_id = $1 AND u.kind = 'client' AND m.role = 'client_accountant' AND u.status = 'active' LIMIT 1`, [company])).rows[0].email;
+  // Accountants do not read reports by default any more (0136); these checks look at reports as a company whose Administrator gave the accountant title that right.
+  await db.query(`UPDATE client_roles SET permissions = permissions || '{"Reports":"edit"}' WHERE name = 'Client accountant' AND permissions ->> 'Reports' = 'none'`);
   const other = (await db.query(`SELECT c.id, u.email FROM companies c JOIN memberships m ON m.company_id = c.id
     JOIN users u ON u.id = m.user_id WHERE c.id <> $1 AND u.kind = 'client' AND u.status = 'active' LIMIT 1`, [company])).rows[0];
   otherCompany = other.id; otherUser = other.email;

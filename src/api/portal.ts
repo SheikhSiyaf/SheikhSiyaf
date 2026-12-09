@@ -34,7 +34,8 @@ export function registerPortalRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get('/api/calendar/my-clients', async (req) => as(req, (db) => K.myClients(db, today())));
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/calendar', async (req) => inCompany(req, req.params.id, (db, c) => K.calendar(db, c, today(), { from: req.query.from, to: req.query.to })));
   app.get<{ Params: Id }>('/api/companies/:id/calendar/settings', async (req) => inCompany(req, req.params.id, async (db, c) => ({
-    ...(await K.getSettings(db, c)), canEdit: (await db.query('SELECT app_has_role($1, calendar_roles()) AS e', [c])).rows[0].e && await mayChangeCalendarRules(db, c),
+    ...(await K.getSettings(db, c)), canEdit: (await db.query('SELECT app_has_role($1, calendar_roles()) AS e', [c])).rows[0].e,
+    canChangeRules: (await db.query('SELECT app_has_role($1, calendar_roles()) AS e', [c])).rows[0].e && await mayChangeCalendarRules(db, c),
   })));
   app.post<{ Params: Id; Body: Record<string, unknown> }>('/api/companies/:id/calendar/settings', async (req) => inCompany(req, req.params.id, async (db, c) => { await K.saveSettings(db, c, req.body ?? {}); return ok; }));
   app.post<{ Params: Id; Body: { key?: string; reference?: string; note?: string } }>('/api/companies/:id/calendar/done', async (req) => inCompany(req, req.params.id, async (db, c) => {

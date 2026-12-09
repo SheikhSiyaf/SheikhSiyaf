@@ -1,5 +1,5 @@
 // Shared bits: top bar controls, error and loading states.
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ApiError, api, useApi } from './api.ts';
 import { useI18n } from './i18n.tsx';
 import { toggleTheme } from './theme.ts';
@@ -68,11 +68,35 @@ export function Sidebar({ subtitle, user, roleLabel, onSignOut, children }: {
     document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
   }, [open]);
+  // The active item's tab slides to the new section (as in the design) instead of jumping.
+  const items = useRef<HTMLDivElement>(null);
+  const slide = useRef<HTMLSpanElement>(null);
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    const place = () => {
+      const root = items.current, tab = slide.current;
+      if (!root || !tab) return;
+      const on = Array.from(root.querySelectorAll<HTMLElement>('button.on')).find((b) => !b.closest('.subnav'));
+      if (!on || on.offsetParent === null) { tab.style.opacity = '0'; return; }
+      tab.style.height = `${on.offsetHeight}px`;
+      tab.style.transform = `translateY(${on.offsetTop}px)`;
+      tab.style.opacity = '1';
+      if (!placed.current) { placed.current = true; requestAnimationFrame(() => tab.classList.add('animate')); }
+    };
+    place();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    if (ro && items.current) { ro.observe(items.current); Array.from(items.current.children).forEach((c) => ro.observe(c)); }
+    window.addEventListener('resize', place);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', place); };
+  });
   const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
   return (
     <nav className="side" aria-label={t('app.name')}>
       <BrandMark name={t('app.name')} subtitle={subtitle} />
-      <div className="side-items">{children}</div>
+      <div className="side-items" ref={items}>
+        <span className="tab-slide" aria-hidden="true" ref={slide} />
+        {children}
+      </div>
       {/* The signed-in person, pinned to the bottom: one compact row; details and two-factor in a small menu above it. */}
       <div className="side-user" ref={box}>
         {open && (

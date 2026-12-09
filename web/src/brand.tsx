@@ -1,18 +1,16 @@
-// The Nusuh Books mark: a rounded "N" with the amber dot above its right stem, over the underline bar.
+// The Nusuh Books mark (from the approved logo file): a white N on a teal rounded tile, the amber dot above its right stem, over a ledger line.
 // Drawn as SVG so it stays sharp at any size and follows light and dark mode through the theme colours.
 
-/** The mark on its own. `size` is the drawn width and height in pixels. */
+/** The mark on its own: the N standing on a ledger line, with the amber dot, on a rounded tile (the approved logo). `size` is the drawn width and height in pixels. */
 export function NusuhMark({ size = 30, title }: { size?: number; title?: string }) {
   return (
-    <svg className="mark" width={size} height={size} viewBox="0 0 64 64" fill="none"
+    <svg className="mark" width={size} height={size} viewBox="0 0 200 200" fill="none"
       role={title ? 'img' : 'presentation'} aria-hidden={title ? undefined : true} aria-label={title}>
       {title && <title>{title}</title>}
-      {/* the underline bar, behind the letter */}
-      <path d="M14 55h36" stroke="var(--brandbar)" strokeWidth="4.5" strokeLinecap="round" />
-      {/* the N: left stem up, diagonal down, right stem up (stops short to leave room for the dot) */}
-      <path d="M20 45V22l20 23V28" stroke="var(--teal)" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />
-      {/* the dot */}
-      <circle cx="40" cy="14" r="5.5" fill="var(--amber)" />
+      <rect className="mark-tile" width="200" height="200" rx="46" />
+      <path d="M 66 128 V 56 L 134 128 V 56" stroke="#fff" strokeWidth="16" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="134" cy="56" r="8" fill="#f5b942" />
+      <line x1="58" y1="150" x2="142" y2="150" stroke="#fff" strokeOpacity=".55" strokeWidth="5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -21,7 +19,7 @@ export function NusuhMark({ size = 30, title }: { size?: number; title?: string 
 export function BrandMark({ name, subtitle }: { name: string; subtitle?: string }) {
   return (
     <div className="brand">
-      <NusuhMark size={34} />
+      <NusuhMark size={44} />
       <span className="brand-words">
         <b>{name}</b>
         {subtitle && <span>{subtitle}</span>}

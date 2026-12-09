@@ -2083,9 +2083,9 @@ describe('The sign-in and sign-up pages', () => {
     expect(aside).toContain('Accounting that fits how Gulf businesses work');
     const m = await p.evaluate(() => {
       const card = document.querySelector('.auth-card')!.getBoundingClientRect(), btn = document.querySelector('#login-submit')!.getBoundingClientRect(), a = document.querySelector('.auth-aside')!.getBoundingClientRect();
-      return { btnFillsCard: btn.width > card.width - 80, asideRightOfCard: a.left > card.right };
+      return { btnFillsCard: btn.width > card.width - 80, asideLeftOfCard: a.right <= card.left };
     });
-    expect(m).toEqual({ btnFillsCard: true, asideRightOfCard: true });
+    expect(m).toEqual({ btnFillsCard: true, asideLeftOfCard: true });   // the design puts the brand panel first, on the starting side
     expect(await p.locator('#login-signup').count()).toBe(1);
     expect(errs.filter((e) => !/40[0-9]|favicon/.test(e))).toEqual([]);
     await screenshotTo(p, 'login-page');
@@ -2112,14 +2112,14 @@ describe('The sign-in and sign-up pages', () => {
     await screenshotTo(p, 'signup-page');
   });
 
-  it('mirrors in Arabic (the panel moves to the left) and, on a phone, drops the panel for a row of trust points with no sideways scrolling', async () => {
+  it('mirrors in Arabic (the panel moves to the right) and, on a phone, drops the panel for a row of trust points with no sideways scrolling', async () => {
     const { page: ar } = await newPage(1280);
     await ar.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await ar.locator('#signup').waitFor({ timeout: 15000 });
     await ar.getByRole('button', { name: 'EN | AR' }).first().click();
     await ar.waitForTimeout(900);
     const pos = await ar.evaluate(() => ({ aside: document.querySelector('.auth-aside')!.getBoundingClientRect().left, card: document.querySelector('.auth-card')!.getBoundingClientRect().left }));
-    expect(pos.aside).toBeLessThan(pos.card);
+    expect(pos.aside).toBeGreaterThan(pos.card);
     expect(await textOf(ar, '.auth-card h1')).toContain('15');
     expect(await overflowOf(ar)).toBeLessThanOrEqual(2);
     for (const path of ['/', '/signup']) {

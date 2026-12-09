@@ -27,25 +27,9 @@ export function AuthShell({ variant, wide, children }: { variant: 'login' | 'sig
   const title = variant === 'login' ? t('login.panelTitle') : t('signup.panelTitle');
   return (
     <main className={`auth auth-${variant}`}>
-      <section className="auth-form">
-        <header className="auth-top">
-          <span className="auth-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span>
-          <span className="actions">
-            <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}>{t('lang.toggle')}</button>
-            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}>◐</button>
-          </span>
-        </header>
-        <div className={`login ${wide ? 'signup' : ''}`}>
-          {children}
-          <ul className="auth-trust" aria-label={t('auth.trustLabel')}>
-            {BADGES.map(([k, d]) => <li key={k}><Icon d={d} size={16} />{t(k)}</li>)}
-          </ul>
-        </div>
-        <footer className="auth-foot small mut">{t('login.foot', { year: String(new Date().getFullYear()) })}</footer>
-      </section>
-
       <aside className="auth-aside" aria-label={title}>
         <div className="aside-inner">
+          <span className="aside-brand"><NusuhMark size={52} /><span><b>{t('app.name')}</b><small lang="ar" dir="rtl">نصوح بوكس</small></span></span>
           <span className="aside-tag">{t('auth.b.zatca')}</span>
           <h2>{title}</h2>
           <p className="aside-sub">{variant === 'login' ? t('login.panelSub') : t('signup.panelSub')}</p>
@@ -76,6 +60,23 @@ export function AuthShell({ variant, wide, children }: { variant: 'login' | 'sig
           </div>
         </div>
       </aside>
+      <section className="auth-form">
+        <header className="auth-top">
+          <span className="auth-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span>
+          <span className="actions">
+            <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}>{t('lang.toggle')}</button>
+            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}>◐</button>
+          </span>
+        </header>
+        <div className={`login ${wide ? 'signup' : ''}`}>
+          {children}
+          <ul className="auth-trust" aria-label={t('auth.trustLabel')}>
+            {BADGES.map(([k, d]) => <li key={k}><Icon d={d} size={16} />{t(k)}</li>)}
+          </ul>
+        </div>
+        <footer className="auth-foot small mut">{t('login.foot', { year: String(new Date().getFullYear()) })}</footer>
+      </section>
+
     </main>
   );
 }

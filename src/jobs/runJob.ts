@@ -15,6 +15,7 @@ export const JOBS: Record<string, { everyMinutes: number; off: string }> = {
   billing: { everyMinutes: 360, off: 'BILLING_JOBS' },
   lifecycle: { everyMinutes: 60, off: 'LIFECYCLE_JOBS' },
   signin_purge: { everyMinutes: 60, off: 'AUTH_PURGE_JOBS' },
+  owner_alerts: { everyMinutes: 60, off: 'OWNER_ALERT_JOBS' },
 };
 
 interface Held { client: pg.PoolClient; running: boolean }

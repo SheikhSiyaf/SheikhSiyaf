@@ -20,9 +20,10 @@ const dbUrl = () => { const u = new URL(ADMIN); u.pathname = `/${DB}`; return u.
 
 
 /** Owner > Settings shows one topic at a time (My account / Platform): open one by its id (signin, prices, bank, zatca, email). */
-async function openSetting(p: Page, id: 'signin' | 'prices' | 'bank' | 'zatca' | 'email'): Promise<void> {
-  if (id === 'signin') await p.locator('#oset-tab-0').click();
-  if (await p.locator('#oset-nav-' + id).count() === 0) await p.locator('#oset-tab-1').click();
+async function openSetting(p: Page, id: 'profile' | 'signin' | 'notify' | 'prices' | 'bank' | 'zatca' | 'email' | 'history'): Promise<void> {
+  const tab = id === 'profile' || id === 'signin' || id === 'notify' ? 0 : 1;
+  await p.locator('#oset-tab-' + tab).click();
+  await p.locator(`#oset-tab-${tab}[aria-selected="true"]`).waitFor({ timeout: 10000 });
   await p.locator('#oset-nav-' + id).click();
 }
 
@@ -923,6 +924,42 @@ describe('Owner Settings', () => {
     await p.locator('#oset-test-send').click();
     await p.locator('#oset-test-list').waitFor({ timeout: 15000 });
     expect(await p.locator('#oset-test-list').innerText()).toContain('Waiting');
+  });
+});
+
+describe('Owner Settings: profile, password, notifications, change history', () => {
+  it('saves the name, checks the new password, switches an alert and lists the change history', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await p.locator('#oset-nav-prices').waitFor({ timeout: 15000 });
+    await openSetting(p, 'profile');
+    await p.locator('#oset-profile-name').waitFor({ timeout: 10000 });
+    expect(await p.locator('#oset-profile-role').isDisabled()).toBe(true);
+    await p.locator('#oset-profile-name').fill('Owner Browser Test');
+    await p.locator('#oset-profile-save').click();
+    await p.locator('#oset-profile-ok').waitFor({ timeout: 10000 });
+    expect((await db.query(`SELECT full_name FROM users WHERE kind = 'owner' AND email = $1`, [platform])).rows[0].full_name).toBe('Owner Browser Test');
+    await openSetting(p, 'signin');
+    await p.locator('#oset-pw-current').waitFor({ timeout: 10000 });
+    expect(await p.locator('#oset-pw-save').isDisabled()).toBe(true);
+    await p.locator('#oset-pw-current').fill('whatever-123');
+    await p.locator('#oset-pw-new').fill('a-new-password-1');
+    await p.locator('#oset-pw-repeat').fill('a-new-password-2');
+    await p.locator('#oset-pw-mismatch').waitFor({ timeout: 5000 });
+    expect(await p.locator('#oset-pw-save').isDisabled()).toBe(true);
+    await openSetting(p, 'notify');
+    const box = p.locator('#oset-notify-trial_ending');
+    await box.waitFor({ timeout: 10000 });
+    const was = await box.isChecked();
+    await box.click();
+    await p.waitForFunction(([sel, v]) => (document.querySelector(sel as string) as HTMLInputElement | null)?.checked === v, ['#oset-notify-trial_ending', !was] as const, { timeout: 10000 });
+    await screenshotTo(p, 'owner-settings-notify');
+    await openSetting(p, 'history');
+    await p.locator('#oset-history').waitFor({ timeout: 10000 });
+    expect(await p.locator('#oset-history').innerText()).toContain('Change history');
+    await screenshotTo(p, 'owner-settings-history');
   });
 });
 

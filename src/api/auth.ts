@@ -293,6 +293,33 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: Ctx) {
     return { ok: true, sentTo: newEmail };
   });
 
+  /** Settings > Password: the current password (and the two-factor code when it is on) proves who is asking; the new one replaces it,
+   *  every other sign-in of this person ends, and this browser is signed in again. */
+  app.post<{ Body: { current?: string; next?: string; code?: string } }>('/api/me/password', async (req, reply) => {
+    const next = String(req.body?.next ?? '');
+    if (next.length < MIN_PASSWORD) throw new HttpError(400, `Use at least ${MIN_PASSWORD} characters.`, 'err.passwordShort');
+    if (next.length > 200) throw new HttpError(400, 'That password is too long.', 'err.format');
+    const me = (await as(req, (db) => db.query('SELECT u.id, u.email FROM users u WHERE u.id = app_user_id() AND u.status = \'active\''))).rows[0];
+    if (!me) throw new HttpError(401, 'Please sign in.', 'err.signIn');
+    const acct = accountKey(me.email);
+    await accounts.check(acct);
+    const a = (await pool.query('SELECT id, password_hash, totp_secret_enc FROM auth_user_by_email($1)', [me.email])).rows[0];
+    if (!a || !(await verifyPassword(String(req.body?.current ?? ''), a.password_hash))) { await accounts.fail(acct); throw new HttpError(401, 'The password is not right.', 'err.passwordWrong'); }
+    if (a.totp_secret_enc) {
+      await codes.check(me.id);
+      let good = false;
+      try { good = await useCode(me.id, decryptSecret(key, a.totp_secret_enc), String(req.body?.code ?? '')); } catch { good = false; }
+      if (!good) { await codes.fail(me.id); throw new HttpError(400, 'Enter the current code from your authenticator app.', 'err.currentCode'); }
+      await codes.clear(me.id);
+    }
+    await accounts.clear(acct);
+    if (await verifyPassword(next, a.password_hash)) throw new HttpError(400, 'Choose a password you have not used on this account.', 'err.passwordSame');
+    const newHash = await hashPassword(next);
+    await as(req, (db) => db.query('SELECT own_password_set($1)', [newHash]));
+    reply.header('set-cookie', await sessionFor(me.id));
+    return { ok: true };
+  });
+
   // The link in the email. Opening it only shows what it would do; pressing the button confirms (so a mail scanner that
   // opens links cannot confirm by itself).
   app.get<{ Params: { token: string } }>('/api/email-change/:token', async (req) => {

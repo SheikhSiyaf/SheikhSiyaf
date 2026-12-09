@@ -15,6 +15,7 @@ import { startBillingJob } from '../books/billingService.js';
 import { startLifecycleJob } from '../books/trialJob.js';
 import { startBankFeedJob } from '../books/bankFeedService.js';
 import { startAuthPurgeJob } from '../auth/throttle.js';
+import { startOwnerAlertJob } from '../jobs/ownerAlerts.js';
 import { startEInvoiceSender } from '../books/einvoiceSender.js';
 
 // Unsafe settings stop the server in production; elsewhere they are warnings (src/config.ts validateConfig).
@@ -85,6 +86,8 @@ startBankFeedJob(pool, (m) => app.log.info(m));
 startEInvoiceSender(pool, config.publicUrl ?? '', (m) => app.log.info(m));
 // Sign-in attempts older than 24 hours are deleted every hour (AUTH_PURGE_JOBS=off turns it off).
 startAuthPurgeJob(pool, (m) => app.log.info(m));
+// Owner alert emails chosen in Settings > Notifications, hourly (OWNER_ALERT_JOBS=off turns it off).
+startOwnerAlertJob(pool, (m) => app.log.info(m));
 console.log(serveWeb
   ? `\n  Nusuh Books is running: open http://localhost:${config.port}\n`
   : apiOnly

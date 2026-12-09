@@ -24,6 +24,8 @@ async function requireOwner(db: Db) {
   if (!(await db.query('SELECT app_is_owner() AS o')).rows[0].o) throw new HttpError(403, 'Only the platform owner can do this.', 'err.ownerOnly');
 }
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/** The alert emails an owner can switch on or off (db/migrations/0135). */
+export const OWNER_ALERTS = ['payment_waiting', 'support_waiting', 'trial_ending', 'zatca_error', 'health_bad'] as const;
 
 export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ctx) {
   const owner = <T>(req: Parameters<Ctx['as']>[0], fn: (db: Db) => Promise<T>) => as(req, async (db) => { await requireOwner(db); return fn(db); });
@@ -124,10 +126,33 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
       twoFactor: (await db.query('SELECT (totp_enabled_at IS NOT NULL) AS t FROM users WHERE id = app_user_id()')).rows[0]?.t === true,
       pending: (await db.query('SELECT purpose, new_email AS "newEmail", expires_at AS "expiresAt" FROM own_pending_email_changes()')).rows,
       service: { provider: cfg.provider, from: cfg.from, keySet: Boolean(cfg.key) },
+      name: (await db.query('SELECT full_name AS n FROM users WHERE id = app_user_id()')).rows[0]?.n ?? '',
+      notifications: (await db.query('SELECT key, enabled FROM own_notify_get()')).rows as { key: string; enabled: boolean }[],
       tests: (await db.query('SELECT id, created_at AS "createdAt", to_email AS "to", status, attempts, last_error AS "lastError", sent_at AS "sentAt" FROM owner_email_tests()')).rows,
     };
   };
   app.get('/api/owner/settings', async (req) => owner(req, settings));
+
+  /** Profile: the name the rest of the Nusuh Books team sees. */
+  app.put<{ Body: { name?: string } }>('/api/owner/settings/profile', async (req) => owner(req, async (db) => {
+    const name = String(req.body?.name ?? '').trim();
+    if (name.length < 2 || name.length > 120) throw new HttpError(400, 'Enter your name (2 to 120 characters).', 'err.format');
+    await db.query('SELECT own_profile_set($1)', [name]);
+    return settings(db);
+  }));
+
+  /** Notifications: which alert emails reach this owner. Security alerts and bank details changes are not on this list: they always go to every owner. */
+  app.put<{ Body: { key?: string; enabled?: boolean } }>('/api/owner/settings/notifications', async (req) => owner(req, async (db) => {
+    const key = String(req.body?.key ?? '');
+    if (!OWNER_ALERTS.includes(key as (typeof OWNER_ALERTS)[number]) || typeof req.body?.enabled !== 'boolean') throw new HttpError(400, 'Something is not right with that request.', 'err.format');
+    await db.query('SELECT own_notify_set($1, $2)', [key, req.body.enabled]);
+    return settings(db);
+  }));
+
+  /** Change history: prices, bank details and ZATCA Production in one list, with who and why. */
+  app.get('/api/owner/change-history', async (req) => owner(req, async (db) => ({
+    rows: (await db.query('SELECT to_char(at, \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS at, by_name AS "by", setting, detail, reason FROM owner_change_history()')).rows,
+  })));
 
   /** Sends a test email to the owner's own address(es) now, through the same queue every email uses, and reports what happened. */
   app.post('/api/owner/settings/test-email', async (req) => {

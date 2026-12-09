@@ -683,7 +683,8 @@ describe('Remove a customer and see a password', () => {
     await screenshotTo(p, 'remove-customer-confirm');
     await p.getByRole('button', { name: 'Yes, continue' }).click();
     await waitForText(p, 'was removed');
-    expect(await p.locator('table').innerText()).not.toContain(tenant.name);   // hidden from the list
+    await p.waitForFunction((n) => !document.querySelector('table')?.textContent?.includes(n), tenant.name, { timeout: 15000 });   // hidden from the list (the notice shows a moment before the list refreshes)
+    expect(await p.locator('table').innerText()).not.toContain(tenant.name);
     expect((await db.query(`SELECT removed_at IS NOT NULL AS gone, status FROM firms WHERE id = $1`, [tenant.id])).rows[0]).toEqual({ gone: true, status: 'suspended' });
     expect((await db.query(`SELECT count(*)::int AS n FROM companies WHERE firm_id = $1`, [tenant.id])).rows[0].n).toBe(1);   // the books stay on file
     await p.locator('#own-show-removed').click();
@@ -747,7 +748,7 @@ describe('Remove a customer and see a password', () => {
     await waitForText(p, 'Their name stays on everything they did');
     await screenshotTo(p, 'remove-user-confirm');
     await p.getByRole('button', { name: 'Yes, continue' }).click();
-    await p.waitForTimeout(1500);
+    await p.waitForFunction(() => !document.querySelector('main')?.textContent?.includes('Flow Sales'), undefined, { timeout: 15000 });
     expect(await p.locator('main').innerText()).not.toContain('Flow Sales');   // hidden from the list
     expect((await db.query(`SELECT removed_at IS NOT NULL AS gone, status FROM users WHERE id = $1`, [seller.id])).rows[0]).toEqual({ gone: true, status: 'suspended' });
     expect((await db.query(`SELECT full_name FROM users WHERE id = $1`, [seller.id])).rows[0].full_name).toBe('Flow Sales');   // the name stays

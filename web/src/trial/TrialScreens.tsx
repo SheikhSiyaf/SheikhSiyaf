@@ -90,65 +90,65 @@ export function TrialEnded({ me, trial, onSignOut }: { me: Me; trial: TrialInfo;
   const buyButton = (id: string) => <a className="b p big" id={id} href="#buy-panel">{t('trialui.buy')}</a>;
   return (
     <main className="trial-ended" id="trial-ended" data-level={trial.level}>
+      <div className="top"><div className="top-head">
+        <span className="te-eyebrow">{t(closed ? 'trialui.eyebrow.closed' : 'trialui.eyebrow')}</span>
+        <h1 id="trialui-title">{t(closed ? 'trialui.closed.title' : 'trialui.ended.title')}</h1>
+        <p className="top-sub" id="trialui-body">{closed
+          ? t('trialui.closed.body', { until: day(trial.exportUntil), delete: day(trial.deleteNotBefore) })
+          : t('trialui.ended.body', { date: day(trial.graceEndsAt) })}</p>
+      </div><TopControls /></div>
       <div className="te-wrap">
-        <div className="card te-main">
-          <div className="top"><TopControls /></div>
-          <span className="te-eyebrow">{t(closed ? 'trialui.eyebrow.closed' : 'trialui.eyebrow')}</span>
-          <h1 id="trialui-title">{t(closed ? 'trialui.closed.title' : 'trialui.ended.title')}</h1>
-          <p className="te-lead" id="trialui-body">{closed
-            ? t('trialui.closed.body', { until: day(trial.exportUntil), delete: day(trial.deleteNotBefore) })
-            : t('trialui.ended.body', { date: day(trial.graceEndsAt) })}</p>
-
-          <div className="te-keep" id="trialui-keep">
-            <b>{t('trialui.keep.title')}</b>
-            <ul>{(['trialui.keep.1', 'trialui.keep.2', 'trialui.keep.3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+        <div className="te-col">
+          {!closed && <div className="card te-main">
+            <div className="te-keep" id="trialui-keep">
+              <b>{t('trialui.keep.title')}</b>
+              <ul>{(['trialui.keep.1', 'trialui.keep.2', 'trialui.keep.3'] as const).map((k) => <li key={k}>{t(k)}</li>)}</ul>
+            </div>
+            {lines.length > 0 && (
+              <div className="te-price" id="trial-price">
+                <h2>{t('trialui.price.title')}</h2>
+                <table><tbody>{lines.map((l) => (
+                  <tr key={l.key}>
+                    <th scope="row">{lang === 'ar' && l.nameAr ? l.nameAr : l.name}<small>{when[l.key] ? t(when[l.key]!) : ''}</small></th>
+                    <td className="ltr">{money(l.amount)}</td>
+                  </tr>))}</tbody></table>
+                <p className="small mut">{t('trialui.price.vat')}</p>
+              </div>)}
+            <BuyPanel trial={trial} />
+            <p className="small mut">{t('trialui.buyHint')}</p>
+          </div>}
+          <div className="card te-main">
+            <h2>{t('trialui.export.title')}</h2>
+            {companies.length > 0 ? (
+              <>
+                <p className="small mut">{t('trialui.export.hint')}</p>
+                <ul id="trialui-exports" style={{ paddingInlineStart: 18 }}>
+                  {companies.map((c) => (
+                    <li key={c.id}><a href={`/api/companies/${c.id}/export`} download>{t('trialui.export.company', { name: lang === 'ar' && c.nameAr ? c.nameAr : c.name })}</a></li>))}
+                </ul>
+              </>
+            ) : <p className="small mut" id="trialui-export-admin">{t('trialui.export.admin')}</p>}
+            {!closed && (
+              <>
+                <h2>{t('trialui.modules.title')}</h2>
+                <p id="trialui-modules">{modules.length
+                  ? t('trialui.modules.some', { list: modules.map((m) => (has(`mod.${m}`) ? t(`mod.${m}` as Key) : m)).join(', '), price: mod ? money(mod.amount) : '' })
+                  : t('trialui.modules.none')}</p>
+              </>)}
+            <ContactLine t={t} support={trial.support} />
+            <div className="actions"><button className="b" id="trialui-signout" onClick={onSignOut}>{t('signOut')}</button></div>
           </div>
+        </div>
 
-          {lines.length > 0 && (
-            <div className="te-price" id="trial-price">
-              <h2>{t('trialui.price.title')}</h2>
-              <table><tbody>{lines.map((l) => (
-                <tr key={l.key}>
-                  <th scope="row">{lang === 'ar' && l.nameAr ? l.nameAr : l.name}<small>{when[l.key] ? t(when[l.key]!) : ''}</small></th>
-                  <td className="ltr">{money(l.amount)}</td>
-                </tr>))}</tbody></table>
-              <p className="small mut">{t('trialui.price.vat')}</p>
-            </div>)}
-
-          <BuyPanel trial={trial} />
-          <p className="small mut">{t('trialui.buyHint')}</p>
-
-          <div className="te-steps" id="trial-steps">
+        <div className="te-col">
+          {!closed && <div className="card te-main te-steps" id="trial-steps">
             <h2>{t('trialui.steps.title')}</h2>
             <ol>
               <li><b>{t('trialui.steps.1')}</b><span>{t('trialui.steps.1d')}</span></li>
               <li><b>{t('trialui.steps.2')}</b><span>{t('trialui.steps.2d')}</span></li>
               <li><b>{t('trialui.steps.3')}</b><span>{t('trialui.steps.3d')}</span></li>
             </ol>
-          </div>
-
-          <h2>{t('trialui.export.title')}</h2>
-          {companies.length > 0 ? (
-            <>
-              <p className="small mut">{t('trialui.export.hint')}</p>
-              <ul id="trialui-exports" style={{ paddingInlineStart: 18 }}>
-                {companies.map((c) => (
-                  <li key={c.id}><a href={`/api/companies/${c.id}/export`} download>{t('trialui.export.company', { name: lang === 'ar' && c.nameAr ? c.nameAr : c.name })}</a></li>))}
-              </ul>
-            </>
-          ) : <p className="small mut" id="trialui-export-admin">{t('trialui.export.admin')}</p>}
-
-          {!closed && (
-            <>
-              <h2>{t('trialui.modules.title')}</h2>
-              <p id="trialui-modules">{modules.length
-                ? t('trialui.modules.some', { list: modules.map((m) => (has(`mod.${m}`) ? t(`mod.${m}` as Key) : m)).join(', '), price: mod ? money(mod.amount) : '' })
-                : t('trialui.modules.none')}</p>
-            </>)}
-          <ContactLine t={t} support={trial.support} />
-          <div className="actions"><button className="b" id="trialui-signout" onClick={onSignOut}>{t('signOut')}</button></div>
-        </div>
-
+          </div>}
         <aside className="te-promo" id="trial-promo" aria-label={t('trialui.promo.kicker')}>
           <span className="te-kicker">{t('trialui.promo.kicker')}</span>
           <h2>{t('trialui.promo.title')}</h2>
@@ -165,9 +165,10 @@ export function TrialEnded({ me, trial, onSignOut }: { me: Me; trial: TrialInfo;
                 return <figure key={i}><blockquote>{'\u201C'}{quote}{'\u201D'}</blockquote><figcaption><b>{name}</b>{who && <span>{who}</span>}</figcaption></figure>;
               })}
             </div>)}
-          <div className="actions">{buyButton('trialui-buy-2')}</div>
+          {!closed && <div className="actions">{buyButton('trialui-buy-2')}</div>}
           <p className="small te-talk">{t('trialui.promo.talk')} {trial.support?.email ?? CONTACT.email}</p>
         </aside>
+        </div>
       </div>
     </main>
   );

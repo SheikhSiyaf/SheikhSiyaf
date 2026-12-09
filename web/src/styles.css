@@ -1719,3 +1719,13 @@ td.dl-disc input { min-width: 84px; }
 .buy-card { width: 100%; max-width: 640px; background: none; border: 0; box-shadow: none; padding: 0; }
 .buy-card .actions { margin-top: 16px; }
 .buy-card table { width: 100%; }
+
+/* Trial ended / closed: the banner first, then two columns of cards, as on the Flow board. */
+.trial-ended { max-width: 1180px; margin: 0 auto; padding: 24px clamp(12px, 3vw, 28px) 48px; }
+.trial-ended > .top .te-eyebrow { color: #5eead4; margin-bottom: 4px; }
+.te-wrap { margin: 18px 0 0; max-width: none; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; }
+.te-col { display: grid; gap: 18px; align-content: start; min-width: 0; }
+.te-col > .card { margin: 0; }
+.te-main h2:first-child { margin-top: 0; }
+.te-steps h2 { margin-top: 0; }
+@media (max-width: 900px) { .te-wrap { grid-template-columns: 1fr; } }

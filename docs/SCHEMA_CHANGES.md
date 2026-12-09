@@ -1146,3 +1146,11 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 |---|---|
 | `companies_industry_check` also allows `manpower` | Manpower rental is an industry of its own; its companies start with the Manpower, Human resources, CRM and Assets modules. |
 | No change to row-level security, journal entries or the audit trigger | |
+
+## 0143 month_closing
+
+| Change | Why |
+|---|---|
+| New table `month_closings` (company, month end, every answer, note, who and when closed, who and when reopened, the reopen reason). RLS on, audited; read by members of the company, written only by the two functions below | The record of a month-end close; one standing closing per company and month |
+| New functions `close_month` and `reopen_month` (definer rights, check the caller's role) and `month_close_roles()` | Closing writes the record and locks the month in one step; reopening needs a reason; a month with a standing sign-off or in a closed year stays locked |
+| No change to journal entries or the audit trigger | Tax invoices and credit notes are dated the day they are issued, so they post to the open month |

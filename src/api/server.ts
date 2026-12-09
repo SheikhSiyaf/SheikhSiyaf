@@ -29,6 +29,7 @@ import { registerStockDepthRoutes } from './stockDepth.js';
 import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
+import { registerMonthCloseRoutes } from './monthClose.js';
 import { registerGoLiveRoutes } from './goLive.js';
 import { pagesHiddenBy } from '../books/roleLimits.js';
 import { hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
@@ -312,6 +313,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerStockRoutes(app, ctx);
   registerStockDepthRoutes(app, ctx);
   registerHrmRoutes(app, ctx);
+  registerMonthCloseRoutes(app, ctx);
   registerCrmRoutes(app, ctx);
   registerReviewRoutes(app, ctx);
   registerGoLiveRoutes(app, ctx);

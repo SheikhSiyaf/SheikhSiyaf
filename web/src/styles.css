@@ -1678,7 +1678,8 @@ main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: 
 /* Phone lists: a row's selection tick sits on the same line as its document number, not alone above it. */
 @media (max-width: 640px) {
   table.stack td:has(> input[type="checkbox"]:only-child) { flex: 0 0 auto !important; }
-  table.stack td:has(> input[type="checkbox"]:only-child) + td { flex: 1 1 0 !important; min-width: 0; }
+  table.stack td:has(> input[type="checkbox"]:only-child) + td { flex: 0 1 auto !important; min-width: 0; }
+  table.stack td:has(> input[type="checkbox"]:only-child) + td a { white-space: nowrap; }
 }
 
 /* A page's main "New …" button, placed in the banner (see BannerAction): the amber action of the design boards. */

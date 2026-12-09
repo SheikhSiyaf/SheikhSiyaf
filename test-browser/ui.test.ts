@@ -3530,3 +3530,83 @@ describe('ZATCA confirmation before issuing', () => {
     await page.unroute('**/einvoicing/mode');
   });
 });
+
+// A new client brings its own data in without any help: Excel/CSV files through Import data in five steps (file, columns, fix, review, check),
+// every row checked before anything is saved, a wrong row corrected in place, and the books checked afterwards.
+describe('Client self-service data import', () => {
+  const upload = async (name: string, csv: string) => {
+    await page.locator('#imp-file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#imp-preview').waitFor({ timeout: 15000 });
+  };
+  const count = async (sql: string, args: unknown[]) => (await db.query(sql, args)).rows[0].n as number;
+  it('a wrong row is corrected in place, columns are matched by the client, and the health check names what to look at', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const stamp = Date.now();
+    // Customers, started from the button on the Customers list. One row has no name: the fix step opens on it.
+    await page.goto(`${BASE}/c/${company}/Sales/customers`, { waitUntil: 'networkidle' });
+    await page.locator('#import-contacts').click();
+    await page.locator('#imp-file').waitFor({ state: 'attached', timeout: 15000 });
+    const cust = `Import Customer ${stamp}`, fixed = `Fixed Customer ${stamp}`;
+    await upload('customers.csv', `Name *,VAT number,City\n${cust},,Riyadh\n,,Jeddah\n`);
+    await page.locator('#imp-fix').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-fix-count').innerText()).toContain('1 of 1');
+    expect(await page.locator('#imp-fix').innerText()).toContain('Row 3');
+    await screenshotTo(page, 'import-fix-step');
+    await page.locator('#imp-fix input[data-col="name"]').fill(fixed);
+    await page.locator('#imp-fix-save').click();
+    await page.locator('#imp-run').waitFor({ timeout: 15000 });   // no problem left: straight to the review
+    await screenshotTo(page, 'import-review-step');
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    await page.locator('#imp-health').waitFor({ timeout: 15000 });
+    expect(await page.locator('#imp-health li').count()).toBeGreaterThan(0);
+    expect(await page.locator('#imp-health li[data-ok="1"]').count()).toBeGreaterThan(0);
+    await screenshotTo(page, 'import-health-step');
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_customer AND name = ANY($2)`, [company, [cust, fixed]])).toBe(2);
+    // The same file again adds nothing: the review opens with the import button off.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/customers`, { waitUntil: 'networkidle' });
+    await upload('customers.csv', `Name *,VAT number,City\n${cust},,Riyadh\n`);
+    await page.locator('#imp-run').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-run').isDisabled()).toBe(true);
+    // Headings that are not ours: the columns step opens, the client says which column is the name, and the file goes on.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    const supp = `Matched Supplier ${stamp}`;
+    await upload('suppliers.csv', `Firm label,Town\n${supp},Dammam\n`);
+    await page.locator('#imp-missing').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-match-next').isDisabled()).toBe(true);
+    await screenshotTo(page, 'import-match-step');
+    await page.locator('#imp-match select[data-col-index="0"]').selectOption('name');
+    await page.locator('#imp-missing').waitFor({ state: 'detached', timeout: 10000 });
+    await page.locator('#imp-match-next').click();
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name = $2`, [company, supp])).toBe(1);
+    // Items.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/items`, { waitUntil: 'networkidle' });
+    await upload('items.csv', `Code *,Name *,Unit,Sale price\nIMP-${stamp},Imported item ${stamp},pcs,12.50\n`);
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect(await count(`SELECT count(*)::int AS n FROM items WHERE company_id = $1 AND sku = $2`, [company, `IMP-${stamp}`])).toBe(1);
+    // Past invoices need the migration to be open; they keep their own number and date. A row with an unknown account is skipped from the fix step.
+    await page.goto(`${BASE}/c/${company}/Ledger/go-live`, { waitUntil: 'networkidle' });
+    if (await page.locator('#golive-start').count()) {
+      await page.locator('#golive-date').fill('2027-01-01');
+      await page.locator('#golive-start').click();
+      await waitForText(page, 'Migration in progress');
+    }
+    expect((await db.query('SELECT status FROM go_live WHERE company_id = $1', [company])).rows[0].status).toBe('migrating');
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/history-invoices`, { waitUntil: 'networkidle' });
+    const num = `OLD-${stamp}`;
+    await upload('invoices.csv', `Customer *,Invoice number *,Issue date *,Due date,Amount before VAT *,VAT,Revenue account code *\n${cust},${num},2025-06-15,2025-07-15,1000.00,150.00,4000\n${cust},${num}-X,2025-06-15,,500.00,0,9999\n`);
+    await page.locator('#imp-fix').waitFor({ timeout: 10000 });
+    await page.locator('#imp-fix-skip').click();
+    await page.locator('#imp-run').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-download-skipped').count()).toBe(1);
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    const d = (await db.query(`SELECT d.type, d.number, d.issue_date::text AS issued, d.is_history FROM documents d WHERE d.company_id = $1 AND d.number = $2`, [company, num])).rows;
+    expect(d).toEqual([{ type: 'invoice', number: num, issued: '2025-06-15', is_history: true }]);
+    expect(await count(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND number = $2`, [company, `${num}-X`])).toBe(0);
+  });
+});

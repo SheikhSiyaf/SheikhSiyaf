@@ -157,7 +157,7 @@ const RULES: Rule[] = [
   // bulk import: each kind to its module (view to preview, view and enter to import)
   // The kind can carry a hyphen (open-invoices, open-bills), so the pattern must allow one: with [a-z]+ those two
   // matched no rule at all and fell through to the catch-all.
-  ['POST', new RegExp(`^/api/companies/${UUID}/import/([a-z-]+)/(preview|run)$`), (_db, m) => ({ companyId: m[1]!,
+  ['POST', new RegExp(`^/api/companies/${UUID}/import/([a-z-]+)/(preview|run|health)$`), (_db, m) => ({ companyId: m[1]!,
     modules: ({ customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
       // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
       'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],

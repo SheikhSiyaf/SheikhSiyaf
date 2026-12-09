@@ -54,16 +54,19 @@ export function OwnerSettings() {
   return (
     <>
       {msg && <div className="notice" id="oset-msg">{msg}</div>}
+      <div className="set-tabs" role="tablist" aria-label={t('oset.sec.layer')}>
+        {([[0, t('account.title')], [1, t('oset.sec.platform')]] as [0 | 1, string][]).map(([l, name]) => (
+          <button key={l} role="tab" aria-selected={layer === l} id={`oset-tab-${l}`} className="chip-tab" onClick={() => { setLayer(l); setSec(SECS.find(([, x]) => x === l)![0]); setListOnly(true && typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 760px)').matches); }}>{name}</button>
+        ))}
+      </div>
       <div className={`set-wrap${listOnly ? '' : ' open'}`}>
         <nav className="set-nav card" aria-label={t('oset.sec.layer')}>
-          <div className="set-tabs" role="tablist">
-            {([[0, t('account.title')], [1, t('oset.sec.platform')]] as [0 | 1, string][]).map(([l, name]) => (
-              <button key={l} role="tab" aria-selected={layer === l} id={`oset-tab-${l}`} className="chip-tab" onClick={() => { setLayer(l); setSec(SECS.find(([, x]) => x === l)![0]); }}>{name}</button>
-            ))}
-          </div>
           <div className="set-items">
             {items.map(([id]) => (
-              <button key={id} id={`oset-nav-${id}`} className={sec === id ? 'on' : ''} aria-current={sec === id ? 'page' : undefined} onClick={() => pick(id, layer)}>{label(id)}</button>
+              <button key={id} id={`oset-nav-${id}`} className={sec === id ? 'on' : ''} aria-current={sec === id ? 'page' : undefined} onClick={() => pick(id, layer)}>
+                <span>{label(id)}</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="chev"><path d="M9 6l6 6-6 6" /></svg>
+              </button>
             ))}
           </div>
         </nav>

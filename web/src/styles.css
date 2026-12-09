@@ -1535,3 +1535,21 @@ nav.side .side-items::-webkit-scrollbar { display: none; }
 .set-toggle:last-child { border-bottom: 0; }
 .set-toggle > span { display: grid; gap: 2px; }
 .set-toggle input { margin-top: 3px; flex: none; }
+
+/* Owner Settings as on the Owner board: a full-width layer pill on top, the topic list at the start (3 of 12 columns), the detail beside it (9 of 12). */
+.set-tabs { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); margin-bottom: 18px; }
+.set-tabs button { flex: 1 1 0; min-width: 0; min-height: 48px; font-size: 15px; font-weight: 800; padding: 0 20px; }
+.set-wrap { grid-template-columns: minmax(250px, 3fr) minmax(0, 9fr); gap: 18px; }
+.set-nav { border-radius: 28px; padding: 14px; gap: 4px; }
+.set-items button { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.set-items button .chev { flex: none; opacity: .7; }
+[dir="rtl"] .set-items button .chev { transform: scaleX(-1); }
+.set-detail > .card:first-of-type { margin-top: 0; }
+/* The plan cards fill each row (a last row of two or three stretches instead of leaving one card alone). */
+.plans-grid { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.plans-grid > .card { flex: 1 1 270px; min-width: 0; margin: 0; }
+.plans-grid .small.mut { white-space: normal; }
+@media (max-width: 760px) {
+  .set-wrap { grid-template-columns: 1fr; }
+  .set-tabs button { font-size: 14px; padding: 0 10px; }
+}

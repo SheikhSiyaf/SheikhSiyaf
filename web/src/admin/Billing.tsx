@@ -340,7 +340,7 @@ export function OwnerPlans() {
           <div className="actions"><button className="b p" id="plan-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setF(undefined)}>{t('cancel')}</button></div>
         </form>
       )}
-      <div className="grid">
+      <div className="plans-grid">
         {list.data.map((p) => (
           <div key={p.id} className={`card ${p.active ? '' : 'mut'}`}>
             <div className="actions"><h2 style={{ margin: 0 }}>{lang === 'ar' && p.nameAr ? p.nameAr : p.name}</h2><span className="spacer" /><span className="badge">{t(`plan.for.${p.forKind}`)}</span></div>

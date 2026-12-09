@@ -38,6 +38,29 @@ const unescape = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').re
 const texts = (xml: string) => [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map((m) => unescape(m[1]!)).join('');
 const colIndex = (ref: string) => [...ref.replace(/\d+$/, '')].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 
+/** Which cell styles are dates: Excel keeps a date as a day number plus a date format, so the format decides. */
+function dateStyles(styles: string): Set<number> {
+  const custom = new Map<number, string>();
+  for (const m of styles.matchAll(/<numFmt\b[^>]*?numFmtId="(\d+)"[^>]*?formatCode="([^"]*)"/g)) custom.set(Number(m[1]), unescape(m[2]!));
+  const builtIn = (id: number) => (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58);
+  const isDate = (id: number) => {
+    const code = custom.get(id);
+    if (code === undefined) return builtIn(id);
+    const bare = code.replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, '');   // without quoted text, [Red] and colours
+    return /[dmyh]/i.test(bare) && !/^(general|0|#)/i.test(bare.trim());
+  };
+  const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? '';
+  const out = new Set<number>();
+  [...xfs.matchAll(/<xf\b([^>]*)/g)].forEach((m, i) => { const id = /numFmtId="(\d+)"/.exec(m[1]!)?.[1]; if (id !== undefined && isDate(Number(id))) out.add(i); });
+  return out;
+}
+/** A day number from Excel (1900 system) as yyyy-mm-dd; the time of day is dropped. */
+const isoFromSerial = (v: string) => {
+  const n = Math.floor(Number(v));
+  if (!Number.isFinite(n) || n < 1 || n > 2958465) return v;
+  return new Date(Date.UTC(1899, 11, 30) + n * 86400000).toISOString().slice(0, 10);
+};
+
 export async function readXlsx(data: Uint8Array): Promise<string[][]> {
   const files = await unzip(data);
   const dec = new TextDecoder();
@@ -48,6 +71,7 @@ export async function readXlsx(data: Uint8Array): Promise<string[][]> {
   const target = rid && new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*Target="([^"]+)"`).exec(read('xl/_rels/workbook.xml.rels'))?.[1];
   const sheet = read(target ? `xl/${target.replace(/^\/?xl\//, '')}` : 'xl/worksheets/sheet1.xml') || read('xl/worksheets/sheet1.xml');
   if (!sheet) throw new Error('no worksheet');
+  const dates = dateStyles(read('xl/styles.xml'));
   const rows: string[][] = [];
   for (const rm of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const row: string[] = [];
@@ -56,7 +80,9 @@ export async function readXlsx(data: Uint8Array): Promise<string[][]> {
       const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1];
       const type = /\bt="([^"]+)"/.exec(attrs)?.[1];
       const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
-      const value = type === 's' ? shared[Number(v)] ?? '' : type === 'inlineStr' ? texts(body) : unescape(v ?? '');
+      const style = /\bs="(\d+)"/.exec(attrs)?.[1];
+      const plain = type === 's' ? shared[Number(v)] ?? '' : type === 'inlineStr' ? texts(body) : unescape(v ?? '');
+      const value = (!type || type === 'n') && v !== undefined && style !== undefined && dates.has(Number(style)) ? isoFromSerial(plain) : plain;
       const i = ref ? colIndex(ref) : row.length;
       while (row.length < i) row.push('');
       row[i] = value.trim();

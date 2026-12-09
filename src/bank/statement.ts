@@ -39,6 +39,15 @@ export function bankFromIban(raw: string) {
 
 // ------------------------------------------------------------------ CSV
 /** Splits CSV text into rows. Handles quotes, a byte-order mark, and comma, semicolon or tab separators. */
+/** The text of a file the customer chose: UTF-8 first, then UTF-16 (Excel's "Unicode text"), then Arabic windows-1256, which is what
+ *  Excel on a Windows PC in Arabic saves a CSV as. Without this an Arabic name comes out as question marks. */
+export function decodeText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)))
+    return new TextDecoder(bytes[0] === 0xff ? 'utf-16le' : 'utf-16be').decode(bytes).replace(/^\uFEFF/, '');
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
+  catch { return new TextDecoder('windows-1256').decode(bytes); }
+}
+
 export function parseCsv(text: string): string[][] {
   const t = text.replace(/^﻿/, '');
   const first = t.split(/\r?\n/).find((l) => l.trim()) ?? '';

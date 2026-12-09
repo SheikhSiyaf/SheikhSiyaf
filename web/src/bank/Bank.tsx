@@ -7,7 +7,7 @@ import { fmt, fromMinor, toMinor } from '../money.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint } from '../arabic.tsx';
-import { bankFromIban, detectLayout, findAccountInFile, ibanValid, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
+import { bankFromIban, decodeText, detectLayout, findAccountInFile, ibanValid, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 
 export interface BankAccount {
@@ -391,7 +391,7 @@ function LineActions({ books, line, busy, act }: { books: CompanyBooks; line: Li
 /** Reads a .csv or .xlsx file in the browser. */
 async function readFile(file: File): Promise<string[][]> {
   if (/\.xlsx$/i.test(file.name)) return readXlsx(new Uint8Array(await file.arrayBuffer()));
-  return parseCsv(await file.text());
+  return parseCsv(decodeText(new Uint8Array(await file.arrayBuffer())));
 }
 const layoutFits = (l: Layout | null | undefined, rows: string[][]): l is Layout =>
   Boolean(l && rows[l.headerRow] && readStatement(rows, l).lines.length > 0);

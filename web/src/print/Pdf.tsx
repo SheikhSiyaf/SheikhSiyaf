@@ -21,37 +21,49 @@ const today = () => new Date().toISOString().slice(0, 10);
 export interface Seller { name: string; nameAr: string | null; vatNumber: string | null; crNumber: string; address: string; city: string; country: string; currency: string;
   phone?: string | null; email?: string | null; bankName?: string | null; iban?: string | null }
 
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]!.toUpperCase()).join('') || 'NB';
+
+/** The shared top of every printed document, in the Nusuh Books document design: a thin colour strip, the company mark and name in both languages,
+ *  and a dark title banner with the title in English (left) and Arabic (right) and the document number under each. */
 function Head({ seller, title, number, status, children }: { seller: Seller; title: Key; number: string | null; status?: string; children?: ReactNode }) {
+  const no = number ?? en('pdf.draft');
   return (
     <>
       {status === 'draft' && <div className="pdf-watermark"><Bi k="pdf.draft" /></div>}
+      <div className="pdf-strip" aria-hidden="true" />
       <header className="pdf-head">
         <div className="pdf-seller">
-          <div className="pdf-company">{seller.name}</div>
-          <div className="pdf-small">{seller.address}{seller.city ? `, ${seller.city}` : ''}</div>
-          {seller.vatNumber && <div className="pdf-small">{en(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
-          <div className="pdf-small">{en('pdf.crNo')}: <b>{seller.crNumber}</b></div>
-          {(seller.phone || seller.email) && <div className="pdf-small">{[seller.phone, seller.email].filter(Boolean).join(' · ')}</div>}
+          <span className="pdf-mark" aria-hidden="true">{initials(seller.name)}</span>
+          <div className="pdf-seller-text">
+            <div className="pdf-company">{seller.name}</div>
+            <div className="pdf-small">{seller.address}{seller.city ? `, ${seller.city}` : ''}</div>
+            {seller.vatNumber && <div className="pdf-small">{en(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
+            <div className="pdf-small">{en('pdf.crNo')}: <b>{seller.crNumber}</b></div>
+            {(seller.phone || seller.email) && <div className="pdf-small">{[seller.phone, seller.email].filter(Boolean).join(' · ')}</div>}
+          </div>
         </div>
         <div className="pdf-seller ar-side" dir="rtl" lang="ar">
-          <div className="pdf-company">{seller.nameAr ?? seller.name}</div>
-          {seller.vatNumber && <div className="pdf-small">{ar(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
-          <div className="pdf-small">{ar('pdf.crNo')}: <b>{seller.crNumber}</b></div>
+          <div className="pdf-seller-text">
+            <div className="pdf-company">{seller.nameAr ?? seller.name}</div>
+            {seller.vatNumber && <div className="pdf-small">{ar(seller.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{seller.vatNumber}</b></div>}
+            <div className="pdf-small">{ar('pdf.crNo')}: <b>{seller.crNumber}</b></div>
+          </div>
         </div>
       </header>
-      <div className="pdf-title">
-        <div><div className="pdf-title-en">{en(title)}</div><div className="pdf-title-ar" dir="rtl" lang="ar">{ar(title)}</div></div>
-        <div className="pdf-number">{number ?? en('pdf.draft')}</div>
+      <div className="pdf-banner">
+        <div><div className="pdf-title-en">{en(title)}</div><div className="pdf-banner-sub">{no}</div></div>
+        <div className="ar-side" dir="rtl" lang="ar"><div className="pdf-title-ar">{ar(title)}</div><div className="pdf-banner-sub">{no}</div></div>
       </div>
       {children}
     </>
   );
 }
 
+/** The document's facts in a tinted box, two to a row: the English label, the Arabic label, and the value under them. */
 const Meta = ({ rows }: { rows: [Key, ReactNode][] }) => (
-  <table className="pdf-meta"><tbody>{rows.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => (
-    <tr key={k}><th><Bi k={k} /></th><td>{v}</td></tr>
-  ))}</tbody></table>
+  <div className="pdf-facts">{rows.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => (
+    <div key={k} className="pdf-fact"><div className="pdf-fact-label"><span>{en(k)}</span><span className="ar" dir="rtl" lang="ar">{ar(k)}</span></div><div className="pdf-fact-value">{v}</div></div>
+  ))}</div>
 );
 
 function Party({ label, name, nameAr, lines }: { label: Key; name: string; nameAr?: string | null; lines: [Key, string | null | undefined][] }) {

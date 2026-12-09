@@ -1,6 +1,7 @@
 // Administrator console: clients, client users, firm staff, access, suspension, invitations,
 // activity log and firm settings. The Administrator never reaches the books (RLS + no memberships).
-import { cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type Industry } from '../books/modules.js';
+import { cleanModules, DEFAULT_MODULES, isIndustry, OPTIONAL_MODULES, ROLE_MODULES, type Industry } from '../books/modules.js';
+import { cleanLimits } from '../books/roleLimits.js';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
@@ -90,6 +91,15 @@ export function person(b: Record<string, unknown> | undefined) {
   const email = String(b?.email ?? '').trim();
   if (!name || !email) throw new HttpError(400, 'Enter the name and email.', 'err.nameEmail');
   return { name, email };
+}
+
+/** A role that needs a module (Salesman needs CRM) cannot be given to people of a company that does not have it. */
+async function roleFitsCompany(db: Db, companyId: string, roleId: string | null): Promise<void> {
+  if (!roleId) return;
+  const r = (await db.query(
+    `SELECT r.requires_module AS req, (r.requires_module IS NULL OR r.requires_module = ANY (c.modules)) AS ok
+     FROM client_roles r, companies c WHERE r.id = $1 AND c.id = $2 AND r.firm_id = app_firm_id()`, [roleId, companyId])).rows[0];
+  if (r && !r.ok) throw new HttpError(400, `This role needs the ${r.req} module, which this company does not have.`, 'err.roleNeedsModule');
 }
 
 export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
@@ -212,6 +222,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     return admin(req, async (db) => {
       const c = await db.query('SELECT 1 FROM companies WHERE id = $1 AND firm_id = app_firm_id()', [id]);
       if (!c.rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+      await roleFitsCompany(db, id, clientRoleId);
       const u = await db.query(
         `INSERT INTO users (firm_id, kind, full_name, email) VALUES (app_firm_id(), 'client', $1, $2) RETURNING id`, [p.name, p.email]);
       await db.query('INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, $3, $4)', [u.rows[0].id, id, role, clientRoleId]);
@@ -226,6 +237,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     const clientRoleId = uuidParam(String(req.body.clientRoleId));
     const role = 'client_accountant';   // the database sets it from the role
     return admin(req, async (db) => {
+      await roleFitsCompany(db, id, clientRoleId);
       const { rowCount } = await db.query(
         `UPDATE memberships m SET role = $3, client_role_id = $4 FROM users u
          WHERE m.user_id = u.id AND u.kind = 'client' AND m.user_id = $1 AND m.company_id = $2 AND u.firm_id = app_firm_id()`, [userId, id, role, clientRoleId]);
@@ -236,7 +248,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
 
   // ------------------------------------------------------------ roles and permissions (for client users)
   app.get('/api/admin/roles', async (req) => admin(req, async (db) => (await db.query(
-    `SELECT r.id, r.name, r.name_ar AS "nameAr", r.description, r.permissions, r.can_approve AS "canApprove", r.can_review AS "canReview", r.can_sign_off AS "canSignOff", r.pos_mode AS "posMode", r.can_manage_users AS "canManageUsers", r.status,
+    `SELECT r.id, r.name, r.name_ar AS "nameAr", r.description, r.permissions, r.can_approve AS "canApprove", r.can_review AS "canReview", r.can_sign_off AS "canSignOff", r.pos_mode AS "posMode", r.can_manage_users AS "canManageUsers", r.limits, r.requires_module AS "requiresModule", r.status,
             (SELECT count(*) FROM memberships m WHERE m.client_role_id = r.id)::int AS users
      FROM client_roles r WHERE r.firm_id = app_firm_id() ORDER BY r.status, r.created_at, r.name`)).rows));
   const roleValues = (b: Record<string, unknown>) => {
@@ -247,13 +259,15 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
       const v = (b.permissions as Record<string, unknown> | undefined)?.[m];
       if (v === 'view' || v === 'edit') perms[m] = v;
     }
+    const requires = typeof b.requiresModule === 'string' && (OPTIONAL_MODULES as readonly string[]).includes(b.requiresModule) ? b.requiresModule : null;
     return [name, String(b.nameAr ?? '').trim() || null, String(b.description ?? '').trim() || null, JSON.stringify(perms), Boolean(b.canApprove),
-      b.status === 'archived' ? 'archived' : 'active', Boolean(b.canReview) || Boolean(b.canSignOff), Boolean(b.canSignOff), Boolean(b.posMode), Boolean(b.canManageUsers)];
+      b.status === 'archived' ? 'archived' : 'active', Boolean(b.canReview) || Boolean(b.canSignOff), Boolean(b.canSignOff), Boolean(b.posMode), Boolean(b.canManageUsers),
+      JSON.stringify(cleanLimits(b.limits)), requires];
   };
   app.post<{ Body: Record<string, unknown> }>('/api/admin/roles', async (req) => {
     const v = roleValues(req.body ?? {});
     return admin(req, async (db) => ({ id: (await db.query(
-      `INSERT INTO client_roles (firm_id, name, name_ar, description, permissions, can_approve, status, can_review, can_sign_off, pos_mode, can_manage_users) VALUES (app_firm_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, v)).rows[0].id }));
+      `INSERT INTO client_roles (firm_id, name, name_ar, description, permissions, can_approve, status, can_review, can_sign_off, pos_mode, can_manage_users, limits, requires_module) VALUES (app_firm_id(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`, v)).rows[0].id }));
   });
   app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/admin/roles/:id', async (req) => {
     const id = uuidParam(req.params.id);
@@ -263,7 +277,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
         throw new HttpError(400, 'People still have this role. Give them another role first.', 'err.roleInUse');
       }
       const { rowCount } = await db.query(
-        `UPDATE client_roles SET name=$2, name_ar=$3, description=$4, permissions=$5, can_approve=$6, status=$7, can_review=$8, can_sign_off=$9, pos_mode=$10, can_manage_users=$11 WHERE id = $1 AND firm_id = app_firm_id()`, [id, ...v]);
+        `UPDATE client_roles SET name=$2, name_ar=$3, description=$4, permissions=$5, can_approve=$6, status=$7, can_review=$8, can_sign_off=$9, pos_mode=$10, can_manage_users=$11, limits=$12, requires_module=$13 WHERE id = $1 AND firm_id = app_firm_id()`, [id, ...v]);
       if (!rowCount) throw new HttpError(404, 'Not found.', 'err.notFound');
       return { ok: true };
     });

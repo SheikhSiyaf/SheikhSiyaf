@@ -61,7 +61,7 @@ describe('Marking deadlines done', () => {
 describe("The client's own deadlines", () => {
   let id: string;
   it('added once or repeating; marked done one date at a time', async () => {
-    id = await as(f.a.clientAccountant, (db) => K.saveCustom(db, f.a.id, { title: 'Municipality licence', titleAr: 'رخصة البلدية', firstDue: '2026-11-20', repeat: 'monthly' }));
+    id = await as(f.a.clientAccountant, (db) => K.saveCustom(db, f.a.id, { title: 'Municipality licence', titleAr: 'رخصة البلدية', firstDue: '2026-11-20', repeat: 'monthly', audience: 'everyone' }));
     const list = await as(f.staff, (db) => K.calendar(db, f.a.id, TODAY, range));
     expect(list.filter((d) => d.kind === 'custom').map((d) => d.due)).toEqual(['2026-11-20', '2026-12-20']);
     expect(list.find((d) => d.kind === 'custom')).toMatchObject({ label: 'Municipality licence', labelAr: 'رخصة البلدية', status: 'later' });
@@ -85,7 +85,7 @@ describe('Separation', () => {
     expect((await as(f.b.clientAccountant, (db) => db.query('SELECT * FROM compliance_custom'))).rows).toEqual([]);
     await expect(as(f.b.clientAccountant, (db) => db.query(`INSERT INTO compliance_done (company_id, key, due_date, done_by) VALUES ($1, 'vat:2026-06-30', '2026-07-31', app_user_id())`, [f.a.id]))).rejects.toThrow();
     // A custom deadline of company A cannot be marked done on company B.
-    const own = await as(f.partner, (db) => K.saveCustom(db, f.a.id, { title: 'Audit', firstDue: '2026-12-15' }));
+    const own = await as(f.partner, (db) => K.saveCustom(db, f.a.id, { title: 'Audit', firstDue: '2026-12-15', audience: 'everyone' }));
     await expect(as(f.partner, (db) => db.query(`INSERT INTO compliance_done (company_id, key, due_date, done_by) VALUES ($1, $2, '2026-12-15', app_user_id())`, [f.b.id, `custom:${own}:2026-12-15`]))).rejects.toThrow(/different company/);
   });
 

@@ -1088,3 +1088,13 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `trusted_devices` (user, label such as "Chrome on Windows", created, last used, expires) with row-level security enabled and no policy and no grant: only the functions below read or write it | "Trust this device for 30 days" leaves a row so Settings can list each device and remove one. |
 | New functions `trusted_device_add`, `trusted_device_ok` (server only) and `my_trusted_devices`, `remove_my_trusted_device` (the signed-in person, only their own rows); `sign_out_everywhere` also deletes the rows | A removed or expired device is asked for the code again at once. |
 | No change to row-level security on any existing table, journal entries or the audit trigger | |
+
+## 0136 role_limits
+| Change | Why |
+|---|---|
+| `client_roles.limits` (jsonb object, max 4,000 bytes): `hideAmounts`, `docTypes`, `hideReports`, `hideDeadlines` | The Administrator decides what a job title sees inside a module, not only none / view / edit. The server applies them to every answer. |
+| `client_roles.requires_module` (one of the optional modules, or null) | A job title such as Salesman (needs CRM) cannot be given to people of a company without that module. Checked by the API when a role is assigned. |
+| `compliance_custom.audience` (`me` or `everyone`, existing rows `everyone`) | A person's own calendar entries are private until shared. |
+| New function `app_client_limits(company)` (security definer, caller's own role only) | The API reads the caller's limits without a second route to the roles table. |
+| `add_default_client_roles` now also creates Operations, HR and Salesman, and Commercial may only prepare quotations; the migration runs it for every firm and updates Client accountant (no Reports), Finance (owner reports and CRM to view) and Commercial only where they are still exactly the earlier defaults | New presets for every firm without touching a role an Administrator has edited. |
+| No change to row-level security, journal entries or the audit trigger | |

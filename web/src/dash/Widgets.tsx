@@ -75,12 +75,20 @@ function Shortcuts({ books, sample, go }: { books?: CompanyBooks; sample?: boole
   const { t } = useI18n();
   const level = (m: string) => (sample ? 'edit' : accessTo(books?.access?.permissions, m));
   const can = (m: string) => (sample || books?.canPost) && level(m) === 'edit';
+  // A page the person's job title may not use (an invoice for someone limited to quotations) is not offered.
+  const open = (page: string) => sample || !(books?.hiddenPages ?? []).includes(page);
   const actions: [boolean, string, string, Key][] = [
-    [!!can('Sales'), 'Sales', 'invoices/new', 'ov.newInvoice'], [!!can('Sales'), 'Sales', 'payments-received/new', 'ov.recordReceipt'],
+    [!!can('Sales') && open('Sales/quotations'), 'Sales', 'quotations/new', 'ov.newQuotation'],
+    [!!can('Sales') && open('Sales/invoices'), 'Sales', 'invoices/new', 'ov.newInvoice'], [!!can('Sales') && open('Sales/payments-received'), 'Sales', 'payments-received/new', 'ov.recordReceipt'],
+    [!!can('Inventory'), 'Inventory', 'grn', 'sub.grn'], [!!can('Inventory'), 'Inventory', 'gdn', 'sub.gdn'], [!!can('Inventory'), 'Inventory', 'items', 'sub.items'],
+    [!!can('Restaurant'), 'Restaurant', 'food-sales', 'sub.food-sales'], [!!can('Rooms'), 'Rooms', 'front-desk', 'sub.front-desk'],
+    [!!can('HRM'), 'HRM', 'attendance', 'sub.attendance'], [!!can('HRM'), 'HRM', 'leave', 'sub.leave'], [!!can('HRM'), 'HRM', 'employees', 'sub.employees'],
+    [!!can('CRM'), 'CRM', 'leads', 'sub.leads'],
     [!!can('Expenses'), 'Expenses', 'expenses/new', 'exp.record'], [!!can('Purchases'), 'Purchases', 'bills/new', 'ov.newBill'], [!!can('Journal'), 'Journal', 'new', 'home.newEntry'],
-    [level('Reports') !== 'none', 'Reports', 'trial-balance', 'home.trialBalance'], [level('Reports') !== 'none', 'Reports', 'vat-return', 'dash.w.vat_due'],
+    [level('Reports') !== 'none' && open('Reports/trial-balance'), 'Reports', 'trial-balance', 'home.trialBalance'], [level('Reports') !== 'none' && open('Reports/vat-return'), 'Reports', 'vat-return', 'dash.w.vat_due'],
+    [!sample && !!books && books.canPost, 'Calendar', 'calendar-settings', 'dash.sc.calendar'],
   ];
-  const shown = actions.filter(([ok]) => ok);
+  const shown = actions.filter(([ok]) => ok).slice(0, 8);
   if (!shown.length) return <p className="small mut">{t('dash.empty.generic')}</p>;
   return <div className="actions">{shown.map(([, m, sub, key], i) => <button key={key + sub} className={i === 0 ? 'b p small' : 'b small'} onClick={() => !sample && go(m, ...(sub.split('/') as [string, string?]))}>{t(key)}</button>)}</div>;
 }

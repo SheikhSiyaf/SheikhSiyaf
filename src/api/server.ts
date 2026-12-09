@@ -30,6 +30,7 @@ import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
 import { registerGoLiveRoutes } from './goLive.js';
+import { pagesHiddenBy } from '../books/roleLimits.js';
 import { hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
 import { registerOwnerRoutes } from './owner.js';
 import { registerReportRoutes } from './reports.js';
@@ -152,14 +153,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
                  AND daterange(date_trunc('month', s.period_end)::date, s.period_end, '[]') && daterange(p.start_date, p.end_date, '[]')
                ORDER BY s.period_end LIMIT 1) AS "signedOff"
        FROM periods p WHERE p.company_id = $1 ORDER BY p.start_date`, [id]);
-    const access = (await db.query('SELECT permissions, can_approve AS "canApprove", name, name_ar AS "nameAr", can_review AS "canReview", can_sign_off AS "canSignOff", pos_mode AS "posMode" FROM app_client_role($1)', [id])).rows[0] ?? null;
+    const access = (await db.query('SELECT permissions, can_approve AS "canApprove", name, name_ar AS "nameAr", can_review AS "canReview", can_sign_off AS "canSignOff", pos_mode AS "posMode", app_client_limits($1) AS limits FROM app_client_role($1)', [id])).rows[0] ?? null;
     return {
       company: rows[0], role, access, reviewedUpTo: await reviewedUpTo(db, id),
       review: (await db.query('SELECT app_can_review($1) AS "canReview", app_can_sign($1) AS "canSignOff"', [id])).rows[0],
       // Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind.
       portal: (await db.query('SELECT portal_is_firm($1) AS firm, app_has_role($1, calendar_roles()) AS "calendarEdit", app_firm_kind() AS "tenantKind"', [id])).rows[0],
       canPost: POSTING_ROLES.includes(role), canLock: role === 'partner',
-      hiddenPages: await hiddenPages(db, id), unfinishedShown: showUnfinished(),
+      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits)], unfinishedShown: showUnfinished(),
       hiddenModules: (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [id])).rows[0]?.h ?? [],
       docDefaults: (await db.query(`SELECT doc_type AS "docType", default_account_id AS "accountId", default_cost_centre_id AS "costCentreId", default_vat_code AS "vatCode" FROM company_document_settings WHERE company_id = $1 AND (default_account_id IS NOT NULL OR default_cost_centre_id IS NOT NULL OR default_vat_code IS NOT NULL)`, [id])).rows,
       accounts: accounts.rows, costCentres: costCentres.rows, periods: periods.rows,

@@ -5,12 +5,19 @@ import { HttpError } from './errors.js';
 import { today, uuidParam, type Ctx } from './context.js';
 import * as K from '../books/calendarService.js';
 import * as P from '../books/portalService.js';
+import { accessTo } from '../books/modules.js';
 
 type Id = { id: string };
 type Q = Record<string, string | undefined>;
 const ok = { ok: true };
 async function member(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1 AND id = ANY (app_company_ids())', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+}
+
+/** The statutory calendar's rules (VAT frequency, zakat, GOSI) are the books' or HR's to change, not an operations person's. */
+async function mayChangeCalendarRules(db: Db, companyId: string): Promise<boolean> {
+  const r = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
+  return !r || ['Journal', 'Ledger', 'Reports', 'HRM'].some((m) => accessTo(r.permissions, m) === 'edit');
 }
 
 export function registerPortalRoutes(app: FastifyInstance, { as }: Ctx) {
@@ -27,7 +34,7 @@ export function registerPortalRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get('/api/calendar/my-clients', async (req) => as(req, (db) => K.myClients(db, today())));
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/calendar', async (req) => inCompany(req, req.params.id, (db, c) => K.calendar(db, c, today(), { from: req.query.from, to: req.query.to })));
   app.get<{ Params: Id }>('/api/companies/:id/calendar/settings', async (req) => inCompany(req, req.params.id, async (db, c) => ({
-    ...(await K.getSettings(db, c)), canEdit: (await db.query('SELECT app_has_role($1, calendar_roles()) AS e', [c])).rows[0].e,
+    ...(await K.getSettings(db, c)), canEdit: (await db.query('SELECT app_has_role($1, calendar_roles()) AS e', [c])).rows[0].e && await mayChangeCalendarRules(db, c),
   })));
   app.post<{ Params: Id; Body: Record<string, unknown> }>('/api/companies/:id/calendar/settings', async (req) => inCompany(req, req.params.id, async (db, c) => { await K.saveSettings(db, c, req.body ?? {}); return ok; }));
   app.post<{ Params: Id; Body: { key?: string; reference?: string; note?: string } }>('/api/companies/:id/calendar/done', async (req) => inCompany(req, req.params.id, async (db, c) => {

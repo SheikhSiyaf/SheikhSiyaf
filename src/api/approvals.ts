@@ -83,6 +83,7 @@ export function registerImportRoutes(app: FastifyInstance, { as }: Ctx) {
 
 // ---------------------------------------------------------------- quick search (menu search box)
 import { accessTo } from '../books/modules.js';
+import { amountsHidden, mayUseDocType, type Limits } from '../books/roleLimits.js';
 export function registerSearchRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/companies/:id/search', async (req) => {
     const c = uuidParam(req.params.id);
@@ -91,13 +92,15 @@ export function registerSearchRoutes(app: FastifyInstance, { as }: Ctx) {
       await member(db, c);
       if (q.length < 2) return { contacts: [], documents: [], items: [] };
       const perms = (await db.query('SELECT permissions FROM app_client_role($1)', [c])).rows[0]?.permissions ?? null;
+      const limits = ((await db.query('SELECT app_client_limits($1) AS l', [c])).rows[0]?.l ?? {}) as Limits;
       const can = (m: string) => accessTo(perms, m) !== 'none';
       const like = `%${q.replace(/[%_\\]/g, (x) => `\\${x}`)}%`;
       const contacts = (await db.query(
         `SELECT id, name, name_ar AS "nameAr", vat_number AS "vatNumber", CASE WHEN is_employee THEN 'employee' WHEN is_customer THEN 'customer' ELSE 'supplier' END AS kind
          FROM contacts WHERE company_id = $1 AND status = 'active' AND (name ILIKE $2 OR coalesce(name_ar, '') ILIKE $2 OR coalesce(vat_number, '') LIKE $2 OR coalesce(employee_no, '') ILIKE $2)
          ORDER BY name LIMIT 8`, [c, like])).rows.filter((x) => (x.kind === 'customer' ? can('Sales') : x.kind === 'supplier' ? can('Purchases') : can('HRM') || can('Expenses')));
-      const types = [...(can('Sales') ? ['invoice', 'credit_note', 'quotation'] : []), ...(can('Purchases') ? ['bill', 'supplier_credit'] : []), ...(can('Expenses') ? ['expense', 'claim'] : [])];
+      const types = [...(can('Sales') ? ['invoice', 'credit_note', 'quotation'] : []), ...(can('Purchases') ? ['bill', 'supplier_credit'] : []), ...(can('Expenses') ? ['expense', 'claim'] : [])]
+        .filter((t) => mayUseDocType(limits, t));
       const documents = types.length ? (await db.query(
         `SELECT d.id, d.type, d.number, d.status, d.issue_date::text AS date, d.gross_total::text AS total, coalesce(ct.name, d.payee) AS contact
          FROM documents d LEFT JOIN contacts ct ON ct.id = d.contact_id
@@ -105,7 +108,8 @@ export function registerSearchRoutes(app: FastifyInstance, { as }: Ctx) {
          ORDER BY d.issue_date DESC LIMIT 8`, [c, like, types])).rows : [];
       const items = can('Inventory') || can('Restaurant') ? (await db.query(
         `SELECT id, sku, name, name_ar AS "nameAr" FROM items WHERE company_id = $1 AND (sku ILIKE $2 OR name ILIKE $2 OR coalesce(name_ar, '') ILIKE $2) ORDER BY name LIMIT 6`, [c, like])).rows : [];
-      return { contacts, documents, items };
+      const hide = (m: string[]) => amountsHidden(limits, m.filter(can));
+      return { contacts, documents: documents.map((d) => ((d.type === 'bill' || d.type === 'supplier_credit') ? hide(['Purchases']) : (d.type === 'expense' || d.type === 'claim') ? hide(['Expenses']) : hide(['Sales'])) ? { ...d, total: null } : d), items };
     });
   });
 }

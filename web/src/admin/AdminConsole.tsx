@@ -5,7 +5,9 @@ import { ChecklistEditor } from '../books/Checklist.tsx';
 import { DefaultsEditor } from '../dash/Dashboard.tsx';
 import { DEFAULT_MODULES, INDUSTRIES, OPTIONAL_MODULES, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import { createContext, useContext, useEffect, useState, type FormEvent } from 'react';
-import { api, setActingTenant, useApi, type Me } from '../api.ts';
+import { api, setActingTenant, useApi, type Me, type RoleLimits } from '../api.ts';
+import { DOC_TYPES, HIDEABLE_DEADLINES } from '../../../src/books/roleLimits.ts';
+import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
@@ -376,7 +378,7 @@ function AddClient() {
           <label className="f">{t('reg.firstUserEmail')}<input id="reg-user-email" type="email" value={f.userEmail ?? ''} onChange={(e) => set('userEmail', e.target.value)} dir="ltr" /></label>
           <label className="f">{t('reg.firstUserRole')}
             <select id="reg-user-role" value={f.userRole || firstRoleId(roles.data)} onChange={(e) => set('userRole', e.target.value)}>
-              <RoleOptions roles={roles.data} />
+              <RoleOptions roles={roles.data} modules={(f.modules ?? '').split(',').filter(Boolean)} />
             </select>
           </label>
         </div>
@@ -422,6 +424,7 @@ function ClientPage({ id }: { id: string }) {
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const c = d.data.company;
+  const companyModules = ((c as unknown as { modules?: string[] }).modules ?? []) as string[];
   const fields: Fields = f ?? Object.fromEntries(Object.entries(c).map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : v ?? '']));
   const suspended = c.status !== 'active';
 
@@ -479,7 +482,7 @@ function ClientPage({ id }: { id: string }) {
             <select aria-label={t('admin.role')} value={u.clientRoleId ?? ''} disabled={busy}
               onChange={(e) => void run(() => api(`/api/admin/companies/${id}/users/${u.id}/role`, { body: { clientRoleId: e.target.value } }), t('admin.roleChanged', { name: u.name }))}>
               {!u.clientRoleId && <option value="">{t(`role.${u.role}` as Key)}</option>}
-              <RoleOptions roles={roles.data} current={u.clientRoleId} />
+              <RoleOptions roles={roles.data} current={u.clientRoleId} modules={companyModules} />
             </select>
           )} />
         <div className="small mut" style={{ marginTop: 6 }}>{t('admin.rolesHint')} <a href="/admin/roles" onClick={(e) => { e.preventDefault(); navigate('/admin/roles'); }}>{t('admin.Roles')}</a></div>
@@ -491,7 +494,7 @@ function ClientPage({ id }: { id: string }) {
             <label className="f">{t('reg.firstUserEmail')}<input id="nu-email" type="email" dir="ltr" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} /></label>
             <label className="f">{t('reg.firstUserRole')}
               <select id="nu-role" value={nu.role || firstRoleId(roles.data)} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
-                <RoleOptions roles={roles.data} />
+                <RoleOptions roles={roles.data} modules={companyModules} />
               </select>
             </label>
           </div>
@@ -714,6 +717,7 @@ function Staff() {
 interface ClientRole {
   id: string; name: string; nameAr: string | null; description: string | null;
   permissions: Record<string, AccessLevel>; canApprove: boolean; canReview: boolean; canSignOff: boolean; posMode: boolean; canManageUsers?: boolean; status: 'active' | 'archived'; users: number;
+  limits?: RoleLimits; requiresModule?: string | null;
 }
 /** The role offered first when adding a person: the active role that enters in the most modules (usually Client accountant). */
 const firstRoleId = (roles?: ClientRole[]) => {
@@ -721,9 +725,11 @@ const firstRoleId = (roles?: ClientRole[]) => {
   return [...(roles ?? [])].filter((r) => r.status === 'active').sort((x, y) => edits(y) - edits(x))[0]?.id ?? '';
 };
 
-function RoleOptions({ roles, current }: { roles?: ClientRole[]; current?: string | null }) {
+function RoleOptions({ roles, current, modules }: { roles?: ClientRole[]; current?: string | null; modules?: string[] }) {
   const local = useLocalName();
-  return <>{(roles ?? []).filter((r) => r.status === 'active' || r.id === current).map((r) => <option key={r.id} value={r.id}>{local(r.name, r.nameAr)}</option>)}</>;
+  // A job title that needs a module (Salesman needs CRM) is offered only for companies that have it.
+  const fits = (r: ClientRole) => !r.requiresModule || !modules || modules.includes(r.requiresModule) || r.id === current;
+  return <>{(roles ?? []).filter((r) => (r.status === 'active' || r.id === current) && fits(r)).map((r) => <option key={r.id} value={r.id}>{local(r.name, r.nameAr)}</option>)}</>;
 }
 
 function AccessSummary({ permissions }: { permissions: Record<string, AccessLevel> }) {
@@ -737,8 +743,56 @@ function AccessSummary({ permissions }: { permissions: Record<string, AccessLeve
   );
 }
 
-type RoleDraft = { id?: string; name: string; nameAr: string; description: string; permissions: Record<string, AccessLevel>; canApprove: boolean; canReview: boolean; canSignOff: boolean; posMode: boolean; canManageUsers: boolean; status: 'active' | 'archived' };
-const emptyRole = (): RoleDraft => ({ name: '', nameAr: '', description: '', permissions: {}, canApprove: false, canReview: false, canSignOff: false, posMode: false, canManageUsers: false, status: 'active' });
+type RoleDraft = { id?: string; name: string; nameAr: string; description: string; permissions: Record<string, AccessLevel>; canApprove: boolean; canReview: boolean; canSignOff: boolean; posMode: boolean; canManageUsers: boolean; limits: RoleLimits; requiresModule: string | null; status: 'active' | 'archived' };
+const emptyRole = (): RoleDraft => ({ name: '', nameAr: '', description: '', permissions: {}, canApprove: false, canReview: false, canSignOff: false, posMode: false, canManageUsers: false, limits: {}, requiresModule: null, status: 'active' });
+
+
+/** What this job title may not see inside the modules it has: amounts, some documents, some reports, some deadlines. Anything not allowed is hidden from the person. */
+function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d: RoleDraft) => void }) {
+  const { t } = useI18n();
+  const l = draft.limits;
+  const set = (patch: Partial<RoleLimits>) => onChange({ ...draft, limits: { ...l, ...patch } });
+  const toggle = (key: keyof RoleLimits, v: string, on: boolean) => {
+    const cur = new Set(l[key] ?? []);
+    if (on) cur.add(v); else cur.delete(v);
+    set({ [key]: cur.size ? [...cur] : undefined } as Partial<RoleLimits>);
+  };
+  const withAccess = ROLE_MODULES.filter((m) => (draft.permissions[m] ?? 'none') !== 'none');
+  const reports = moduleOf('Reports').subs.filter((x) => !x.quiet && x.key !== 'owner-summary');
+  const docLimited = Boolean(l.docTypes?.length);
+  const docs = DOC_TYPES.map((d) => ({ type: d, page: pageForType(d) }));
+  const box = (id: string, label: string, checked: boolean, on: (v: boolean) => void) => (
+    <label key={id} className="check-one" style={{ marginTop: 4 }}><input type="checkbox" id={id} checked={checked} onChange={(e) => on(e.target.checked)} />{label}</label>
+  );
+  return (
+    <details className="card inset" style={{ marginTop: 12 }} open={Boolean(l.hideAmounts?.length || l.docTypes?.length || l.hideReports?.length || l.hideDeadlines?.length)}>
+      <summary><b>{t('roles.lim.title')}</b></summary>
+      <p className="small mut">{t('roles.lim.hint')}</p>
+      <b className="small">{t('roles.lim.amounts')}</b>
+      <div className="small mut">{t('roles.lim.amountsHint')}</div>
+      <div className="chips">{withAccess.length ? withAccess.map((m) => box(`lim-amt-${m}`, t(`mod.${m}` as Key), Boolean(l.hideAmounts?.includes(m)), (on) => toggle('hideAmounts', m, on))) : <span className="mut small">{t('roles.noModules')}</span>}</div>
+      <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.docs')}</b>
+      <label className="check-one" style={{ marginTop: 4 }}>
+        <input type="checkbox" id="lim-docs-on" checked={docLimited} onChange={(e) => set({ docTypes: e.target.checked ? ['quotation'] : undefined })} />{t('roles.lim.docsOn')}
+      </label>
+      {docLimited && <div className="chips">{docs.map((d) => box(`lim-doc-${d.type}`, t(`sub.${d.page}` as Key), Boolean(l.docTypes?.includes(d.type)), (on) => toggle('docTypes', d.type, on)))}</div>}
+      {docLimited && <div className="small mut">{t('roles.lim.docsHint')}</div>}
+      {(draft.permissions.Reports ?? 'none') !== 'none' && <>
+        <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.reports')}</b>
+        <div className="chips">{reports.map((r) => box(`lim-rep-${r.key}`, t(`sub.${r.key}` as Key), Boolean(l.hideReports?.includes(r.key)), (on) => toggle('hideReports', r.key, on)))}</div>
+      </>}
+      <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.deadlines')}</b>
+      <div className="small mut">{t('roles.lim.deadlinesHint')}</div>
+      <div className="chips">{HIDEABLE_DEADLINES.map((k) => box(`lim-dl-${k}`, t(`roles.lim.dl.${k}` as Key), Boolean(l.hideDeadlines?.includes(k)), (on) => toggle('hideDeadlines', k, on)))}</div>
+      <label className="f" style={{ marginTop: 10 }}>{t('roles.lim.requires')}
+        <select id="lim-requires" value={draft.requiresModule ?? ''} onChange={(e) => onChange({ ...draft, requiresModule: e.target.value || null })}>
+          <option value="">{t('roles.lim.requiresNone')}</option>
+          {OPTIONAL_MODULES.map((m) => <option key={m} value={m}>{t(`mod.${m}` as Key)}</option>)}
+        </select>
+      </label>
+    </details>
+  );
+}
 
 function Roles() {
   const tenantKind = useTenant().kind;
@@ -755,7 +809,7 @@ function Roles() {
     if (!draft.name.trim()) { setMsg({ bad: t('err.roleName') }); return; }
     setBusy(true); setMsg({});
     try {
-      const body = { name: draft.name, nameAr: draft.nameAr, description: draft.description, permissions: draft.permissions, canApprove: draft.canApprove, canReview: draft.canReview, canSignOff: draft.canSignOff, posMode: draft.posMode, canManageUsers: draft.canManageUsers, status: draft.status };
+      const body = { name: draft.name, nameAr: draft.nameAr, description: draft.description, permissions: draft.permissions, canApprove: draft.canApprove, canReview: draft.canReview, canSignOff: draft.canSignOff, posMode: draft.posMode, canManageUsers: draft.canManageUsers, status: draft.status , limits: draft.limits, requiresModule: draft.requiresModule };
       await api(draft.id ? `/api/admin/roles/${draft.id}` : '/api/admin/roles', { body });
       setEdit(undefined); setMsg({ ok }); list.reload();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
@@ -819,6 +873,7 @@ function Roles() {
         <input type="checkbox" id="role-manage" checked={edit.canManageUsers} onChange={(e) => setEdit({ ...edit, canManageUsers: e.target.checked })} />
         <span>{t('roles.manageUsers')}<span className="small mut" style={{ display: 'block' }}>{t('roles.manageUsersHint')}</span></span>
       </label>}
+      <RoleLimitsEditor draft={edit} onChange={setEdit} />
       <div className="small mut" style={{ margin: '4px 0 10px' }}>{t('roles.levelsHint')}</div>
       <div className="actions">
         <button className="b p" type="submit" id="role-save" disabled={busy}>{t('roles.save')}</button>
@@ -851,12 +906,12 @@ function Roles() {
                   <td className="num" data-label={t('roles.people')}>{r.users}</td>
                   <td className="num">
                     <span className="actions" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
-                      <button className="b small" disabled={busy} onClick={() => { setMsg({}); setEdit({ id: r.id, name: r.name, nameAr: r.nameAr ?? '', description: r.description ?? '', permissions: { ...r.permissions }, canApprove: r.canApprove, canReview: r.canReview, canSignOff: r.canSignOff, posMode: Boolean(r.posMode), canManageUsers: Boolean(r.canManageUsers), status: r.status }); }}>{t('roles.edit')}</button>
+                      <button className="b small" disabled={busy} onClick={() => { setMsg({}); setEdit({ id: r.id, name: r.name, nameAr: r.nameAr ?? '', description: r.description ?? '', permissions: { ...r.permissions }, canApprove: r.canApprove, canReview: r.canReview, canSignOff: r.canSignOff, posMode: Boolean(r.posMode), canManageUsers: Boolean(r.canManageUsers), limits: { ...(r.limits ?? {}) }, requiresModule: r.requiresModule ?? null, status: r.status }); }}>{t('roles.edit')}</button>
                       {r.status === 'active'
                         ? <button className="b small" disabled={busy || r.users > 0} title={r.users > 0 ? t('err.roleInUse') : undefined}
-                            onClick={() => void save({ ...r, canManageUsers: Boolean(r.canManageUsers), nameAr: r.nameAr ?? '', description: r.description ?? '', status: 'archived' }, t('roles.archivedDone', { role: r.name }))}>{t('roles.archive')}</button>
+                            onClick={() => void save({ ...r, canManageUsers: Boolean(r.canManageUsers), limits: r.limits ?? {}, requiresModule: r.requiresModule ?? null, nameAr: r.nameAr ?? '', description: r.description ?? '', status: 'archived' }, t('roles.archivedDone', { role: r.name }))}>{t('roles.archive')}</button>
                         : <button className="b small" disabled={busy}
-                            onClick={() => void save({ ...r, canManageUsers: Boolean(r.canManageUsers), nameAr: r.nameAr ?? '', description: r.description ?? '', status: 'active' }, t('roles.restored', { role: r.name }))}>{t('roles.restore')}</button>}
+                            onClick={() => void save({ ...r, canManageUsers: Boolean(r.canManageUsers), limits: r.limits ?? {}, requiresModule: r.requiresModule ?? null, nameAr: r.nameAr ?? '', description: r.description ?? '', status: 'active' }, t('roles.restored', { role: r.name }))}>{t('roles.restore')}</button>}
                     </span>
                   </td>
                 </tr>

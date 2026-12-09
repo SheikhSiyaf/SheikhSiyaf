@@ -10,6 +10,8 @@ import { contactLedger } from './ledgerService.js';
 import { bilingual } from '../email/templates.js';
 import * as Mail from './emailService.js';
 import { zipStored } from '../export/xlsx.js';
+import { accessTo } from './modules.js';
+import { amountsHidden, type Limits } from './roleLimits.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -327,7 +329,11 @@ export async function notifications(db: Db, companyId: string): Promise<Notice[]
   const pr = await one(`SELECT count(*)::int AS n, max(requested_at) AS at FROM portal_requests WHERE company_id = $1 AND status = 'answered'`);
   if (pr.n) out.push({ key: `portal:${pr.at?.toISOString?.() ?? pr.at}`, kind: 'portalAnswered', count: pr.n, params: { n: pr.n }, module: 'Portal', sub: 'requests', at: pr.at ?? null });
   const reads = new Set((await db.query('SELECT key FROM notification_reads WHERE user_id = app_user_id()')).rows.map((r) => r.key as string));
-  return out.map((n) => ({ ...n, read: reads.has(`${companyId}:${n.key}`) }));
+  // A notice about a module the person's role cannot open is not sent (a counter hand has no overdue-invoice notice), and a notice that
+  // carries an amount loses it where the role's amounts are hidden.
+  const role = (await db.query('SELECT permissions, app_client_limits($1) AS limits FROM app_client_role($1)', [companyId])).rows[0];
+  const shown = role ? out.filter((n) => accessTo(role.permissions, n.module) !== 'none') : out;
+  return shown.map((n) => ({ ...n, ...(role && 'amount' in n.params && amountsHidden(role.limits as Limits, [n.module]) ? { params: { ...n.params, amount: '' } } : {}), read: reads.has(`${companyId}:${n.key}`) }));
 }
 export async function markRead(db: Db, companyId: string, keys: string[]) {
   for (const k of keys.slice(0, 50)) await db.query(`INSERT INTO notification_reads (user_id, key) VALUES (app_user_id(), $1) ON CONFLICT DO NOTHING`, [`${companyId}:${k}`]);

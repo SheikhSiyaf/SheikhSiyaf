@@ -42,6 +42,8 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
+/** Finer limits on a client role (see src/books/roleLimits.ts). */
+export interface RoleLimits { hideAmounts?: string[]; docTypes?: string[]; hideReports?: string[]; hideDeadlines?: string[] }
 export interface Loaded<T> { data: T | undefined; error: ApiError | undefined; loading: boolean; reload: () => void }
 
 export function useApi<T>(path: string | null): Loaded<T> {
@@ -79,7 +81,7 @@ export interface CompanyBooks {
   company: { id: string; name: string; nameAr: string | null; city?: string; country: 'SA'; currency: string; vatRate: string; vatStatus: string; invoicePrefix?: string; paymentTermsDays?: number; industry?: string; modules?: string[]; vatNumber?: string | null };
   role: Role; canPost: boolean; canLock: boolean;
   /** The person's client role, when they have one: access per module. Null = full access for their role. */
-  access?: { name: string; nameAr?: string | null; permissions: Record<string, string>; canApprove: boolean; canReview?: boolean; canSignOff?: boolean; posMode?: boolean } | null;
+  access?: { name: string; nameAr?: string | null; permissions: Record<string, string>; canApprove: boolean; canReview?: boolean; canSignOff?: boolean; posMode?: boolean; limits?: RoleLimits } | null;
   /** Review rights here: firm staff by their role, client users by their role's review and sign-off rights. */
   review?: { canReview: boolean; canSignOff: boolean };
   /** Pages ("Module/page") left out of the menu for this company, and whether unfinished features (bank feeds, online payments) are shown. */

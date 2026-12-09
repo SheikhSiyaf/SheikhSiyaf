@@ -3632,3 +3632,45 @@ describe('Client self-service data import', () => {
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, twice])).toBe(1);
   });
 });
+
+describe('Role limits: an Operations person sees no figures, and plans on their own calendar', () => {
+  it('Home has no money cards, stock pages open without amounts, the menu has no sales or reports, and an own calendar entry is saved', async () => {
+    const stamp = Date.now();
+    const firm = (await db.query(`SELECT u.firm_id AS id FROM users u WHERE lower(u.email) = lower($1)`, [accountant])).rows[0].id as string;
+    const ops = (await db.query(`SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Operations'`, [firm])).rows[0]?.id as string;
+    expect(ops).toBeTruthy();
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['Inventory']) m) WHERE id = $1`, [company]);
+    const email = `ops.${stamp}@browser-roles.example.com`;
+    const uid = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) VALUES ($1, 'client', 'Ops Person', $2, $3) RETURNING id`, [firm, email, await hashPassword('ops-pass-1234')])).rows[0].id;
+    await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_accountant', $3)`, [uid, company, ops]);
+    await db.query(`INSERT INTO items (company_id, sku, name, sale_price, created_by) VALUES ($1, $2, 'Role test bolt', 12.50, $3)`, [company, `RT-${stamp}`, uid]);
+    const { page: q } = await newPage(1100);
+    await signIn(q, email, 'ops-pass-1234');
+    await q.goto(`${BASE}/c/${company}/Home`, { waitUntil: 'networkidle' });
+    const home = await q.locator('main').innerText();
+    for (const word of ['Receivables', 'Payables', 'Net profit', 'Overdue invoices', 'VAT']) expect(home, word).not.toContain(word);
+    const menu = await q.locator('nav, aside').first().innerText();
+    for (const word of ['Sales', 'Purchases', 'Reports', 'Ledger', 'Journal']) expect(menu, word).not.toContain(word);
+    await q.goto(`${BASE}/c/${company}/Inventory/items`, { waitUntil: 'networkidle' });
+    const items = await q.locator('main').innerText();
+    expect(items).toContain('Role test bolt');
+    expect(items).not.toContain('12.50');
+    expect(items).not.toContain('NaN');
+    await screenshotTo(q, 'role-operations-stock');
+    // blocked pages answer politely and show nothing
+    await q.goto(`${BASE}/c/${company}/Reports/trial-balance`, { waitUntil: 'networkidle' });
+    expect(await q.locator('main').innerText()).not.toMatch(/Total debit|Trial balance\s+\d/);
+    // own calendar entry, private by default
+    await q.goto(`${BASE}/c/${company}/Calendar/calendar-settings`, { waitUntil: 'networkidle' });
+    await q.locator('#cal-new').click();
+    await q.locator('#cal-title').fill(`Steel delivery ${stamp}`);
+    await q.locator('#cal-first').fill(new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10));
+    await q.locator('#cal-repeat').selectOption('none');
+    expect(await q.locator('#cal-audience').inputValue()).toBe('me');
+    await q.locator('#cal-save-own').click();
+    await q.getByText('Saved.').first().waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT audience FROM compliance_custom WHERE company_id = $1 AND title = $2`, [company, `Steel delivery ${stamp}`])).rows[0].audience).toBe('me');
+    await q.context().close();
+    await db.query(`UPDATE memberships SET client_role_id = NULL WHERE user_id = $1`, [uid]).catch(() => undefined);
+  }, 120000);
+});

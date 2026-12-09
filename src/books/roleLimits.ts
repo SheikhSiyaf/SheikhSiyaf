@@ -1,0 +1,95 @@
+// Finer limits on a client role (client_roles.limits, 0136), on top of none / view / edit per module. The Administrator sets them; the server
+// applies them to every answer so what a person may not see is never sent to their browser. Shared by the API and the web app.
+import { ROLE_MODULES } from './modules.js';
+
+export interface Limits {
+  /** Modules in which prices, costs, totals and balances are hidden from the person. */
+  hideAmounts?: string[];
+  /** The only document types the person may see and make; absent = every type their modules cover. */
+  docTypes?: string[];
+  /** Report pages they may not open although they have the Reports module (the page's key, e.g. "trial-balance"). */
+  hideReports?: string[];
+  /** Calendar deadline kinds they do not see, on top of the ones their modules already hide. */
+  hideDeadlines?: string[];
+}
+
+export const DOC_TYPES = ['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'purchase_order', 'expense', 'claim'] as const;
+export const HIDEABLE_DEADLINES = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry'] as const;
+/** The module(s) a deadline belongs to: a role needs View on one of them to see it. Custom entries belong to their creator. */
+export const DEADLINE_MODULES: Record<string, string[]> = {
+  vat_return: ['Reports', 'Ledger', 'Journal'],
+  zakat: ['Reports', 'Ledger', 'Journal'],
+  cr_renewal: ['Reports', 'Ledger', 'Journal'],
+  social_insurance: ['HRM'],
+  document_expiry: ['HRM'],
+};
+
+const list = (v: unknown, ok: (s: string) => boolean, max: number): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined;
+  const out = [...new Set(v.filter((x): x is string => typeof x === 'string' && ok(x)))].slice(0, max);
+  return out.length ? out : undefined;
+};
+
+/** Keeps only known values, so a bad request can never store junk. */
+export function cleanLimits(raw: unknown): Limits {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: Limits = {};
+  const hideAmounts = list(r.hideAmounts, (s) => (ROLE_MODULES as readonly string[]).includes(s), 30);
+  const docTypes = list(r.docTypes, (s) => (DOC_TYPES as readonly string[]).includes(s), 20);
+  const hideReports = list(r.hideReports, (s) => /^[a-z0-9-]{1,40}$/.test(s), 60);
+  const hideDeadlines = list(r.hideDeadlines, (s) => (HIDEABLE_DEADLINES as readonly string[]).includes(s), 10);
+  if (hideAmounts) out.hideAmounts = hideAmounts;
+  if (docTypes) out.docTypes = docTypes;
+  if (hideReports) out.hideReports = hideReports;
+  if (hideDeadlines) out.hideDeadlines = hideDeadlines;
+  return out;
+}
+
+/** Document types the role may use; null = no limit. */
+export const allowedDocTypes = (l: Limits | null | undefined): string[] | null => (l?.docTypes?.length ? l.docTypes : null);
+export const mayUseDocType = (l: Limits | null | undefined, type: string | undefined): boolean => {
+  const a = allowedDocTypes(l);
+  return !a || (type !== undefined && a.includes(type));
+};
+/** Whether the role may invoice customers (issue invoices, take payments on them, bill rooms and rentals). */
+export const mayInvoice = (l: Limits | null | undefined): boolean => mayUseDocType(l, 'invoice');
+
+/** Amounts are hidden when every module through which the person reaches this data is one with hidden amounts. */
+export function amountsHidden(l: Limits | null | undefined, reachedThrough: string[]): boolean {
+  const h = l?.hideAmounts;
+  return Boolean(h?.length && reachedThrough.length && reachedThrough.every((m) => h.includes(m)));
+}
+
+/** A field that holds money, a price or a rate (camelCase, snake_case or plain). Quantities, dates and statuses are not matched. */
+const MONEY_KEY = /(^|[_-])(price|prices|cost|costs|total|totals|amount|amounts|balance|balances|gross|net|vat|tax|salary|salaries|wage|wages|discount|subtotal|margin|profit|revenue|payable|receivable|paid|debit|credit|value|worth|deposit|rent|rate|fee|fees|charge|charges|allowance|allowances|deduction|deductions|basic)($|[_-])/i;
+const camelToSnake = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+export const isMoneyKey = (k: string): boolean => MONEY_KEY.test(camelToSnake(k));
+
+/** Replaces every money field in a JSON answer with null (the screens show a dash for it). Quantities and everything else stay. */
+export function maskMoney<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(maskMoney) as unknown as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = isMoneyKey(k) ? null : maskMoney(x);
+    return out as T;
+  }
+  return v;
+}
+
+/** Pages ("Module/page", as the menu names them) a role's limits take away, sent with the company so the menu never shows them. */
+const DOC_PAGES: [type: string, module: string, page: string][] = [
+  ['quotation', 'Sales', 'quotations'], ['invoice', 'Sales', 'invoices'], ['credit_note', 'Sales', 'credit-notes'], ['debit_note', 'Sales', 'debit-notes'],
+  ['purchase_order', 'Purchases', 'purchase-orders'], ['bill', 'Purchases', 'bills'], ['supplier_credit', 'Purchases', 'supplier-credits'],
+  ['expense', 'Expenses', 'expenses'], ['claim', 'Expenses', 'claims'],
+];
+const INVOICING_PAGES = ['recurring-invoices', 'payments-received', 'online-payments', 'e-invoicing', 'zatca'];
+export function pagesHiddenBy(l: Limits | null | undefined): string[] {
+  if (!l) return [];
+  const out: string[] = [];
+  if (l.docTypes?.length) {
+    for (const [type, mod, page] of DOC_PAGES) if (!l.docTypes.includes(type)) out.push(`${mod}/${page}`);
+    if (!mayInvoice(l)) for (const p of INVOICING_PAGES) out.push(`Sales/${p}`);
+  }
+  for (const r of l.hideReports ?? []) out.push(`Reports/${r}`);
+  return out;
+}

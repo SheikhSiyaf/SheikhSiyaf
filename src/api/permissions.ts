@@ -7,8 +7,11 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { routePath, type Ctx } from './context.js';
 import { accessTo, type AccessLevel } from '../books/modules.js';
+import { amountsHidden, maskMoney, mayInvoice, mayUseDocType, type Limits } from '../books/roleLimits.js';
 
-type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[] } | null;
+/** `docType`: the document type being read or made (a role may be limited to some types). `invoicing`: the action invoices customers, so a role
+ *  that may not make invoices is refused. `docIds`: documents named in the request body, each checked against the role's types. */
+type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[]; docType?: string; invoicing?: boolean; docIds?: unknown } | null;
 type Rule = [method: 'GET' | 'POST' | '*', path: RegExp, resolve: (db: Db, m: RegExpMatchArray, req: FastifyRequest) => Promise<Need> | Need];
 
 const UUID = '([0-9a-f-]{36})';
@@ -19,24 +22,31 @@ const query = (req: FastifyRequest) => (req.query ?? {}) as Record<string, strin
 
 async function docOwner(db: Db, id: string): Promise<Need> {
   const r = (await db.query('SELECT company_id, type FROM documents WHERE id = $1', [id])).rows[0];
-  return r ? { companyId: r.company_id, modules: docModules(r.type) } : null;
+  return r ? { companyId: r.company_id, modules: docModules(r.type), docType: r.type } : null;
 }
 async function companyOf(db: Db, table: string, id: string, modules: string[]): Promise<Need> {
   const r = (await db.query(`SELECT company_id FROM ${table} WHERE id = $1`, [id])).rows[0];
   return r ? { companyId: r.company_id, modules } : null;
 }
 const c = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules });
+/** Like c(), for actions that invoice customers: a role limited to quotations is refused. */
+const inv = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules, invoicing: true });
 
 const RULES: Rule[] = [
   // documents and their attachments
-  ['*', new RegExp(`^/api/companies/${UUID}/documents$`), (_db, m, req) => ({ companyId: m[1]!, modules: docModules(String(req.method === 'GET' ? query(req).type : body(req).type)) })],
+  ['*', new RegExp(`^/api/companies/${UUID}/documents$`), (_db, m, req) => {
+    const type = req.method === 'GET' ? query(req).type : body(req).type;
+    return { companyId: m[1]!, modules: docModules(String(type)), docType: typeof type === 'string' ? type : undefined };
+  }],
   ['POST', new RegExp(`^/api/documents/${UUID}/(approve|reject)$`), async (db, m) => { const n = await docOwner(db, m[1]!); return n && { ...n, approve: true }; }],
   ['*', new RegExp(`^/api/documents/${UUID}(/.*)?$`), (db, m) => docOwner(db, m[1]!)],
   ['*', new RegExp(`^/api/attachments/${UUID}(/.*)?$`), async (db, m) => {
     const r = (await db.query(`SELECT a.company_id, d.type, a.stock_note_id, a.employee_document_id, a.portal_upload_id, a.booking_id FROM attachments a LEFT JOIN documents d ON d.id = a.document_id WHERE a.id = $1`, [m[1]])).rows[0];
     if (r?.portal_upload_id) return null;   // portal files: open to everyone on the client (the database decides who sent them)
-    return r ? { companyId: r.company_id, modules: r.booking_id ? ['Rooms'] : r.employee_document_id ? ['HRM'] : r.stock_note_id ? ['Inventory', 'Restaurant'] : docModules(r.type) } : null;
+    return r ? { companyId: r.company_id, modules: r.booking_id ? ['Rooms'] : r.employee_document_id ? ['HRM'] : r.stock_note_id ? ['Inventory', 'Restaurant'] : docModules(r.type), docType: r.type ?? undefined } : null;
   }],
+  // the statutory calendar's rules
+  ['POST', new RegExp(`^/api/companies/${UUID}/calendar/settings$`), c(['Journal', 'Ledger', 'Reports', 'HRM'])],
   // customers, suppliers, employees (lists stay open to every member: they fill the pickers everywhere)
   ['POST', new RegExp(`^/api/companies/${UUID}/contacts$`), (_db, m, req) => {
     const b = body(req);
@@ -54,16 +64,16 @@ const RULES: Rule[] = [
     // A list is asked for by its side's ordinary direction; only a POST can be a refund.
     const refund = !get && body(req).refund === true;
     const sales = (dir === 'received') !== refund;
-    return { companyId: m[1]!, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'] };
+    return { companyId: m[1]!, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'], invoicing: sales };
   }],
   ['*', new RegExp(`^/api/payments/${UUID}(/.*)?$`), async (db, m) => {
     const r = (await db.query('SELECT company_id, direction, is_refund FROM payments WHERE id = $1', [m[1]])).rows[0];
     if (!r) return null;
     const sales = (r.direction === 'received') !== r.is_refund;
-    return { companyId: r.company_id, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'] };
+    return { companyId: r.company_id, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'], invoicing: sales };
   }],
   ['GET', new RegExp(`^/api/companies/${UUID}/refundable$`), c(['Sales', 'Purchases', 'Expenses'])],
-  ['GET', new RegExp(`^/api/companies/${UUID}/overview$`), (_db, m, req) => ({ companyId: m[1]!, modules: [query(req).side === 'purchases' ? 'Purchases' : 'Sales'] })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/overview$`), (_db, m, req) => ({ companyId: m[1]!, modules: [query(req).side === 'purchases' ? 'Purchases' : 'Sales'], invoicing: query(req).side !== 'purchases' })],
   // expenses
   ['*', new RegExp(`^/api/companies/${UUID}/(recurring|expense-categories|expense-overview)(/.*)?$`), c(['Expenses'])],
   ['*', new RegExp(`^/api/recurring/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recurring_expenses', m[1]!, ['Expenses'])],
@@ -122,8 +132,8 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/fx(/.*)?$`), c(['Ledger'])],
   ['*', new RegExp(`^/api/companies/${UUID}/year-end(/.*)?$`), c(['Journal'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/emails$`), c(['Sales'])],
-  ['*', new RegExp(`^/api/companies/${UUID}/online-payments$`), c(['Sales'])],
-  ['*', new RegExp(`^/api/companies/${UUID}/(recurring-invoices|reminders)(/.*)?$`), c(['Sales'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/online-payments$`), inv(['Sales'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/(recurring-invoices|reminders)(/.*)?$`), inv(['Sales'])],
   // a statement belongs to the module of the person it is about: customers to Sales, suppliers to Purchases
   ['*', new RegExp(`^/api/companies/${UUID}/statement(/.*)?$`), async (db, m, req) => {
     const id = String(query(req).contact ?? body(req).contactId ?? '');
@@ -133,7 +143,7 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/recurring-invoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recurring_invoices', m[1]!, ['Sales'])],
   ['*', new RegExp(`^/api/companies/${UUID}/budgets$`), c(['Ledger', 'Reports'])],
   ['*', new RegExp(`^/api/budgets/${UUID}$`), (db, m) => companyOf(db, 'budgets', m[1]!, ['Ledger', 'Reports'])],
-  ['POST', new RegExp(`^/api/companies/${UUID}/bulk/(issue|email)$`), c(['Sales', 'Purchases'])],
+  ['POST', new RegExp(`^/api/companies/${UUID}/bulk/(issue|email)$`), (_db, m, req) => ({ companyId: m[1]!, modules: ['Sales', 'Purchases'], docIds: body(req).ids ?? body(req).documentIds })],
   ['POST', new RegExp(`^/api/companies/${UUID}/bulk/approve$`), async (_db, m) => ({ companyId: m[1]!, modules: ['Purchases', 'Expenses'], approve: true })],
   ['GET', new RegExp(`^/api/companies/${UUID}/export$`), c(['Ledger'])],
   ['POST', new RegExp(`^/api/emails/${UUID}/retry$`), async (db, m) => companyOf(db, 'email_outbox', m[1]!, ['Sales'])],
@@ -162,7 +172,7 @@ const RULES: Rule[] = [
       // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
       'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],
   // e-invoicing belongs to Sales
-  ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), c(['Sales', 'Restaurant'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, ['Sales'])],
   // rooms (billing and checking out make a sales invoice, so they need Sales too)
@@ -210,7 +220,15 @@ const RULES: Rule[] = [
 
 const rank: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 
+const masked = new WeakSet<FastifyRequest>();
+
 export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
+  // The answer to a request marked above leaves the server with its money fields emptied.
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (!masked.has(req) || typeof payload !== 'string' || reply.statusCode >= 400) return payload;
+    if (!String(reply.getHeader('content-type') ?? '').includes('json')) return payload;
+    try { return JSON.stringify(maskMoney(JSON.parse(payload))); } catch { return payload; }
+  });
   app.addHook('preHandler', async (req) => {
     const path = routePath(req);
     const rule = RULES.find(([method, re]) => (method === '*' || method === req.method) && re.test(path));
@@ -222,11 +240,31 @@ export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
       const r = (await db.query('SELECT permissions, can_approve FROM app_client_role($1)', [need.companyId])).rows[0];
       if (!r) return;   // no client role: full access for the person's role (the database still applies it)
       const wanted = req.method === 'GET' ? 'view' : 'edit';
+      const limits = ((await db.query('SELECT app_client_limits($1) AS l', [need.companyId])).rows[0]?.l ?? {}) as Limits;
       const best = Math.max(...need.modules.map((m) => rank[accessTo(r.permissions, m)]));
       if (best < rank[wanted]) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
       // Some actions touch a second module too (a deal's quotation is a Sales document): both are needed.
       if (need.also?.some((m) => rank[accessTo(r.permissions, m)] < rank[wanted])) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
       if (need.approve && !r.can_approve) throw new HttpError(403, 'Your role does not allow approving claims.', 'err.roleNoApprove');
+      // Finer limits the Administrator set on the role (client_roles.limits).
+      const denied = () => new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
+      if (need.docType !== undefined || need.modules.some((m) => m === 'Sales' || m === 'Purchases' || m === 'Expenses')) {
+        if (need.docType !== undefined ? !mayUseDocType(limits, need.docType) : false) throw denied();
+        if (need.docType === undefined && limits.docTypes && /\/documents$/.test(path)) throw denied();   // a list with no type named
+      }
+      if ((need.invoicing || need.also?.includes('Sales')) && !mayInvoice(limits)) throw denied();
+      if (need.docIds !== undefined) {
+        const ids = Array.isArray(need.docIds) ? need.docIds.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : [];
+        if (limits.docTypes && ids.length) {
+          const types = (await db.query('SELECT DISTINCT type::text AS t FROM documents WHERE id = ANY ($1::uuid[])', [ids])).rows as { t: string }[];
+          if (types.some((x) => !mayUseDocType(limits, x.t))) throw denied();
+        }
+      }
+      const report = path.match(/\/reports\/([a-z0-9-]+)/)?.[1];
+      if (report && limits.hideReports?.includes(report)) throw denied();
+      // Amounts hidden for this role in the module(s) it reached this data through: the answer is sent with its money fields emptied.
+      const reached = need.modules.filter((m) => rank[accessTo(r.permissions, m)] >= rank[wanted]);
+      if (amountsHidden(limits, reached)) masked.add(req);
     }).catch((e) => {
       if (e instanceof HttpError && (e.key === 'err.roleNoAccess' || e.key === 'err.roleNoApprove')) throw e;
       // Signed-out requests and bad ids are answered by the route itself.

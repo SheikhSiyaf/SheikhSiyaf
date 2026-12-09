@@ -3,6 +3,9 @@
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import * as C from './compliance.js';
+import { accessTo } from './modules.js';
+import { type Limits } from './roleLimits.js';
+import { DEADLINE_MODULES } from './roleLimits.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -42,13 +45,13 @@ export async function saveSettings(db: Db, companyId: string, s: Partial<C.Compl
 }
 
 // ------------------------------------------------------------------ the client's own deadlines
-export interface CustomRow { id: string; title: string; titleAr: string | null; firstDue: string; repeat: C.Repeat; notes: string | null; status: string; createdBy: string | null }
+export interface CustomRow { id: string; title: string; titleAr: string | null; firstDue: string; repeat: C.Repeat; notes: string | null; status: string; createdBy: string | null; audience: 'me' | 'everyone'; mine: boolean }
 export async function listCustom(db: Db, companyId: string, all = false): Promise<CustomRow[]> {
   return (await db.query(
-    `SELECT id, title, title_ar AS "titleAr", first_due::text AS "firstDue", repeat, notes, status, person_name(created_by) AS "createdBy"
-     FROM compliance_custom WHERE company_id = $1 AND ($2 OR status = 'active') ORDER BY status, first_due, title`, [companyId, all])).rows;
+    `SELECT id, title, title_ar AS "titleAr", first_due::text AS "firstDue", repeat, notes, status, person_name(created_by) AS "createdBy", audience, (created_by = app_user_id()) AS mine
+     FROM compliance_custom WHERE company_id = $1 AND ($2 OR status = 'active') AND (audience = 'everyone' OR created_by = app_user_id()) ORDER BY status, first_due, title`, [companyId, all])).rows;
 }
-export interface CustomInput { title?: string; titleAr?: string; firstDue?: string; repeat?: string; notes?: string; status?: string }
+export interface CustomInput { title?: string; titleAr?: string; firstDue?: string; repeat?: string; notes?: string; status?: string; audience?: string }
 export async function saveCustom(db: Db, companyId: string, b: CustomInput, id?: string): Promise<string> {
   const title = text(b.title, 120) ?? bad('Give the deadline a name.', 'err.calTitle');
   if (!isDate(b.firstDue)) bad('Choose the date it is due.', 'err.date');
@@ -56,14 +59,15 @@ export async function saveCustom(db: Db, companyId: string, b: CustomInput, id?:
   const status = b.status === 'archived' ? 'archived' : 'active';
   if (id) {
     const r = await db.query(
-      `UPDATE compliance_custom SET title = $3, title_ar = $4, first_due = $5, repeat = $6, notes = $7, status = $8 WHERE id = $1 AND company_id = $2`,
-      [id, companyId, title, text(b.titleAr, 120), b.firstDue, repeat, text(b.notes), status]);
+      `UPDATE compliance_custom SET title = $3, title_ar = $4, first_due = $5, repeat = $6, notes = $7, status = $8, audience = coalesce($9, audience)
+       WHERE id = $1 AND company_id = $2 AND (audience = 'everyone' OR created_by = app_user_id())`,
+      [id, companyId, title, text(b.titleAr, 120), b.firstDue, repeat, text(b.notes), status, b.audience === 'everyone' || b.audience === 'me' ? b.audience : null]);
     if (!r.rowCount) notFound();
     return id;
   }
   return (await db.query(
-    `INSERT INTO compliance_custom (company_id, title, title_ar, first_due, repeat, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6, app_user_id()) RETURNING id`,
-    [companyId, title, text(b.titleAr, 120), b.firstDue, repeat, text(b.notes)])).rows[0].id;
+    `INSERT INTO compliance_custom (company_id, title, title_ar, first_due, repeat, notes, created_by, audience) VALUES ($1, $2, $3, $4, $5, $6, app_user_id(), $7) RETURNING id`,
+    [companyId, title, text(b.titleAr, 120), b.firstDue, repeat, text(b.notes), b.audience === 'everyone' ? 'everyone' : 'me'])).rows[0].id;
 }
 
 // ------------------------------------------------------------------ the calendar
@@ -83,6 +87,19 @@ async function deadlines(db: Db, companyId: string, from: string, to: string): P
   return C.deadlinesBetween(co, s, from, to, { documents, custom });
 }
 
+/** Which deadlines this person's role may see: the statutory ones follow the modules the role has (GOSI and HR document expiries need HRM,
+ *  VAT and zakat need the books), minus the kinds the Administrator hid. Their own entries are always theirs (see listCustom). */
+async function deadlineFilter(db: Db, companyId: string): Promise<(d: C.Deadline) => boolean> {
+  const r = (await db.query('SELECT permissions, app_client_limits($1) AS limits FROM app_client_role($1)', [companyId])).rows[0];
+  if (!r) return () => true;   // no client role (the firm's own people): everything
+  const limits = (r.limits ?? {}) as Limits;
+  return (d) => {
+    if (d.kind === 'custom') return true;
+    if (limits.hideDeadlines?.includes(d.kind)) return false;
+    return (DEADLINE_MODULES[d.kind] ?? []).some((m) => accessTo(r.permissions, m) !== 'none');
+  };
+}
+
 export function window(today: string, from?: string, to?: string) {
   return { from: isDate(from) ? from : C.addDays(today, -WINDOW.back), to: isDate(to) ? to : C.addDays(today, WINDOW.ahead) };
 }
@@ -90,7 +107,7 @@ export function window(today: string, from?: string, to?: string) {
 export async function calendar(db: Db, companyId: string, today: string, range: { from?: string; to?: string } = {}): Promise<CalendarItem[]> {
   const { from, to } = window(today, range.from, range.to);
   if (from > to) bad('The start date is after the end date.', 'err.dateRange');
-  const list = await deadlines(db, companyId, from, to);
+  const list = (await deadlines(db, companyId, from, to)).filter(await deadlineFilter(db, companyId));
   const done = new Map((await db.query(
     `SELECT key, person_name(done_by) AS by, done_at AS at, reference, note FROM compliance_done WHERE company_id = $1`, [companyId])).rows.map((r) => [r.key as string, r]));
   const ar = new Map((await db.query(`SELECT id::text, title_ar FROM compliance_custom WHERE company_id = $1`, [companyId])).rows.map((r) => [r.id as string, r.title_ar as string | null]));
@@ -107,7 +124,7 @@ export async function markDone(db: Db, companyId: string, key: unknown, b: { ref
   if (!C.KEY.test(k)) bad('That deadline is not on this calendar.', 'err.calKey');
   const date = k.slice(-10);
   // Search a wide window around the date in the key: payroll and VAT keys carry the period end, due up to a few months later.
-  const list = await deadlines(db, companyId, C.addDays(date, -1), C.addDays(date, 400));
+  const list = (await deadlines(db, companyId, C.addDays(date, -1), C.addDays(date, 400))).filter(await deadlineFilter(db, companyId));
   const d = list.find((x) => x.key === k) ?? bad('That deadline is not on this calendar.', 'err.calKey');
   await db.query(
     `INSERT INTO compliance_done (company_id, key, due_date, reference, note, done_by) VALUES ($1, $2, $3, $4, $5, app_user_id())

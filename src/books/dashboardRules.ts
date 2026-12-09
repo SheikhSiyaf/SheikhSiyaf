@@ -3,6 +3,7 @@
 // The words and the pictures live in the web app; the server sends figures only, from posted entries, by the same functions the
 // standard reports use, so a widget and its report can never disagree.
 import { accessTo, type AccessLevel } from './modules.js';
+import { amountsHidden, type Limits } from './roleLimits.js';
 
 export type Size = 'small' | 'wide' | 'tall' | 'large';
 export const SIZES: Size[] = ['small', 'wide', 'tall', 'large'];
@@ -43,14 +44,14 @@ export const WIDGETS: WidgetDef[] = [
   { key: 'stock_value', modules: ['Inventory'], optional: 'Inventory', sizes: ['small', 'wide'], defaultSize: 'small', charts: ['number'], defaultChart: 'number', usesPeriod: false, drill: { module: 'Inventory', sub: 'stock-value', filter: 'none' } },
   { key: 'books_status', modules: ['Reports', 'Ledger'], sizes: ['small', 'wide'], defaultSize: 'small', charts: ['number'], defaultChart: 'number', usesPeriod: false, drill: { module: 'Journal', sub: 'periods', filter: 'none' } },
   { key: 'deadlines', client: true, sizes: ['wide', 'large', 'tall', 'small'], defaultSize: 'wide', charts: ['list'], defaultChart: 'list', usesPeriod: false, drill: { module: 'Calendar', sub: 'upcoming', filter: 'none' } },
-  { key: 'shortcuts', client: true, modules: ['Sales', 'Purchases', 'Expenses', 'Journal', 'Reports'], sizes: ['small', 'wide'], defaultSize: 'wide', charts: ['list'], defaultChart: 'list', usesPeriod: false, drill: { module: 'Home', sub: '', filter: 'none' } },
+  { key: 'shortcuts', client: true, sizes: ['small', 'wide'], defaultSize: 'wide', charts: ['list'], defaultChart: 'list', usesPeriod: false, drill: { module: 'Home', sub: '', filter: 'none' } },
 ];
 export const WIDGET_KEYS = new Set(WIDGETS.map((w) => w.key));
 export const defOf = (type: string): WidgetDef | undefined => WIDGETS.find((w) => w.key === type);
 
 // ---------------------------------------------------------------- who sees what
 /** The caller's role. `null` = no client role (a firm's own staff): every module, the database still applies the rest. */
-export interface Role { permissions: Record<string, string> }
+export interface Role { permissions: Record<string, string>; limits?: Limits | null }
 const rank: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 
 /** The widgets this person may see: the module behind each must be switched on for the company and their role must reach at least View on it. */
@@ -58,6 +59,8 @@ export function visibleWidgets(role: Role | null, companyModules: string[]): Wid
   return WIDGETS.filter((w) => {
     if (w.optional && !companyModules.includes(w.optional)) return false;
     if (w.modules && role && !w.modules.some((m) => rank[accessTo(role.permissions, m)] >= 1)) return false;
+    // Every figure card is an amount: a role with amounts hidden in the modules it reaches it through does not get the card.
+    if (w.modules && role && w.key !== 'shortcuts' && amountsHidden(role.limits, w.modules.filter((m) => rank[accessTo(role.permissions, m)] >= 1))) return false;
     return true;
   });
 }

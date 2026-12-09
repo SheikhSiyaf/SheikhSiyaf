@@ -15,7 +15,7 @@ export interface CalItem {
   done: { by: string | null; at: string; reference: string | null; note: string | null } | null;
 }
 interface Settings { vatFrequency: 'monthly' | 'quarterly'; vatQuarterEndMonth: number; zakat: boolean; corporateTax: boolean; payroll: boolean; socialInsurance: boolean; saved: boolean; canEdit: boolean }
-interface Custom { id: string; title: string; titleAr: string | null; firstDue: string; repeat: string; notes: string | null; status: string; createdBy: string | null }
+interface Custom { id: string; title: string; titleAr: string | null; firstDue: string; repeat: string; notes: string | null; status: string; createdBy: string | null; audience?: 'me' | 'everyone'; mine?: boolean }
 
 const locale = (lang: string) => (lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB');
 export function useDates() {
@@ -189,7 +189,7 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
   const s = useApi<Settings>(`/api/companies/${books.company.id}/calendar/settings`);
   const custom = useApi<Custom[]>(`/api/companies/${books.company.id}/calendar/custom?all=1`);
   const [edit, setEdit] = useState<Settings>();
-  const [form, setForm] = useState<{ id?: string; title: string; titleAr: string; firstDue: string; repeat: string; notes: string; status?: string }>();
+  const [form, setForm] = useState<{ id?: string; title: string; titleAr: string; firstDue: string; repeat: string; notes: string; status?: string; audience: 'me' | 'everyone' }>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -239,7 +239,7 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
       <div className="card">
         <div className="actions" style={{ marginBottom: 6 }}>
           <h2 style={{ margin: 0 }}>{t('cal.ownTitle')}</h2><span className="spacer" />
-          {canEdit && !form && <button className="b p" id="cal-new" onClick={() => setForm({ title: '', titleAr: '', firstDue: today(), repeat: 'yearly', notes: '' })}>{t('cal.newOwn')}</button>}
+          {canEdit && !form && <button className="b p" id="cal-new" onClick={() => setForm({ title: '', titleAr: '', firstDue: today(), repeat: 'yearly', notes: '', audience: 'me' })}>{t('cal.newOwn')}</button>}
         </div>
         <div className="small mut" style={{ marginBottom: 8 }}>{t('cal.ownHint')}</div>
         {form && (
@@ -254,6 +254,10 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
                 {['none', 'monthly', 'quarterly', 'yearly'].map((r) => <option key={r} value={r}>{t(`cal.r.${r}` as Key)}</option>)}</select></label>
             </div>
             <label className="f">{t('cal.notes')}<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
+            <label className="f">{t('cal.audience')}
+              <select id="cal-audience" value={form.audience} onChange={(e) => setForm({ ...form, audience: e.target.value === 'everyone' ? 'everyone' : 'me' })}>
+                <option value="me">{t('cal.audience.me')}</option><option value="everyone">{t('cal.audience.everyone')}</option>
+              </select></label>
             <div className="actions"><button className="b p" id="cal-save-own" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setForm(undefined)}>{t('cancel')}</button></div>
           </form>
         )}
@@ -262,9 +266,9 @@ function CalendarSettings({ books }: { books: CompanyBooks }) {
             <tr key={c.id} className={c.status === 'archived' ? 'mut' : ''}>
               <td><b>{local(c.title, c.titleAr)}</b>{c.notes && <div className="small mut">{c.notes}</div>}</td>
               <td data-label={t('cal.firstDue')}>{dt.day(c.firstDue)}</td>
-              <td data-label={t('cal.repeat')}>{t(`cal.r.${c.repeat}` as Key)}{c.status === 'archived' && <> <span className="badge">{t('cal.archived')}</span></>}</td>
+              <td data-label={t('cal.repeat')}>{t(`cal.r.${c.repeat}` as Key)}{c.status === 'archived' && <> <span className="badge">{t('cal.archived')}</span></>} {c.audience === 'me' && <span className="badge">{t('cal.audience.me')}</span>}</td>
               <td className="num">{canEdit && <span className="actions" style={{ justifyContent: 'flex-end' }}>
-                <button className="link small" onClick={() => setForm({ id: c.id, title: c.title, titleAr: c.titleAr ?? '', firstDue: c.firstDue, repeat: c.repeat, notes: c.notes ?? '', status: c.status })}>{t('cal.edit')}</button>
+                <button className="link small" onClick={() => setForm({ id: c.id, title: c.title, titleAr: c.titleAr ?? '', firstDue: c.firstDue, repeat: c.repeat, notes: c.notes ?? '', status: c.status, audience: c.audience ?? 'everyone' })}>{t('cal.edit')}</button>
                 <button className="link small" onClick={() => void run(() => api(`/api/calendar/custom/${c.id}`, { body: { ...c, status: c.status === 'archived' ? 'active' : 'archived' } }), t('cal.customSaved'))}>{c.status === 'archived' ? t('cal.restore') : t('cal.archive')}</button>
               </span>}</td>
             </tr>

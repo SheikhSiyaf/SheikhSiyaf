@@ -17,8 +17,8 @@ const bad = (key = 'err.dashInput') => new HttpError(400, 'That change to the ho
 const notFound = () => new HttpError(404, 'Not found.', 'err.notFound');
 
 async function role(db: Db, companyId: string): Promise<Role | null> {
-  const r = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
-  return r ? { permissions: r.permissions ?? {} } : null;
+  const r = (await db.query('SELECT permissions, app_client_limits($1) AS limits FROM app_client_role($1)', [companyId])).rows[0];
+  return r ? { permissions: r.permissions ?? {}, limits: r.limits ?? {} } : null;
 }
 async function clock(db: Db, at?: Date) {
   return (await db.query(`SELECT ((coalesce($1::timestamptz, now())) AT TIME ZONE 'Asia/Riyadh')::date::text AS today, app_user_id() AS uid, app_is_admin() AS admin`, [at ?? null])).rows[0] as { today: string; uid: string; admin: boolean };

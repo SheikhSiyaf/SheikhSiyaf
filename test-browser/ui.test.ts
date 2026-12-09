@@ -3677,8 +3677,8 @@ describe('Role limits: an Operations person sees no figures, and plans on their 
   }, 120000);
 });
 
-describe('HR: contract leave and ticket terms, the next vacation date, and recording a vacation with its air ticket', () => {
-  it('the form warns below the law, the balances show when the next vacation is due, and the vacation posts the ticket from the provision', async () => {
+describe('HR: contract leave and ticket terms, the next vacation date, and asking for a vacation with its air ticket', () => {
+  it('the form warns below the law, the balances show when the next vacation is due, and the vacation is asked for, with nothing posted until it is approved', async () => {
     const stamp = Date.now();
     await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['HRM']) m) WHERE id = $1`, [company]);
     const joined = new Date(Date.now() - 17 * 30.4 * 864e5).toISOString().slice(0, 10);          // 17 months ago: the 18-month vacation is due in about a month
@@ -3718,20 +3718,22 @@ describe('HR: contract leave and ticket terms, the next vacation date, and recor
     expect(await row.innerText()).toMatch(/45 days every 18 months/);
     expect(await row.innerText()).toMatch(/in \d+ days/);
     await screenshotTo(q, 'hr-next-vacation');
-    // record the vacation: the leave is approved and the ticket is posted
+    // ask for the vacation: nothing is posted and no leave is approved until finance and then the owner approve
     await row.locator(`#vac-new-${emp}`).click();
     expect(await q.locator('#vac-ticket').inputValue()).toBe('4200.00');                    // the contract's ticket total, family included
     expect(await q.locator('#vac-pay-note').innerText()).toMatch(/Vacation pay: 45 days = 18,?000\.00/);
     await q.locator('#vac-ticket').fill('1500.00');
     await q.locator('#vac-save').click();
-    await q.getByText('Vacation saved.').first().waitFor({ timeout: 15000 });
-    const v = (await db.query(`SELECT days, ticket_cost::text AS cost, ticket_from_provision::text AS prov, vacation_pay::text AS pay, pay_from_provision::text AS "payProv", entry_id FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0];
-    expect(v).toMatchObject({ days: 45, cost: '1500.00', prov: '0.00', pay: '18000.00', payProv: '0.00' });   // no payroll has run yet, so nothing was set aside: all expense (45 days x 12,000 / 30)
-    const leave = (await db.query(`SELECT kind, status FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0];
-    expect(leave).toMatchObject({ kind: 'annual', status: 'approved' });
-    const lines = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [v.entry_id])).rows;
-    expect(lines).toHaveLength(3);
-    expect(lines.map((l) => l.code)).toEqual(expect.arrayContaining(['5225', '5226']));
+    await q.getByText('The vacation was sent for approval.').first().waitFor({ timeout: 15000 });
+    const waiting = q.locator('tr[data-status="requested"]', { hasText: `Vacation Driver ${stamp}` });
+    await waiting.waitFor({ timeout: 15000 });
+    expect(await waiting.innerText()).toContain('Waiting for finance');
+    expect(await waiting.innerText()).toContain('18,000.00');                               // the estimate of the vacation pay
+    const asked = (await db.query(`SELECT days, ticket_cost::text AS cost, status FROM vacation_requests WHERE contact_id = $1`, [emp])).rows;
+    expect(asked).toEqual([{ days: 45, cost: '1500.00', status: 'requested' }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0].n).toBe(0);
+    expect((await db.query(`SELECT count(*)::int AS n FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0].n).toBe(0);
+    await screenshotTo(q, 'hr-vacation-approvals');
     await q.context().close();
     // Arabic, right to left, phone width: the contract block and the balances table fit the screen
     const { page: ph } = await newPage(390);
@@ -3748,6 +3750,10 @@ describe('HR: contract leave and ticket terms, the next vacation date, and recor
     await ph.locator('tr', { hasText: `Vacation Driver ${stamp}` }).waitFor({ timeout: 15000 });
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
     await screenshotTo(ph, 'hr-next-vacation-ar-phone');
+    await ph.locator('#tab-vacations').click();
+    await ph.locator('tr[data-status="requested"]', { hasText: 'بانتظار المالية' }).waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'hr-vacation-approvals-ar-phone');
     await ph.context().close();
   }, 120000);
 });

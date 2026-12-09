@@ -765,7 +765,7 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
     <label key={id} className="check-one" style={{ marginTop: 4 }}><input type="checkbox" id={id} checked={checked} onChange={(e) => on(e.target.checked)} />{label}</label>
   );
   return (
-    <details className="card inset" style={{ marginTop: 12 }} open={Boolean(l.hideAmounts?.length || l.docTypes?.length || l.hideReports?.length || l.hideDeadlines?.length)}>
+    <details className="card inset" style={{ marginTop: 12 }} open={Boolean(l.hideAmounts?.length || l.docTypes?.length || l.hideReports?.length || l.hideDeadlines?.length || l.vacationApproval)}>
       <summary><b>{t('roles.lim.title')}</b></summary>
       <p className="small mut">{t('roles.lim.hint')}</p>
       <b className="small">{t('roles.lim.amounts')}</b>
@@ -784,6 +784,15 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
       <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.deadlines')}</b>
       <div className="small mut">{t('roles.lim.deadlinesHint')}</div>
       <div className="chips">{HIDEABLE_DEADLINES.map((k) => box(`lim-dl-${k}`, t(`roles.lim.dl.${k}` as Key), Boolean(l.hideDeadlines?.includes(k)), (on) => toggle('hideDeadlines', k, on)))}</div>
+      {(draft.permissions.HRM ?? 'none') !== 'none' || l.vacationApproval ? (
+        <label className="f" style={{ marginTop: 10 }}>{t('admin.limit.vacationApproval')}
+          <select id="lim-vacation" value={l.vacationApproval ?? ''} onChange={(e) => set({ vacationApproval: (e.target.value || undefined) as RoleLimits['vacationApproval'] })}>
+            <option value="">{t('admin.limit.vacationNone')}</option>
+            <option value="finance">{t('admin.limit.vacationFinance')}</option>
+            <option value="owner">{t('admin.limit.vacationOwner')}</option>
+          </select>
+        </label>
+      ) : null}
       <label className="f" style={{ marginTop: 10 }}>{t('roles.lim.requires')}
         <select id="lim-requires" value={draft.requiresModule ?? ''} onChange={(e) => onChange({ ...draft, requiresModule: e.target.value || null })}>
           <option value="">{t('roles.lim.requiresNone')}</option>

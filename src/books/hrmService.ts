@@ -10,6 +10,7 @@ import { nextNumber } from './documentsService.js';
 import { monthEnd } from './assets.js';
 import * as P from './payroll.js';
 import * as LT from './leaveTerms.js';
+import { accessTo } from './modules.js';
 import * as MA from './manpowerAdvances.js';
 import { rules as manpowerRules } from './manpowerService.js';
 
@@ -374,11 +375,9 @@ export async function vacationOutlook(db: Db, e: Emp, asOf: string) {
   return { nextDue, dueInDays: P.daysBetween(asOf, nextDue) - 1, lastStart: last?.start ?? null, lastEnd: last?.end ?? null };
 }
 
-export interface VacationInput { contactId?: string; startDate?: string; endDate?: string; ticketCost?: string | null; bankAccountId?: string; ticketDate?: string }
-/** Records a vacation: the annual leave is approved for those days; the vacation pay (the days at a day's pay of the full wage) is paid now, out of the leave provision first;
- *  the air ticket (the employee and any family on the contract) is posted as an expense, out of the ticket provision first. The salary stops for the vacation days and
- *  starts again on the return day: payroll takes those days off the month. */
-export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+export interface VacationInput { contactId?: string; startDate?: string; endDate?: string; ticketCost?: string | null; bankAccountId?: string; ticketDate?: string; note?: string }
+/** The checks a vacation needs, with the days, the air ticket and the vacation pay worked out. Used when it is asked for and again when it is posted. */
+async function prepareVacation(db: Db, companyId: string, x: VacationInput) {
   const e = x.contactId ? await employee(db, x.contactId) : bad('Choose the employee.', 'err.employee');
   if (e.companyId !== companyId) notFound();
   if (!e.hasProfile || !e.joinDate) bad('Enter this person\'s HR details first.', 'err.noProfile');
@@ -389,6 +388,14 @@ export async function recordVacation(db: Db, companyId: string, x: VacationInput
   const cost = x.ticketCost === undefined || x.ticketCost === null || x.ticketCost === '' ? ticketTotal(e) : money(x.ticketCost);
   if (cost < 0n) bad('The ticket cannot cost less than nothing.', 'err.amount');
   const pay = P.leaveDaysPay(e.country, payOf(e), days * 100);
+  return { e, start, end, days, cost, pay };
+}
+
+/** Posts a vacation: the annual leave is approved for those days; the vacation pay (the days at a day's pay of the full wage) is paid now, out of the leave provision first;
+ *  the air ticket (the employee and any family on the contract) is posted as an expense, out of the ticket provision first. The salary stops for the vacation days and
+ *  starts again on the return day: payroll takes those days off the month. This is the last step: people reach it only through the two approvals (decideVacationRequest). */
+export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+  const { e, start, end, days, cost, pay } = await prepareVacation(db, companyId, x);
   const leaveId = await saveLeave(db, companyId, { contactId: e.id, kind: 'annual', startDate: start, endDate: end, approve: true, reason: 'Vacation' });
   const id = randomUUID();
   let entryId: string | null = null, payFromProvision = 0n, ticketFromProvision = 0n, bank: string | null = null;
@@ -410,6 +417,64 @@ export async function recordVacation(db: Db, companyId: string, x: VacationInput
   await db.query(`INSERT INTO employee_vacations (id, company_id, contact_id, leave_id, start_date, end_date, days, ticket_cost, ticket_from_provision, vacation_pay, pay_from_provision, paid_from, entry_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [id, companyId, e.id, leaveId, start, end, days, fromMinor(cost), fromMinor(ticketFromProvision), fromMinor(pay), fromMinor(payFromProvision), bank, entryId]);
   return id;
+}
+
+// ------------------------------------------------------------------ vacation requests: HR asks, finance approves for posting, the owner approves the vacation (0140)
+/** Which step of the vacation approval the signed-in person is (their job title says), and whether they can ask for a vacation. */
+export async function vacationAccess(db: Db, companyId: string) {
+  const step = (await db.query('SELECT app_vacation_step($1) AS step', [companyId])).rows[0]?.step as 'finance' | 'owner' | null | undefined;
+  const role = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
+  const hrm = role ? accessTo(role.permissions, 'HRM') : 'edit';
+  return { step: step ?? null, mayRequest: hrm === 'edit', maySee: hrm !== 'none' || !!step };
+}
+
+export async function requestVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+  const { e, start, end, days, cost } = await prepareVacation(db, companyId, x);
+  const bank = await bankAccount(db, companyId, x.bankAccountId);
+  const note = typeof x.note === 'string' && x.note.trim() ? x.note.trim().slice(0, 300) : null;
+  return (await db.query(`INSERT INTO vacation_requests (company_id, contact_id, start_date, end_date, days, ticket_cost, paid_from, pay_date, note, requested_by)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,app_user_id()) RETURNING id`, [companyId, e.id, start, end, days, fromMinor(cost), bank, dateOrNull(x.ticketDate) ?? today(), note])).rows[0].id;
+}
+
+export async function listVacationRequests(db: Db, companyId: string) {
+  const a = await vacationAccess(db, companyId);
+  if (!a.maySee) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
+  const rows = (await db.query(`SELECT r.id, r.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", r.start_date::text AS "startDate", r.end_date::text AS "endDate", r.days,
+      r.ticket_cost::text AS "ticketCost", r.paid_from AS "paidFrom", r.pay_date::text AS "payDate", r.note, r.status, r.reason,
+      r.requested_by = app_user_id() AS "mine", r.finance_by = app_user_id() AS "financeIsMe", r.vacation_id AS "vacationId",
+      r.requested_at::text AS "requestedAt", r.finance_at::text AS "financeAt", r.owner_at::text AS "ownerAt", r.rejected_at::text AS "rejectedAt",
+      (SELECT u.full_name FROM users u WHERE u.id = r.requested_by) AS "requestedByName", (SELECT u.full_name FROM users u WHERE u.id = r.finance_by) AS "financeByName",
+      (SELECT u.full_name FROM users u WHERE u.id = r.owner_by) AS "ownerByName", (SELECT u.full_name FROM users u WHERE u.id = r.rejected_by) AS "rejectedByName"
+    FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows as Record<string, unknown>[];
+  const out = [];
+  for (const r of rows) {
+    const open = r.status === 'requested' || r.status === 'finance_approved';
+    let vacationPay: string | null = null;
+    if (open) { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
+    const canDecide = open && ((r.status === 'requested' && a.step === 'finance' && !r.mine) || (r.status === 'finance_approved' && a.step === 'owner' && !r.mine && !r.financeIsMe));
+    out.push({ ...r, vacationPay, canDecide, canCancel: open && !!r.mine });
+  }
+  return { step: a.step, mayRequest: a.mayRequest, requests: out };
+}
+
+/** One decision on a request. 'approve' is the person's own step: finance approves it for posting; the owner approves the vacation, and only then is it posted. */
+export async function decideVacationRequest(db: Db, id: string, action: string, reason?: string): Promise<void> {
+  const r = (await db.query(`SELECT *, start_date::text AS start_text, end_date::text AS end_text, pay_date::text AS pay_text, ticket_cost::text AS cost_text
+    FROM vacation_requests WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+  if (!r) notFound();
+  if (!['approve', 'reject', 'cancel'].includes(action)) bad('Choose approve, reject or cancel.', 'err.vacationAction');
+  const why = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+  if (action === 'reject' && !why) bad('Say why it is rejected.', 'err.vacationReason');
+  if (r.status === 'approved' || r.status === 'rejected' || r.status === 'cancelled') bad('This vacation request is closed.', 'err.vacationClosed');
+  if (action === 'cancel') { await db.query(`UPDATE vacation_requests SET status = 'cancelled' WHERE id = $1`, [id]); return; }
+  if (action === 'reject') { await db.query(`UPDATE vacation_requests SET status = 'rejected', reason = $2 WHERE id = $1`, [id, why]); return; }
+  if (r.status === 'requested') { await db.query(`UPDATE vacation_requests SET status = 'finance_approved' WHERE id = $1`, [id]); return; }
+  // The owner's approval: check the person first (the database checks again), then post the vacation and close the request in the same transaction.
+  const who = (await db.query('SELECT app_vacation_step($1) AS s, app_user_id() AS me', [r.company_id])).rows[0];
+  if (who.s !== 'owner') throw new HttpError(403, 'Only the owner step approves the vacation.', 'err.vacationStep');
+  if (who.me === r.requested_by || who.me === r.finance_by) throw new HttpError(403, 'The owner approval is by a different person from the one who asked and the one who approved it for posting.', 'err.vacationSamePerson');
+  const vacationId = await recordVacation(db, r.company_id, { contactId: r.contact_id, startDate: r.start_text, endDate: r.end_text, ticketCost: r.cost_text, bankAccountId: r.paid_from, ticketDate: r.pay_text });
+  await db.query(`UPDATE vacation_requests SET status = 'approved', vacation_id = $2 WHERE id = $1`, [id, vacationId]);
 }
 export async function listVacations(db: Db, companyId: string) {
   return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,

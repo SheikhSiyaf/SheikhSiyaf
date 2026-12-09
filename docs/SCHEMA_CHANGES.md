@@ -1139,3 +1139,10 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New functions `vacation_candidates`, `vacation_step_people` (definer rights, to read people the caller cannot read directly) | Names and email addresses for the step people |
 | `app_vacation_step()` and the `vacationApproval` job-title limit (0140) are removed; the default roles no longer carry it | Replaced by the steps above |
 | No change to journal entries or the audit trigger | |
+
+## 0144 go_live_nothing_to_import
+
+| Change | Why |
+|---|---|
+| `go_live_ticks.key` also accepts `no_contacts`, `no_opening`, `no_open_documents`; `go_live_tick` accepts the same keys | A company with nothing to import can say so on the import step and move ahead. The tick is kept and audited like the others |
+| No change to journal entries or the audit trigger | |

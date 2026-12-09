@@ -21,6 +21,8 @@ export interface Step {
   /** auto: the books prove it. manual: a person ticks it. */
   kind: 'auto' | 'manual'; who: 'accountant' | 'client' | 'reviewer'; optional?: boolean;
   done: boolean; doneAt?: string | null;
+  /** An import step the person can mark "nothing to import" (the company has no such data). `skipped` is true when they did. */
+  canSkip?: boolean; skipped?: boolean;
   /** where in the books the step is done */ where: [string, string] | null;
 }
 export interface Report {
@@ -128,7 +130,8 @@ export async function report(db: Db, companyId: string): Promise<Report> {
   }
   if (r.banks.length) r.problems.push('golive.p.bank');
   if (r.reference.differences.length) r.problems.push('golive.p.reference');
-  if (counts.openingEntries === 0) r.problems.push('golive.p.noOpening');
+  const noOpening = (await db.query(`SELECT done FROM go_live_ticks WHERE company_id = $1 AND key = 'no_opening'`, [companyId])).rows[0]?.done === true;
+  if (counts.openingEntries === 0 && !noOpening) r.problems.push('golive.p.noOpening');
   if (!r.trial.balanced) r.problems.push('golive.p.unbalanced');
   if (!r.receivables.agrees) r.problems.push('golive.p.receivables');
   if (!r.payables.agrees) r.problems.push('golive.p.payables');
@@ -157,6 +160,11 @@ export async function status(db: Db, companyId: string) {
     const t = ticks.get(key);
     return { key, phase, kind: 'manual', who, optional: optional || undefined, done: Boolean(t?.done), doneAt: t?.done ? t.doneAt : null, where };
   };
+  // An import step the company has nothing for: the person says so, and the step counts as done (the Migration Report still checks the figures).
+  const importStep = (key: 'contacts' | 'opening' | 'open_documents', have: boolean): Step => {
+    const t = ticks.get(`no_${key}`), skipped = !have && Boolean(t?.done);
+    return { ...auto(key, 'import', have || skipped, ['Ledger', 'import-data']), canSkip: true, skipped, doneAt: skipped ? t!.doneAt : null };
+  };
   const steps: Step[] = [
     auto('plan', 'prepare', Boolean(g), null),
     manual('old_reports', 'prepare', null),
@@ -164,10 +172,10 @@ export async function status(db: Db, companyId: string) {
     auto('company', 'prepare', Boolean(facts.company), ['Settings', 'company']),
     auto('chart', 'setup', facts.accounts > 0, ['Ledger', 'chart-of-accounts']),
     manual('bank', 'setup', ['Bank', 'accounts']),
-    auto('contacts', 'import', Boolean(facts.contacts), ['Ledger', 'import-data']),
+    importStep('contacts', Boolean(facts.contacts)),
     manual('items', 'import', ['Ledger', 'import-data'], 'accountant', true),
-    auto('opening', 'import', Boolean(facts.opening), ['Ledger', 'import-data']),
-    auto('open_documents', 'import', Boolean(facts.docs), ['Ledger', 'import-data']),
+    importStep('opening', Boolean(facts.opening)),
+    importStep('open_documents', Boolean(facts.docs)),
     manual('vat_opening', 'import', null),
     auto('assets', 'import', Boolean(rep?.assets ? rep.assets.cost.agrees && rep.assets.depreciation.agrees : live || submitted), ['Ledger', 'import-data']),
     auto('report', 'verify', Boolean(rep?.ok) || submitted, null),

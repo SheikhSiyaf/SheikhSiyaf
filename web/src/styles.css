@@ -1567,3 +1567,68 @@ nav.side .side-items::-webkit-scrollbar { display: none; }
 .imp-health .dot { width: 24px; height: 24px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; background: #e3f1ee; color: #0b5b54; }
 .imp-health li.warn .dot { background: #fdf1d6; color: #7a4b00; }
 .imp-health li > span:nth-child(2) { flex: 1; min-width: 0; }
+
+/* Tablets and phones (design boards): the sidebar gives way to a floating bar of the four daily places and "More". */
+.pnav { display: none; }
+@media (max-width: 1024px) {
+  .app:has(.pnav) { flex-direction: column; }
+  .app:has(.pnav) nav.side { display: none; }
+  .app:has(.pnav) main { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+  .pnav { display: block; position: fixed; inset-inline: 0; bottom: 0; z-index: 40; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); pointer-events: none;
+    background: linear-gradient(to top, var(--bg) 70%, transparent); }
+  .pnav > * { pointer-events: auto; }
+  .pnav-bar { display: flex; gap: 4px; padding: 6px; max-width: 640px; margin-inline: auto; background: var(--card); border: 1px solid var(--rule, var(--line)); border-radius: 30px; box-shadow: 0 16px 36px rgba(6,34,43,.22); position: relative; z-index: 2; }
+  .pnav-bar button { flex: 1 1 0; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 2px; min-height: 58px; border: 0; border-radius: 24px; background: transparent; color: var(--mut); font-size: 12px; font-weight: 600; transition: background-color .3s, transform .2s, color .2s; }
+  .pnav-bar button span:not(.pnav-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pnav-bar button.on { background: var(--tealbg); color: var(--teal); font-weight: 800; }
+  .pnav-bar button:active { transform: scale(.96); }
+  .pnav-scrim { position: fixed; inset: 0; background: rgba(6,34,43,.5); pointer-events: auto; z-index: 1; animation: pnav-fade .3s both; }
+  .pnav-sheet { position: absolute; z-index: 3; inset-inline: 12px; bottom: calc(100% - 2px); max-width: 640px; margin-inline: auto; max-height: min(440px, 62vh); overflow-y: auto; overscroll-behavior: contain;
+    background: var(--card); border: 1px solid var(--rule, var(--line)); border-radius: 28px; padding: 12px 16px 18px; box-shadow: 0 24px 48px rgba(6,34,43,.35); animation: pnav-rise .35s cubic-bezier(.2,.8,.2,1) both; }
+  .pnav-grip { width: 44px; height: 5px; border-radius: 3px; background: var(--rule, var(--line)); margin: 2px auto 10px; }
+  .pnav-h { margin: 0 0 10px; padding: 0 6px 10px; font-size: 18px; border-bottom: 1px solid var(--line); }
+  .pnav-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .pnav-tile { position: relative; min-height: 92px; border: 1px solid var(--line); border-radius: 20px; background: var(--soft); color: var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px 4px; font-size: 13px; font-weight: 700; text-align: center; }
+  .pnav-tile.on { border-color: var(--teal); color: var(--teal); }
+  .pnav-badge { position: absolute; top: 6px; inset-inline-end: 12px; min-width: 20px; height: 20px; border-radius: 10px; background: #F5B942; color: #2B1B00; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; }
+  .pnav-bar .pnav-badge { top: 4px; inset-inline-end: calc(50% - 22px); }
+  .pnav-chips { display: flex; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .pnav-chips .b { flex: 1; min-height: 48px; border-radius: 24px; font-weight: 700; }
+  .pnav-chips .b[aria-pressed="true"] { background: var(--teal); color: var(--onteal); border-color: var(--teal); }
+  .help-fab, .app .help-fab { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (min-width: 761px) and (max-width: 1024px) { main { padding-inline: 24px; } }
+@keyframes pnav-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pnav-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .pnav-sheet, .pnav-scrim { animation: none; } }
+
+/* The client workspace's bottom bar follows the same floating-pill design from tablets down. */
+@media (max-width: 1024px) {
+  .app.has-tabbar { flex-direction: column; }
+  .app.has-tabbar:not(.sheet-open) nav.side { display: none; }
+  .app.sheet-open nav.side { position: fixed; inset: 0 0 90px 0; z-index: 25; overflow-y: auto; width: 100%; }
+  .app.has-tabbar:not(.sheet-open) nav.side .side-items { display: none; }
+}
+@media (max-width: 1024px) {
+  .tabbar { display: flex; position: fixed; inset-inline: 0; bottom: 0; z-index: 30; gap: 4px; padding: 6px; margin: 0 12px calc(12px + env(safe-area-inset-bottom, 0px)); max-width: 640px; border: 1px solid var(--rule, var(--line)); border-radius: 30px; background: var(--card); box-shadow: 0 16px 36px rgba(6,34,43,.22); }
+  .tabbar { inset-inline: 12px; margin-inline: auto; }
+  .tabbar button { min-height: 58px; border-radius: 24px; font-size: 12px; gap: 4px; transition: background-color .3s, transform .2s; }
+  .tabbar button:active { transform: scale(.96); }
+  .tabbar button.on { font-weight: 800; }
+  .has-tabbar main { padding-bottom: calc(116px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 1024px) {
+  .pnav-bar button { font-size: 11.5px; padding: 8px 0; }
+  .pnav-bar button.on { font-weight: 700; }
+  .pnav-chips .b { white-space: nowrap; font-size: 13px; padding: 0 8px; }
+}
+@media (max-width: 760px) {
+  main > .top:has(> h1) { flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 10px; }
+  main > .top:has(> h1) h1 { min-width: 0; font-size: 30px; overflow-wrap: anywhere; }
+  main > .top:has(> h1) .top-tools { flex: none; }
+}
+@media (hover: none) { tbody tr:hover td { background: transparent; } }
+@media (max-width: 1024px) {
+  .app.sheet-open nav.side button.on::before, .app.sheet-open nav.side button.on::after { display: none; }
+  .app.sheet-open nav.side button.on { border-radius: 16px; }
+}

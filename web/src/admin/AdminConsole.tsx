@@ -9,7 +9,7 @@ import { api, setActingTenant, useApi, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
-import { ConfirmBar, ErrorNote, InviteBox, Loading, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
+import { ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
 import { RAISE_ISSUE } from '../support/raise.ts';
@@ -61,6 +61,10 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
   if (!settings.data) return <main>{settings.error ? <ErrorNote error={settings.error} onRetry={settings.reload} /> : <Loading />}</main>;
   return (
     <div className="app">
+      <PhoneNav onSignOut={onSignOut} items={[
+        ...(selfService && me.companies[0] ? [{ key: 'back', label: t('admin.backToBooks'), icon: 'Home', go: () => navigate(`/c/${me.companies[0]!.id}/Home`) }] : []),
+        ...tabs.map((x) => ({ key: x, label: tabLabel(x), icon: x === 'Clients' ? 'Customers' : x === 'Roles' ? 'Security' : x === 'Staff' ? 'Users' : 'Settings', on: x === tab, go: () => navigate(`/admin/${x.toLowerCase()}`) })),
+      ]} />
       <Sidebar subtitle={limited || owner ? tenant.name : t('admin.console')} user={me.user} roleLabel={selfService ? t('side.manageUsers') : owner ? t('own.role') : t('role.admin')} onSignOut={onSignOut}>
         {selfService && me.companies[0] && <button id="back-to-books" onClick={() => navigate(`/c/${me.companies[0]!.id}/Home`)}>← {t('admin.backToBooks')}</button>}
         {tabs.map((x) => (

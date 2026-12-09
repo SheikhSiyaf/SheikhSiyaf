@@ -3,7 +3,7 @@
 // and suspends or reactivates it. The owner never sees anyone's books.
 import { useState, type FormEvent } from 'react';
 import { api, setActingTenant, useApi, type Me } from '../api.ts';
-import { useI18n } from '../i18n.tsx';
+import { useI18n, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { OwnerBilling } from './Billing.tsx';
 import { OwnerWebsite } from './OwnerWebsite.tsx';
@@ -15,7 +15,7 @@ import { OwnerReview } from './OwnerReview.tsx';
 import { OwnerHealth } from './OwnerHealth.tsx';
 import { NewCompanyCustomer } from './NewCompany.tsx';
 import { OwnerSupport, useOwnerSupportUnread } from '../support/Support.tsx';
-import { ConfirmBar, ErrorNote, InviteBox, Loading, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
+import { ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
 
 interface Tenant { id: string; name: string; kind: 'firm' | 'company'; status: 'active' | 'suspended'; createdAt: string; companies: number; users: number; admins: string | null; removedAt: string | null; eraseBlockers: string[] | null }
 
@@ -26,6 +26,7 @@ export function openTenant(t: { id: string; name: string; kind: string }, to = '
   navigate(to);
 }
 
+const ICON_OF: Record<string, string> = { dashboard: 'Dashboard', customers: 'Customers', support: 'Support', billing: 'Billing', trials: 'Trials', health: 'Health', website: 'Website', review: 'Review', payments: 'Payments', users: 'Users', staff: 'Users', settings: 'Settings' };
 const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
 
 export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; onSignOut: () => void }) {
@@ -48,6 +49,9 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
   const title = full || (mayReview && tab === 'review') ? t(`own.tab.${tab}`) : t('staff.home.page');
   return (
     <div className="app">
+      <PhoneNav onSignOut={onSignOut} items={(full ? OWNER_TABS : mayReview ? [['customers', '/owner'], ['review', '/owner/review']] as const : []).map(([k, to]) => ({
+        key: k, label: !full && k === 'customers' ? t('staff.home.page') : t(`own.tab.${k}` as Key), icon: ICON_OF[k] ?? 'Dashboard', on: k === tab, count: k === 'support' ? unread : undefined, go: () => navigate(to),
+      }))} />
       <Sidebar subtitle={t('own.console')} user={me.user} roleLabel={t('own.role')} onSignOut={onSignOut}>
         {(full ? OWNER_TABS : mayReview ? [['customers', '/owner'], ['review', '/owner/review']] as const : []).map(([k, to]) => <button key={k} id={!full && k === 'customers' ? 'own-tab-access' : `own-tab-${k}`} className={k === tab ? 'on' : ''} aria-current={k === tab ? 'page' : undefined} onClick={() => navigate(to)}>{!full && k === 'customers' ? t('staff.home.page') : t(`own.tab.${k}`)}{k === 'support' && unread > 0 && <span className="fab-badge inline">{unread}</span>}</button>)}
         <button id="demo-mode" className="side-extra" onClick={() => void openDemo()}>▶ {t('demoSite.button')}</button>

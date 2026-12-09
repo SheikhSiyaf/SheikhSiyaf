@@ -140,5 +140,5 @@ export async function signIn(page: Page, email: string, password = 'demo1234'): 
   await page.locator('input[type=email]').fill(email);
   await page.locator('input[type=password]').fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.locator('.side').first().waitFor({ timeout: 30_000 });
+  await page.locator('.side').first().waitFor({ state: 'attached', timeout: 30_000 });
 }

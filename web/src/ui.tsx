@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { ApiError, api, useApi } from './api.ts';
 import { useI18n } from './i18n.tsx';
+import { Icon } from './icons.tsx';
 import { toggleTheme } from './theme.ts';
 import { DEMO, navigate } from './router.ts';
 import { BrandMark } from './brand.tsx';
@@ -50,6 +51,56 @@ export function TopControls({ children, keep }: { children?: ReactNode; keep?: R
       </div>
       {keep}
     </>
+  );
+}
+
+export interface PNavItem { key: string; label: string; icon: string; on?: boolean; count?: number; go: () => void }
+/** Tablets and phones (as on the design boards): a floating bar with the four daily places and "More"; More opens a sheet of
+ *  tiles (the rest of the menu, sign out) with the language and theme choices. The sidebar is hidden there by the stylesheet. */
+export function PhoneNav({ items, onSignOut }: { items: PNavItem[]; onSignOut: () => void }) {
+  const { t, lang, setLang } = useI18n();
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => {
+    if (!sheet) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheet(false); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [sheet]);
+  const tabs = items.slice(0, 4);
+  const more = items.slice(4);
+  const open = (i: PNavItem) => { setSheet(false); i.go(); };
+  const moreOn = sheet || more.some((i) => i.on);
+  return (
+    <div className="pnav" id="pnav">
+      {sheet && <div className="pnav-scrim" onClick={() => setSheet(false)} />}
+      {sheet && (
+        <div className="pnav-sheet" role="dialog" aria-label={t('tab.more')}>
+          <div className="pnav-grip" aria-hidden="true" />
+          <h2 className="pnav-h">{t('tab.more')}</h2>
+          <div className="pnav-tiles">
+            {more.map((i) => (
+              <button key={i.key} className={`pnav-tile${i.on ? ' on' : ''}`} aria-current={i.on ? 'page' : undefined} onClick={() => open(i)}>
+                <Icon name={i.icon} size={26} /><span>{i.label}</span>{!!i.count && <span className="pnav-badge">{i.count}</span>}
+              </button>
+            ))}
+            <button className="pnav-tile" id="pnav-signout" onClick={() => { setSheet(false); onSignOut(); }}><Icon name="SignOut" size={26} /><span>{t('signOut')}</span></button>
+          </div>
+          <div className="pnav-chips">
+            <button className="b" aria-pressed={lang === 'en'} onClick={() => setLang('en')}>English</button>
+            <button className="b" aria-pressed={lang === 'ar'} onClick={() => setLang('ar')}>العربية</button>
+            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}>◐ {t('theme.toggle')}</button>
+          </div>
+        </div>
+      )}
+      <nav className="pnav-bar" aria-label={t('tab.label')}>
+        {tabs.map((i) => (
+          <button key={i.key} className={i.on && !sheet ? 'on' : ''} aria-current={i.on && !sheet ? 'page' : undefined} onClick={() => open(i)}>
+            <Icon name={i.icon} size={24} /><span>{i.label}</span>{!!i.count && <span className="pnav-badge">{i.count}</span>}
+          </button>
+        ))}
+        <button id="pnav-more" className={moreOn ? 'on' : ''} aria-expanded={sheet} onClick={() => setSheet(!sheet)}><Icon name="More" size={24} /><span>{t('tab.more')}</span></button>
+      </nav>
+    </div>
   );
 }
 

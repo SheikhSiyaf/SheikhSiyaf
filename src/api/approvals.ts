@@ -6,6 +6,7 @@ import { baseUrl, today, uuidParam, type Ctx } from './context.js';
 import { notifyApprovers } from '../books/emailService.js';
 import * as A from '../books/approvalsService.js';
 import * as F from '../books/forecastService.js';
+import * as H from '../books/hrmService.js';
 import type { PaymentInput } from '../books/documentsService.js';
 
 type Id = { id: string };
@@ -24,12 +25,18 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
 
   // ---------------------------------------------------------------- approvals
   app.get('/api/approvals/my-clients', async (req) => as(req, async (db) => (await db.query(
-    `SELECT c AS "companyId", (SELECT count(*) FROM approval_requests r WHERE r.company_id = c AND r.status = 'pending' AND r.requested_by <> app_user_id() AND app_can_approve(c))::int AS "toDecide"
+    `SELECT c AS "companyId", (SELECT count(*) FROM approval_requests r WHERE r.company_id = c AND r.status = 'pending' AND r.requested_by <> app_user_id() AND app_can_approve(c))::int
+       + (SELECT count(*) FROM vacation_requests v JOIN vacation_request_steps s ON s.request_id = v.id AND s.position = v.current_step
+          WHERE v.company_id = c AND v.status = 'requested' AND app_user_id() = ANY (s.approver_ids) AND v.requested_by <> app_user_id()
+            AND NOT EXISTS (SELECT 1 FROM vacation_request_steps p WHERE p.request_id = v.id AND p.approved_by = app_user_id()))::int AS "toDecide"
      FROM unnest(app_company_ids()) c`)).rows));
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/approvals', async (req) => inCompany(req, req.params.id, (db, c) => A.list(db, c, req.query.status || undefined)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/waiting', async (req) => inCompany(req, req.params.id, (db, c) => A.waiting(db, c)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, (db, c) => A.rules(db, c)));
   app.post<{ Params: Id; Body: { kind?: string; threshold?: string; active?: boolean } }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, async (db, c) => { await A.saveRule(db, c, req.body ?? {}); return ok; }));
+  // who approves a vacation, step by step: set by the people who can approve (0141)
+  app.get<{ Params: Id }>('/api/companies/:id/approvals/vacation-steps', async (req) => inCompany(req, req.params.id, (db, c) => H.vacationSteps(db, c)));
+  app.post<{ Params: Id; Body: { steps?: unknown } }>('/api/companies/:id/approvals/vacation-steps', async (req) => inCompany(req, req.params.id, async (db, c) => { await H.saveVacationSteps(db, c, req.body?.steps); return ok; }));
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/approvals/needed', async (req) => inCompany(req, req.params.id, async (db, c) =>
     ({ needed: /^\d+(\.\d{1,2})?$/.test(String(req.query.amount)) ? await A.needed(db, c, String(req.query.kind), String(req.query.amount)) : false })));
   app.post<{ Params: Id; Body: PaymentInput & { note?: string } }>('/api/companies/:id/approvals/payments', async (req) => inCompany(req, req.params.id, async (db, c) => {

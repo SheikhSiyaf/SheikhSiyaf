@@ -419,13 +419,44 @@ export async function recordVacation(db: Db, companyId: string, x: VacationInput
   return id;
 }
 
-// ------------------------------------------------------------------ vacation requests: HR asks, finance approves for posting, the owner approves the vacation (0140)
-/** Which step of the vacation approval the signed-in person is (their job title says), and whether they can ask for a vacation. */
+// ------------------------------------------------------------------ vacation requests: HR asks, then the company's own approval steps, then it is posted (0141)
+/** Who is asked, step by step, to approve a vacation; set under Approvals > Rules by people who can approve. `people` are who can be chosen (members who can post). */
+export async function vacationSteps(db: Db, companyId: string) {
+  const canEdit = (await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a as boolean;
+  const steps = (await db.query(`SELECT s.position, s.label, coalesce(json_agg(json_build_object('userId', a.user_id, 'name', person_name(a.user_id)) ORDER BY person_name(a.user_id)) FILTER (WHERE a.user_id IS NOT NULL), '[]') AS approvers
+    FROM vacation_approval_steps s LEFT JOIN vacation_step_approvers a ON a.company_id = s.company_id AND a.position = s.position
+    WHERE s.company_id = $1 GROUP BY s.position, s.label ORDER BY s.position`, [companyId])).rows;
+  const people = (await db.query(`SELECT user_id AS "userId", name, role FROM vacation_candidates($1) ORDER BY name`, [companyId])).rows;
+  return { canEdit, steps, people };
+}
+export async function saveVacationSteps(db: Db, companyId: string, input: unknown): Promise<void> {
+  if (!(await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
+  const list = Array.isArray(input) ? input as { label?: unknown; userIds?: unknown }[] : bad('Add the steps.', 'err.format');
+  if (list.length > 5) bad('A vacation can have at most 5 approval steps.', 'err.vacationSteps');
+  const steps = list.map((x, i) => {
+    const ids = Array.isArray(x?.userIds) ? [...new Set((x.userIds as unknown[]).filter((v): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v)))] : [];
+    if (!ids.length) bad('Choose at least one person for each step.', 'err.vacationStepPeople');
+    const label = typeof x?.label === 'string' && x.label.trim() ? x.label.trim().slice(0, 60) : `Step ${i + 1}`;
+    return { position: i + 1, label, ids };
+  });
+  const ok = new Set((await db.query('SELECT user_id FROM vacation_candidates($1)', [companyId])).rows.map((x) => x.user_id as string));
+  if (steps.some((st) => st.ids.some((id) => !ok.has(id)))) bad('Choose people of this company who can post entries.', 'err.vacationApprover');
+  await db.query('DELETE FROM vacation_step_approvers WHERE company_id = $1', [companyId]);
+  await db.query('DELETE FROM vacation_approval_steps WHERE company_id = $1', [companyId]);
+  for (const st of steps) {
+    await db.query('INSERT INTO vacation_approval_steps (company_id, position, label) VALUES ($1,$2,$3)', [companyId, st.position, st.label]);
+    for (const id of st.ids) {
+      await db.query('INSERT INTO vacation_step_approvers (company_id, position, user_id) VALUES ($1,$2,$3)', [companyId, st.position, id]);
+    }
+  }
+}
+
+/** What the signed-in person may do about vacations: ask for one (HRM edit), see the list (HRM access, or being one of the approvers). */
 export async function vacationAccess(db: Db, companyId: string) {
-  const step = (await db.query('SELECT app_vacation_step($1) AS step', [companyId])).rows[0]?.step as 'finance' | 'owner' | null | undefined;
   const role = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
   const hrm = role ? accessTo(role.permissions, 'HRM') : 'edit';
-  return { step: step ?? null, mayRequest: hrm === 'edit', maySee: hrm !== 'none' || !!step };
+  const approver = !!(await db.query('SELECT 1 FROM vacation_step_approvers WHERE company_id = $1 AND user_id = app_user_id() LIMIT 1', [companyId])).rows[0];
+  return { approver, mayRequest: hrm === 'edit', maySee: hrm !== 'none' || approver };
 }
 
 export async function requestVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
@@ -436,45 +467,70 @@ export async function requestVacation(db: Db, companyId: string, x: VacationInpu
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,app_user_id()) RETURNING id`, [companyId, e.id, start, end, days, fromMinor(cost), bank, dateOrNull(x.ticketDate) ?? today(), note])).rows[0].id;
 }
 
+const REQUEST_COLS = `r.id, r.company_id AS "companyId", r.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", r.start_date::text AS "startDate", r.end_date::text AS "endDate", r.days,
+  r.ticket_cost::text AS "ticketCost", r.paid_from AS "paidFrom", r.pay_date::text AS "payDate", r.note, r.status, r.reason, r.current_step AS "currentStep",
+  r.requested_by = app_user_id() AS mine, r.vacation_id AS "vacationId", r.requested_at::text AS "requestedAt", r.rejected_at::text AS "rejectedAt",
+  person_name(r.requested_by) AS "requestedByName", person_name(r.rejected_by) AS "rejectedByName",
+  (SELECT coalesce(json_agg(json_build_object('position', s.position, 'label', s.label, 'approvedAt', s.approved_at::text,
+      'approvedBy', person_name(s.approved_by),
+      'approvers', (SELECT coalesce(json_agg(person_name(x) ORDER BY person_name(x)), '[]'::json) FROM unnest(s.approver_ids) x),
+      'mayApprove', app_user_id() = ANY (s.approver_ids)) ORDER BY s.position), '[]'::json) FROM vacation_request_steps s WHERE s.request_id = r.id) AS steps,
+  (SELECT count(*) FROM vacation_request_steps s WHERE s.request_id = r.id AND s.approved_by = app_user_id())::int AS "myApprovals"`;
+type StepRow = { position: number; label: string; approvedAt: string | null; approvedBy: string | null; approvers: string[]; mayApprove: boolean };
+
+function withRights<T extends { status: string; mine: boolean; currentStep: number; steps: StepRow[]; myApprovals: number }>(r: T) {
+  const open = r.status === 'requested';
+  const cur = r.steps.find((s) => s.position === r.currentStep);
+  const canDecide = open && !!cur?.mayApprove && !r.mine && r.myApprovals === 0;
+  const canReject = open && !!cur?.mayApprove;
+  return { ...r, canDecide, canReject, canCancel: open && r.mine, waitingFor: open && cur ? { label: cur.label, names: cur.approvers } : null };
+}
+
 export async function listVacationRequests(db: Db, companyId: string) {
   const a = await vacationAccess(db, companyId);
   if (!a.maySee) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
-  const rows = (await db.query(`SELECT r.id, r.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", r.start_date::text AS "startDate", r.end_date::text AS "endDate", r.days,
-      r.ticket_cost::text AS "ticketCost", r.paid_from AS "paidFrom", r.pay_date::text AS "payDate", r.note, r.status, r.reason,
-      r.requested_by = app_user_id() AS "mine", r.finance_by = app_user_id() AS "financeIsMe", r.vacation_id AS "vacationId",
-      r.requested_at::text AS "requestedAt", r.finance_at::text AS "financeAt", r.owner_at::text AS "ownerAt", r.rejected_at::text AS "rejectedAt",
-      (SELECT u.full_name FROM users u WHERE u.id = r.requested_by) AS "requestedByName", (SELECT u.full_name FROM users u WHERE u.id = r.finance_by) AS "financeByName",
-      (SELECT u.full_name FROM users u WHERE u.id = r.owner_by) AS "ownerByName", (SELECT u.full_name FROM users u WHERE u.id = r.rejected_by) AS "rejectedByName"
-    FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows as Record<string, unknown>[];
+  const rows = (await db.query(`SELECT ${REQUEST_COLS} FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows;
   const out = [];
   for (const r of rows) {
-    const open = r.status === 'requested' || r.status === 'finance_approved';
     let vacationPay: string | null = null;
-    if (open) { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
-    const canDecide = open && ((r.status === 'requested' && a.step === 'finance' && !r.mine) || (r.status === 'finance_approved' && a.step === 'owner' && !r.mine && !r.financeIsMe));
-    out.push({ ...r, vacationPay, canDecide, canCancel: open && !!r.mine });
+    if (r.status === 'requested') { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
+    out.push({ ...withRights(r), vacationPay });
   }
-  return { step: a.step, mayRequest: a.mayRequest, requests: out };
+  return { mayRequest: a.mayRequest, approver: a.approver, requests: out };
+}
+/** How many vacation requests wait for this person's approval. */
+export async function vacationsToDecide(db: Db, companyId: string): Promise<number> {
+  return (await db.query(`SELECT count(*)::int AS n FROM vacation_requests r JOIN vacation_request_steps s ON s.request_id = r.id AND s.position = r.current_step
+    WHERE r.company_id = $1 AND r.status = 'requested' AND app_user_id() = ANY (s.approver_ids) AND r.requested_by <> app_user_id()
+      AND NOT EXISTS (SELECT 1 FROM vacation_request_steps p WHERE p.request_id = r.id AND p.approved_by = app_user_id())`, [companyId])).rows[0].n;
 }
 
-/** One decision on a request. 'approve' is the person's own step: finance approves it for posting; the owner approves the vacation, and only then is it posted. */
-export async function decideVacationRequest(db: Db, id: string, action: string, reason?: string): Promise<void> {
-  const r = (await db.query(`SELECT *, start_date::text AS start_text, end_date::text AS end_text, pay_date::text AS pay_text, ticket_cost::text AS cost_text
-    FROM vacation_requests WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+/** One decision on a request: approve (the person's own step; the last approval posts the vacation), reject (with a reason) or cancel (only the person who asked). */
+export async function decideVacationRequest(db: Db, id: string, action: string, reason?: string): Promise<{ companyId: string; moved: boolean }> {
+  const r = (await db.query(`SELECT r.*, start_date::text AS start_text, end_date::text AS end_text, pay_date::text AS pay_text, ticket_cost::text AS cost_text
+    FROM vacation_requests r WHERE id = $1 FOR UPDATE`, [id])).rows[0];
   if (!r) notFound();
   if (!['approve', 'reject', 'cancel'].includes(action)) bad('Choose approve, reject or cancel.', 'err.vacationAction');
   const why = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
   if (action === 'reject' && !why) bad('Say why it is rejected.', 'err.vacationReason');
-  if (r.status === 'approved' || r.status === 'rejected' || r.status === 'cancelled') bad('This vacation request is closed.', 'err.vacationClosed');
-  if (action === 'cancel') { await db.query(`UPDATE vacation_requests SET status = 'cancelled' WHERE id = $1`, [id]); return; }
-  if (action === 'reject') { await db.query(`UPDATE vacation_requests SET status = 'rejected', reason = $2 WHERE id = $1`, [id, why]); return; }
-  if (r.status === 'requested') { await db.query(`UPDATE vacation_requests SET status = 'finance_approved' WHERE id = $1`, [id]); return; }
-  // The owner's approval: check the person first (the database checks again), then post the vacation and close the request in the same transaction.
-  const who = (await db.query('SELECT app_vacation_step($1) AS s, app_user_id() AS me', [r.company_id])).rows[0];
-  if (who.s !== 'owner') throw new HttpError(403, 'Only the owner step approves the vacation.', 'err.vacationStep');
-  if (who.me === r.requested_by || who.me === r.finance_by) throw new HttpError(403, 'The owner approval is by a different person from the one who asked and the one who approved it for posting.', 'err.vacationSamePerson');
+  if (r.status !== 'requested') bad('This vacation request is closed.', 'err.vacationClosed');
+  const out = { companyId: r.company_id as string, moved: false };
+  if (action === 'cancel') { await db.query(`UPDATE vacation_requests SET status = 'cancelled' WHERE id = $1`, [id]); return out; }
+  if (action === 'reject') { await db.query(`UPDATE vacation_requests SET status = 'rejected', reason = $2 WHERE id = $1`, [id, why]); return out; }
+  const steps = (await db.query('SELECT position, approver_ids, approved_by FROM vacation_request_steps WHERE request_id = $1 ORDER BY position', [id])).rows as { position: number; approver_ids: string[]; approved_by: string | null }[];
+  const me = (await db.query('SELECT app_user_id() AS me')).rows[0].me as string;
+  const cur = steps.find((s) => s.position === r.current_step);
+  if (!cur || !cur.approver_ids.includes(me)) throw new HttpError(403, 'You are not one of the people who approve this step.', 'err.vacationNotApprover');
+  if (me === r.requested_by) throw new HttpError(403, 'You cannot approve your own request.', 'err.vacationOwnRequest');
+  if (steps.some((s) => s.approved_by === me)) throw new HttpError(403, 'You already approved an earlier step of this request; another person approves this step.', 'err.vacationSamePerson');
+  if (r.current_step < steps.length) {
+    await db.query(`UPDATE vacation_requests SET current_step = current_step + 1 WHERE id = $1`, [id]);
+    return { ...out, moved: true };
+  }
+  // the last approval: post the vacation and close the request in the same transaction
   const vacationId = await recordVacation(db, r.company_id, { contactId: r.contact_id, startDate: r.start_text, endDate: r.end_text, ticketCost: r.cost_text, bankAccountId: r.paid_from, ticketDate: r.pay_text });
   await db.query(`UPDATE vacation_requests SET status = 'approved', vacation_id = $2 WHERE id = $1`, [id, vacationId]);
+  return out;
 }
 export async function listVacations(db: Db, companyId: string) {
   return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,

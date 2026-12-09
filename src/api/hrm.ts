@@ -2,7 +2,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
-import { uuidParam, today, type Ctx } from './context.js';
+import { uuidParam, today, baseUrl, type Ctx } from './context.js';
+import { notifyVacationStep } from '../books/emailService.js';
 import * as H from '../books/hrmService.js';
 import * as AT from '../books/attendanceService.js';
 import * as CL from '../books/hrChecklists.js';
@@ -14,7 +15,7 @@ async function member(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
 }
 
-export function registerHrmRoutes(app: FastifyInstance, { as }: Ctx) {
+export function registerHrmRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   const inCompany = <T>(req: Parameters<Ctx['as']>[0], id: string, fn: (db: Db, companyId: string) => Promise<T>) => {
     const companyId = uuidParam(id);
     return as(req, async (db) => { await member(db, companyId); return fn(db, companyId); });
@@ -72,11 +73,20 @@ export function registerHrmRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: Parameters<typeof H.saveLeave>[2] }>('/api/companies/:id/hr/leave', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await H.saveLeave(db, c, req.body ?? {}) })));
   // vacations: the annual leave and the air ticket for it, posted against the ticket provision (0138)
   app.get<Q>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, (db, c) => H.listVacations(db, c)));
-  // A vacation is asked for here; it is posted only after finance (for posting) and then the owner (the vacation) approve it (0140).
-  app.post<{ Params: P; Body: H.VacationInput }>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await H.requestVacation(db, c, req.body ?? {}) })));
+  // A vacation is asked for here; it is posted only after every approval step set under Approvals > Rules has approved it (0141).
+  app.post<{ Params: P; Body: H.VacationInput }>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, async (db, c) => {
+    const id = await H.requestVacation(db, c, req.body ?? {});
+    await notifyVacationStep(db, id, baseUrl(req, opts));
+    return { id };
+  }));
   app.get<Q>('/api/companies/:id/hr/vacation-requests', async (req) => inCompany(req, req.params.id, (db, c) => H.listVacationRequests(db, c)));
   app.post<{ Params: P; Body: { action?: string; reason?: string } }>('/api/vacation-requests/:id/decide', async (req) =>
-    as(req, async (db) => { await H.decideVacationRequest(db, uuidParam(req.params.id), String(req.body?.action), req.body?.reason); return ok; }));
+    as(req, async (db) => {
+      const id = uuidParam(req.params.id);
+      const r = await H.decideVacationRequest(db, id, String(req.body?.action), req.body?.reason);
+      if (r.moved) await notifyVacationStep(db, id, baseUrl(req, opts));
+      return ok;
+    }));
   app.post<{ Params: P; Body: { status?: string } }>('/api/leave/:id/status', async (req) => as(req, async (db) => { await H.decideLeave(db, uuidParam(req.params.id), String(req.body?.status)); return ok; }));
 
   // loans

@@ -58,6 +58,18 @@ export async function notifyApprovers(db: Db, companyId: string, what: string, b
   return n;
 }
 
+/** Emails the people of the step a vacation request is now waiting at (who is asked is set under Approvals > Rules). */
+export async function notifyVacationStep(db: Db, requestId: string, base: string): Promise<number> {
+  const people = (await db.query('SELECT name, email FROM vacation_step_people($1)', [requestId])).rows;
+  const r = (await db.query(`SELECT r.company_id, c.name AS employee FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.id = $1`, [requestId])).rows[0];
+  if (!r) return 0;
+  const co = (await db.query('SELECT name FROM companies WHERE id = $1', [r.company_id])).rows[0]?.name ?? '';
+  const by = (await db.query('SELECT person_name(app_user_id()) AS n')).rows[0].n ?? '';
+  let n = 0;
+  for (const p of people) if (EMAIL.test(p.email)) { await queue(db, { companyId: r.company_id, kind: 'approval', to: p.email, toName: p.name, mail: approvalMail(p.name, `a vacation for ${r.employee}`, co, by, `${base}/c/${r.company_id}/Approvals`) }); n++; }
+  return n;
+}
+
 export async function list(db: Db, companyId: string, documentId?: string) {
   return (await db.query(`SELECT id, kind, to_email AS "to", to_name AS "toName", subject, status, attempts, last_error AS "lastError", document_id AS "documentId",
       jsonb_array_length(attachments) AS attachments, person_name(created_by) AS "createdBy", created_at AS "createdAt", sent_at AS "sentAt"

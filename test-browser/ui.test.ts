@@ -3718,8 +3718,33 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     expect(await row.innerText()).toMatch(/45 days every 18 months/);
     expect(await row.innerText()).toMatch(/in \d+ days/);
     await screenshotTo(q, 'hr-next-vacation');
-    // ask for the vacation: nothing is posted and no leave is approved until finance and then the owner approve
+    // nobody has set who approves vacations yet: asking is refused with a clear message
     await row.locator(`#vac-new-${emp}`).click();
+    await q.locator('#vac-save').click();
+    await q.getByText('Choose who approves vacations first').first().waitFor({ timeout: 15000 });
+    // the company chooses who approves, under Approvals > Rules (a person who can approve sets it: the accountant's title gets that right for a moment)
+    const approver = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) SELECT firm_id, 'client', $2, $3, 'x' FROM companies WHERE id = $1 RETURNING id`,
+      [company, `Sara Approver ${stamp}`, `sara.${stamp}@browser-vac.example.com`])).rows[0].id as string;
+    await db.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [approver, await hashPassword('sara-pass-1234')]);
+    await db.query(`INSERT INTO memberships (user_id, company_id, role) VALUES ($1, $2, 'client_accountant')`, [approver, company]);
+    const titleId = (await db.query(`SELECT m.client_role_id AS id, r.can_approve FROM memberships m JOIN users u ON u.id = m.user_id JOIN client_roles r ON r.id = m.client_role_id WHERE m.company_id = $1 AND u.email = $2`, [company, accountant])).rows[0];
+    await db.query(`UPDATE client_roles SET can_approve = true WHERE id = $1`, [titleId.id]);
+    await q.goto(`${BASE}/c/${company}/Approvals/approval-rules`, { waitUntil: 'networkidle' });
+    await q.locator('#vs-add').click();
+    await q.locator('#vs-label-0').fill('Finance review');
+    await q.locator(`#vs-0-${approver}`).check();
+    await q.locator('#vs-save').click();
+    await q.getByText(/Saved\. New vacation requests follow these steps/).first().waitFor({ timeout: 15000 });
+    await screenshotTo(q, 'hr-vacation-steps');
+    await db.query(`UPDATE client_roles SET can_approve = $2 WHERE id = $1`, [titleId.id, titleId.can_approve]);
+    expect((await db.query(`SELECT s.label, a.user_id FROM vacation_approval_steps s JOIN vacation_step_approvers a ON a.company_id = s.company_id AND a.position = s.position WHERE s.company_id = $1`, [company])).rows)
+      .toEqual([{ label: 'Finance review', user_id: approver }]);
+    await q.goto(`${BASE}/c/${company}/HRM/leave`, { waitUntil: 'networkidle' });
+    await q.getByRole('button', { name: 'Balances' }).click();
+    const row2 = q.locator('tr', { hasText: `Vacation Driver ${stamp}` });
+    await row2.waitFor({ timeout: 15000 });
+    // ask for the vacation: nothing is posted and no leave is approved until the chosen people approve
+    await row2.locator(`#vac-new-${emp}`).click();
     expect(await q.locator('#vac-ticket').inputValue()).toBe('4200.00');                    // the contract's ticket total, family included
     expect(await q.locator('#vac-pay-note').innerText()).toMatch(/Vacation pay: 45 days = 18,?000\.00/);
     await q.locator('#vac-ticket').fill('1500.00');
@@ -3727,13 +3752,28 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     await q.getByText('The vacation was sent for approval.').first().waitFor({ timeout: 15000 });
     const waiting = q.locator('tr[data-status="requested"]', { hasText: `Vacation Driver ${stamp}` });
     await waiting.waitFor({ timeout: 15000 });
-    expect(await waiting.innerText()).toContain('Waiting for finance');
+    expect(await waiting.innerText()).toContain('Waiting for approval');
+    expect(await waiting.innerText()).toContain(`Finance review: waiting for Sara Approver ${stamp}`);
     expect(await waiting.innerText()).toContain('18,000.00');                               // the estimate of the vacation pay
     const asked = (await db.query(`SELECT days, ticket_cost::text AS cost, status FROM vacation_requests WHERE contact_id = $1`, [emp])).rows;
     expect(asked).toEqual([{ days: 45, cost: '1500.00', status: 'requested' }]);
     expect((await db.query(`SELECT count(*)::int AS n FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0].n).toBe(0);
     expect((await db.query(`SELECT count(*)::int AS n FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0].n).toBe(0);
     await screenshotTo(q, 'hr-vacation-approvals');
+    // the approver finds it in Approvals, approves it, and being the last step it posts the vacation
+    const { page: sp } = await newPage(1200);
+    await signIn(sp, `sara.${stamp}@browser-vac.example.com`, 'sara-pass-1234');
+    await sp.goto(`${BASE}/c/${company}/Approvals/waiting`, { waitUntil: 'networkidle' });
+    const mine = sp.locator('#vacation-requests tr[data-status="requested"]', { hasText: `Vacation Driver ${stamp}` });
+    await mine.waitFor({ timeout: 15000 });
+    await screenshotTo(sp, 'hr-vacation-approver');
+    await mine.getByRole('button', { name: 'Approve' }).click();
+    await sp.getByText('Done.').first().waitFor({ timeout: 15000 });
+    const posted = (await db.query(`SELECT days, ticket_cost::text AS cost, vacation_pay::text AS pay, entry_id FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0];
+    expect(posted).toMatchObject({ days: 45, cost: '1500.00', pay: '18000.00' });
+    expect((await db.query(`SELECT kind, status FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0]).toMatchObject({ kind: 'annual', status: 'approved' });
+    expect((await db.query(`SELECT status FROM vacation_requests WHERE contact_id = $1`, [emp])).rows[0].status).toBe('approved');
+    await sp.context().close();
     await q.context().close();
     // Arabic, right to left, phone width: the contract block and the balances table fit the screen
     const { page: ph } = await newPage(390);
@@ -3751,7 +3791,7 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
     await screenshotTo(ph, 'hr-next-vacation-ar-phone');
     await ph.locator('#tab-vacations').click();
-    await ph.locator('tr[data-status="requested"]', { hasText: 'بانتظار المالية' }).waitFor({ timeout: 15000 });
+    await ph.locator('tr[data-status="approved"]', { hasText: 'معتمدة ومقيدة' }).waitFor({ timeout: 15000 });
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
     await screenshotTo(ph, 'hr-vacation-approvals-ar-phone');
     await ph.context().close();

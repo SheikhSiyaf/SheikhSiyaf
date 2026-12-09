@@ -2,6 +2,7 @@
 // key) and a test email. More settings will be added here. The main email is the account's login, so changing it goes through
 // a link sent to the new address (src/api/auth.ts, db/migrations/0069).
 import { useState } from 'react';
+import { navigate } from '../router.ts';
 import { api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ChangeEmailForm } from '../pages/ChangeEmailForm.tsx';
@@ -23,6 +24,9 @@ const when = (iso: string) => iso.replace('T', ' ').slice(0, 16);
 export function OwnerSettings() {
   const { t, has } = useI18n();
   const s = useApi<Settings>('/api/owner/settings');
+  const [layer, setLayer] = useState<0 | 1>(1);   // 0 = My account, 1 = Platform (as in the design)
+  const [sec, setSec] = useState(() => (typeof location !== 'undefined' && location.pathname.startsWith('/owner/payments') ? 'bank' : 'prices'));   // the old Payments address opens its topic
+  const [listOnly, setListOnly] = useState(() => typeof window !== 'undefined' && !location.pathname.startsWith('/owner/payments') && window.matchMedia?.('(max-width: 760px)').matches);   // a phone sees the list first
   const [editing, setEditing] = useState<'main' | 'backup'>();
   const [msg, setMsg] = useState<string>();
   const [testBusy, setTestBusy] = useState(false);
@@ -39,25 +43,30 @@ export function OwnerSettings() {
   };
   const provider = d.service.provider === 'none' ? t('oset.service.none') : d.service.provider;
 
+  const SECS: [string, 0 | 1][] = [['signin', 0], ['prices', 1], ['bank', 1], ['zatca', 1], ['email', 1]];
+  const label = (id: string) => (id === 'signin' ? t('oset.sec.signin') : id === 'prices' ? t('oset.sec.prices') : id === 'bank' ? t('pay.switch') : id === 'zatca' ? t('zp.title') : t('oset.service.title'));
+  const pick = (id: string, l: 0 | 1) => { setLayer(l); setSec(id); setListOnly(false); setMsg(undefined); };
+  const items = SECS.filter(([, l]) => l === layer);
   return (
     <>
       {msg && <div className="notice" id="oset-msg">{msg}</div>}
-
-      <PaymentSettings />
-      <OwnerPlans />
-      <OwnerPayments />
-
-      <ZatcaProductionCard />
-
-      <div className="card" id="oset-service">
-        <h2>{t('oset.service.title')}</h2>
-        <table className="stack"><tbody>
-          <tr><th>{t('oset.service.provider')}</th><td>{provider}</td></tr>
-          <tr><th>{t('oset.service.from')}</th><td className="ltr">{d.service.from}</td></tr>
-          <tr><th>{t('oset.service.key')}</th><td><span className={`badge ${d.service.keySet ? 'good' : 'bad'}`}>{t(d.service.keySet ? 'oset.service.keySet' : 'oset.service.keyMissing')}</span></td></tr>
-        </tbody></table>
-      </div>
-
+      <div className={`set-wrap${listOnly ? '' : ' open'}`}>
+        <nav className="set-nav card" aria-label={t('oset.sec.layer')}>
+          <div className="set-tabs" role="tablist">
+            {([[0, t('account.title')], [1, t('oset.sec.platform')]] as [0 | 1, string][]).map(([l, name]) => (
+              <button key={l} role="tab" aria-selected={layer === l} id={`oset-tab-${l}`} className="chip-tab" onClick={() => { setLayer(l); setSec(SECS.find(([, x]) => x === l)![0]); }}>{name}</button>
+            ))}
+          </div>
+          <div className="set-items">
+            {items.map(([id]) => (
+              <button key={id} id={`oset-nav-${id}`} className={sec === id ? 'on' : ''} aria-current={sec === id ? 'page' : undefined} onClick={() => pick(id, layer)}>{label(id)}</button>
+            ))}
+          </div>
+        </nav>
+        <div className="set-detail">
+          <button className="b set-back" onClick={() => setListOnly(true)}>← {t('oset.back')}</button>
+          <p className="mut set-sub">{t(layer === 0 ? 'oset.sub.account' : 'oset.sub.platform')}</p>
+          {sec === 'signin' && <>
       <div className="card" id="oset-main">
         <h2>{t('oset.main.title')}</h2>
         <div className="small mut" style={{ marginBottom: 6 }}>{t('oset.main.hint')}</div>
@@ -80,6 +89,28 @@ export function OwnerSettings() {
           : <div className="actions" style={{ marginTop: 8 }}><button className="b" id="oset-backup-change" onClick={() => { setMsg(undefined); setEditing('backup'); }}>{t(d.backupEmail ? 'oset.change' : 'oset.add')}</button></div>}
       </div>
 
+            <div className="card" id="oset-security">
+              <h2>{t('oset.sec.signin')}</h2>
+              <p className="small mut">{t('oset.security.link')}</p>
+              <div className="actions"><button className="b" id="oset-security-open" onClick={() => navigate('/security')}>{t('security.title')}</button></div>
+            </div>
+          </>}
+          {sec === 'prices' && <>
+            <PaymentSettings />
+            <OwnerPlans />
+          </>}
+          {sec === 'bank' && <OwnerPayments />}
+          {sec === 'zatca' && <ZatcaProductionCard />}
+          {sec === 'email' && <>
+      <div className="card" id="oset-service">
+        <h2>{t('oset.service.title')}</h2>
+        <table className="stack"><tbody>
+          <tr><th>{t('oset.service.provider')}</th><td>{provider}</td></tr>
+          <tr><th>{t('oset.service.from')}</th><td className="ltr">{d.service.from}</td></tr>
+          <tr><th>{t('oset.service.key')}</th><td><span className={`badge ${d.service.keySet ? 'good' : 'bad'}`}>{t(d.service.keySet ? 'oset.service.keySet' : 'oset.service.keyMissing')}</span></td></tr>
+        </tbody></table>
+      </div>
+
       <div className="card" id="oset-test">
         <h2>{t('oset.test.title')}</h2>
         <div className="small mut" style={{ marginBottom: 6 }}>{t('oset.test.hint')}</div>
@@ -96,6 +127,10 @@ export function OwnerSettings() {
               </tr>))}</tbody>
           </table></div>)}
         <div className="small mut" style={{ marginTop: 8 }}>{t('oset.test.sentNote')}</div>
+      </div>
+
+          </>}
+        </div>
       </div>
     </>
   );

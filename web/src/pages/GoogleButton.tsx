@@ -53,7 +53,7 @@ export function GoogleButton({ clientId, onCredential, text = 'continue_with' }:
           callback: (r) => { if (r.credential) void handler.current(r.credential, nonce).finally(() => { if (!dead) setRound((n) => n + 1); }); },
         });
         box.current.innerHTML = '';
-        id.renderButton(box.current, { type: 'standard', theme: 'outline', size: 'large', text, shape: 'rectangular', logo_alignment: 'left', locale: lang, width: Math.min(400, Math.max(200, Math.round(box.current.clientWidth || 320))) });
+        id.renderButton(box.current, { type: 'standard', theme: 'outline', size: 'large', text, shape: 'pill', logo_alignment: 'left', locale: lang, width: Math.min(400, Math.max(200, Math.round(box.current.clientWidth || 320))) });
         tries.current = 0;
         setState('ready');
         // The one-time value lasts 10 minutes on the server: set the button up again before a page left open runs past it.

@@ -18,6 +18,14 @@ const ADMIN = process.env.TEST_PG_ADMIN_URL ?? 'postgres://postgres:postgres@loc
 const DB = process.env.BROWSER_TEST_DB ?? 'nusuh_browser_test';
 const dbUrl = () => { const u = new URL(ADMIN); u.pathname = `/${DB}`; return u.toString(); };
 
+
+/** Owner > Settings shows one topic at a time (My account / Platform): open one by its id (signin, prices, bank, zatca, email). */
+async function openSetting(p: Page, id: 'signin' | 'prices' | 'bank' | 'zatca' | 'email'): Promise<void> {
+  if (id === 'signin') await p.locator('#oset-tab-0').click();
+  if (await p.locator('#oset-nav-' + id).count() === 0) await p.locator('#oset-tab-1').click();
+  await p.locator('#oset-nav-' + id).click();
+}
+
 let db: pg.Pool;
 let company: string, accountant: string, otherCompany: string, otherUser: string;
 let sales: string, bank: string, customer: string;
@@ -893,18 +901,25 @@ describe('Owner Settings', () => {
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await p.locator('#oset-nav-prices').waitFor({ timeout: 15000 });
+    await openSetting(p, 'signin');
     await p.locator('#oset-main-email').waitFor({ timeout: 15000 });
     expect((await p.locator('#oset-main-email').innerText()).toLowerCase()).toBe(platform.toLowerCase());
     expect(await p.locator('#oset-backup-none').count()).toBe(1);
-    const text = await p.locator('main').innerText();
-    for (const want of ['Email service', 'Main email', 'Backup email', 'Test email']) expect(text, want).toContain(want);
+    let text = await p.locator('main').innerText();
+    for (const want of ['Main email', 'Backup email']) expect(text, want).toContain(want);
+    await openSetting(p, 'email');
+    text += await p.locator('main').innerText();
+    for (const want of ['Email service', 'Test email']) expect(text, want).toContain(want);
     expect(text).not.toMatch(/re_[A-Za-z0-9]{6}/);
+    await openSetting(p, 'signin');
     // the change form asks for the password and does nothing by itself
     await p.locator('#oset-main-change').click();
     await p.locator('#oset-main-password').waitFor({ timeout: 5000 });
     expect(await p.locator('#oset-main-send').isDisabled()).toBe(true);
     await screenshotTo(p, 'owner-settings');
     // the test email: this server has no email service, so the answer is "Waiting" with the reason, not a crash
+    await openSetting(p, 'email');
     await p.locator('#oset-test-send').click();
     await p.locator('#oset-test-list').waitFor({ timeout: 15000 });
     expect(await p.locator('#oset-test-list').innerText()).toContain('Waiting');
@@ -2095,8 +2110,8 @@ describe('The sign-in and sign-up pages', () => {
     const { page: p } = await newPage(1280);
     await p.goto(`${BASE}/signup`, { waitUntil: 'networkidle' });
     await p.locator('#signup').waitFor({ timeout: 15000 });
-    expect(await textOf(p, '.auth-aside')).toContain('Create your account');
-    expect(await p.locator('.auth-aside .aside-steps li').count()).toBe(3);
+    expect(await textOf(p, '.auth-aside')).toContain('Your books, ready in minutes');
+    expect(await p.locator('.auth-aside .vc').count()).toBe(4);   // the four cards of the design's panel graphic
     // account first: three fields and one consent line; the company is asked after the e-mail is confirmed
     expect(await p.locator('#signup .auth-sec').count()).toBe(0);
     expect(await p.locator('#signup input:not([tabindex="-1"])').count()).toBe(3);
@@ -3373,6 +3388,8 @@ describe('Owner Settings: ZATCA Production for all companies', () => {
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await p.locator('#oset-nav-zatca').waitFor({ timeout: 15000 });
+    await openSetting(p, 'zatca');
     await p.locator('#oset-zatca').waitFor({ timeout: 15000 });
     const total = (await db.query(`SELECT count(*)::int AS n FROM companies WHERE country = 'SA'`)).rows[0].n;
     expect(await p.locator('#zp-count').innerText()).toContain(`0 of ${total}`);
@@ -3392,6 +3409,8 @@ describe('Owner Settings: ZATCA Production for all companies', () => {
     await signIn(ph, platform);
     await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
     await ph.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
+    await ph.locator('#oset-nav-zatca').waitFor({ timeout: 15000 });
+    await ph.locator('#oset-nav-zatca').click();
     await ph.locator('#oset-zatca').waitFor({ timeout: 15000 });
     expect(await ph.locator('#oset-zatca').innerText()).toContain('ZATCA الإنتاج');
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

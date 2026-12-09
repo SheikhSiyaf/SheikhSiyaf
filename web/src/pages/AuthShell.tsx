@@ -5,13 +5,6 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { toggleTheme } from '../theme.ts';
 import { NusuhMark } from '../brand.tsx';
 
-/** The side panel's points on the sign-in page: a key (login.<key>.t and .d) and an icon path. */
-const FEATURES: [string, string][] = [
-  ['f1', 'M6 3h9l4 4v14H6zM14 3v5h5M9 13h6M9 17h6'],
-  ['f2', 'M4 5h16M12 3v2M7 9c1 3 3 6 6 8M5 17c4-1 7-4 8-8M13 19l4-9 4 9M14.5 16h5'],
-  ['f3', 'M3 21V8l7-4v17M10 21h11V11l-5-3M7 11v.01M7 15v.01M14 15v.01M17 15v.01'],
-  ['f4', 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4'],
-];
 const BADGES: [Key, string][] = [
   ['auth.b.zatca', 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4'],
   ['auth.b.bilingual', 'M4 5h16M12 3v2M7 9c1 3 3 6 6 8M5 17c4-1 7-4 8-8M13 19l4-9 4 9M14.5 16h5'],
@@ -30,36 +23,37 @@ export function AuthShell({ variant, wide, children }: { variant: 'login' | 'sig
       <aside className="auth-aside" aria-label={title}>
         <div className="aside-inner">
           <span className="aside-brand"><NusuhMark size={52} /><span><b>{t('app.name')}</b><small lang="ar" dir="rtl">نصوح بوكس</small></span></span>
-          <span className="aside-tag">{t('auth.b.zatca')}</span>
-          <h2>{title}</h2>
-          <p className="aside-sub">{variant === 'login' ? t('login.panelSub') : t('signup.panelSub')}</p>
-          {variant === 'login' ? (
-            <ul className="aside-features">
-              {FEATURES.map(([key, d]) => (
-                <li key={key}>
-                  <span className="fi"><Icon d={d} /></span>
-                  <span><b>{t(`login.${key}.t` as Key)}</b><small>{t(`login.${key}.d` as Key)}</small></span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <ol className="aside-steps">
-              {[1, 2, 3].map((n) => (
-                <li key={n}>
-                  <span className="sn" aria-hidden="true">{n}</span>
-                  <span><b>{t(`signup.step${n}.t` as Key)}</b><small>{t(`signup.step${n}.d` as Key)}</small></span>
-                </li>
-              ))}
-            </ol>
-          )}
-          <div className="aside-preview" aria-hidden="true">
-            <div className="pv-head"><span>{t('login.pv.cash')}</span><em>{t('login.preview')}</em></div>
-            <div className="pv-big">SAR 482,300.00</div>
-            <svg viewBox="0 0 220 56" width="100%" height="56" preserveAspectRatio="none"><polyline points="0,44 22,38 44,41 66,30 88,33 110,22 132,26 154,14 176,18 198,8 220,10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" /></svg>
-            <div className="pv-row"><div><small>{t('login.pv.sales')}</small><b>128,450.00</b></div><div><small>{t('login.pv.due')}</small><b>61,900.00</b></div></div>
+          <div className="aside-mid">
+            <div className="aside-txt">
+              <h2>{title}</h2>
+              <p className="aside-sub">{variant === 'login' ? t('login.panelSub') : t('signup.panelSub')}</p>
+            </div>
+            <div className="vis" aria-hidden="true">
+              <div className="vgrid" />
+              <div className="vc vmain">
+                <div className="vhd"><span className="vlab">{t('rep.cash')}</span><span className="vchip">{t('rep.ytd')}</span></div>
+                <div className="vval" dir="ltr"><small>SAR</small> 240,450.55</div>
+                <svg viewBox="0 0 300 92" preserveAspectRatio="none" className="vspark"><defs><linearGradient id="vsg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#14A399" stopOpacity=".45" /><stop offset="1" stopColor="#14A399" stopOpacity="0" /></linearGradient></defs><path d="M0 70C28 66 40 50 70 54S120 76 150 52 205 18 235 30 275 22 300 8V92H0z" fill="url(#vsg)" /><path d="M0 70C28 66 40 50 70 54S120 76 150 52 205 18 235 30 275 22 300 8" fill="none" stroke="#0F8A82" strokeWidth="3" strokeLinecap="round" /><circle cx="300" cy="8" r="5" fill="#F5B942" stroke="#fff" strokeWidth="2" /></svg>
+              </div>
+              <div className="vc vdark vprofit">
+                <span className="vlab" style={{ color: '#9FD8D1' }}>{t('reports.netProfit')}</span>
+                <div className="vval" dir="ltr" style={{ color: '#fff', fontSize: 22 }}><small style={{ color: '#9FD8D1' }}>SAR</small> 197,200.00</div>
+                <div className="vbars"><i style={{ height: '38%' }} /><i style={{ height: '56%' }} /><i style={{ height: '44%' }} /><i style={{ height: '72%' }} /><i style={{ height: '60%' }} /><i style={{ height: '88%', background: '#F5B942' }} /></div>
+              </div>
+              <div className="vc vinv">
+                <div className="vhd"><span className="vlab">{t('pdf.taxInvoice')}</span><span className="vchip vok">{t('einv.s.cleared')}</span></div>
+                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}><div className="vqr" /><div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}><span dir="ltr" style={{ fontSize: 12.5, fontWeight: 700 }}>INV-2026-0432</span><span className="vval" dir="ltr" style={{ fontSize: 18 }}><small>SAR</small> 9,420.00</span></div></div>
+              </div>
+              <div className="vc vvat"><span className="vlab">{t('rep.vatDue')}</span><div className="vval" dir="ltr" style={{ fontSize: 18 }}><small>SAR</small> 33,510.00</div></div>
+            </div>
+          </div>
+          <div className="aside-foot">
+            <div className="bdg">{BADGES.map(([k]) => <span className="bdgi" key={k}><span className="bdot" />{t(k)}</span>)}</div>
+            <span className="aside-note">{t('login.preview')} · {t('login.foot', { year: String(new Date().getFullYear()) })}</span>
           </div>
         </div>
       </aside>
+
       <section className="auth-form">
         <header className="auth-top">
           <span className="auth-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span>

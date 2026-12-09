@@ -2238,7 +2238,7 @@ describe('The sign-in and sign-up pages', () => {
     expect(await q.locator('#own-tab-staff').count()).toBe(0);
     // a Viewer may see the payment queue but cannot decide anything
     expect(await q.locator('#own-tab-review').count()).toBe(1);
-    await q.locator('#own-tab-review').click();
+    await q.locator('.pnav-bar').getByRole('button', { name: 'Payment review' }).click();   // on a phone the bottom bar replaces the sidebar
     await q.locator('#rv').waitFor({ timeout: 15000 });
     expect(await q.locator('#rv-act-approve').count()).toBe(0);
     expect(await q.locator('#rv-act-reject').count()).toBe(0);

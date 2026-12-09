@@ -3,7 +3,7 @@ import { useApi, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { useDates } from '../calendar/Calendar.tsx';
 import { navigate } from '../router.ts';
-import { Sidebar, TopControls } from '../ui.tsx';
+import { PhoneNav, Sidebar, TopControls } from '../ui.tsx';
 
 export function MyClients({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const demoSite = useDemoSite();
@@ -21,6 +21,10 @@ export function MyClients({ me, onSignOut }: { me: Me; onSignOut: () => void }) 
   const ap = (id: string) => apr.data?.find((r) => r.companyId === id)?.toDecide ?? 0;
   return (
     <div className="app">
+      <PhoneNav onSignOut={onSignOut} items={[
+        { key: 'clients', label: t('clients.title'), icon: 'Customers', on: true, go: () => navigate('/') },
+        { key: 'security', label: t('security.title'), icon: 'Security', go: () => navigate('/security') },
+      ]} />
       <Sidebar subtitle={me.user.firmName} user={me.user} roleLabel={role ? t(`role.${role}`) : undefined} onSignOut={onSignOut}>
         <button className="on">{t('clients.title')}</button>
         {demoSite && <button id="demo-switch" className="side-extra" onClick={() => navigate('/demo')}>▶ {t('demoSite.switch')}</button>}

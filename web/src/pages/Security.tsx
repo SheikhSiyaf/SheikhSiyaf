@@ -4,7 +4,7 @@ import QRCode from 'qrcode';
 import { api, useApi, type Me } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { DEMO, navigate, usePath } from '../router.ts';
-import { ErrorNote, Sidebar, TopControls } from '../ui.tsx';
+import { ErrorNote, PhoneNav, Sidebar, TopControls } from '../ui.tsx';
 import { MyEmail } from './MyEmail.tsx';
 import { AuthShell } from './AuthShell.tsx';
 
@@ -37,6 +37,10 @@ export function Security({ me, onSignOut, onChanged, onBack }: { me: Me; onSignO
   const roleLabel = me.user.kind === 'admin' ? t('role.admin') : me.user.staffRole ? t(`role.${me.user.staffRole}`) : me.companies[0] ? t(`role.${me.companies[0].role}`) : undefined;
   return (
     <div className="app">
+      <PhoneNav onSignOut={onSignOut} items={[
+        { key: 'home', label: t('app.name'), icon: 'Home', go: () => navigate('/') },
+        { key: 'security', label: t('security.title'), icon: 'Security', on: true, go: () => navigate('/security') },
+      ]} />
       <Sidebar subtitle={me.user.firmName} user={me.user} roleLabel={roleLabel} onSignOut={onSignOut}>
         <button onClick={onBack}>{t('security.back')}</button>
       </Sidebar>

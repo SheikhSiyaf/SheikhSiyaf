@@ -17,6 +17,7 @@ import { MpOutputsLive } from '../manpower/ManpowerDemoPages.tsx';
 export interface HrEmp {
   id: string; name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; status: string; costCentreId: string | null; hasProfile: boolean;
   leaveCycleMonths?: number | null; leaveCycleDays?: number | null; ticketCycleMonths?: number | null; ticketAmount?: string;
+  ticketFamily?: boolean; familyTickets?: string; family?: { name: string; relation: string; ticketAmount: string }[];
   nationality: string | null; national: boolean; idNumber: string | null; passportNo: string | null; dateOfBirth: string | null; joinDate: string | null; contractType: string | null;
   contractEnd: string | null; basic: string; housing: string; transport: string; otherAllowance: string; wage: string; iban: string | null; bankRouting: string | null;
   wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null;
@@ -178,7 +179,12 @@ export function Attendance({ books }: { books: CompanyBooks }) {
 // ------------------------------------------------------------------ leave
 interface LeaveRow { id: string; contactId: string; name: string; nameAr: string | null; kind: string; startDate: string; endDate: string; days: number; reason: string | null; status: string; createdBy: string | null; decidedBy: string | null }
 interface Balance { contactId: string; name: string; nameAr: string | null; employeeNo: string | null; perYear: number; earned: number; opening: number; taken: number; balance: number;
-  leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketAmount: string; ticketCycleMonths: number | null; nextDue: string | null; dueInDays: number | null; lastStart: string | null; lastEnd: string | null }
+  leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketAmount: string; ticketCycleMonths: number | null; nextDue: string | null; dueInDays: number | null; lastStart: string | null; lastEnd: string | null; wage: string }
+interface VacationRequestRow {
+  id: string; name: string; nameAr: string | null; startDate: string; endDate: string; days: number; ticketCost: string; vacationPay: string | null; note: string | null; status: string; reason: string | null;
+  requestedByName: string | null; financeByName: string | null; ownerByName: string | null; rejectedByName: string | null; canDecide: boolean; canCancel: boolean;
+}
+interface VacationRequests { step: 'finance' | 'owner' | null; mayRequest: boolean; requests: VacationRequestRow[] }
 interface VacationForm { contactId: string; startDate: string; endDate: string; ticketCost: string; bankAccountId: string; ticketDate: string }
 const addDaysIso = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const KINDS = ['annual', 'sick', 'unpaid', 'other_paid'] as const;
@@ -187,9 +193,11 @@ export function Leave({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const local = useLocalName();
   const [status, setStatus] = useState('');
-  const [tab, setTab] = useState<'requests' | 'balances'>('requests');
+  const [tab, setTab] = useState<'requests' | 'balances' | 'vacations'>('requests');
   const list = useApi<LeaveRow[]>(`/api/companies/${books.company.id}/hr/leave?status=${status}`);
   const bal = useApi<Balance[]>(tab === 'balances' ? `/api/companies/${books.company.id}/hr/leave-balances` : null);
+  const vr = useApi<VacationRequests>(tab === 'vacations' ? `/api/companies/${books.company.id}/hr/vacation-requests` : null);
+  const [rejecting, setRejecting] = useState<{ id: string; reason: string }>();
   const staff = useApi<HrEmp[]>(`/api/companies/${books.company.id}/hr/employees`);
   const [form, setForm] = useState<{ contactId: string; kind: string; startDate: string; endDate: string; reason: string; approve: boolean }>();
   const [vac, setVac] = useState<VacationForm>();
@@ -197,7 +205,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
   const banks = bankAccounts(books);
   const saveVacation = (e: FormEvent) => {
     e.preventDefault();
-    void run(async () => { await api(`/api/companies/${books.company.id}/hr/vacations`, { body: vac }); setVac(undefined); list.reload(); bal.reload(); }, t('hr.vacationSaved'));
+    void run(async () => { await api(`/api/companies/${books.company.id}/hr/vacations`, { body: vac }); setVac(undefined); setTab('vacations'); vr.reload(); }, t('hr.vacationSaved'));
   };
   const [giveBack, setGiveBack] = useState<LeaveRow>();
   const canApprove = books.canPost && (!books.access || books.access.canApprove);
@@ -206,6 +214,8 @@ export function Leave({ books }: { books: CompanyBooks }) {
     void run(async () => { await api(`/api/companies/${books.company.id}/hr/leave`, { body: form }); setForm(undefined); list.reload(); }, t('hr.leaveSaved'));
   };
   const decide = (id: string, s: string) => void run(async () => { await api(`/api/leave/${id}/status`, { body: { status: s } }); list.reload(); });
+  const decideVacation = (id: string, action: 'approve' | 'reject' | 'cancel', reason?: string) =>
+    void run(async () => { await api(`/api/vacation-requests/${id}/decide`, { body: { action, reason } }); setRejecting(undefined); vr.reload(); list.reload(); bal.reload(); }, t('hr.vrDone'));
   const people = (staff.data ?? []).filter((e) => e.hasProfile && !e.settled);
   return (
     <>
@@ -213,6 +223,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
         <div className="seg">
           <button className={tab === 'requests' ? 'on' : ''} onClick={() => setTab('requests')}>{t('hr.leaveRequests')}</button>
           <button className={tab === 'balances' ? 'on' : ''} onClick={() => setTab('balances')}>{t('hr.leaveBalances')}</button>
+          <button className={tab === 'vacations' ? 'on' : ''} id="tab-vacations" onClick={() => setTab('vacations')}>{t('hr.vacationRequests')}</button>
         </div>
         <span className="spacer" />
         {books.canPost && !form && <button className="b p" id="leave-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', kind: 'annual', startDate: today(), endDate: today(), reason: '', approve: canApprove })}>{t('hr.leaveNew')}</button>}
@@ -244,6 +255,11 @@ export function Leave({ books }: { books: CompanyBooks }) {
         <form className="card inset" onSubmit={saveVacation}>
           <h2>{t('hr.vacationNew')}</h2>
           <div className="small mut" style={{ marginBottom: 8 }}>{t('hr.vacationHint')}</div>
+          {(() => {
+            const b = bal.data?.find((x) => x.contactId === vac.contactId);
+            const days = vac.endDate >= vac.startDate ? Math.round((Date.parse(vac.endDate) - Date.parse(vac.startDate)) / 86_400_000) + 1 : 0;
+            return b && days > 0 ? <div className="notice" id="vac-pay-note">{t('hr.vacationPayNote', { days: String(days), amount: fmt(fromMinor((toMinor(b.wage) * BigInt(days) * 2n + 30n) / 60n)) })}</div> : null;
+          })()}
           <div className="row">
             <label className="f">{t('hr.employee')}<select id="vac-emp" value={vac.contactId} onChange={(e) => setVac({ ...vac, contactId: e.target.value })}>
               {people.map((p) => <option key={p.id} value={p.id}>{local(p.name, p.nameAr)}</option>)}</select></label>
@@ -259,7 +275,45 @@ export function Leave({ books }: { books: CompanyBooks }) {
           <div className="actions"><button className="b p" id="vac-save" disabled={busy || !vac.contactId}>{t('hr.vacationSave')}</button><button type="button" className="b" onClick={() => setVac(undefined)}>{t('cancel')}</button></div>
         </form>
       )}
-      {tab === 'requests' ? (
+      {tab === 'vacations' ? (
+        <div className="card">
+          <div className="mut small" style={{ marginBottom: 8 }}>{t('hr.vrExplain')}</div>
+          {vr.error && <ErrorNote error={vr.error} onRetry={vr.reload} />}
+          {!vr.data ? <Loading /> : vr.data.requests.length === 0 ? <div className="mut">{t('hr.vrNone')}</div> : (
+            <div className="wrap"><table className="stack">
+              <thead><tr><th>{t('hr.employee')}</th><th>{t('hr.dates')}</th><th className="num">{t('hr.days')}</th><th className="num">{t('hr.vrPay')}</th><th className="num">{t('hr.vrTicket')}</th><th>{t('hr.status')}</th><th /></tr></thead>
+              <tbody>{vr.data.requests.map((r) => (
+                <tr key={r.id} className={r.status === 'cancelled' || r.status === 'rejected' ? 'mut' : ''} data-status={r.status}>
+                  <td>{local(r.name, r.nameAr)}{r.note && <div className="small mut">{r.note}</div>}</td>
+                  <td className="ltr small" data-label={t('hr.dates')}>{r.startDate} → {r.endDate}</td>
+                  <td className="num" data-label={t('hr.days')}>{r.days}</td>
+                  <td className="num" data-label={t('hr.vrPay')}>{r.vacationPay ? <span className="ltr">{fmt(r.vacationPay)}</span> : '–'}</td>
+                  <td className="num" data-label={t('hr.vrTicket')}><span className="ltr">{fmt(r.ticketCost)}</span></td>
+                  <td data-label={t('hr.status')}><span className={`badge ${r.status === 'approved' ? 'good' : r.status === 'rejected' || r.status === 'cancelled' ? '' : 'warn'}`}>{t(`hr.vr.${r.status}` as Key)}</span>
+                    <div className="small mut">{t('hr.vrAskedBy', { name: r.requestedByName ?? '' })}</div>
+                    {r.financeByName && <div className="small mut">{t('hr.vrFinanceBy', { name: r.financeByName })}</div>}
+                    {r.ownerByName && <div className="small mut">{t('hr.vrOwnerBy', { name: r.ownerByName })}</div>}
+                    {r.rejectedByName && <div className="small mut">{t('hr.vrRejectedBy', { name: r.rejectedByName })}{r.reason ? ` · ${r.reason}` : ''}</div>}</td>
+                  <td className="num">
+                    {rejecting?.id === r.id ? (
+                      <span className="actions" style={{ justifyContent: 'flex-end' }}>
+                        <input aria-label={t('hr.vrReason')} placeholder={t('hr.vrReason')} value={rejecting.reason} onChange={(e) => setRejecting({ id: r.id, reason: e.target.value })} />
+                        <button className="b small" disabled={busy || !rejecting.reason.trim()} onClick={() => decideVacation(r.id, 'reject', rejecting.reason)}>{t('hr.vrRejectSend')}</button>
+                      </span>
+                    ) : (
+                      <span className="actions" style={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                        {r.canDecide && <button className="b small p" id={`vr-approve-${r.id}`} disabled={busy} onClick={() => decideVacation(r.id, 'approve')}>{r.status === 'requested' ? t('hr.vrApproveFinance') : t('hr.vrApproveOwner')}</button>}
+                        {r.canDecide && <button className="b small" id={`vr-reject-${r.id}`} disabled={busy} onClick={() => setRejecting({ id: r.id, reason: '' })}>{t('hr.vrReject')}</button>}
+                        {r.canCancel && <button className="b small" id={`vr-cancel-${r.id}`} disabled={busy} onClick={() => decideVacation(r.id, 'cancel')}>{t('hr.vrCancel')}</button>}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </div>
+      ) : tab === 'requests' ? (
         <div className="card">
           <div className="actions" style={{ marginBottom: 6 }}>
             <select aria-label={t('hr.status')} value={status} onChange={(e) => setStatus(e.target.value)}>

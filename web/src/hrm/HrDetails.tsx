@@ -17,6 +17,8 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
   const { t, lang, has } = useI18n();
   const e = useApi<HrEmp>(`/api/employees/${id}/hr`);
   const [f, setF] = useState<Form>();
+  const [famOn, setFamOn] = useState<boolean>();
+  const [fam, setFam] = useState<{ name: string; relation: string; ticketAmount: string }[]>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
   const [busy, setBusy] = useState(false);
   if (e.error) return <ErrorNote error={e.error} onRetry={e.reload} />;
@@ -39,9 +41,14 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
   const save = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true); setMsg({});
-    try { await api(`/api/employees/${id}/hr`, { body: form }); setF(undefined); e.reload(); setMsg({ ok: t('admin.saved') }); }
+    try { await api(`/api/employees/${id}/hr`, { body: { ...form, ticketFamily: withFamily, family: members } }); setF(undefined); setFam(undefined); setFamOn(undefined); e.reload(); setMsg({ ok: t('admin.saved') }); }
     catch (err) { setMsg({ bad: errorText(t, has, err) }); } finally { setBusy(false); }
   };
+  const withFamily = famOn ?? !!x.ticketFamily;
+  const members = fam ?? (x.family ?? []);
+  const setMember = (i: number, k: string, v: string) => setFam(members.map((m, j) => (j === i ? { ...m, [k]: v } : m)));
+  const familyTotal = members.reduce((s, m) => { try { return s + toMinor((m.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return s; } }, 0n);
+  const ticketAlone = (() => { try { return toMinor((form.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return 0n; } })();
   const national = form.nationality === country;
   const amount = (k: string, label: Key) => (
     <label className="f">{t(label)} ({books.company.currency})<input id={`hr-${k}`} inputMode="decimal" className="num ltr amount" value={form[k]} onChange={(ev) => set(k, ev.target.value)} /></label>
@@ -93,6 +100,22 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
             <label className="f">{t('hr.ticketEvery')}<input id="hr-ticket-months" inputMode="numeric" className="num ltr" value={form.ticketCycleMonths} onChange={(ev) => set('ticketCycleMonths', ev.target.value.replace(/\D/g, ''))} /></label>
             {amount('ticketAmount', 'hr.ticketValue')}
           </div>
+          <label className="check-one" style={{ margin: '4px 0 8px' }}><input id="hr-family-on" type="checkbox" checked={withFamily} onChange={(ev) => { setFamOn(ev.target.checked); if (ev.target.checked && members.length === 0) setFam([{ name: '', relation: 'spouse', ticketAmount: '' }]); }} />{t('hr.ticketFamily')}</label>
+          {withFamily && (
+            <div className="card inset" style={{ marginBottom: 8 }}>
+              {members.map((m, i) => (
+                <div className="row" key={i}>
+                  <label className="f">{t('hr.familyName')}<input id={`hr-fam-name-${i}`} value={m.name} onChange={(ev) => setMember(i, 'name', ev.target.value)} /></label>
+                  <label className="f">{t('hr.familyRelation')}<select id={`hr-fam-rel-${i}`} value={m.relation} onChange={(ev) => setMember(i, 'relation', ev.target.value)}>
+                    {['spouse', 'child', 'parent', 'other'].map((r) => <option key={r} value={r}>{t(`hr.rel.${r}` as Key)}</option>)}</select></label>
+                  <label className="f">{t('hr.familyTicket')} ({books.company.currency})<input id={`hr-fam-amt-${i}`} inputMode="decimal" className="num ltr amount" value={m.ticketAmount} onChange={(ev) => setMember(i, 'ticketAmount', ev.target.value)} /></label>
+                  <button type="button" className="b small" id={`hr-fam-del-${i}`} onClick={() => setFam(members.filter((_, j) => j !== i))}>{t('hr.familyRemove')}</button>
+                </div>
+              ))}
+              <button type="button" className="b small" id="hr-fam-add" onClick={() => setFam([...members, { name: '', relation: 'child', ticketAmount: '' }])}>{t('hr.familyAdd')}</button>
+              <div className="small mut" id="hr-ticket-total" style={{ marginTop: 6 }}>{t('hr.ticketTotal')}: <b className="ltr">{fromMinor(ticketAlone + familyTotal)}</b> {books.company.currency}</div>
+            </div>
+          )}
           {Number(form.leaveCycleMonths) > 0 && <div className="small mut" id="hr-law-min" style={{ margin: '0 0 6px' }}>
             {t('hr.lawMin', { days: String(Math.ceil((21 * Number(form.leaveCycleMonths)) / 12)), months: form.leaveCycleMonths ?? '' })}
             {Number(form.leaveCycleDays) > 0 && Number(form.leaveCycleDays) < Math.ceil((21 * Number(form.leaveCycleMonths)) / 12) && <b className="neg"> {t('hr.belowLaw')}</b>}</div>}

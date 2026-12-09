@@ -1108,3 +1108,22 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `employee_vacations` (company_id, RLS on, insert only, audited): the vacation, its approved annual leave, the air ticket cost, how much came from the provision, and the journal entry | The vacation process. A recorded vacation is never changed or deleted. |
 | `employee_link_peek` also returns the contract leave terms | The employee's own page shows the same leave balance as HR. |
 | No change to row-level security on any existing table, journal entries or the audit trigger | |
+
+## 0139 hr_vacation_pay_family_tickets
+| Change | Why |
+|---|---|
+| `employee_vacations.vacation_pay`, `pay_from_provision` (pay is days x a day's pay; the part that came from the leave provision never exceeds it); the entry check now says an entry exists exactly when something was paid | A recorded vacation pays the vacation pay at the start, out of the leave provision first. |
+| `payroll_lines.vacation_days` (informational) | Payroll takes the vacation days off the month's salary (through `absence`) so the salary starts again on the return day; the days are shown on the payslip. |
+| `employee_profiles.ticket_family` and new table `employee_family_tickets` (company_id, employee, name, relationship, ticket value, order; RLS on, audited, rows replaced when the contract is saved) | The air ticket can include family members; the ticket provision uses the employee's ticket plus the family's. |
+| No change to row-level security on any existing table, journal entries or the audit trigger | |
+
+## 0140 vacation_approvals_role_pause
+
+| Change | Why |
+|---|---|
+| New table `vacation_requests` (employee, dates, days, ticket cost, bank account, note, status requested / finance_approved / approved / rejected / cancelled, who asked, who approved for posting, who approved the vacation, who rejected and why, the vacation it became). RLS on (members read; posting roles write), audited, never deleted | A vacation is asked for by HR. Nothing is posted until finance approves it for posting and then the owner approves the vacation; only then are the leave approved and the vacation pay and ticket posted |
+| Trigger `before_vacation_request`: the request itself cannot be edited; only finance (step) moves it to finance_approved, only the owner step to approved; the asker cannot approve; the owner approval is by someone other than the asker and the finance approver; a rejection needs a reason and comes from the step it is waiting at; only the asker cancels; closed requests stay closed; two open requests for the same days are refused | The rules live in the database so no route can skip a step |
+| New function `app_vacation_step(company)` returns 'finance', 'owner' or null from the caller's job title (`client_roles.limits.vacationApproval`) | Admin decides who is which step |
+| Standard Finance and Owner job titles carry `vacationApproval` (finance / owner) in `add_default_client_roles`; existing Finance and Owner titles get it if they do not have the key | New and existing firms work the same |
+| `app_client_role()` replaced: a job title with `requires_module` (Salesman needs CRM) returns no permissions and cannot approve while the company's modules do not include it | Switching CRM off takes the Salesman role's access away; switching it on gives it back |
+| No change to any existing table, journal entry, or the audit trigger | |

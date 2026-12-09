@@ -117,6 +117,8 @@ const RULES: Rule[] = [
   // restaurant
   ['*', new RegExp(`^/api/companies/${UUID}/(recipes|restaurant)(/.*)?$`), c(['Restaurant'])],
   ['*', new RegExp(`^/api/recipes/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recipes', m[1]!, ['Restaurant'])],
+  // Vacation requests: anyone with HRM view or an approval step lists them (the service checks which); the decision belongs to the person's step, which the database checks.
+  ['GET', new RegExp(`^/api/companies/${UUID}/hr/vacation-requests$`), c([])],
   // HRM (salaries and personal details: HRM only)
   ['*', new RegExp(`^/api/companies/${UUID}/(hr|payroll)(/.*)?$`), c(['HRM'])],
   ['*', new RegExp(`^/api/employees/${UUID}/(hr|settlement|settlement-preview|link|link/revoke)$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['HRM'])],

@@ -10,6 +10,7 @@ import { nextNumber } from './documentsService.js';
 import { monthEnd } from './assets.js';
 import * as P from './payroll.js';
 import * as LT from './leaveTerms.js';
+import { accessTo } from './modules.js';
 import * as MA from './manpowerAdvances.js';
 import { rules as manpowerRules } from './manpowerService.js';
 
@@ -42,6 +43,7 @@ async function bankAccount(db: Db, companyId: string, id: unknown) {
 }
 
 // ------------------------------------------------------------------ employees and their HR details
+export interface FamilyMember { name: string; relation: string; ticketAmount: string }
 export interface Emp {
   id: string; companyId: string; name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; status: string;
   costCentreId: string | null; hasProfile: boolean; nationality: string | null; national: boolean; idNumber: string | null; passportNo: string | null;
@@ -50,6 +52,7 @@ export interface Emp {
   iban: string | null; bankRouting: string | null; wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null;
   annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; openingEos: string;
   leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketCycleMonths: number | null; ticketAmount: string;
+  ticketFamily: boolean; familyTickets: string; family: FamilyMember[];
   leavingDate: string | null; leavingReason: string | null; settled: boolean; country: P.Country;
 }
 const EMP_SQL = `SELECT c.id, c.company_id AS "companyId", c.name, c.name_ar AS "nameAr", c.employee_no AS "employeeNo", c.job_title AS "jobTitle", c.status,
@@ -60,7 +63,9 @@ const EMP_SQL = `SELECT c.id, c.company_id AS "companyId", c.name, c.name_ar AS 
     p.iban, p.bank_routing AS "bankRouting", p.wps_person_id AS "wpsPersonId", p.insurance_no AS "insuranceNo", p.insurance_registered::text AS "insuranceRegistered",
     p.annual_leave_days AS "annualLeaveDays", coalesce(p.opening_leave_days, 0)::text AS "openingLeaveDays", p.opening_as_of::text AS "openingAsOf",
     coalesce(p.opening_eos, 0)::text AS "openingEos",
-    p.leave_cycle_months AS "leaveCycleMonths", p.leave_cycle_days AS "leaveCycleDays", p.ticket_cycle_months AS "ticketCycleMonths", coalesce(p.ticket_amount, 0)::text AS "ticketAmount",
+    p.leave_cycle_months AS "leaveCycleMonths", p.leave_cycle_days AS "leaveCycleDays", p.ticket_cycle_months AS "ticketCycleMonths", coalesce(p.ticket_amount, 0)::text AS "ticketAmount", coalesce(p.ticket_family, false) AS "ticketFamily",
+    coalesce((SELECT sum(f.ticket_amount) FROM employee_family_tickets f WHERE f.contact_id = c.id), 0)::numeric(18,2)::text AS "familyTickets",
+    coalesce((SELECT json_agg(json_build_object('name', f.name, 'relation', f.relation, 'ticketAmount', f.ticket_amount::text) ORDER BY f.position, f.id) FROM employee_family_tickets f WHERE f.contact_id = c.id), '[]'::json) AS family,
     p.leaving_date::text AS "leavingDate", p.leaving_reason AS "leavingReason",
     EXISTS (SELECT 1 FROM eos_settlements s WHERE s.contact_id = c.id) AS settled
   FROM contacts c JOIN companies co ON co.id = c.company_id LEFT JOIN employee_profiles p ON p.contact_id = c.id`;
@@ -83,6 +88,7 @@ export interface ProfileInput {
   basic?: string | null; housing?: string | null; transport?: string | null; otherAllowance?: string | null; iban?: string | null; bankRouting?: string | null; wpsPersonId?: string | null;
   insuranceNo?: string | null; insuranceRegistered?: string | null; annualLeaveDays?: string | number | null; openingLeaveDays?: string | null; openingAsOf?: string | null; openingEos?: string | null;
   leaveCycleMonths?: string | number | null; leaveCycleDays?: string | number | null; ticketCycleMonths?: string | number | null; ticketAmount?: string | null;
+  ticketFamily?: boolean; family?: { name?: string; relation?: string; ticketAmount?: string | null }[];
 }
 
 export async function saveProfile(db: Db, contactId: string, p: ProfileInput): Promise<void> {
@@ -105,21 +111,33 @@ export async function saveProfile(db: Db, contactId: string, p: ProfileInput): P
   if (ticketMonths !== null && (!Number.isInteger(ticketMonths) || ticketMonths < 6 || ticketMonths > LT.MAX_CYCLE_MONTHS)) bad('An air ticket is due every 6 to 60 months.', 'err.ticketTermsRange');
   if (ticketAmount < 0n) bad('The ticket value cannot be negative.', 'err.amount');
   if (ticketAmount > 0n && ticketMonths === null) bad('Enter how often the air ticket is due.', 'err.ticketTermsRange');
+  const family = p.ticketFamily ? (Array.isArray(p.family) ? p.family : []).map((m) => {
+    const name = String(m?.name ?? '').trim(), relation = String(m?.relation ?? '');
+    if (!name || name.length > 120) bad('Enter the name of each family member.', 'err.familyName');
+    if (!['spouse', 'child', 'parent', 'other'].includes(relation)) bad('Choose how each family member is related.', 'err.familyRelation');
+    const amount = money(m?.ticketAmount);
+    if (amount < 0n) bad('The ticket value cannot be negative.', 'err.amount');
+    return { name, relation, amount };
+  }) : [];
+  if (family.length > 20) bad('A contract lists at most 20 family members.', 'err.familyCount');
   const opening = String(p.openingLeaveDays ?? '').trim() || '0';
   if (!/^-?\d+(\.\d{1,2})?$/.test(opening)) bad('Leave days have at most 2 decimals.', 'err.leaveDays');
   const v = [contactId, e.companyId, nationality, t(p.idNumber), t(p.passportNo), dateOrNull(p.dateOfBirth), join, p.contractType === 'limited' ? 'limited' : 'unlimited',
     dateOrNull(p.contractEnd), fromMinor(basic), fromMinor(money(p.housing)), fromMinor(money(p.transport)), fromMinor(money(p.otherAllowance)), iban,
     t(p.bankRouting), t(p.wpsPersonId), t(p.insuranceNo), dateOrNull(p.insuranceRegistered), leaveDays, opening, dateOrNull(p.openingAsOf), fromMinor(money(p.openingEos)),
-    cycleMonths, cycleDays, ticketMonths, fromMinor(ticketAmount)];
+    cycleMonths, cycleDays, ticketMonths, fromMinor(ticketAmount), !!p.ticketFamily];
   await db.query(
     `INSERT INTO employee_profiles (contact_id, company_id, nationality, id_number, passport_no, date_of_birth, join_date, contract_type, contract_end,
        basic, housing, transport, other_allowance, iban, bank_routing, wps_person_id, insurance_no, insurance_registered, annual_leave_days,
-       opening_leave_days, opening_as_of, opening_eos, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+       opening_leave_days, opening_as_of, opening_eos, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount, ticket_family)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
      ON CONFLICT (contact_id) DO UPDATE SET nationality=$3, id_number=$4, passport_no=$5, date_of_birth=$6, join_date=$7, contract_type=$8, contract_end=$9,
        basic=$10, housing=$11, transport=$12, other_allowance=$13, iban=$14, bank_routing=$15, wps_person_id=$16, insurance_no=$17, insurance_registered=$18,
        annual_leave_days=$19, opening_leave_days=$20, opening_as_of=$21, opening_eos=$22,
-       leave_cycle_months=$23, leave_cycle_days=$24, ticket_cycle_months=$25, ticket_amount=$26`, v);
+       leave_cycle_months=$23, leave_cycle_days=$24, ticket_cycle_months=$25, ticket_amount=$26, ticket_family=$27`, v);
+  // the family on the contract: the list sent replaces the list kept (the provision uses their total; it is not a posted record)
+  await db.query('DELETE FROM employee_family_tickets WHERE contact_id = $1', [contactId]);
+  for (const [i, m] of family.entries()) await db.query('INSERT INTO employee_family_tickets (company_id, contact_id, name, relation, ticket_amount, position) VALUES ($1,$2,$3,$4,$5,$6)', [e.companyId, contactId, m.name, m.relation, fromMinor(m.amount), i]);
 }
 
 export async function hrSettings(db: Db, companyId: string) {
@@ -191,7 +209,7 @@ export async function leaveBalances(db: Db, companyId: string, asOf = today()) {
   const out = [];
   for (const e of (await employees(db, companyId)).filter((x) => x.hasProfile && !x.settled)) {
     out.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, perYear: e.annualLeaveDays ?? P.annualLeaveDays(e.country, e.joinDate!, asOf), ...(await leaveBalance(db, e, asOf)),
-      leaveCycleMonths: e.leaveCycleMonths, leaveCycleDays: e.leaveCycleDays, ticketAmount: e.ticketAmount, ticketCycleMonths: e.ticketCycleMonths, ...(await vacationOutlook(db, e, asOf)) });
+      leaveCycleMonths: e.leaveCycleMonths, leaveCycleDays: e.leaveCycleDays, ticketAmount: fromMinor(ticketTotal(e)), ticketCycleMonths: e.ticketCycleMonths, wage: e.wage, ...(await vacationOutlook(db, e, asOf)) });
   }
   return out;
 }
@@ -307,10 +325,23 @@ async function provisionHeld(db: Db, e: Emp): Promise<Minor> {
 // ------------------------------------------------------------------ leave and air-ticket provisions, vacations (0138)
 /** Only people whose contract gives terms have these provisions; with none, nothing is booked and the books already posted do not move. */
 const hasLeaveTerms = (e: Emp) => e.leaveCycleMonths != null && e.leaveCycleDays != null;
-const hasTicketTerms = (e: Emp) => toMinor(e.ticketAmount) > 0n && e.ticketCycleMonths != null;
+/** What one round of tickets is worth under the contract: the employee's, plus the family's when the contract includes them. */
+const ticketTotal = (e: Emp): Minor => toMinor(e.ticketAmount) + (e.ticketFamily ? toMinor(e.familyTickets) : 0n);
+const hasTicketTerms = (e: Emp) => ticketTotal(e) > 0n && e.ticketCycleMonths != null;
 const postedSum = async (db: Db, col: 'leave_accrual' | 'ticket_accrual', contactId: string): Promise<Minor> =>
   toMinor((await db.query(`SELECT coalesce(sum(l.${col}), 0)::text AS v FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id WHERE l.contact_id = $1 AND r.status <> 'draft'`, [contactId])).rows[0].v);
-async function leaveProvisionHeld(db: Db, e: Emp): Promise<Minor> { return postedSum(db, 'leave_accrual', e.id); }
+async function leaveProvisionHeld(db: Db, e: Emp): Promise<Minor> {
+  const used = toMinor((await db.query(`SELECT coalesce(sum(pay_from_provision), 0)::text AS v FROM employee_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
+  return (await postedSum(db, 'leave_accrual', e.id)) - used;
+}
+/** Days of recorded vacation after a date (still to come): their pay has already left the provision, so the balance the provision follows is taken down by them now. */
+async function vacationDaysAfter(db: Db, contactId: string, asOf: string): Promise<number> {
+  return (await db.query(`SELECT coalesce(sum(end_date - greatest(start_date - 1, $2::date)), 0)::int AS d FROM employee_vacations WHERE contact_id = $1 AND end_date > $2::date`, [contactId, asOf])).rows[0].d;
+}
+/** Days of recorded vacation inside a month. The salary for them is not paid in the month: the vacation pay was paid when the vacation was recorded. */
+async function vacationDaysIn(db: Db, contactId: string, from: string, to: string): Promise<number> {
+  return (await db.query(`SELECT coalesce(sum(least(end_date, $3::date) - greatest(start_date, $2::date) + 1), 0)::int AS d FROM employee_vacations WHERE contact_id = $1 AND start_date <= $3::date AND end_date >= $2::date`, [contactId, from, to])).rows[0].d;
+}
 async function ticketProvisionHeld(db: Db, e: Emp): Promise<Minor> {
   const used = toMinor((await db.query(`SELECT coalesce(sum(ticket_from_provision), 0)::text AS v FROM employee_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
   return (await postedSum(db, 'ticket_accrual', e.id)) - used;
@@ -326,11 +357,12 @@ async function provisionAccruals(db: Db, e: Emp, periodEnd: string): Promise<{ l
   let leave = 0n, ticket = 0n;
   if (hasLeaveTerms(e)) {
     const bal = await leaveBalance(db, e, end);
-    leave = LT.leaveTarget(Math.round(bal.balance * 100), toMinor(e.wage)) - await leaveProvisionHeld(db, e);
+    const owed = Math.round(bal.balance * 100) - (await vacationDaysAfter(db, e.id, end)) * 100;
+    leave = LT.leaveTarget(owed, toMinor(e.wage)) - await leaveProvisionHeld(db, e);
   }
   if (hasTicketTerms(e)) {
     const last = await lastVacation(db, e.id);
-    ticket = LT.ticketTarget(toMinor(e.ticketAmount), e.ticketCycleMonths!, last && last.start >= e.joinDate ? last.start : e.joinDate, end) - await ticketProvisionHeld(db, e);
+    ticket = LT.ticketTarget(ticketTotal(e), e.ticketCycleMonths!, last && last.start >= e.joinDate ? last.start : e.joinDate, end) - await ticketProvisionHeld(db, e);
   }
   return { leave, ticket };
 }
@@ -343,38 +375,110 @@ export async function vacationOutlook(db: Db, e: Emp, asOf: string) {
   return { nextDue, dueInDays: P.daysBetween(asOf, nextDue) - 1, lastStart: last?.start ?? null, lastEnd: last?.end ?? null };
 }
 
-export interface VacationInput { contactId?: string; startDate?: string; endDate?: string; ticketCost?: string | null; bankAccountId?: string; ticketDate?: string }
-/** Records a vacation: the annual leave is approved for those days, and the air ticket is posted as an expense using the ticket provision first. */
-export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+export interface VacationInput { contactId?: string; startDate?: string; endDate?: string; ticketCost?: string | null; bankAccountId?: string; ticketDate?: string; note?: string }
+/** The checks a vacation needs, with the days, the air ticket and the vacation pay worked out. Used when it is asked for and again when it is posted. */
+async function prepareVacation(db: Db, companyId: string, x: VacationInput) {
   const e = x.contactId ? await employee(db, x.contactId) : bad('Choose the employee.', 'err.employee');
   if (e.companyId !== companyId) notFound();
   if (!e.hasProfile || !e.joinDate) bad('Enter this person\'s HR details first.', 'err.noProfile');
   if (e.settled) bad('This person\'s final settlement is already done.', 'err.settled');
   const start = dateOrNull(x.startDate) ?? bad('Enter the dates.', 'err.date');
   const end = dateOrNull(x.endDate) ?? bad('Enter the dates.', 'err.date');
-  const cost = x.ticketCost === undefined || x.ticketCost === null || x.ticketCost === '' ? toMinor(e.ticketAmount) : money(x.ticketCost);
+  const days = end < start ? bad('The last day is before the first day.', 'err.leaveDates') : P.daysBetween(start, end);
+  const cost = x.ticketCost === undefined || x.ticketCost === null || x.ticketCost === '' ? ticketTotal(e) : money(x.ticketCost);
   if (cost < 0n) bad('The ticket cannot cost less than nothing.', 'err.amount');
+  const pay = P.leaveDaysPay(e.country, payOf(e), days * 100);
+  return { e, start, end, days, cost, pay };
+}
+
+/** Posts a vacation: the annual leave is approved for those days; the vacation pay (the days at a day's pay of the full wage) is paid now, out of the leave provision first;
+ *  the air ticket (the employee and any family on the contract) is posted as an expense, out of the ticket provision first. The salary stops for the vacation days and
+ *  starts again on the return day: payroll takes those days off the month. This is the last step: people reach it only through the two approvals (decideVacationRequest). */
+export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+  const { e, start, end, days, cost, pay } = await prepareVacation(db, companyId, x);
   const leaveId = await saveLeave(db, companyId, { contactId: e.id, kind: 'annual', startDate: start, endDate: end, approve: true, reason: 'Vacation' });
   const id = randomUUID();
-  let entryId: string | null = null, fromProvision = 0n, bank: string | null = null;
-  if (cost > 0n) {
+  let entryId: string | null = null, payFromProvision = 0n, ticketFromProvision = 0n, bank: string | null = null;
+  if (pay + cost > 0n) {
     bank = await bankAccount(db, companyId, x.bankAccountId);
-    const held = await ticketProvisionHeld(db, e);
-    fromProvision = held > 0n ? (held < cost ? held : cost) : 0n;
+    const heldLeave = await leaveProvisionHeld(db, e), heldTicket = await ticketProvisionHeld(db, e);
+    payFromProvision = heldLeave > 0n ? (heldLeave < pay ? heldLeave : pay) : 0n;
+    ticketFromProvision = heldTicket > 0n ? (heldTicket < cost ? heldTicket : cost) : 0n;
+    const acc = (code: string) => accountByCode(db, companyId, code);
     const lines = [
-      ...(fromProvision > 0n ? [{ accountId: await accountByCode(db, companyId, SYSTEM_ACCOUNTS.ticketProvision), debit: fromMinor(fromProvision) }] : []),
-      ...(cost - fromProvision > 0n ? [{ accountId: await accountByCode(db, companyId, SYSTEM_ACCOUNTS.ticketExpense), costCentreId: e.costCentreId, debit: fromMinor(cost - fromProvision) }] : []),
-      { accountId: bank, credit: fromMinor(cost) },
+      ...(payFromProvision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.leaveProvision), debit: fromMinor(payFromProvision) }] : []),
+      ...(pay - payFromProvision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.leaveExpense), costCentreId: e.costCentreId, debit: fromMinor(pay - payFromProvision) }] : []),
+      ...(ticketFromProvision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.ticketProvision), debit: fromMinor(ticketFromProvision) }] : []),
+      ...(cost - ticketFromProvision > 0n ? [{ accountId: await acc(SYSTEM_ACCOUNTS.ticketExpense), costCentreId: e.costCentreId, debit: fromMinor(cost - ticketFromProvision) }] : []),
+      { accountId: bank, credit: fromMinor(pay + cost) },
     ];
-    entryId = await postEntry(db, { companyId, entryDate: dateOrNull(x.ticketDate) ?? today(), memo: `Air ticket · ${e.name}`, sourceType: 'employee_vacation', sourceId: id, lines });
+    entryId = await postEntry(db, { companyId, entryDate: dateOrNull(x.ticketDate) ?? today(), memo: `Vacation pay and air ticket · ${e.name}`, sourceType: 'employee_vacation', sourceId: id, lines });
   }
-  await db.query(`INSERT INTO employee_vacations (id, company_id, contact_id, leave_id, start_date, end_date, days, ticket_cost, ticket_from_provision, paid_from, entry_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [id, companyId, e.id, leaveId, start, end, P.daysBetween(start, end), fromMinor(cost), fromMinor(fromProvision), bank, entryId]);
+  await db.query(`INSERT INTO employee_vacations (id, company_id, contact_id, leave_id, start_date, end_date, days, ticket_cost, ticket_from_provision, vacation_pay, pay_from_provision, paid_from, entry_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [id, companyId, e.id, leaveId, start, end, days, fromMinor(cost), fromMinor(ticketFromProvision), fromMinor(pay), fromMinor(payFromProvision), bank, entryId]);
   return id;
+}
+
+// ------------------------------------------------------------------ vacation requests: HR asks, finance approves for posting, the owner approves the vacation (0140)
+/** Which step of the vacation approval the signed-in person is (their job title says), and whether they can ask for a vacation. */
+export async function vacationAccess(db: Db, companyId: string) {
+  const step = (await db.query('SELECT app_vacation_step($1) AS step', [companyId])).rows[0]?.step as 'finance' | 'owner' | null | undefined;
+  const role = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
+  const hrm = role ? accessTo(role.permissions, 'HRM') : 'edit';
+  return { step: step ?? null, mayRequest: hrm === 'edit', maySee: hrm !== 'none' || !!step };
+}
+
+export async function requestVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
+  const { e, start, end, days, cost } = await prepareVacation(db, companyId, x);
+  const bank = await bankAccount(db, companyId, x.bankAccountId);
+  const note = typeof x.note === 'string' && x.note.trim() ? x.note.trim().slice(0, 300) : null;
+  return (await db.query(`INSERT INTO vacation_requests (company_id, contact_id, start_date, end_date, days, ticket_cost, paid_from, pay_date, note, requested_by)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,app_user_id()) RETURNING id`, [companyId, e.id, start, end, days, fromMinor(cost), bank, dateOrNull(x.ticketDate) ?? today(), note])).rows[0].id;
+}
+
+export async function listVacationRequests(db: Db, companyId: string) {
+  const a = await vacationAccess(db, companyId);
+  if (!a.maySee) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
+  const rows = (await db.query(`SELECT r.id, r.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", r.start_date::text AS "startDate", r.end_date::text AS "endDate", r.days,
+      r.ticket_cost::text AS "ticketCost", r.paid_from AS "paidFrom", r.pay_date::text AS "payDate", r.note, r.status, r.reason,
+      r.requested_by = app_user_id() AS "mine", r.finance_by = app_user_id() AS "financeIsMe", r.vacation_id AS "vacationId",
+      r.requested_at::text AS "requestedAt", r.finance_at::text AS "financeAt", r.owner_at::text AS "ownerAt", r.rejected_at::text AS "rejectedAt",
+      (SELECT u.full_name FROM users u WHERE u.id = r.requested_by) AS "requestedByName", (SELECT u.full_name FROM users u WHERE u.id = r.finance_by) AS "financeByName",
+      (SELECT u.full_name FROM users u WHERE u.id = r.owner_by) AS "ownerByName", (SELECT u.full_name FROM users u WHERE u.id = r.rejected_by) AS "rejectedByName"
+    FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows as Record<string, unknown>[];
+  const out = [];
+  for (const r of rows) {
+    const open = r.status === 'requested' || r.status === 'finance_approved';
+    let vacationPay: string | null = null;
+    if (open) { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
+    const canDecide = open && ((r.status === 'requested' && a.step === 'finance' && !r.mine) || (r.status === 'finance_approved' && a.step === 'owner' && !r.mine && !r.financeIsMe));
+    out.push({ ...r, vacationPay, canDecide, canCancel: open && !!r.mine });
+  }
+  return { step: a.step, mayRequest: a.mayRequest, requests: out };
+}
+
+/** One decision on a request. 'approve' is the person's own step: finance approves it for posting; the owner approves the vacation, and only then is it posted. */
+export async function decideVacationRequest(db: Db, id: string, action: string, reason?: string): Promise<void> {
+  const r = (await db.query(`SELECT *, start_date::text AS start_text, end_date::text AS end_text, pay_date::text AS pay_text, ticket_cost::text AS cost_text
+    FROM vacation_requests WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+  if (!r) notFound();
+  if (!['approve', 'reject', 'cancel'].includes(action)) bad('Choose approve, reject or cancel.', 'err.vacationAction');
+  const why = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+  if (action === 'reject' && !why) bad('Say why it is rejected.', 'err.vacationReason');
+  if (r.status === 'approved' || r.status === 'rejected' || r.status === 'cancelled') bad('This vacation request is closed.', 'err.vacationClosed');
+  if (action === 'cancel') { await db.query(`UPDATE vacation_requests SET status = 'cancelled' WHERE id = $1`, [id]); return; }
+  if (action === 'reject') { await db.query(`UPDATE vacation_requests SET status = 'rejected', reason = $2 WHERE id = $1`, [id, why]); return; }
+  if (r.status === 'requested') { await db.query(`UPDATE vacation_requests SET status = 'finance_approved' WHERE id = $1`, [id]); return; }
+  // The owner's approval: check the person first (the database checks again), then post the vacation and close the request in the same transaction.
+  const who = (await db.query('SELECT app_vacation_step($1) AS s, app_user_id() AS me', [r.company_id])).rows[0];
+  if (who.s !== 'owner') throw new HttpError(403, 'Only the owner step approves the vacation.', 'err.vacationStep');
+  if (who.me === r.requested_by || who.me === r.finance_by) throw new HttpError(403, 'The owner approval is by a different person from the one who asked and the one who approved it for posting.', 'err.vacationSamePerson');
+  const vacationId = await recordVacation(db, r.company_id, { contactId: r.contact_id, startDate: r.start_text, endDate: r.end_text, ticketCost: r.cost_text, bankAccountId: r.paid_from, ticketDate: r.pay_text });
+  await db.query(`UPDATE vacation_requests SET status = 'approved', vacation_id = $2 WHERE id = $1`, [id, vacationId]);
 }
 export async function listVacations(db: Db, companyId: string) {
   return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,
-      v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId"
+      v.vacation_pay::text AS "vacationPay", v.pay_from_provision::text AS "payFromProvision", v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId"
     FROM employee_vacations v JOIN contacts c ON c.id = v.contact_id WHERE v.company_id = $1 ORDER BY v.start_date DESC`, [companyId])).rows;
 }
 
@@ -458,7 +562,7 @@ const LINE_COLS = `l.id, l.contact_id AS "contactId", c.name, c.name_ar AS "name
   l.unpaid_days AS "unpaidDays", l.absent_days AS "absentDays", l.sick_unpaid AS "sickUnpaid", l.overtime_hours::text AS "overtimeHours", l.loan_id AS "loanId", l.note,
   l.basic::text, l.housing::text, l.transport::text, l.other_allowance::text AS "otherAllowance", l.overtime::text, l.bonus::text, l.gross::text, l.absence::text, l.sick::text,
   l.insurance_employee::text AS "insuranceEmployee", l.insurance_employer::text AS "insuranceEmployer", l.loan::text, l.advance::text, l.other_deductions::text AS "otherDeductions",
-  l.net::text, l.eos_accrual::text AS "eosAccrual", l.leave_accrual::text AS "leaveAccrual", l.ticket_accrual::text AS "ticketAccrual"`;
+  l.net::text, l.eos_accrual::text AS "eosAccrual", l.leave_accrual::text AS "leaveAccrual", l.ticket_accrual::text AS "ticketAccrual", l.vacation_days AS "vacationDays"`;
 const RUN_COLS = `r.id, r.period_end::text AS "periodEnd", r.status, r.total_gross::text AS "totalGross", r.total_net::text AS "totalNet", r.total_employer::text AS "totalEmployer",
   r.entry_id AS "entryId", r.payment_entry_id AS "paymentEntryId", r.paid_on::text AS "paidOn", person_name(r.created_by) AS "createdBy", person_name(r.posted_by) AS "postedBy",
   (SELECT count(*) FROM payroll_lines l WHERE l.run_id = r.id)::int AS people`;
@@ -487,13 +591,14 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   const adj = toMinor((await db.query(`SELECT coalesce(sum(amount), 0)::text AS a FROM manpower_payroll_adjustments
     WHERE contact_id = $1 AND applied_run_id IS NULL AND month < $2::date AND (draft_run_id IS NULL OR draft_run_id = $3)`, [e.id, from, runId])).rows[0].a);
   const unpaid = await leaveDaysIn(db, e.id, 'unpaid', from, periodEnd);
+  const vacation = await vacationDaysIn(db, e.id, from, periodEnd);          // paid when the vacation was recorded, so not paid again in the salary
   const sickNow = await leaveDaysIn(db, e.id, 'sick', from, periodEnd);
   const yearAgo = addDays(from, -365);
   const sickBefore = await leaveDaysIn(db, e.id, 'sick', yearAgo, prevDay(from));
   const loan = e.settled ? null : await openLoan(db, e.id);
   const pay = payOf(e);
   const base: P.PayLineInput = { country: e.country, national: e.national, registeredOn: e.insuranceRegistered, pay, periodEnd, joinDate: e.joinDate!, endDate: e.leavingDate,
-    unpaidLeaveDays: unpaid, absentDays: (att?.absent_days ?? 0) + mp.days, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow),
+    unpaidLeaveDays: unpaid + vacation, absentDays: (att?.absent_days ?? 0) + mp.days, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow),
     overtimeHundredths: P.hoursToHundredths(att?.ot ?? '0') + P.hoursToHundredths(mp.ot), bonus: kept.bonus + (adj > 0n ? adj : 0n), otherDeductions: kept.otherDeductions + (adj < 0n ? -adj : 0n), loanDeduction: 0n };
   const before = P.payLine(base);
   const loanDeduction = loan ? [loan.installment, loan.balance, before.net > 0n ? before.net : 0n].reduce((a, b) => (a < b ? a : b)) : 0n;
@@ -509,7 +614,7 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   }
   const prov = await provisionAccruals(db, e, periodEnd);                    // leave and air ticket: booked by payroll, never on the payslip
   return { l, advance, netFinal: l.net - advance, loanId: loanDeduction > 0n ? loan!.id : null, unpaid, absent: base.absentDays, sickUnpaid: base.sickUnpaidHundredths, ot: (base.overtimeHundredths / 100).toFixed(2), eos,
-    leaveAcc: prov.leave, ticketAcc: prov.ticket, ...kept };
+    leaveAcc: prov.leave, ticketAcc: prov.ticket, vacation, ...kept };
 }
 
 /** What the manpower adjustments already counted in this draft added to a person's bonus or took off (so a recalculation never counts them twice). */
@@ -531,10 +636,10 @@ async function writeLines(db: Db, runId: string, companyId: string, periodEnd: s
     const l = c.l;
     await db.query(`INSERT INTO payroll_lines (company_id, run_id, contact_id, cost_centre_id, unpaid_days, absent_days, sick_unpaid, overtime_hours, loan_id, note,
         basic, housing, transport, other_allowance, overtime, bonus, gross, absence, sick, insurance_employee, insurance_employer, loan, advance, other_deductions, net, eos_accrual,
-        leave_accrual, ticket_accrual)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+        leave_accrual, ticket_accrual, vacation_days)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
       [companyId, runId, e.id, e.costCentreId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross,
-        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor)]);
+        l.absence, l.sick, l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor), c.vacation]);
   }
 }
 
@@ -560,9 +665,9 @@ export async function updateLine(db: Db, lineId: string, x: { bonus?: string; ot
   const l = c.l;
   await db.query(`UPDATE payroll_lines SET unpaid_days=$2, absent_days=$3, sick_unpaid=$4, overtime_hours=$5, loan_id=$6, note=$7, basic=$8, housing=$9, transport=$10,
       other_allowance=$11, overtime=$12, bonus=$13, gross=$14, absence=$15, sick=$16, insurance_employee=$17, insurance_employer=$18, loan=$19, advance=$20, other_deductions=$21, net=$22, eos_accrual=$23,
-      leave_accrual=$24, ticket_accrual=$25
+      leave_accrual=$24, ticket_accrual=$25, vacation_days=$26
     WHERE id = $1`, [lineId, c.unpaid, c.absent, c.sickUnpaid, c.ot, c.loanId, c.note, ...[l.basic, l.housing, l.transport, l.other, l.overtime, l.bonus, l.gross, l.absence, l.sick,
-      l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor)]);
+      l.insuranceEmployee, l.insuranceEmployer, l.loan, c.advance, l.otherDeductions, c.netFinal, c.eos, c.leaveAcc, c.ticketAcc].map(fromMinor), c.vacation]);
 }
 
 export async function deleteDraft(db: Db, id: string) {

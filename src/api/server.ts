@@ -214,10 +214,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
               (SELECT r.id FROM journal_entries r WHERE r.reverses_entry_id = e.id) AS "reversedById",
               (SELECT json_agg(json_build_object(
                   'id', l.id, 'accountCode', a.code, 'accountName', a.name, 'accountNameAr', a.name_ar,
-                  'costCentre', cc.name, 'costCentreAr', cc.name_ar,
+                  'costCentre', cc.name, 'costCentreAr', cc.name_ar, 'contact', ct.name, 'contactAr', ct.name_ar,
                   'debit', l.debit::text, 'credit', l.credit::text, 'currency', a.currency, 'fxAmount', l.fx_amount::text, 'fxRate', l.fx_rate::text) ORDER BY l.debit DESC, a.code)
                FROM journal_lines l JOIN accounts a ON a.id = l.account_id
                LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
+               LEFT JOIN contacts ct ON ct.id = l.contact_id
                WHERE l.entry_id = e.id) AS lines
        FROM journal_entries e
        LEFT JOIN users u ON u.id = e.created_by
@@ -241,6 +242,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       lines: Array.isArray(body.lines) ? body.lines.map((l) => ({
         accountId: uuidParam(String(l.accountId ?? '')),
         costCentreId: l.costCentreId ? uuidParam(String(l.costCentreId)) : null,
+        contactId: l.contactId ? uuidParam(String(l.contactId)) : null,
         debit: l.debit ? String(l.debit) : undefined,
         credit: l.credit ? String(l.credit) : undefined,
         fxAmount: l.fxAmount ? String(l.fxAmount) : null,

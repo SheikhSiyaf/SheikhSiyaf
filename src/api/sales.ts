@@ -38,6 +38,12 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
     return { id: await S.saveContact(db, c.companyId, req.body ?? {}, c.id) };
   }));
 
+  app.post<{ Params: P; Body: { amount?: string; date?: string; dueDate?: string; number?: string } }>('/api/contacts/:id/opening-balance', async (req) => as(req, async (db) => {
+    const c = await S.getContact(db, uuidParam(req.params.id));
+    const b = req.body ?? {};
+    return { id: await S.addContactOpeningBalance(db, c.companyId, c.id, { amount: String(b.amount ?? ''), date: String(b.date ?? ''), dueDate: b.dueDate ? String(b.dueDate) : undefined, number: b.number ? String(b.number) : undefined }) };
+  }));
+
   // ---------------------------------------------------------------- documents
   app.get<{ Params: P; Querystring: { type?: string; status?: string; q?: string; contactId?: string } }>('/api/companies/:id/documents', async (req) =>
     inCompany(req, req.params.id, (db, c) => S.listDocuments(db, c, docType(req.query.type), {

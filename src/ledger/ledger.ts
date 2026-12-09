@@ -7,6 +7,8 @@ import { parseRate, toBase } from '../books/fx.js';
 export interface LineInput {
   accountId: string;
   costCentreId?: string | null;
+  /** A customer, supplier or employee this line is for. The line must be on that person's control account (checked in the database). */
+  contactId?: string | null;
   debit?: string;   // decimal string, e.g. "100.00"
   credit?: string;
   /** On an account kept in another currency: the foreign amount and the rate (debit or credit = amount x rate). */
@@ -57,8 +59,8 @@ export async function postEntry(db: Db, input: EntryInput): Promise<string> {
   const id = rows[0]!.id;
   for (const l of input.lines) {
     await db.query(
-      `INSERT INTO journal_lines (entry_id, account_id, cost_centre_id, debit, credit, fx_amount, fx_rate) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, l.accountId, l.costCentreId ?? null, l.debit ?? '0', l.credit ?? '0', l.fxAmount || null, l.fxRate || null],
+      `INSERT INTO journal_lines (entry_id, account_id, cost_centre_id, debit, credit, fx_amount, fx_rate, contact_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [id, l.accountId, l.costCentreId ?? null, l.debit ?? '0', l.credit ?? '0', l.fxAmount || null, l.fxRate || null, l.contactId ?? null],
     );
   }
   return id;

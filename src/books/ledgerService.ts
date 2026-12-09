@@ -69,7 +69,7 @@ export async function contactLedger(db: Db, companyId: string, contactId: string
   const code = c.isEmployee ? SYSTEM_ACCOUNTS.claimsPayable : c.isCustomer ? SYSTEM_ACCOUNTS.receivables : SYSTEM_ACCOUNTS.payables;
   const control = (await db.query('SELECT id FROM accounts WHERE company_id = $1 AND code = $2', [companyId, code])).rows[0] ?? bad(`No account ${code}.`, 'err.chart');
   const sign: 1n | -1n = c.isCustomer && !c.isEmployee ? 1n : -1n;
-  const sourceFilter = `(e.source_id IN (SELECT id FROM documents WHERE contact_id = $2) OR e.source_id IN (SELECT id FROM payments WHERE contact_id = $2))`;
+  const sourceFilter = `(e.source_id IN (SELECT id FROM documents WHERE contact_id = $2) OR e.source_id IN (SELECT id FROM payments WHERE contact_id = $2) OR l.contact_id = $2)`;
   const open = (await db.query(
     `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
      WHERE l.account_id = $1 AND ${sourceFilter} AND e.entry_date < $3`, [control.id, contactId, from])).rows[0].v;
@@ -93,7 +93,7 @@ export async function contactBalances(db: Db, companyId: string, role: 'customer
        (${sign}coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
           JOIN accounts a ON a.id = l.account_id AND a.code = $3
         WHERE e.company_id = $1 AND e.entry_date <= $2
-          AND (e.source_id IN (SELECT id FROM documents WHERE contact_id = c.id) OR e.source_id IN (SELECT id FROM payments WHERE contact_id = c.id))), 0))::numeric(18,2)::text AS balance
+          AND (e.source_id IN (SELECT id FROM documents WHERE contact_id = c.id) OR e.source_id IN (SELECT id FROM payments WHERE contact_id = c.id) OR l.contact_id = c.id)), 0))::numeric(18,2)::text AS balance
      FROM contacts c WHERE c.company_id = $1 AND c.${flag} ORDER BY c.status, c.name`, [companyId, asOf, code]);
   return rows;
 }

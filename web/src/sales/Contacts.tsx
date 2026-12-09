@@ -7,6 +7,7 @@ import { useI18n, useLocalName } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
 import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
+import { today } from '../router.ts';
 import { StateBadge, moduleOfSide, useGo, type Contact, type DocRow, type PaymentRow, type Side } from './common.tsx';
 
 // Where a customer or supplier is based (they may be abroad). Saudi Arabia first, the rest by name. The UAE and Oman are not offered (the product is Saudi only).
@@ -67,6 +68,44 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
 }
 
 type Form = Record<string, string | boolean>;
+
+/** The opening balance of one customer or supplier: what they owed us (or we owed them) on a date, as one opening invoice or bill. */
+function OpeningBalance({ contactId, side, onAdded }: { contactId: string; side: Side; onAdded: () => void }) {
+  const { t, has } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState('');
+  const [number, setNumber] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
+  const ready = /^\d+([.,]\d{1,2})?$/.test(amount.replace(/,/g, '')) && toMinor(amount.replace(/,/g, '')) > 0n && /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const save = async () => {
+    setBusy(true); setMsg({});
+    try {
+      await api(`/api/contacts/${contactId}/opening-balance`, { body: { amount: amount.replace(/,/g, ''), date, number: number.trim() || undefined } });
+      setMsg({ ok: t('ob.added') }); setOpen(false); setAmount(''); setDate(''); setNumber(''); onAdded();
+    } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card" id="opening-balance">
+      <h2>{t('ob.title')}</h2>
+      <div className="mut small" style={{ marginBottom: 8 }}>{t(side === 'sales' ? 'ob.hintSales' : 'ob.hintPurchases')}</div>
+      {msg.ok && <div className="notice good" role="status">{msg.ok}</div>}
+      {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
+      {!open ? <button className="b" id="ob-open" onClick={() => setOpen(true)}>{t('ob.add')}</button> : (
+        <div className="grid2">
+          <label className="f">{t('ob.amount')}<input id="ob-amount" inputMode="decimal" className="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+          <label className="f">{t('ob.date')}<input id="ob-date" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></label>
+          <label className="f">{t('ob.number')}<input id="ob-number" className="ltr" maxLength={60} value={number} onChange={(e) => setNumber(e.target.value)} /></label>
+          <div className="actions" style={{ alignItems: 'end' }}>
+            <button className="b p" id="ob-save" disabled={busy || !ready} onClick={() => void save()}>{t('ob.save')}</button>
+            <button className="b" onClick={() => setOpen(false)}>{t('cancel')}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Side; id: string }) {
   const { t, lang, has } = useI18n();
@@ -186,6 +225,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
           {!readOnly && <button className="b p" type="submit" disabled={busy || (!isNew && !f)}>{isNew ? t('contact.create') : t('admin.saveDetails')}</button>}
         </fieldset>
       </form>
+      {!isNew && !readOnly && <OpeningBalance contactId={id} side={side} onAdded={() => { docs.reload(); c.reload(); }} />}
       {!isNew && (
         <>
           <div className="card">

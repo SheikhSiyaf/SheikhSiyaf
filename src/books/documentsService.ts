@@ -768,6 +768,18 @@ export async function addOpeningDocument(db: Db, companyId: string, o: OpeningDo
   return id;
 }
 
+/** The opening balance of one customer or supplier, entered on the person: what they owed us (or we owed them) on the date, as one
+ *  opening invoice or bill. It ages, shows on statements and is settled by payments like any other, and it posts against 3000. */
+export async function addContactOpeningBalance(db: Db, companyId: string, contactId: string, o: { amount?: string; date?: string; dueDate?: string; number?: string }): Promise<string> {
+  const c = await getContact(db, contactId);
+  if (c.companyId !== companyId) notFound();
+  if (c.isEmployee) bad('Opening balances are for customers and suppliers.', 'err.openingContact');
+  const type = c.isCustomer ? 'invoice' : c.isSupplier ? 'bill' : bad('Opening balances are for customers and suppliers.', 'err.openingContact');
+  const date = o.date ?? '';
+  const number = String(o.number ?? '').trim() || `OB-${date.replace(/-/g, '')}-${contactId.slice(0, 4).toUpperCase()}`;
+  return addOpeningDocument(db, companyId, { type, contactId, number, issueDate: date, dueDate: o.dueDate || undefined, amount: String(o.amount ?? '') });
+}
+
 // ------------------------------------------------------------------ past documents from the old books (0120)
 export interface HistoryDocInput {
   type: 'invoice' | 'credit_note' | 'bill' | 'supplier_credit' | 'expense';

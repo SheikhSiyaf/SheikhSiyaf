@@ -10,8 +10,9 @@ import { YearEnd } from './YearEnd.tsx';
 import { parseRate, rateText, toBase } from '../../../src/books/fx.ts';
 
 /** On an account kept in another currency, debit and credit hold the foreign amount, and `rate` turns it into the company's currency. */
-interface Line { accountId: string; costCentreId: string; debit: string; credit: string; rate: string; rateNote: string }
-const blank = (): Line => ({ accountId: '', costCentreId: '', debit: '', credit: '', rate: '', rateNote: '' });
+interface Line { accountId: string; contactId: string; costCentreId: string; debit: string; credit: string; rate: string; rateNote: string }
+interface Person { id: string; name: string; nameAr: string | null }
+const blank = (): Line => ({ accountId: '', contactId: '', costCentreId: '', debit: '', credit: '', rate: '', rateNote: '' });
 const rateOk = (r: string) => { try { parseRate(r.trim()); return true; } catch { return false; } };
 /** The company-currency amount of a foreign amount at a rate, or null while either is not valid. */
 const inBase = (amount: string, rate: string): bigint | null => (isAmount(amount) && rateOk(rate) ? toBase(toMinor(normalise(amount)), parseRate(rate.trim())) : null);
@@ -69,8 +70,26 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
       set(i, r.rate ? { rate: r.rate.rate, rateNote: t('fx.rateFrom', { date: r.rate.rateDate, source: r.rate.source === 'company' ? t('fx.ownRate') : r.rate.source }) } : { rate: '', rateNote: t('fx.noRateYet') });
     } catch { /* typed by hand */ }
   };
-  const pickAccount = (i: number, accountId: string) => {
-    set(i, { accountId, rate: '', rateNote: '' });
+  // Every account, and every customer, supplier and employee by name. A person posts to their own control account and carries the person.
+  const customers = useApi<Person[]>(`/api/companies/${books.company.id}/contacts?role=customer`);
+  const suppliers = useApi<Person[]>(`/api/companies/${books.company.id}/contacts?role=supplier`);
+  const employees = useApi<Person[]>(`/api/companies/${books.company.id}/contacts?role=employee`);
+  const control = (code: string) => books.accounts.find((a) => a.code === code);
+  const groups = [
+    { key: 'customers', label: t('journal.customers'), code: '1100', people: customers.data ?? [] },
+    { key: 'suppliers', label: t('journal.suppliers'), code: '2000', people: suppliers.data ?? [] },
+    { key: 'employees', label: t('journal.employees'), code: '2200', people: employees.data ?? [] },
+  ].filter((g) => control(g.code) && g.people.length);
+  const pickValue = (l: Line) => (l.contactId ? `c:${l.contactId}` : l.accountId);
+  const pickAccount = (i: number, picked: string) => {
+    if (picked.startsWith('c:')) {
+      const id = picked.slice(2);
+      const g = groups.find((x) => x.people.some((p) => p.id === id));
+      const acc = g && control(g.code);
+      if (acc) { set(i, { accountId: acc.id, contactId: id, rate: '', rateNote: '' }); return; }
+    }
+    const accountId = picked;
+    set(i, { accountId, contactId: '', rate: '', rateNote: '' });
     if (currencyOf(accountId)) void fetchRate(i, accountId, date);
   };
   const changeDate = (d: string) => { setDate(d); lines.forEach((l, i) => { if (currencyOf(l.accountId)) void fetchRate(i, l.accountId, d); }); };
@@ -108,11 +127,11 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
         body: {
           entryDate: date, memo,
           lines: lines.filter((l) => l.accountId && (l.debit || l.credit)).map((l) => currencyOf(l.accountId) ? ({
-            accountId: l.accountId, costCentreId: l.costCentreId || null,
+            accountId: l.accountId, contactId: l.contactId || null, costCentreId: l.costCentreId || null,
             debit: l.debit ? fromMinor(inBase(l.debit, l.rate)!) : undefined, credit: l.credit ? fromMinor(inBase(l.credit, l.rate)!) : undefined,
             fxAmount: normalise(l.debit || l.credit), fxRate: rateText(parseRate(l.rate.trim())),
           }) : ({
-            accountId: l.accountId, costCentreId: l.costCentreId || null,
+            accountId: l.accountId, contactId: l.contactId || null, costCentreId: l.costCentreId || null,
             debit: l.debit ? normalise(l.debit) : undefined, credit: l.credit ? normalise(l.credit) : undefined,
           })),
         },
@@ -145,9 +164,16 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
               return (<Fragment key={i}>
                 <tr>
                   <td style={{ minWidth: 200 }}>
-                    <select value={l.accountId} onChange={(e) => pickAccount(i, e.target.value)} aria-label={t('journal.account')}>
+                    <select value={pickValue(l)} onChange={(e) => pickAccount(i, e.target.value)} aria-label={t('journal.account')}>
                       <option value="">{t('journal.chooseAccount')}</option>
-                      {books.accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}{a.currency ? ` (${a.currency})` : ''}{a.costCentreRequired ? ' *' : ''}</option>)}
+                      <optgroup label={t('journal.accounts')}>
+                        {books.accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}{a.currency ? ` (${a.currency})` : ''}{a.costCentreRequired ? ' *' : ''}</option>)}
+                      </optgroup>
+                      {groups.map((g) => (
+                        <optgroup key={g.key} label={g.label}>
+                          {g.people.map((p) => <option key={p.id} value={`c:${p.id}`}>{local(p.name, p.nameAr)}</option>)}
+                        </optgroup>
+                      ))}
                     </select>
                   </td>
                   <td style={{ minWidth: 150 }}>
@@ -241,7 +267,7 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
           <tbody>
             {entry.lines.map((l) => (
               <tr key={l.id}>
-                <td>{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.costCentre && <span className="mut small"> · {local(l.costCentre, l.costCentreAr)}</span>}
+                <td>{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.contact && <b> · {local(l.contact, l.contactAr ?? null)}</b>}{l.costCentre && <span className="mut small"> · {local(l.costCentre, l.costCentreAr)}</span>}
                   {l.currency && l.fxAmount && toMinor(l.fxAmount) !== 0n && <div className="small mut ltr">{l.currency} {fmt(l.fxAmount)} @ {l.fxRate}</div>}</td>
                 <td className="num ltr" style={{ width: '18%' }}>{toMinor(l.debit) ? fmt(l.debit) : ''}</td>
                 <td className="num ltr" style={{ width: '18%' }}>{toMinor(l.credit) ? fmt(l.credit) : ''}</td>

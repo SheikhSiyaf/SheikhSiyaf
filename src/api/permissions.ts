@@ -52,6 +52,11 @@ const RULES: Rule[] = [
     const b = body(req);
     return { companyId: m[1]!, modules: b.isEmployee ? ['HRM', 'Expenses'] : [...(b.isCustomer ? ['Sales', 'Restaurant'] : []), ...(b.isSupplier ? ['Purchases', 'Expenses'] : [])] };
   }],
+  // An opening balance is posted work (it goes through the books), so it needs the same right as the person's own side: Sales for a customer, Purchases for a supplier.
+  ['POST', new RegExp(`^/api/contacts/${UUID}/opening-balance$`), async (db, m) => {
+    const r = (await db.query('SELECT company_id, is_customer, is_supplier FROM contacts WHERE id = $1 AND NOT is_employee', [m[1]])).rows[0];
+    return r ? { companyId: r.company_id, modules: [...(r.is_customer ? ['Sales'] : []), ...(r.is_supplier ? ['Purchases'] : [])] } : null;
+  }],
   ['POST', new RegExp(`^/api/contacts/${UUID}$`), async (db, m) => {
     const r = (await db.query('SELECT company_id, is_customer, is_supplier, is_employee FROM contacts WHERE id = $1', [m[1]])).rows[0];
     return r ? { companyId: r.company_id, modules: r.is_employee ? ['HRM', 'Expenses'] : [...(r.is_customer ? ['Sales'] : []), ...(r.is_supplier ? ['Purchases'] : [])] } : null;

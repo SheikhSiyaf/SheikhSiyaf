@@ -1139,3 +1139,12 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New functions `vacation_candidates`, `vacation_step_people` (definer rights, to read people the caller cannot read directly) | Names and email addresses for the step people |
 | `app_vacation_step()` and the `vacationApproval` job-title limit (0140) are removed; the default roles no longer carry it | Replaced by the steps above |
 | No change to journal entries or the audit trigger | |
+
+## 0145 journal_line_contact
+
+| Change | Why |
+|---|---|
+| `journal_lines.contact_id` (optional, indexed): a manual line can name a customer, supplier or employee | The journal can post to a person by name; their ledger and balance include the line. Existing lines have no person and are not changed |
+| Trigger `journal_lines_contact_check`: the person must belong to the entry's company and the line must be on their control account (customer 1100, supplier 2000, employee 2200) | A person's line can never sit on the wrong account or in another company |
+| `reverse_entry` copies the person to each reversing line | A reversal puts the person's balance back |
+| No change to the audit trigger; posted lines remain unchangeable | |

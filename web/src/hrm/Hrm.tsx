@@ -17,6 +17,7 @@ import { MpOutputsLive } from '../manpower/ManpowerDemoPages.tsx';
 export interface HrEmp {
   id: string; name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; status: string; costCentreId: string | null; hasProfile: boolean;
   leaveCycleMonths?: number | null; leaveCycleDays?: number | null; ticketCycleMonths?: number | null; ticketAmount?: string;
+  ticketFamily?: boolean; familyTickets?: string; family?: { name: string; relation: string; ticketAmount: string }[];
   nationality: string | null; national: boolean; idNumber: string | null; passportNo: string | null; dateOfBirth: string | null; joinDate: string | null; contractType: string | null;
   contractEnd: string | null; basic: string; housing: string; transport: string; otherAllowance: string; wage: string; iban: string | null; bankRouting: string | null;
   wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null;
@@ -178,7 +179,7 @@ export function Attendance({ books }: { books: CompanyBooks }) {
 // ------------------------------------------------------------------ leave
 interface LeaveRow { id: string; contactId: string; name: string; nameAr: string | null; kind: string; startDate: string; endDate: string; days: number; reason: string | null; status: string; createdBy: string | null; decidedBy: string | null }
 interface Balance { contactId: string; name: string; nameAr: string | null; employeeNo: string | null; perYear: number; earned: number; opening: number; taken: number; balance: number;
-  leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketAmount: string; ticketCycleMonths: number | null; nextDue: string | null; dueInDays: number | null; lastStart: string | null; lastEnd: string | null }
+  leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketAmount: string; ticketCycleMonths: number | null; nextDue: string | null; dueInDays: number | null; lastStart: string | null; lastEnd: string | null; wage: string }
 interface VacationForm { contactId: string; startDate: string; endDate: string; ticketCost: string; bankAccountId: string; ticketDate: string }
 const addDaysIso = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const KINDS = ['annual', 'sick', 'unpaid', 'other_paid'] as const;
@@ -244,6 +245,11 @@ export function Leave({ books }: { books: CompanyBooks }) {
         <form className="card inset" onSubmit={saveVacation}>
           <h2>{t('hr.vacationNew')}</h2>
           <div className="small mut" style={{ marginBottom: 8 }}>{t('hr.vacationHint')}</div>
+          {(() => {
+            const b = bal.data?.find((x) => x.contactId === vac.contactId);
+            const days = vac.endDate >= vac.startDate ? Math.round((Date.parse(vac.endDate) - Date.parse(vac.startDate)) / 86_400_000) + 1 : 0;
+            return b && days > 0 ? <div className="notice" id="vac-pay-note">{t('hr.vacationPayNote', { days: String(days), amount: fmt(fromMinor((toMinor(b.wage) * BigInt(days) * 2n + 30n) / 60n)) })}</div> : null;
+          })()}
           <div className="row">
             <label className="f">{t('hr.employee')}<select id="vac-emp" value={vac.contactId} onChange={(e) => setVac({ ...vac, contactId: e.target.value })}>
               {people.map((p) => <option key={p.id} value={p.id}>{local(p.name, p.nameAr)}</option>)}</select></label>

@@ -1108,3 +1108,11 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `employee_vacations` (company_id, RLS on, insert only, audited): the vacation, its approved annual leave, the air ticket cost, how much came from the provision, and the journal entry | The vacation process. A recorded vacation is never changed or deleted. |
 | `employee_link_peek` also returns the contract leave terms | The employee's own page shows the same leave balance as HR. |
 | No change to row-level security on any existing table, journal entries or the audit trigger | |
+
+## 0139 hr_vacation_pay_family_tickets
+| Change | Why |
+|---|---|
+| `employee_vacations.vacation_pay`, `pay_from_provision` (pay is days x a day's pay; the part that came from the leave provision never exceeds it); the entry check now says an entry exists exactly when something was paid | A recorded vacation pays the vacation pay at the start, out of the leave provision first. |
+| `payroll_lines.vacation_days` (informational) | Payroll takes the vacation days off the month's salary (through `absence`) so the salary starts again on the return day; the days are shown on the payslip. |
+| `employee_profiles.ticket_family` and new table `employee_family_tickets` (company_id, employee, name, relationship, ticket value, order; RLS on, audited, rows replaced when the contract is saved) | The air ticket can include family members; the ticket provision uses the employee's ticket plus the family's. |
+| No change to row-level security on any existing table, journal entries or the audit trigger | |

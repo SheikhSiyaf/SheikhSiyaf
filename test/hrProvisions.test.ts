@@ -86,12 +86,14 @@ describe('vacation: leave, ticket from the provision, the next date', () => {
     await expect(as(f.staff, (db) => H.recordVacation(db, f.a.id, { contactId: ali, startDate: '2025-05-04', endDate: '2025-05-18', ticketCost: '2800.00' }))).rejects.toThrow(/bank or cash/);
     expect(await as(f.staff, (db) => H.listLeave(db, f.a.id)).then((r) => r.filter((x) => x.contactId === ali))).toHaveLength(0);   // nothing was left half done
   });
-  it('records the vacation: 2,666.67 comes from the provision, the rest is expense, the bank pays 2,800', async () => {
+  it('records the vacation: 6,000 vacation pay and 2,800 ticket are paid, from the provisions first', async () => {
     const id = await as(f.staff, (db) => H.recordVacation(db, f.a.id, { contactId: ali, startDate: '2025-05-04', endDate: '2025-05-18', ticketCost: '2800.00', bankAccountId: f.a.cash, ticketDate: '2025-05-02' }));
     const v = (await as(f.staff, (db) => H.listVacations(db, f.a.id))).find((x) => x.id === id)!;
-    expect(v).toMatchObject({ days: 15, ticketCost: '2800.00', ticketFromProvision: '2666.67' });
+    expect(v).toMatchObject({ days: 15, vacationPay: '6000.00', payFromProvision: '6000.00', ticketCost: '2800.00', ticketFromProvision: '2666.67' });   // 15 days x (12,000 / 30)
+    expect(await balance('2240')).toBe('-10000.00');                         // 16,000 set aside, 6,000 paid out of it
     expect(await balance('2245')).toBe('0.00');
     expect(await balance('5226')).toBe('2800.00');
+    expect(await balance('1000')).toBe('-8800.00');                          // the bank paid the vacation pay and the ticket
     const leave = (await as(f.staff, (db) => H.listLeave(db, f.a.id))).find((x) => x.contactId === ali)!;
     firstLeave = leave.id;
     expect(leave).toMatchObject({ kind: 'annual', status: 'approved', days: 15 });
@@ -104,10 +106,11 @@ describe('vacation: leave, ticket from the provision, the next date', () => {
     await expect(owner.query(`UPDATE employee_vacations SET ticket_cost = 1 WHERE contact_id = $1`, [ali])).rejects.toThrow(/never changed/);
     await expect(owner.query(`DELETE FROM employee_vacations WHERE contact_id = $1`, [ali])).rejects.toThrow(/never changed/);
   });
-  it('the month of the vacation releases the leave taken and restarts the ticket from the vacation date', async () => {
+  it('the month of the vacation: the vacation days come off the salary, the leave provision goes on at its normal rate, and the ticket restarts from the vacation date', async () => {
     const run = await month('2025-05-31');
     const l = await lineOf(run, ali);
-    expect(l.leaveAccrual).toBe('-5000.00');                               // 42.5 days earned - 15 taken = 27.5 x 400 = 11,000 held, from 16,000
+    expect(l).toMatchObject({ vacationDays: 15, absence: '6000.00' });          // paid at the start, so not paid again in the salary: 12,000 x 15 / 30
+    expect(l.leaveAccrual).toBe('1000.00');                                // 45 days / 18 months = 2.5 days a month x 400; held 10,000 -> 11,000 = 27.5 days
     expect(l.ticketAccrual).toBe(fromMinor(LT.ticketTarget(300000n, 18, '2025-05-04', '2025-05-31')));
     expect(await balance('2240')).toBe('-11000.00');
   });
@@ -120,6 +123,6 @@ describe('final settlement releases what is left of the provisions', () => {
     await as(f.staff, (db) => H.settle(db, ali, { leavingDate: '2025-06-30', reason: 'resignation' }));
     expect(await balance('2240')).toBe('0.00');
     expect(await balance('2245')).toBe('0.00');
-    expect(await balance('5225')).toBe('0.00');       // 15,000 + 1,000 - 5,000 booked, then 11,000 released
+    expect(await balance('5225')).toBe('6000.00');    // 17,000 set aside over the months, 11,000 released: what stays is the 15 vacation days actually paid (15 x 400)
   });
 });

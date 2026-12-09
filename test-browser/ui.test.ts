@@ -3695,6 +3695,21 @@ describe('HR: contract leave and ticket terms, the next vacation date, and recor
     expect(await q.locator('#hr-law-min').innerText()).toMatch(/below the law/);
     await q.locator('#hr-leave-cycle-days').fill('45');
     expect(await q.locator('#hr-law-min').innerText()).not.toMatch(/below the law/);
+    // family on the air ticket: a box, then one row per person, and the total of the round
+    await q.locator('#hr-family-on').check();
+    await q.locator('#hr-fam-name-0').fill('Layla');
+    await q.locator('#hr-fam-amt-0').fill('1200.00');
+    await q.locator('#hr-fam-add').click();
+    await q.locator('#hr-fam-name-1').fill('Omar');
+    await q.locator('#hr-fam-rel-1').selectOption('child');
+    await q.locator('#hr-fam-amt-1').fill('800.00');
+    expect(await q.locator('#hr-ticket-total').innerText()).toContain('5000.00');           // 3,000 + 1,200 + 800
+    await q.locator('#hr-fam-del-1').click();
+    expect(await q.locator('#hr-ticket-total').innerText()).toContain('4200.00');
+    await q.locator('#hr-save').click();
+    await q.getByText('Saved.').first().waitFor({ timeout: 15000 });
+    const fam = (await db.query(`SELECT name, relation, ticket_amount::text AS amt FROM employee_family_tickets WHERE contact_id = $1 ORDER BY position`, [emp])).rows;
+    expect(fam).toEqual([{ name: 'Layla', relation: 'spouse', amt: '1200.00' }]);
     // the balances tab says when the next vacation is due
     await q.goto(`${BASE}/c/${company}/HRM/leave`, { waitUntil: 'networkidle' });
     await q.getByRole('button', { name: 'Balances' }).click();
@@ -3705,16 +3720,18 @@ describe('HR: contract leave and ticket terms, the next vacation date, and recor
     await screenshotTo(q, 'hr-next-vacation');
     // record the vacation: the leave is approved and the ticket is posted
     await row.locator(`#vac-new-${emp}`).click();
+    expect(await q.locator('#vac-ticket').inputValue()).toBe('4200.00');                    // the contract's ticket total, family included
+    expect(await q.locator('#vac-pay-note').innerText()).toMatch(/Vacation pay: 45 days = 18,?000\.00/);
     await q.locator('#vac-ticket').fill('1500.00');
     await q.locator('#vac-save').click();
     await q.getByText('Vacation saved.').first().waitFor({ timeout: 15000 });
-    const v = (await db.query(`SELECT days, ticket_cost::text AS cost, ticket_from_provision::text AS prov, entry_id FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0];
-    expect(v).toMatchObject({ days: 45, cost: '1500.00', prov: '0.00' });                          // no payroll has run yet, so nothing was set aside: it is all expense
+    const v = (await db.query(`SELECT days, ticket_cost::text AS cost, ticket_from_provision::text AS prov, vacation_pay::text AS pay, pay_from_provision::text AS "payProv", entry_id FROM employee_vacations WHERE contact_id = $1`, [emp])).rows[0];
+    expect(v).toMatchObject({ days: 45, cost: '1500.00', prov: '0.00', pay: '18000.00', payProv: '0.00' });   // no payroll has run yet, so nothing was set aside: all expense (45 days x 12,000 / 30)
     const leave = (await db.query(`SELECT kind, status FROM leave_requests WHERE contact_id = $1`, [emp])).rows[0];
     expect(leave).toMatchObject({ kind: 'annual', status: 'approved' });
     const lines = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [v.entry_id])).rows;
-    expect(lines).toHaveLength(2);
-    expect(lines.map((l) => l.code)).toContain('5226');
+    expect(lines).toHaveLength(3);
+    expect(lines.map((l) => l.code)).toEqual(expect.arrayContaining(['5225', '5226']));
     await q.context().close();
     // Arabic, right to left, phone width: the contract block and the balances table fit the screen
     const { page: ph } = await newPage(390);

@@ -318,7 +318,7 @@ export function ReportSheet({ books, title, period, html }: { books: CompanyBook
 export interface PayslipLine {
   name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; idNumber?: string | null; iban?: string | null;
   basic: string; housing: string; transport: string; otherAllowance: string; overtime: string; overtimeHours: string; bonus: string; gross: string;
-  absence: string; sick: string; insuranceEmployee: string; insuranceEmployer: string; loan: string; advance?: string; advanceBalance?: string; otherDeductions: string; net: string;
+  vacationDays?: number; absence: string; sick: string; insuranceEmployee: string; insuranceEmployer: string; loan: string; advance?: string; advanceBalance?: string; otherDeductions: string; net: string;
   unpaidDays: number; absentDays: number; note: string | null;
 }
 
@@ -358,6 +358,7 @@ export function PayslipPdf({ seller, periodEnd, paidOn, lines }: { seller: Selle
             </div>
             <div className="pdf-row bottom">
               <div className="pdf-left">
+                {!!l.vacationDays && <div className="pdf-box pdf-small"><Bi k="pdf.vacationDays" />: <b>{l.vacationDays}</b></div>}
                 {l.note && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{l.note}</div></div>}
               </div>
               <Totals currency={seller.currency} rows={[['pdf.netPay', l.net, true]]} />

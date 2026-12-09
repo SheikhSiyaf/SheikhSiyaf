@@ -3798,3 +3798,56 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     await ph.context().close();
   }, 120000);
 });
+
+describe('Month-end closing: the guided questions, the lock, and reopening with a reason', () => {
+  it('the accountant answers the questions, closes the month, sees it locked, and reopens it with a reason; Arabic fits a phone', async () => {
+    const month = '2019-03';
+    const end = '2019-03-31';
+    await db.query(`DELETE FROM month_closings WHERE company_id = $1 AND period_end = $2`, [company, end]);
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    await q.goto(`${BASE}/c/${company}/Journal/close-month`, { waitUntil: 'networkidle' });
+    await q.locator('#close-month').waitFor({ timeout: 15000 });
+    await q.locator('#mc-month').fill(month);
+    await q.locator('#mc-questions').waitFor({ timeout: 15000 });
+    const keys = await q.locator('#mc-questions fieldset').evaluateAll((els) => els.map((e) => e.id.replace('mc-q-', '')));
+    expect(keys).toEqual(expect.arrayContaining(['payroll_posted', 'depreciation_run', 'bank_reconciled']));
+    // nothing can be closed until every question has an answer, and a "No" needs its reason
+    expect(await q.locator('#mc-close').isDisabled()).toBe(true);
+    for (const k of keys) await q.locator(`#mc-${k}-yes`).check();
+    expect(await q.locator('#mc-close').isDisabled()).toBe(false);
+    await q.locator('#mc-payroll_posted-no').check();
+    expect(await q.locator('#mc-close').isDisabled()).toBe(true);
+    await q.locator('#mc-why-payroll_posted').fill('No staff this month');
+    expect(await q.locator('#mc-close').isDisabled()).toBe(false);
+    await screenshotTo(q, 'month-close-questions');
+    await q.locator('#mc-close').click();
+    await q.getByRole('button', { name: /confirm|yes/i }).first().click();
+    await q.locator('#mc-closed').waitFor({ timeout: 15000 });
+    // the month is really locked in the books, and the answers (including the reason) are kept
+    expect((await db.query(`SELECT count(*)::int AS n FROM periods WHERE company_id = $1 AND locked_at IS NOT NULL AND end_date >= $2 AND start_date <= $2`, [company, end])).rows[0].n).toBeGreaterThan(0);
+    const row = (await db.query(`SELECT answers FROM month_closings WHERE company_id = $1 AND period_end = $2 AND reopened_at IS NULL`, [company, end])).rows[0];
+    expect(JSON.stringify(row.answers)).toContain('No staff this month');
+    // an entry dated in the closed month is refused
+    await expect(db.query(`INSERT INTO journal_entries (company_id, entry_date, memo, created_by) VALUES ($1, $2, 'closed month probe', (SELECT id FROM users LIMIT 1))`, [company, '2019-03-15'])).rejects.toThrow();
+    // reopen needs a reason
+    await q.locator('#mc-reopen').click();
+    await q.locator('#mc-reopen-reason').fill('Late supplier bill');
+    await q.getByRole('button', { name: /confirm|yes/i }).first().click();
+    await q.locator('#mc-questions').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT reopen_reason FROM month_closings WHERE company_id = $1 AND period_end = $2 AND reopened_at IS NOT NULL`, [company, end])).rows[0].reopen_reason).toBe('Late supplier bill');
+    await q.context().close();
+    // Arabic, right to left, phone width
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Journal/close-month`, { waitUntil: 'networkidle' });
+    await ph.locator('#close-month').waitFor({ timeout: 15000 });
+    await ph.locator('#mc-month').fill(month);
+    await ph.locator('#mc-questions').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'month-close-ar-phone');
+    await ph.context().close();
+  }, 120000);
+});

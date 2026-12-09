@@ -133,6 +133,8 @@ const RULES: Rule[] = [
   ['GET', new RegExp(`^/api/companies/${UUID}/fx/(rate|rates)$`), c([])],   // rates are open to everyone in the company
   ['*', new RegExp(`^/api/companies/${UUID}/fx(/.*)?$`), c(['Ledger'])],
   ['*', new RegExp(`^/api/companies/${UUID}/year-end(/.*)?$`), c(['Journal'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/month-close$`), c(['Journal'])],
+  ['POST', new RegExp(`^/api/month-closings/${UUID}/reopen$`), (db, m) => companyOf(db, 'month_closings', m[1]!, ['Journal'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/emails$`), c(['Sales'])],
   ['*', new RegExp(`^/api/companies/${UUID}/online-payments$`), inv(['Sales'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(recurring-invoices|reminders)(/.*)?$`), inv(['Sales'])],

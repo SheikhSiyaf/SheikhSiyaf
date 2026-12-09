@@ -1674,3 +1674,9 @@ main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: 
   table.roles.stack td:nth-child(2) .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 }
 @media (max-width: 640px) { table.roles.stack td:first-child::before { content: none; } }
+
+/* Phone lists: a row's selection tick sits on the same line as its document number, not alone above it. */
+@media (max-width: 640px) {
+  table.stack td:has(> input[type="checkbox"]:only-child) { flex: 0 0 auto !important; }
+  table.stack td:has(> input[type="checkbox"]:only-child) + td { flex: 1 1 0 !important; min-width: 0; }
+}

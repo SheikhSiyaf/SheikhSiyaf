@@ -3,7 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { navigate } from '../router.ts';
-import { ErrorNote, Loading, PasswordInput, TopControls } from '../ui.tsx';
+import { AuthShell } from './AuthShell.tsx';
+import { ErrorNote, Loading, PasswordInput } from '../ui.tsx';
 
 export function AcceptInvite({ token, onDone }: { token: string; onDone: () => void }) {
   const { t } = useI18n();
@@ -29,12 +30,9 @@ export function AcceptInvite({ token, onDone }: { token: string; onDone: () => v
   const toSignIn = () => { navigate('/'); onDone(); };
 
   return (
-    <main>
-      <div className="login">
-        <div className="actions" style={{ justifyContent: 'flex-end', marginBottom: 8 }}><TopControls /></div>
-        <div className="card">
-          <h1>{t('app.name')}</h1>
-          <h2 style={{ fontSize: 17 }}>{t('invitePage.title')}</h2>
+    <AuthShell variant="login">
+        <div className="card auth-card">
+          <h1>{t('invitePage.title')}</h1>
           {info.error ? <><ErrorNote error={info.error} /><button className="b" onClick={toSignIn}>{t('invitePage.toSignIn')}</button></>
             : !info.data ? <Loading />
             : done ? (
@@ -63,7 +61,6 @@ export function AcceptInvite({ token, onDone }: { token: string; onDone: () => v
               </form>
             )}
         </div>
-      </div>
-    </main>
+    </AuthShell>
   );
 }

@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { navigate } from '../router.ts';
-import { ErrorNote, Loading, TopControls, errorText } from '../ui.tsx';
+import { AuthShell } from './AuthShell.tsx';
+import { ErrorNote, Loading, errorText } from '../ui.tsx';
 
 export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => void }) {
   const { t, has } = useI18n();
@@ -18,12 +19,9 @@ export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => v
   };
   const toSignIn = () => { navigate('/'); onDone(); };
   return (
-    <main>
-      <div className="login">
-        <div className="actions" style={{ justifyContent: 'flex-end', marginBottom: 8 }}><TopControls /></div>
-        <div className="card">
-          <h1>{t('app.name')}</h1>
-          <h2 style={{ fontSize: 17 }}>{t('cemail.title')}</h2>
+    <AuthShell variant="login">
+        <div className="card auth-card">
+          <h1>{t('cemail.title')}</h1>
           {info.error ? <><ErrorNote error={info.error} /><button className="b" onClick={toSignIn}>{t('invitePage.toSignIn')}</button></>
             : !info.data ? <Loading />
             : done ? (
@@ -39,7 +37,6 @@ export function ConfirmEmail({ token, onDone }: { token: string; onDone: () => v
               </>
             )}
         </div>
-      </div>
-    </main>
+    </AuthShell>
   );
 }

@@ -1658,3 +1658,7 @@ main > .top .top-action:hover { background: #ffc85a; }
 }
 main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action, main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: #F5B942; color: #2B1B00; border-color: #F5B942; }
 main > .top:is(:has(> h1), :has(> .top-head)) .b.top-action:hover { background: #ffc85a; }
+
+/* Owner Trials, Billing: the counters are their own row of cards above the table, as on the boards. */
+.trial-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+#owner-signups { margin-top: 0 !important; }

@@ -105,7 +105,6 @@ export function OwnerBilling() {
         <div className="card fig"><small>{t('bill.overdue')}</small><b className={overdueMinor > 0n ? 'bad' : ''}>{cur} {minor(overdueMinor)}</b>
           <small>{t('bill.pastDueN', { n: customers.filter((c) => c.subscription?.status === 'past_due').length })}</small></div>
       </div>
-      <div className="mut small" style={{ marginBottom: 10 }}>{t('bill.hint')}</div>
       {note}
       {mk && (
         <form className="card inset" id="bill-new-invoice" onSubmit={saveInvoice}>

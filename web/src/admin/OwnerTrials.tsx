@@ -65,15 +65,15 @@ export function OwnerTrials() {
   const orderOf = (r: Row) => orders.data?.orders.find((o) => o.firm_id === r.firmId && o.status === 'waiting');
   const done = (ok: string) => { setMsg({ ok }); setAct(undefined); d.reload(); orders.reload(); };
   const failed = (e: unknown) => setMsg({ bad: errorText(t, has, e) });
-  const stat = (id: string, n: number, k: Key) => <div className="stat" id={`tr-c-${id}`}><b>{n}</b><span>{t(k)}</span></div>;
+  const stat = (id: string, n: number, k: Key) => <div className="card fig" id={`tr-c-${id}`}><small>{t(k)}</small><b>{n}</b></div>;
   return (
-    <div className="card" id="owner-trials">
-      <h2>{t('trials.title')}</h2>
-      <p className="small mut">{t('trials.hint')}</p>
-      <div className="stats">
+    <>
+      <div className="grid trial-kpis">
         {stat('started', c.started, 'trials.c.started')}{stat('open', c.open, 'trials.c.open')}{stat('converted', c.converted, 'trials.c.converted')}
         {stat('ended', c.ended, 'trials.c.ended')}{stat('orders', c.waitingOrders, 'trials.c.orders')}{stat('failures', c.emailFailures, 'trials.c.failures')}
       </div>
+      <div className="card" id="owner-trials">
+      <h2>{t('trials.title')}</h2>
       <div className="chips" role="group">{FILTERS.map((f) => <button key={f} id={`tr-f-${f}`} className={`chip${f === filter ? ' on' : ''}`} aria-pressed={f === filter} onClick={() => setFilter(f)}>{t(`trials.f.${f}` as Key)}</button>)}</div>
       {msg.ok && <div className="notice" id="tr-msg">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert" id="tr-error">{msg.bad}</div>}
@@ -106,8 +106,9 @@ export function OwnerTrials() {
             );
           })}</tbody>
         </table></div>)}
+      </div>
       <SignupActivity />
-    </div>
+    </>
   );
 }
 

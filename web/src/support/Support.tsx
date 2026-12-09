@@ -166,7 +166,6 @@ export function OwnerSupport() {
   const waiting = list.data.filter((x) => x.status === 'open').length;
   return (
     <>
-      <div className="mut small" style={{ marginBottom: 10 }}>{t('sup.ownerHint')}</div>
       <div className="grid">
         <div className="card fig"><small>{t('sup.waiting')}</small><b>{waiting}</b><small>{t('sup.waitingSub')}</small></div>
         <div className="card fig"><small>{t('sup.unreadFig')}</small><b>{list.data.filter((x) => x.unread > 0).length}</b><small>{t('sup.unreadSub')}</small></div>

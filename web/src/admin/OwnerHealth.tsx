@@ -37,7 +37,6 @@ export function OwnerHealth() {
         <div className="actions"><h2 style={{ margin: 0 }}>{t('sh.title')}</h2>
           <span className={`badge ${worst === 'bad' ? 'bad' : worst === 'warn' ? 'warn' : 'good'}`} id="sh-overall">{t(`sh.level.${worst}` as Key)}</span>
           <span className="spacer" /><span className="mut small">{t('sh.checkedAt', { when: ago(x.time, t) })}</span><button className="b small" id="sh-refresh" onClick={reload}>{t('od.refresh')}</button></div>
-        <p className="mut small">{t('sh.note')}</p>
         <h3>{t('sh.database')}</h3>
         <div className="stats">
           <Tile label={t('sh.dbSize')} value={mb(x.facts.database.sizeBytes)} sub={`${x.facts.database.connections} ${t('sh.connections')}`} />

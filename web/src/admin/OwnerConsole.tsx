@@ -27,6 +27,8 @@ export function openTenant(t: { id: string; name: string; kind: string }, to = '
 }
 
 const ICON_OF: Record<string, string> = { dashboard: 'Dashboard', customers: 'Customers', support: 'Support', billing: 'Billing', trials: 'Trials', health: 'Health', website: 'Website', review: 'Review', payments: 'Payments', users: 'Users', staff: 'Users', settings: 'Settings' };
+/** The one-line explanation each page shows under its banner title (the design boards put it there, not in the page body). */
+const SUB_OF: Record<string, Key | undefined> = { billing: 'bill.hint', trials: 'trials.hint', health: 'sh.note', support: 'sup.ownerHint' };
 const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
 
 export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; onSignOut: () => void }) {
@@ -59,7 +61,9 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
       <main>
         {full && tab === 'customers'
           ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t('own.hint')}</p></div><TopControls keep={<button className="b top-action" id="own-new" onClick={() => window.dispatchEvent(new Event('own:new'))}>{t('own.new')}</button>} /></div>
-          : <div className="top"><h1>{title}</h1><TopControls /></div>}
+          : full && SUB_OF[tab]
+            ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t(SUB_OF[tab])}</p></div><TopControls /></div>
+            : <div className="top"><h1>{title}</h1><TopControls /></div>}
         {demoMsg && <div className="notice bad" role="alert" id="demo-msg">{demoMsg}</div>}
         {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : <Customers />}
       </main>

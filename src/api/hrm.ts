@@ -76,11 +76,11 @@ export function registerHrmRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   // A recorded vacation is cancelled here, with a reason: its entry is reversed and the leave cancelled; the record stays (0146).
   app.post<{ Params: P & { vid: string }; Body: { reason?: string; date?: string } }>('/api/companies/:id/hr/vacations/:vid/cancel', async (req) =>
     inCompany(req, req.params.id, async (db, c) => { await H.cancelVacation(db, c, uuidParam(req.params.vid), req.body ?? {}); return { ok: true }; }));
-  // A vacation is asked for here; it is posted only after every approval step set under Approvals > Rules has approved it (0141).
+  // A vacation is asked for here; with approval steps set under Approvals > Rules it is posted after every step has approved it (0141); with none set it is recorded at once.
   app.post<{ Params: P; Body: H.VacationInput }>('/api/companies/:id/hr/vacations', async (req) => inCompany(req, req.params.id, async (db, c) => {
-    const id = await H.requestVacation(db, c, req.body ?? {});
-    await notifyVacationStep(db, id, baseUrl(req, opts));
-    return { id };
+    const r = await H.submitVacation(db, c, req.body ?? {});
+    if (!r.posted) await notifyVacationStep(db, r.id, baseUrl(req, opts));
+    return r;
   }));
   app.get<Q>('/api/companies/:id/hr/vacation-requests', async (req) => inCompany(req, req.params.id, (db, c) => H.listVacationRequests(db, c)));
   app.post<{ Params: P; Body: { action?: string; reason?: string } }>('/api/vacation-requests/:id/decide', async (req) =>

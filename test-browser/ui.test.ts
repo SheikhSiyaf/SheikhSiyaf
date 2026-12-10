@@ -2542,7 +2542,8 @@ describe('Settings: the company logo', () => {
     await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
     await p.locator('#cs-stamp').waitFor({ timeout: 15000 });
     expect(await p.locator('#cs-stamp-none').count()).toBe(1);                                  // no stamp yet
-    expect(await p.locator('#cs-stamp-on-tax_invoice').isDisabled()).toBe(true);                // nothing to switch on until a stamp is uploaded
+    expect(await p.locator('#cs-stamp-on-quotation').isDisabled()).toBe(true);                  // nothing to switch on until a stamp is uploaded
+    for (const t of ['tax_invoice', 'simplified_invoice', 'credit_note', 'debit_note']) expect(await p.locator(`#cs-stamp-on-${t}`).count()).toBe(0);   // tax documents never offer the stamp
     await p.locator('#cs-stamp-file').setInputFiles({ name: 'stamp.png', mimeType: 'image/png', buffer: stampPng });
     await p.locator('#cs-stamp-img').waitFor({ timeout: 15000 });
     expect(await p.locator('#cs-stamp').innerText()).toContain('500 × 400');
@@ -2551,11 +2552,11 @@ describe('Settings: the company logo', () => {
     await p.locator('#cs-stamp-size').selectOption('large');
     await expect.poll(async () => (await db.query(`SELECT print_size FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0]?.print_size, { timeout: 15000 }).toBe('large');
     // the boxes show the saved state, so they tick once the save has come back (not at the instant of the click)
-    for (const type of ['tax_invoice', 'quotation']) {
+    for (const type of ['statement', 'quotation']) {
       await p.locator(`#cs-stamp-on-${type}`).click();
       await expect.poll(() => p.locator(`#cs-stamp-on-${type}`).isChecked(), { timeout: 15000 }).toBe(true);
     }
-    await expect.poll(async () => (await db.query(`SELECT doc_type FROM company_document_settings WHERE company_id = $1 AND print_stamp ORDER BY doc_type`, [solo.company])).rows.map((r: { doc_type: string }) => r.doc_type), { timeout: 15000 }).toEqual(['quotation', 'tax_invoice']);
+    await expect.poll(async () => (await db.query(`SELECT doc_type FROM company_document_settings WHERE company_id = $1 AND print_stamp ORDER BY doc_type`, [solo.company])).rows.map((r: { doc_type: string }) => r.doc_type), { timeout: 15000 }).toEqual(['quotation', 'statement']);
     // the picture is served to this company's own signed-in people
     const served = await p.evaluate(async (id) => { const r = await fetch(`/api/companies/${id}/stamp`); return [r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')]; }, solo.company);
     expect(served).toEqual([200, 'image/png', 'nosniff']);
@@ -3836,10 +3837,7 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     expect(await row.innerText()).toMatch(/45 days every 18 months/);
     expect(await row.innerText()).toMatch(/in \d+ days/);
     await screenshotTo(q, 'hr-next-vacation');
-    // nobody has set who approves vacations yet: asking is refused with a clear message
-    await row.locator(`#vac-new-${emp}`).click();
-    await q.locator('#vac-save').click();
-    await q.getByText('Choose who approves vacations first').first().waitFor({ timeout: 15000 });
+    // nobody has set who approves vacations yet: approval is not mandatory, so a vacation would be recorded straight away (the rules page says so; unit tests cover the posting)
     // the company chooses who approves, under Approvals > Rules (a person who can approve sets it: the accountant's title gets that right for a moment)
     const approver = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) SELECT firm_id, 'client', $2, $3, 'x' FROM companies WHERE id = $1 RETURNING id`,
       [company, `Sara Approver ${stamp}`, `sara.${stamp}@browser-vac.example.com`])).rows[0].id as string;
@@ -3848,6 +3846,7 @@ describe('HR: contract leave and ticket terms, the next vacation date, and askin
     const titleId = (await db.query(`SELECT m.client_role_id AS id, r.can_approve FROM memberships m JOIN users u ON u.id = m.user_id JOIN client_roles r ON r.id = m.client_role_id WHERE m.company_id = $1 AND u.email = $2`, [company, accountant])).rows[0];
     await db.query(`UPDATE client_roles SET can_approve = true WHERE id = $1`, [titleId.id]);
     await q.goto(`${BASE}/c/${company}/Approvals/approval-rules`, { waitUntil: 'networkidle' });
+    await q.getByText(/No steps set: vacations are recorded straight away/).first().waitFor({ timeout: 15000 });
     await q.locator('#vs-add').click();
     await q.locator('#vs-label-0').fill('Finance review');
     await q.locator(`#vs-0-${approver}`).check();

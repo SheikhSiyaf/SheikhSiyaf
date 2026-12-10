@@ -486,6 +486,15 @@ export async function requestVacation(db: Db, companyId: string, x: VacationInpu
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,app_user_id()) RETURNING id`, [companyId, e.id, start, end, days, fromMinor(cost), bank, dateOrNull(x.ticketDate) ?? today(), note])).rows[0].id;
 }
 
+/** Asks for a vacation. Approval is never mandatory: when the company has set approval steps (Approvals > Rules) the request waits for them; when it has set none,
+ *  the vacation is recorded straight away, exactly as it was before approval steps existed (the owner's decision of 2026-12-10). */
+export async function submitVacation(db: Db, companyId: string, x: VacationInput): Promise<{ id: string; posted: boolean }> {
+  await saudiOnly(db, companyId);
+  const steps = (await db.query('SELECT count(*)::int AS n FROM vacation_approval_steps WHERE company_id = $1', [companyId])).rows[0].n as number;
+  if (steps === 0) return { id: await recordVacation(db, companyId, x), posted: true };
+  return { id: await requestVacation(db, companyId, x), posted: false };
+}
+
 const REQUEST_COLS = `r.id, r.company_id AS "companyId", r.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", r.start_date::text AS "startDate", r.end_date::text AS "endDate", r.days,
   r.ticket_cost::text AS "ticketCost", r.paid_from AS "paidFrom", r.pay_date::text AS "payDate", r.note, r.status, r.reason, r.current_step AS "currentStep",
   r.requested_by = app_user_id() AS mine, r.vacation_id AS "vacationId", r.requested_at::text AS "requestedAt", r.rejected_at::text AS "rejectedAt",

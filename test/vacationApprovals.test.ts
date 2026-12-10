@@ -41,7 +41,7 @@ beforeAll(async () => {
 });
 
 describe('the company chooses who approves', () => {
-  it('without steps a vacation cannot be asked for', async () => {
+  it('without steps a request through the approval path is refused, and the company has no steps yet', async () => {
     await expect(ask()).rejects.toThrow(/who approves vacations/i);
     expect((await as(f.partner, (db) => H.vacationSteps(db, f.a.id))).steps).toEqual([]);
   });
@@ -178,5 +178,26 @@ describe('a job title goes with its module', () => {
     expect((await role()).permissions).toEqual({});
     await owner.query(`UPDATE companies SET modules = array_append(modules, 'CRM') WHERE id = $1`, [f.a.id]);
     expect((await role()).permissions).toMatchObject({ CRM: 'edit' });
+  });
+});
+
+describe('approval is never mandatory', () => {
+  it('with no steps set, a vacation is recorded straight away and nothing waits for approval; with steps set it waits', async () => {
+    await owner.query('DELETE FROM vacation_step_approvers WHERE company_id = $1', [f.a.id]);
+    await owner.query('DELETE FROM vacation_approval_steps WHERE company_id = $1', [f.a.id]);
+    const before = await vacations();
+    const open = async () => (await owner.query(`SELECT count(*)::int AS n FROM vacation_requests WHERE company_id = $1 AND status = 'requested'`, [f.a.id])).rows[0].n as number;
+    const waiting = await open();
+    const r = await as(f.staff, (db) => H.submitVacation(db, f.a.id, input({ startDate: '2025-02-02', endDate: '2025-02-09' })));
+    expect(r.posted).toBe(true);
+    expect(await vacations()).toBe(before + 1);
+    expect(await open()).toBe(waiting);
+    const leave = (await owner.query(`SELECT status FROM leave_requests lr JOIN employee_vacations v ON v.leave_id = lr.id WHERE v.id = $1`, [r.id]).catch(() => ({ rows: [] }))).rows[0];
+    if (leave) expect(String(leave.status)).toMatch(/approved/i);
+    await setSteps(f.partner, [{ label: 'Finance', userIds: [own] }]);
+    const asked = await as(f.staff, (db) => H.submitVacation(db, f.a.id, input({ startDate: '2025-03-02', endDate: '2025-03-09' })));
+    expect(asked.posted).toBe(false);
+    expect(await vacations()).toBe(before + 1);                                   // the second one waits: nothing more is posted
+    expect(await open()).toBe(waiting + 1);
   });
 });

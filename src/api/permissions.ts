@@ -11,7 +11,7 @@ import { amountsHidden, maskMoney, mayInvoice, mayUseDocType, type Limits } from
 
 /** `docType`: the document type being read or made (a role may be limited to some types). `invoicing`: the action invoices customers, so a role
  *  that may not make invoices is refused. `docIds`: documents named in the request body, each checked against the role's types. */
-type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[]; docType?: string; invoicing?: boolean; docIds?: unknown;
+type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[]; keepKeys?: string[]; docType?: string; invoicing?: boolean; docIds?: unknown;
   /** The answer is open to the role, but leaves with its money fields emptied unless the role reaches (View) at least one of these modules. */
   maskUnless?: string[];
   /** Sales counts as a module the role reaches only when the role may make invoices (a role limited to quotations has no invoice-side figures). */
@@ -239,7 +239,10 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/manpower-assignments/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_assignments', m[1]!, ['Manpower'])],
   // logistics (stands alone: only the Logistics module is asked for, never HRM, CRM, Assets or Inventory)
   // recording a vehicle cost posts an expense, so it needs the Expenses module too (and a role allowed to make expenses); reading the list needs Logistics only
-  ['POST', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], also: ['Expenses'], docType: 'expense' })],
+  // Whoever works in Logistics records a vehicle cost (Operations too: it needs no Expenses access, and an Administrator limit on document types still applies) and sees
+  // the total of each cost that was entered; where amounts are hidden, nothing else about the money is shown, and no combined figure is ever sent.
+  ['POST', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], docType: 'expense' })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], keepKeys: ['totalAmount'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/logistics(/.*)?$`), c(['Logistics'])],
   ['*', new RegExp(`^/api/logistics-jobs/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'logistics_jobs', m[1]!, ['Logistics'])],
   ['*', new RegExp(`^/api/manpower-charge-types/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_charge_types', m[1]!, ['Manpower'])],
@@ -273,13 +276,14 @@ export async function contactFigures(db: Db, companyId: string): Promise<{ custo
 const rank: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 
 const masked = new WeakSet<FastifyRequest>();
+const kept = new WeakMap<FastifyRequest, string[]>();   // money fields a route shows even when amounts are hidden (the entry's own amount, never a sum)
 
 export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
   // The answer to a request marked above leaves the server with its money fields emptied.
   app.addHook('onSend', async (req, reply, payload) => {
     if (!masked.has(req) || typeof payload !== 'string' || reply.statusCode >= 400) return payload;
     if (!String(reply.getHeader('content-type') ?? '').includes('json')) return payload;
-    try { return JSON.stringify(maskMoney(JSON.parse(payload))); } catch { return payload; }
+    try { return JSON.stringify(maskMoney(JSON.parse(payload), kept.get(req))); } catch { return payload; }
   });
   app.addHook('preHandler', async (req) => {
     const path = routePath(req);
@@ -319,7 +323,7 @@ export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
       if (report && limits.hideReports?.includes(report)) throw denied();
       // Amounts hidden for this role in the module(s) it reached this data through: the answer is sent with its money fields emptied.
       const reached = need.modules.filter((m) => rank[accessTo(r.permissions, m)] >= rank[wanted]);
-      if (amountsHidden(limits, reached)) masked.add(req);
+      if (amountsHidden(limits, reached)) { masked.add(req); if (need.keepKeys) kept.set(req, need.keepKeys); }
     }).catch((e) => {
       if (e instanceof HttpError && (e.key === 'err.roleNoAccess' || e.key === 'err.roleNoApprove')) throw e;
       // Signed-out requests and bad ids are answered by the route itself.

@@ -196,16 +196,21 @@ describe('over the API: job titles', () => {
   const costsUrl = () => `/api/companies/${f.a.id}/logistics/vehicle-costs`;
   const calUrl = () => `/api/companies/${f.a.id}/calendar?from=2026-12-01&to=2027-06-30`;
 
-  it('Operations (Logistics only, amounts hidden) sees the costs without amounts and cannot record one', async () => {
+  it('Operations (Logistics only, amounts hidden) records a cost and sees the total of each cost, but no other figure and no combined total', async () => {
     const admin = await signIn('admin');
     await giveRole(admin, { name: 'Dispatcher', permissions: { Logistics: 'edit' }, limits: { hideAmounts: ['Logistics'] } });
     const ops = await signIn('clientA');
+    const made = await post(ops, costsUrl(), body());
+    expect(made.statusCode).toBe(200);                                                           // no Expenses access needed
     const list = await get(ops, costsUrl());
     expect(list.statusCode).toBe(200);
-    expect(list.json().length).toBeGreaterThan(0);
-    expect(list.json().every((r: { totalAmount: unknown; netAmount: unknown; vatAmount: unknown }) => r.totalAmount === null && r.netAmount === null && r.vatAmount === null)).toBe(true);
-    expect((await post(ops, costsUrl(), body())).statusCode).toBe(403);                         // recording posts to the books: needs Expenses too
-    expect((await get(ops, `/api/companies/${f.a.id}/expenses`)).statusCode).not.toBe(200);
+    const mine = list.json().find((x: { id: string }) => x.id === made.json().id);
+    expect(mine.totalAmount).toBe('115.00');                                                     // the total of the cost just entered
+    expect(list.json().every((r: { netAmount: unknown; vatAmount: unknown }) => r.netAmount === null && r.vatAmount === null)).toBe(true);
+    expect(Object.keys(list.json()).every((k) => /^\d+$/.test(k))).toBe(true);                   // a plain list of costs: no summary, no combined total
+    const rates = await get(ops, `/api/companies/${f.a.id}/logistics/rates`);
+    expect(JSON.stringify(rates.json())).not.toMatch(/"(amount|rate|price|total)[A-Za-z]*":"[0-9]/i);   // the money in the rest of Logistics stays hidden
+    expect((await get(ops, `/api/companies/${f.a.id}/expenses`)).statusCode).not.toBe(200);       // and the Expenses screens stay closed
   });
   it('a title with Logistics and Expenses edit records a cost and sees the amounts; one limited to other document types cannot', async () => {
     const admin = await signIn('admin');

@@ -87,7 +87,7 @@ describe('the stamp file', () => {
     await expect(staff((db) => D.saveStamp(db, f.a.id, { fileName: 's.png', data: b64(Buffer.from('x')) }))).rejects.toThrow();
     await expect(staff((db) => D.saveStampSize(db, f.a.id, 'small'))).rejects.toThrow();
     await expect(staff((db) => D.removeStamp(db, f.a.id))).rejects.toThrow();
-    await expect(staff((db) => D.saveDocStamp(db, f.a.id, 'tax_invoice', true))).rejects.toThrow();
+    await expect(staff((db) => D.saveDocStamp(db, f.a.id, 'statement', true))).rejects.toThrow();
   });
   it('another company cannot read it, and a person not assigned to a company cannot read or change that company\'s stamp', async () => {
     await as(f.partner, (db) => D.saveStamp(db, f.b.id, { fileName: 'b.png', data: b64(Buffer.from('')) })).catch(() => null);
@@ -99,12 +99,12 @@ describe('the stamp file', () => {
     expect(a!.sha256).not.toBe(bOwn!.sha256);                                 // each company sees only its own picture
   });
   it('the print switch needs a stamp: it is refused when there is none, and removing the stamp switches everything off', async () => {
-    await expect(admin((db) => D.saveDocStamp(db, f.b.id, 'tax_invoice', 'yes'))).rejects.toThrow();     // not a boolean
+    await expect(admin((db) => D.saveDocStamp(db, f.b.id, 'statement', 'yes'))).rejects.toThrow();     // not a boolean
     await owner.query('DELETE FROM company_stamp_files WHERE company_id = $1', [f.b.id]);
     await owner.query('DELETE FROM company_stamps WHERE company_id = $1', [f.b.id]);
-    await expect(admin((db) => D.saveDocStamp(db, f.b.id, 'tax_invoice', true))).rejects.toThrow();      // no stamp
-    await setSwitch('tax_invoice', true); await setSwitch('quotation', true);
-    expect((await switches()).tax_invoice).toBe(true);
+    await expect(admin((db) => D.saveDocStamp(db, f.b.id, 'statement', true))).rejects.toThrow();      // no stamp
+    await setSwitch('statement', true); await setSwitch('quotation', true);
+    expect((await switches()).statement).toBe(true);
     await admin((db) => D.removeStamp(db, f.a.id));
     expect(await admin((db) => D.getStamp(db, f.a.id))).toBeNull();
     expect(Object.values(await switches()).every((v) => v === false)).toBe(true);
@@ -116,72 +116,58 @@ describe('the stamp file', () => {
   });
 });
 
-describe('on the documents', () => {
-  it('with the switch off nothing is drawn; with it on, an issued A4 tax invoice carries exactly one more picture', async () => {
-    await setSwitch('tax_invoice', false);
-    const off = await staff((db) => taxDocumentPdf(db, tax));
-    await setSwitch('tax_invoice', true);
-    const on = await staff((db) => taxDocumentPdf(db, tax));
+describe('tax documents never carry the stamp', () => {
+  const TAX = ['tax_invoice', 'simplified_invoice', 'credit_note', 'debit_note'];
+  it('the switch cannot be turned on for a tax document: the server refuses it, the settings say it is not allowed, and the database agrees', async () => {
+    for (const t of TAX) await expect(setSwitch(t, true)).rejects.toMatchObject({ key: 'err.stampTaxDoc' });
+    const types = (await admin((db) => D.getDocSettings(db, f.a.id))).types;
+    for (const t of types) expect(t.stampAllowed).toBe(!TAX.includes(t.docType));
+    expect(types.filter((t) => TAX.includes(t.docType)).every((t) => t.printStamp === false)).toBe(true);
+    await expect(owner.query(`INSERT INTO company_document_settings (company_id, doc_type, print_stamp) VALUES ($1, 'tax_invoice', true)
+      ON CONFLICT (company_id, doc_type) DO UPDATE SET print_stamp = true`, [f.a.id])).rejects.toThrow(/stamp_not_on_tax_documents/);
+  });
+  it('a tax invoice, a simplified invoice and a credit note print the same with a stamp on the company as without one', async () => {
+    const credit = await staff(async (db) => { const id = await S.createCredit(db, tax); await S.issueDocument(db, id); return id; });
+    const count = async (id: string) => pictures((await staff((db) => taxDocumentPdf(db, id))).bytes);
+    const before = [await count(tax), await count(simple), await count(credit)];
+    await setSwitch('statement', true); await setSwitch('quotation', true);                    // the stamp is on for the documents that may have it
+    expect([await count(tax), await count(simple), await count(credit)]).toEqual(before);
+    await setSwitch('statement', false); await setSwitch('quotation', false);
+  });
+  it('the tax invoice keeps its text, its QR code and its attached XML', async () => {
+    const r = await staff((db) => taxDocumentPdf(db, tax));
+    const txt = await text(r.bytes);
+    expect(txt).toContain('Tax Invoice'); expect(txt).toContain('Najd Facilities'); expect(txt).toContain('1,150.00'); expect(txt).toContain('ZATCA QR code');
+    expect(r.qrTags).toBeGreaterThanOrEqual(5);
+  });
+  it('a draft still has no PDF', async () => {
+    const draft = await staff((db) => S.saveDraft(db, f.a.id, { type: 'invoice', contactId: buyerId, issueDate: '2026-11-03', lines: [{ description: 'Room night', quantity: '1', unitPrice: '100.00', accountId: f.a.sales, vatCode: 'standard' }] } as never));
+    await expect(staff((db) => taxDocumentPdf(db, draft))).rejects.toThrow(/Issue the document first/);
+  });
+});
+
+describe('on the documents that may carry it', () => {
+  const stmt = () => staff((db) => statementPdf(db, f.a.id, buyerId, '2026-11-01', '2026-11-30'));
+  it('a statement carries the stamp when its switch is on, and not when it is off', async () => {
+    await setSwitch('statement', false);
+    const off = await stmt();
+    await setSwitch('statement', true);
+    const on = await stmt();
     expect((await pictures(on.bytes)) - (await pictures(off.bytes))).toBe(1);
   });
-  it('the stamp changes nothing else: the same text, the same QR tags, the same attached XML', async () => {
-    await setSwitch('tax_invoice', false);
-    const off = await staff((db) => taxDocumentPdf(db, tax));
-    await setSwitch('tax_invoice', true);
-    const on = await staff((db) => taxDocumentPdf(db, tax));
-    expect(on.qrTags).toBe(off.qrTags);
-    expect(on.qrTags).toBeGreaterThanOrEqual(5);
-    expect(on.xmlAttached).toBe(off.xmlAttached);
-    const a = await text(off.bytes), b = await text(on.bytes);
-    expect(b.replace(/Page \d+ of \d+/g, '')).toBe(a.replace(/Page \d+ of \d+/g, ''));
-    expect(b).toContain('Tax Invoice'); expect(b).toContain('Najd Facilities'); expect(b).toContain('1,150.00'); expect(b).toContain('ZATCA QR code');
-  });
   it('each size draws a picture, and a larger stamp is a larger picture', async () => {
-    const wide = async (size: 'small' | 'large') => {
-      await admin((db) => D.saveStampSize(db, f.a.id, size));
-      const r = await staff((db) => taxDocumentPdf(db, tax));
-      return r.bytes.length;
-    };
+    await setSwitch('statement', true);
+    const wide = async (size: 'small' | 'large') => { await admin((db) => D.saveStampSize(db, f.a.id, size)); return (await stmt()).bytes.length; };
     const small = await wide('small'), large = await wide('large');
     expect(small).toBeGreaterThan(1000); expect(large).toBeGreaterThan(1000);
     await admin((db) => D.saveStampSize(db, f.a.id, 'medium'));
   });
-  it('an 80 mm receipt never carries the stamp, even when the switch is on; the A4 copy of the same invoice does', async () => {
-    await setSwitch('simplified_invoice', false);
-    const mmOff = await staff((db) => taxDocumentPdf(db, simple, { paper: '80mm' }));
-    const a4Off = await staff((db) => taxDocumentPdf(db, simple));
-    await setSwitch('simplified_invoice', true);
-    const mmOn = await staff((db) => taxDocumentPdf(db, simple, { paper: '80mm' }));
-    const a4On = await staff((db) => taxDocumentPdf(db, simple));
-    expect(await pictures(mmOn.bytes)).toBe(await pictures(mmOff.bytes));
-    expect((await pictures(a4On.bytes)) - (await pictures(a4Off.bytes))).toBe(1);
-  });
-  it('the switch is per document type: a credit note stays plain while the tax invoice is stamped', async () => {
-    const credit = await staff(async (db) => { const id = await S.createCredit(db, tax); await S.issueDocument(db, id); return id; });
-    await setSwitch('credit_note', false);
-    const plain = await pictures((await staff((db) => taxDocumentPdf(db, credit))).bytes);
-    await setSwitch('tax_invoice', true);
-    expect(await pictures((await staff((db) => taxDocumentPdf(db, credit))).bytes)).toBe(plain);      // the tax invoice switch does not stamp a credit note
-    await setSwitch('credit_note', true);
-    expect((await pictures((await staff((db) => taxDocumentPdf(db, credit))).bytes)) - plain).toBe(1);
-  });
-  it('a draft still has no PDF, so a stamp never lands on a document that is not issued', async () => {
-    const draft = await staff((db) => S.saveDraft(db, f.a.id, { type: 'invoice', contactId: buyerId, issueDate: '2026-11-03', lines: [{ description: 'Room night', quantity: '1', unitPrice: '100.00', accountId: f.a.sales, vatCode: 'standard' }] }));
-    await expect(staff((db) => taxDocumentPdf(db, draft))).rejects.toThrow(/Issue the document first/);
-  });
-  it('a statement carries the stamp when its switch is on, and not when it is off', async () => {
-    await setSwitch('statement', false);
-    const off = await staff((db) => statementPdf(db, f.a.id, buyerId, '2026-11-01', '2026-11-30'));
-    await setSwitch('statement', true);
-    const on = await staff((db) => statementPdf(db, f.a.id, buyerId, '2026-11-01', '2026-11-30'));
-    expect((await pictures(on.bytes)) - (await pictures(off.bytes))).toBe(1);
-  });
   it('removing the stamp returns every document to the plain layout', async () => {
-    await setSwitch('tax_invoice', false);
-    const plain = await pictures((await staff((db) => taxDocumentPdf(db, tax))).bytes);
-    await setSwitch('tax_invoice', true);
-    expect((await pictures((await staff((db) => taxDocumentPdf(db, tax))).bytes)) - plain).toBe(1);
+    await setSwitch('statement', false);
+    const plain = await pictures((await stmt()).bytes);
+    await setSwitch('statement', true);
+    expect((await pictures((await stmt()).bytes)) - plain).toBe(1);
     await admin((db) => D.removeStamp(db, f.a.id));
-    expect(await pictures((await staff((db) => taxDocumentPdf(db, tax))).bytes)).toBe(plain);
+    expect(await pictures((await stmt()).bytes)).toBe(plain);
   });
 });

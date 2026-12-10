@@ -198,9 +198,11 @@ export function Leave({ books }: { books: CompanyBooks }) {
   const [vac, setVac] = useState<VacationForm>();
   const { run, busy, notes, setMsg } = useRun();
   const banks = bankAccounts(books);
-  const saveVacation = (e: FormEvent) => {
+  const saveVacation = async (e: FormEvent) => {
     e.preventDefault();
-    void run(async () => { await api(`/api/companies/${books.company.id}/hr/vacations`, { body: vac }); setVac(undefined); setTab('vacations'); }, t('hr.vacationSaved'));
+    let posted = false;
+    const done = await run(async () => { const r = await api<{ posted?: boolean }>(`/api/companies/${books.company.id}/hr/vacations`, { body: vac }); posted = Boolean(r?.posted); setVac(undefined); setTab('vacations'); });
+    if (done) setMsg({ ok: posted ? t('hr.vacationRecorded') : t('hr.vacationSaved') });
   };
   const [giveBack, setGiveBack] = useState<LeaveRow>();
   const canApprove = books.canPost && (!books.access || books.access.canApprove);

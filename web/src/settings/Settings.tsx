@@ -12,7 +12,7 @@ interface All {
   stamp?: { contentType: string; width: number; height: number; size: number; printSize: 'small' | 'medium' | 'large'; sha256: string } | null;
   branding: { accentColor: string; showMadeWith: boolean; buildingNumber: string | null; street: string | null; district: string | null; postalCode: string | null; additionalNumber: string | null;
     logo: { contentType: string; width: number; height: number; size: number; sha256: string } | null; country: string | null };
-  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper; defaultAccountId: string | null; defaultCostCentreId: string | null; defaultVatCode: string | null; printStamp?: boolean }[] };
+  documents: { companyTerms: number; types: { docType: string; stampAllowed?: boolean; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper; defaultAccountId: string | null; defaultCostCentreId: string | null; defaultVatCode: string | null; printStamp?: boolean }[] };
   menu: { hiddenModules: string[]; hideable: string[] };
   bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null; showOnDocuments: boolean };
 }
@@ -133,9 +133,9 @@ function StampCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: 
       )}
       <div style={{ marginTop: 10 }}>
         <b>{t('cs.stampPrintOn')}</b>
-        <div className="small mut">{stamp ? t('cs.stampWhen') : t('cs.stampFirst')}</div>
+        <div className="small mut">{stamp ? t('cs.stampWhen') : t('cs.stampFirst')} {t('cs.stampNoTax')}</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', marginTop: 6 }}>
-          {d.documents.types.map((x) => (
+          {d.documents.types.filter((x) => x.stampAllowed !== false).map((x) => (
             <label key={x.docType} className="chk" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <input type="checkbox" id={`cs-stamp-on-${x.docType}`} disabled={!d.canEdit || !stamp || busy} checked={Boolean(x.printStamp)}
                 onChange={(e) => void run(() => api(`${base}/document-settings/${x.docType}/stamp`, { body: { on: e.target.checked } }), t('cs.saved'), reload)} />

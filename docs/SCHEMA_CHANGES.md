@@ -1265,3 +1265,10 @@ Earning, paying and taking back (a customer payment voided before the person was
 | Change | Why |
 |---|---|
 | `REVOKE ALL ON FUNCTION add_commission_accounts(uuid) FROM nusuh_app` | The function writes accounts into any company id and the application never calls it. Migration 0154 had granted it by mistake; the other `add_*_accounts` functions are not granted. No table, entry or report changed. |
+
+## 0156 The stamp is never printed on tax documents
+
+| Change | Why |
+|---|---|
+| Any stamp switch already on for tax invoice, simplified invoice, credit note or debit note is turned off | The owner's decision of 2026-12-10. |
+| New check `stamp_not_on_tax_documents` on `company_document_settings`: `print_stamp` cannot be true for those four types | The database refuses it even if a screen or an API call tries. |

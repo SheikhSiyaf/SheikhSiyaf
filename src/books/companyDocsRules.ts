@@ -6,6 +6,9 @@
 export const DOC_TYPES = ['tax_invoice', 'quotation', 'simplified_invoice', 'credit_note', 'debit_note', 'payment_receipt', 'statement', 'purchase_order'] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 export const isDocType = (v: unknown): v is DocType => (DOC_TYPES as readonly string[]).includes(String(v));
+/** The company stamp can print on these documents only. Tax documents (tax and simplified invoices, credit and debit notes) never carry it: the owner's decision of 2026-12-10. */
+export const STAMP_DOC_TYPES: readonly DocType[] = ['quotation', 'payment_receipt', 'statement', 'purchase_order'];
+export const stampAllowed = (t: DocType): boolean => STAMP_DOC_TYPES.includes(t);
 export type Paper = 'a4' | '80mm';
 /** Paper sizes: every document is A4; only the simplified tax invoice may also be an 80 mm receipt. */
 export const papersFor = (t: DocType): Paper[] => (t === 'simplified_invoice' ? ['a4', '80mm'] : ['a4']);

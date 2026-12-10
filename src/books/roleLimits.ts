@@ -66,12 +66,12 @@ const MONEY_KEY = /(^|[_-])(price|prices|cost|costs|total|totals|amount|amounts|
 const camelToSnake = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 export const isMoneyKey = (k: string): boolean => MONEY_KEY.test(camelToSnake(k));
 
-/** Replaces every money field in a JSON answer with null (the screens show a dash for it). Quantities and everything else stay. */
-export function maskMoney<T>(v: T): T {
-  if (Array.isArray(v)) return v.map(maskMoney) as unknown as T;
+/** Replaces every money field in a JSON answer with null (the screens show a dash for it). Quantities and everything else stay. `keep` names fields that stay visible (a route's own entry, never a sum). */
+export function maskMoney<T>(v: T, keep?: readonly string[]): T {
+  if (Array.isArray(v)) return v.map((x) => maskMoney(x, keep)) as unknown as T;
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = isMoneyKey(k) ? null : maskMoney(x);
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = isMoneyKey(k) && !keep?.includes(k) ? null : maskMoney(x, keep);
     return out as T;
   }
   return v;

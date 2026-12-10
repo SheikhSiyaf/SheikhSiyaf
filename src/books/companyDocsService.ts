@@ -128,7 +128,7 @@ export interface DocSettingInput { paymentTermsDays?: number | string | null; no
 export async function getDocSettings(db: Db, companyId: string) {
   const rows = (await db.query(`SELECT doc_type AS "docType", payment_terms_days AS "paymentTermsDays", notes_en AS "notesEn", notes_ar AS "notesAr", paper, default_account_id AS "defaultAccountId", default_cost_centre_id AS "defaultCostCentreId", default_vat_code AS "defaultVatCode", print_stamp AS "printStamp" FROM company_document_settings WHERE company_id = $1`, [companyId])).rows;
   const co = (await db.query('SELECT payment_terms_days AS terms FROM companies WHERE id = $1', [companyId])).rows[0];
-  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', defaultAccountId: null as string | null, defaultCostCentreId: null as string | null, defaultVatCode: null as string | null, printStamp: false, ...(rows.find((r) => r.docType === t) ?? {}) })) };
+  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', defaultAccountId: null as string | null, defaultCostCentreId: null as string | null, defaultVatCode: null as string | null, printStamp: false, ...(rows.find((r) => r.docType === t) ?? {}), stampAllowed: R.stampAllowed(t) })).map((x) => (x.stampAllowed ? x : { ...x, printStamp: false })) };
 }
 export async function saveDocSetting(db: Db, companyId: string, docType: string, x: DocSettingInput): Promise<void> {
   await requireAdmin(db, companyId);
@@ -156,6 +156,7 @@ export async function saveDocStamp(db: Db, companyId: string, docType: string, o
   await requireAdmin(db, companyId);
   if (!R.isDocType(docType)) bad('Choose a document type.', 'err.docType');
   if (typeof on !== 'boolean') bad('Choose on or off.', 'err.invalid');
+  if (on && !R.stampAllowed(docType as R.DocType)) bad('The stamp cannot be printed on tax documents.', 'err.stampTaxDoc');
   if (on && !(await getStampDetails(db, companyId))) bad('Upload the stamp first.', 'err.stampFirst');
   await db.query(`INSERT INTO company_document_settings (company_id, doc_type, print_stamp, updated_at) VALUES ($1, $2, $3, now())
     ON CONFLICT (company_id, doc_type) DO UPDATE SET print_stamp = $3, updated_at = now()`, [companyId, docType, on]);

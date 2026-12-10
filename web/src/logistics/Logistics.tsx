@@ -240,9 +240,9 @@ function Costs({ books }: { books: CompanyBooks }) {
   const [vehicleId, setVehicleId] = useState(''), [open, setOpen] = useState(false), [kind, setKind] = useState('fuel');
   const costs = useApi<Cost[]>(`${base}/vehicle-costs${vehicleId ? `?vehicleId=${vehicleId}` : ''}`), pick = useApi<Pick>(`${base}/pick`);
   const { run, busy, note } = useAction();
-  // Recording posts an expense, so it needs the right to edit Expenses (the server checks this too; here it only hides the button).
+  // Whoever can edit Logistics records a vehicle cost, Operations included (the server checks this too; here it only hides the button).
   const perms = books.access?.permissions;
-  const canRecord = !books.access || perms?.Expenses === 'edit';
+  const canRecord = !books.access || perms?.Logistics === 'edit';
   for (const x of [costs, pick]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
   if (!costs.data || !pick.data) return <Loading />;
   const save = (e: FormEvent<HTMLFormElement>) => {

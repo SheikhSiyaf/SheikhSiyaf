@@ -46,8 +46,8 @@ export function GoLive({ books }: { books: CompanyBooks }) {
         <div className="card" id="golive-plan">
           <h3>{t('golive.startTitle')}</h3>
           <div className="row">
-            <label>{t('golive.date')}<input type="date" id="golive-date" value={date || s.goLiveDate || ''} onChange={(e) => setDate(e.target.value)} /></label>
-            <label>{t('golive.target')}<input type="date" id="golive-target" value={target || s.targetDate || ''} onChange={(e) => setTarget(e.target.value)} /></label>
+            <label className="f">{t('golive.date')}<input type="date" id="golive-date" value={date || s.goLiveDate || ''} onChange={(e) => setDate(e.target.value)} /></label>
+            <label className="f">{t('golive.target')}<input type="date" id="golive-target" value={target || s.targetDate || ''} onChange={(e) => setTarget(e.target.value)} /></label>
           </div>
           <p className="mut small">{t('golive.dateHint')} {t('golive.targetHint')}</p>
           <button className="b p" id="golive-start" disabled={busy || !(date || s.goLiveDate)}

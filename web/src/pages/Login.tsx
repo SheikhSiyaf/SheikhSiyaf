@@ -92,7 +92,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
           <form onSubmit={verify}>
             <label className="f">{t('login.code')}
               <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} dir="ltr" style={{ letterSpacing: 6, fontSize: 22, textAlign: 'center' }} />
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} dir="ltr" className="code-input" />
             </label>
             <label className="check-one small"><input id="login-trust" type="checkbox" checked={trust} onChange={(e) => setTrust(e.target.checked)} /><span>{t('login.trust')}</span></label>
             <button className="b p" type="submit" disabled={busy || code.length !== 6}>{t('login.verify')}</button>

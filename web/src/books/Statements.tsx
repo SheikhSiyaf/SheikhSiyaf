@@ -335,3 +335,56 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
     </div>
   );
 }
+
+// ------------------------------------------------------------------ Tax summary (companies outside Saudi Arabia, multi-country M2)
+/** A plain summary of the tax on issued documents, by tax code, for a company that prepares its own return. It uses the company's own name for the tax
+ *  and has no Saudi box numbers. The figures come from the same server report as the Saudi worksheet. */
+export function TaxSummary({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const tax = books.company.taxName || 'VAT';
+  const q = (() => { const d = new Date(); const m = d.getUTCMonth() - (d.getUTCMonth() % 3) - 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 1)).toISOString().slice(0, 10); })();
+  const [from, setFrom] = useState(queryDate('from') ?? q);
+  const [to, setTo] = useState(queryDate('to') ?? monthEnd(new Date(Date.UTC(+q.slice(0, 4), +q.slice(5, 7) + 1, 1)).toISOString().slice(0, 10)));
+  const r = useApi<VatReturn>(`/api/companies/${books.company.id}/reports/vat-return?from=${from}&to=${to}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  const d = r.data;
+  const row = (k: Key, x: VatRow | undefined): ReactNode => (
+    <tr><td>{t(k)}</td><td className="num"><Amt v={x?.net ?? '0.00'} /></td><td className="num"><Amt v={x?.adjust ?? '0.00'} /></td><td className="num"><Amt v={x?.vat ?? '0.00'} /></td></tr>
+  );
+  const sum = (o: Record<string, VatRow>) => ({
+    net: fromMinor(Object.values(o).reduce((s, x) => s + toMinor(x.net), 0n)), adjust: fromMinor(Object.values(o).reduce((s, x) => s + toMinor(x.adjust), 0n)),
+    vat: fromMinor(Object.values(o).reduce((s, x) => s + toMinor(x.vat), 0n)) });
+  return (
+    <div className="card">
+      <div className="actions" style={{ marginBottom: 8 }}>
+        <h2 style={{ margin: 0 }}>{t('tax.title', { tax })}</h2><span className="spacer" />
+        <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+        <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+      </div>
+      {!d ? <Loading /> : <>
+        <div className="wrap"><table>
+          <thead><tr><th>{t('reports.particulars')}</th><th className="num">{t('tax.colNet')}</th><th className="num">{t('rep.adjustments')}</th><th className="num">{t('tax.colTax')}</th></tr></thead>
+          <tbody>
+            <tr className="section"><td colSpan={4}><b>{t('tax.onSales', { tax })}</b></td></tr>
+            {row('tax.standardSales', d.sales.standard)}
+            {row('tax.zeroSales', d.sales.zero)}
+            {row('tax.exemptSales', d.sales.exempt)}
+            {row('tax.outSales', d.sales.out_of_scope)}
+            <tr className="subtotal"><td>{t('tax.totalSales')}</td><td className="num"><Amt v={sum(d.sales).net} /></td><td className="num"><Amt v={sum(d.sales).adjust} /></td><td className="num"><Amt v={sum(d.sales).vat} strong /></td></tr>
+            <tr className="section"><td colSpan={4}><b>{t('tax.onPurchases', { tax })}</b></td></tr>
+            {row('tax.standardPurchases', d.purchases.standard)}
+            {row('tax.zeroPurchases', d.purchases.zero)}
+            {row('tax.exemptPurchases', d.purchases.exempt)}
+            {row('tax.outPurchases', d.purchases.out_of_scope)}
+            <tr className="subtotal"><td>{t('tax.totalPurchases')}</td><td className="num"><Amt v={sum(d.purchases).net} /></td><td className="num"><Amt v={sum(d.purchases).adjust} /></td><td className="num"><Amt v={sum(d.purchases).vat} strong /></td></tr>
+            <tr className="total grand"><td>{t('tax.net', { tax })}</td><td /><td /><td className="num"><Amt v={d.netVat} strong /></td></tr>
+          </tbody>
+        </table></div>
+        <div className={`notice small ${d.agreesWithBooks ? '' : 'warn'}`} style={{ marginTop: 10 }}>
+          {d.agreesWithBooks ? t('tax.agrees', { tax }) : t('tax.differs', { tax, output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
+        </div>
+        <p className="mut small">{t('tax.note')}</p>
+      </>}
+    </div>
+  );
+}

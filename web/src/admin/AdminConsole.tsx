@@ -301,6 +301,13 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
               <input id="reg-vat-rate" inputMode="decimal" value={registered ? v('vatRate') : ''} onChange={on('vatRate')} disabled={!registered} placeholder="5" dir="ltr" />
             </label>
           )}
+          {country !== 'SA' && (
+            <label className="f">{t('reg.taxName')}
+              <input id="reg-tax-name" list="reg-tax-names" maxLength={30} value={v('taxName')} onChange={on('taxName')} placeholder="VAT" />
+              <datalist id="reg-tax-names"><option value="VAT" /><option value="GST" /><option value="Sales tax" /></datalist>
+              <small className="mut">{t('reg.taxNameHint')}</small>
+            </label>
+          )}
           <label className="f">{t('reg.vatDate')}<input id="reg-vat-date" type="date" value={v('vatRegistrationDate')} onChange={on('vatRegistrationDate')} disabled={!registered} /></label>
         </div>
       </div>

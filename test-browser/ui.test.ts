@@ -3993,6 +3993,7 @@ describe('Multi-country', () => {
     await p.locator('#reg-cr').fill(`DED-${stamp}`);
     await p.locator('#reg-vat').fill('100200300400003');
     await p.locator('#reg-vat-rate').fill('5');
+    await p.locator('#reg-tax-name').fill('GST');
     await p.locator('#reg-address').fill('Sheikh Zayed Road');
     await p.locator('#reg-city').fill('Dubai');
     expect(await p.locator('#own-company-wizard').innerText()).toContain('Saudi features');
@@ -4006,8 +4007,8 @@ describe('Multi-country', () => {
     expect(await p.locator('#own-company-wizard').innerText()).toContain('AED');
     await p.locator('#own-w-next').click();
     await p.locator('#new-customer-done').waitFor({ timeout: 20000 });
-    const c = (await db.query(`SELECT country, currency, vat_rate::text AS rate, timezone, cr_number FROM companies WHERE name = $1`, [`Gulf Test Trading ${stamp}`])).rows;
-    expect(c).toEqual([{ country: 'AE', currency: 'AED', rate: '5.00', timezone: 'Asia/Dubai', cr_number: `DED-${stamp}` }]);
+    const c = (await db.query(`SELECT country, currency, vat_rate::text AS rate, timezone, tax_name, cr_number FROM companies WHERE name = $1`, [`Gulf Test Trading ${stamp}`])).rows;
+    expect(c).toEqual([{ country: 'AE', currency: 'AED', rate: '5.00', timezone: 'Asia/Dubai', tax_name: 'GST', cr_number: `DED-${stamp}` }]);
     // a wrong tax rate is stopped on the screen, before anything is sent
     await p.context().close();
   }, 180000);
@@ -4055,6 +4056,51 @@ describe('Multi-country', () => {
       await p.context().close();
     } finally {
       await db.query(`UPDATE companies SET country = $2, currency = $3, modules = $4 WHERE id = $1`, [solo.company, was.country, was.currency, was.modules]);   // leave the shared company as it was
+    }
+  }, 180000);
+
+  it('a company outside Saudi Arabia has a Tax summary in its own tax name instead of the VAT return, in English and in Arabic on a phone', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    const was = (await db.query(`SELECT country, currency, tax_name FROM companies WHERE id = $1`, [solo.company])).rows[0];
+    const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Reports":"view"}'::jsonb WHERE id = $1`, [role.id]);   // the standard Owner title has no Reports menu
+    try {
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      const nav = async () => { await p.locator('nav').first().waitFor({ timeout: 15000 }); return (await p.locator('nav').allInnerTexts()).join('\n'); };
+      await p.goto(`${BASE}/c/${solo.company}/Reports/vat-return`, { waitUntil: 'networkidle' });
+      const sa = await nav();
+      expect(sa).toContain('VAT return');                                              // a Saudi company: the Saudi VAT return, no tax summary
+      expect(sa).not.toContain('Tax summary');
+      await db.query(`UPDATE companies SET country = 'AE', currency = 'AED', tax_name = 'GST' WHERE id = $1`, [solo.company]);
+      await p.goto(`${BASE}/c/${solo.company}/Reports/tax-summary`, { waitUntil: 'networkidle' });
+      const ae = await nav();
+      expect(ae).toContain('Tax summary');
+      expect(ae).not.toContain('VAT return');
+      await p.getByRole('heading', { name: 'GST summary' }).waitFor({ timeout: 15000 });
+      const main = await p.locator('main').innerText();
+      expect(main).toContain('GST charged on sales');
+      expect(main).toContain('Net GST to pay');
+      expect(main).not.toContain('ZATCA');
+      await screenshotTo(p, 'tax-summary');
+      await p.goto(`${BASE}/c/${solo.company}/Reports/vat-return`, { waitUntil: 'networkidle' });                 // an old link, shortcut or checklist item still lands on the summary
+      await p.getByRole('heading', { name: 'GST summary' }).waitFor({ timeout: 15000 });
+      await p.context().close();
+      const { page: ph } = await newPage(390);
+      await signIn(ph, solo.email);
+      await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+      await ph.goto(`${BASE}/c/${solo.company}/Reports/tax-summary`, { waitUntil: 'networkidle' });
+      await ph.getByRole('heading', { name: 'ملخص GST' }).waitFor({ timeout: 15000 });
+      expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, 'tax-summary-ar-phone');
+      await ph.context().close();
+    } finally {
+      await db.query(`UPDATE companies SET country = $2, currency = $3, tax_name = $4 WHERE id = $1`, [solo.company, was.country, was.currency, was.tax_name]);   // leave the shared company as it was
+      await db.query(`UPDATE client_roles SET permissions = $2::jsonb WHERE id = $1`, [role.id, JSON.stringify(role.permissions)]);
     }
   }, 180000);
 });

@@ -1198,3 +1198,11 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New column `companies.timezone` (text, default `Asia/Riyadh`) | The date stamped on a tax document is the company's own local date; every existing company keeps Riyadh time |
 | Unchanged: `sa_cr_format`, `sa_vat_format`, `signup_requests_country_check`, `einvoices_scheme_check` | A Saudi company keeps the Saudi CR and VAT formats; self sign-up stays Saudi only; e-invoicing stays ZATCA only, so a company outside Saudi Arabia has no e-invoices |
 | No posted entry is edited; no ledger, VAT or ZATCA logic changes | Saudi-only pages (payroll, loans, end of service, Saudization, e-invoicing) are hidden and refused for other countries in code, the Saudi calendar deadlines are left out, and nothing is deleted |
+
+## 0152 Multi-country, step M2: the company's tax name
+
+| Change | Why |
+|---|---|
+| New column `companies.tax_name` (text, default `VAT`, 1 to 30 characters) | A company outside Saudi Arabia calls its sales tax VAT, GST, sales tax or whatever its country uses; the name is a label on screens and documents, never a rate or a rule |
+| No ledger, VAT or report logic changes; no posted entry is edited | The plain tax summary reads the same issued-document figures as the Saudi VAT return worksheet. Every existing company stays `VAT`; a Saudi company is always `VAT` (checked in code) |
+

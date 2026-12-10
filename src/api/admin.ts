@@ -69,13 +69,16 @@ export function companyValues(c: Record<string, unknown>, country: string) {
   const fyEnd = text(c, 'fyEnd') ?? '12-31';
   if (!/^\d{2}-\d{2}$/.test(fyEnd)) throw new HttpError(400, 'Some values are not in the right format.', 'err.format');
   const terms = text(c, 'paymentTermsDays');
+  // What the company calls its sales tax (a label only). Saudi companies are always VAT; blank means VAT.
+  const taxName = saudi ? 'VAT' : (text(c, 'taxName') ?? 'VAT').trim() || 'VAT';
+  if (taxName.length > 30) throw new HttpError(400, 'The tax name is too long (30 characters at most).', 'err.taxName');
   return {
     name: text(c, 'name'), name_ar: text(c, 'nameAr'), trade_name: text(c, 'tradeName'),
     cr_number: text(c, 'crNumber'), cr_expiry: text(c, 'crExpiry'), legal_form: text(c, 'legalForm'),
     vat_status: registered ? 'registered' : 'unregistered',
     vat_number: registered ? text(c, 'vatNumber') : null,
     vat_registration_date: registered ? text(c, 'vatRegistrationDate') : null,
-    vat_rate: rate, timezone: tz,
+    vat_rate: rate, timezone: tz, tax_name: taxName,
     address: text(c, 'address'), city: text(c, 'city'),
     fy_end_month: Number(fyEnd.slice(0, 2)), fy_end_day: Number(fyEnd.slice(3)),
     phone: text(c, 'phone'), email: text(c, 'email'), website: text(c, 'website'),
@@ -139,7 +142,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     const { rows } = await db.query(
       `SELECT id, name, name_ar AS "nameAr", trade_name AS "tradeName", country, currency, cr_number AS "crNumber",
               cr_expiry::text AS "crExpiry", legal_form AS "legalForm", vat_status AS "vatStatus", vat_number AS "vatNumber",
-              vat_registration_date::text AS "vatRegistrationDate", vat_rate AS "vatRate", timezone, address, city,
+              vat_registration_date::text AS "vatRegistrationDate", vat_rate AS "vatRate", timezone, tax_name AS "taxName", address, city,
               lpad(fy_end_month::text, 2, '0') || '-' || lpad(fy_end_day::text, 2, '0') AS "fyEnd",
               phone, email, website, compliance_notes AS "complianceNotes", invoice_prefix AS "invoicePrefix",
               payment_terms_days::text AS "paymentTermsDays", industry, modules, status, created_at AS "createdAt"

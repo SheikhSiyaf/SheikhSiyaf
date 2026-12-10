@@ -33,7 +33,9 @@ export async function hiddenPages(db: Db, companyId: string): Promise<string[]> 
   if (!shown) out.push('Sales/online-payments');
   if (await goLiveFinished(db, companyId)) out.push('Ledger/go-live');
   // Saudi-only pages: payroll with GOSI and end of service, Saudization and ZATCA e-invoicing. A company in another country does not see them.
-  if ((await db.query(`SELECT country FROM companies WHERE id = $1`, [companyId])).rows[0]?.country !== 'SA') out.push(...SAUDI_ONLY_PAGES);
+  // The Saudi VAT return and its simple VAT page give way to the plain tax summary (M2); a Saudi company does not see the tax summary.
+  if ((await db.query(`SELECT country FROM companies WHERE id = $1`, [companyId])).rows[0]?.country !== 'SA') out.push(...SAUDI_ONLY_PAGES, 'Reports/vat-return', 'Reports/vat-summary');
+  else out.push('Reports/tax-summary');
   // Manpower reports sit under Reports, only for a company that has the Manpower module on.
   if (!(await db.query(`SELECT 1 FROM companies WHERE id = $1 AND 'Manpower' = ANY (modules)`, [companyId])).rows[0]) out.push('Reports/manpower-reports');
   return out;

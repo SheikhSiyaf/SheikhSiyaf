@@ -4,7 +4,7 @@ import { Checklists } from '../hrm/Checklists.tsx';
 import { StaffOverview } from '../hrm/StaffCosts.tsx';
 import { Saudization } from '../hrm/Saudization.tsx';
 import { SentClaims } from '../expenses/SentClaims.tsx';
-import { BalanceSheet, CashFlow, OwnerSummary, VatReturnSheet } from './Statements.tsx';
+import { BalanceSheet, CashFlow, OwnerSummary, TaxSummary, VatReturnSheet } from './Statements.tsx';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
@@ -88,7 +88,9 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   const perms = b?.access?.permissions;
   const hide = b?.hiddenPages ?? [];
   // The page asked for, or the first one in the menu that this job title may open (pages need not be in the menu to be opened).
-  const sub = subsFor(mod, perms, hide).find((s) => s.key === subKey) ?? menuSubs(mod, perms, hide)[0] ?? mod.subs[0];
+  // A company outside Saudi Arabia has no VAT return or VAT summary (the Saudi pages are hidden): an old link, shortcut or checklist item opens its tax summary instead.
+  const asked = mod.key === 'Reports' && (subKey === 'vat-return' || subKey === 'vat-summary') && hide.includes(`Reports/${subKey}`) && !hide.includes('Reports/tax-summary') ? 'tax-summary' : subKey;
+  const sub = subsFor(mod, perms, hide).find((s) => s.key === asked) ?? menuSubs(mod, perms, hide)[0] ?? mod.subs[0];
   const subBlocked = Boolean(b?.access && sub && mod.subs.find((s) => s.key === subKey && s.needs && accessTo(perms, s.needs) === 'none'));
   const goModule = (m: string, s?: string) => navigate(`/c/${companyId}/${m}${s ? `/${s}` : ''}`);
   const title = mod.key === 'Home' ? t('home.greeting', { name: me.user.name.split(' ')[0]! })
@@ -231,6 +233,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'budgets') return <Budgets key={item ?? ''} books={books} id={item} />;
       const page = sub === 'owner-summary' ? <OwnerSummary books={books} /> : sub === 'balance-sheet' ? <BalanceSheet books={books} /> : sub === 'cash-flow' ? <CashFlow books={books} />
         : sub === 'vat-return' ? <VatReturnSheet books={books} />
+        : sub === 'tax-summary' ? <TaxSummary books={books} />
         : sub === 'vat-summary' ? <Vat books={books} /> : sub === 'expenses-by-category' ? <ExpensesByCategory books={books} />
         : sub === 'expenses-by-payee' ? <ExpensesByPayee books={books} /> : <Reports books={books} sub={sub} />;
       return <ReportFrame key={sub} books={books} title={t(`sub.${sub}` as Key)}>{page}</ReportFrame>;

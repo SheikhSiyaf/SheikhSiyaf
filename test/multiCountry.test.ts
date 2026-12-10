@@ -158,3 +158,63 @@ describe('a company outside Saudi Arabia, end to end', () => {
     expect(localNow('SA', at, 'Asia/Riyadh').time).toBe('01:30:00');
   });
 });
+
+// ---- Step M2: the company's own tax name, and a plain tax summary instead of the Saudi VAT return ----
+
+describe('the company\'s tax name', () => {
+  it('a Saudi company is always VAT; another company can call it GST, sales tax or anything up to 30 characters; blank means VAT', () => {
+    expect(companyValues({ ...base, crNumber: '1010101010', vatNumber: '300000000000003', taxName: 'GST' }, 'SA').tax_name).toBe('VAT');
+    expect(companyValues({ ...base, crNumber: 'X1', taxName: 'GST' }, 'IN').tax_name).toBe('GST');
+    expect(companyValues({ ...base, crNumber: 'X1', taxName: '  Sales tax  ' }, 'US').tax_name).toBe('Sales tax');
+    expect(companyValues({ ...base, crNumber: 'X1' }, 'AE').tax_name).toBe('VAT');
+    expect(companyValues({ ...base, crNumber: 'X1', taxName: '' }, 'AE').tax_name).toBe('VAT');
+    expect(companyValues({ ...base, crNumber: 'X1', taxName: 'x'.repeat(30) }, 'AE').tax_name).toHaveLength(30);
+  });
+  it('refuses a tax name longer than 30 characters', () => {
+    failSync(() => companyValues({ ...base, crNumber: 'X1', taxName: 'x'.repeat(31) }, 'AE'), 'err.taxName');
+  });
+  it('the database starts it as VAT and refuses an empty or very long name', async () => {
+    const id = await makeCompany('AE', { ...base, name: `Tax ${reg()}`, crNumber: reg(), vatNumber: reg() });
+    expect((await owner.query(`SELECT tax_name FROM companies WHERE id = $1`, [id])).rows[0].tax_name).toBe('VAT');
+    await owner.query(`UPDATE companies SET tax_name = 'GST' WHERE id = $1`, [id]);
+    await expect(owner.query(`UPDATE companies SET tax_name = '' WHERE id = $1`, [id])).rejects.toThrow();
+    await expect(owner.query(`UPDATE companies SET tax_name = $2 WHERE id = $1`, [id, 'x'.repeat(31)])).rejects.toThrow();
+  });
+});
+
+describe('the tax summary replaces the Saudi VAT return outside Saudi Arabia', () => {
+  it('a non-Saudi company hides the Saudi VAT pages and shows the tax summary; a Saudi company is the other way round', async () => {
+    const id = await makeCompany('AE', { ...base, name: `Hide ${reg()}`, crNumber: reg(), vatNumber: reg() });
+    await as(f.admin, async (db) => {
+      const hidden = await hiddenPages(db, id);
+      expect(hidden).toContain('Reports/vat-return');
+      expect(hidden).toContain('Reports/vat-summary');
+      expect(hidden).not.toContain('Reports/tax-summary');
+      const sa = await hiddenPages(db, f.a.id);
+      expect(sa).toContain('Reports/tax-summary');
+      expect(sa).not.toContain('Reports/vat-return');
+      expect(sa).not.toContain('Reports/vat-summary');
+    });
+  });
+  it('a 5% company: an invoice of 1,000.00 gives 1,000.00 net and 50.00 tax, and agrees with the books', async () => {
+    const id = await makeCompany('AE', { ...base, name: `Five ${reg()}`, crNumber: reg(), vatNumber: reg() });
+    for (const [code, name, type] of [['1000', 'Cash in bank', 'asset'], ['1100', 'Receivables', 'asset'], ['1200', 'Input VAT', 'asset'], ['2000', 'Payables', 'liability'], ['2100', 'Output VAT', 'liability'], ['4000', 'Sales', 'income']])
+      await owner.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1, $2, $3, $4)`, [id, code, name, type]);
+    const sales = (await owner.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '4000'`, [id])).rows[0].id as string;
+    for (const [u, role] of [[f.staff, 'staff_accountant'], [f.partner, 'partner']]) await owner.query(`INSERT INTO memberships (user_id, company_id, role) VALUES ($1, $2, $3)`, [u, id, role]);
+    const S = await import('../src/books/documentsService.js');
+    const R = await import('../src/books/reportsService.js');
+    const customer = await as(f.staff, (db) => S.saveContact(db, id, { isCustomer: true, name: 'Dubai Buyer', country: 'AE' }));
+    await as(f.staff, async (db) => {
+      const doc = await S.saveDraft(db, id, { type: 'invoice', contactId: customer, issueDate: '2026-03-10', lines: [{ description: 'Goods', quantity: '1', unitPrice: '1000.00', accountId: sales, vatCode: 'standard' }] });
+      await S.issueDocument(db, doc);
+    });
+    const v = await as(f.partner, (db) => R.vatReturn(db, id, '2026-03-01', '2026-03-31'));
+    expect(v.sales.standard).toMatchObject({ net: '1000.00', vat: '50.00' });
+    expect(v.books).toMatchObject({ outputVat: '50.00', inputVat: '0.00' });
+    expect(v.agreesWithBooks).toBe(true);
+    // a different company sees nothing of it
+    const other = await as(f.partner, (db) => R.vatReturn(db, f.a.id, '2026-03-01', '2026-03-31'));
+    expect(other.sales.standard?.net ?? '0.00').not.toBe('1000.00');
+  });
+});

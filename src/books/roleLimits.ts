@@ -61,7 +61,7 @@ export function amountsHidden(l: Limits | null | undefined, reachedThrough: stri
 }
 
 /** A field that holds money, a price or a rate (camelCase, snake_case or plain). Quantities, dates and statuses are not matched. */
-const MONEY_KEY = /(^|[_-])(price|prices|cost|costs|total|totals|amount|amounts|balance|balances|gross|net|vat|tax|salary|salaries|wage|wages|discount|subtotal|margin|profit|revenue|payable|receivable|paid|debit|credit|value|worth|deposit|rent|rate|fee|fees|charge|charges|allowance|allowances|deduction|deductions|basic)($|[_-])/i;
+const MONEY_KEY = /(^|[_-])(price|prices|cost|costs|total|totals|amount|amounts|balance|balances|gross|net|vat|tax|salary|salaries|wage|wages|discount|subtotal|margin|profit|revenue|payable|receivable|paid|debit|credit|value|worth|deposit|rent|rate|fee|fees|charge|charges|allowance|allowances|deduction|deductions|basic|threshold|owed|outstanding)($|[_-])/i;
 const camelToSnake = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 export const isMoneyKey = (k: string): boolean => MONEY_KEY.test(camelToSnake(k));
 

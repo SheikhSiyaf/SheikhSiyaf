@@ -32,6 +32,7 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
     otherAllowance: x.hasProfile && toMinor(x.otherAllowance) ? x.otherAllowance : '', iban: x.iban ?? '', bankRouting: x.bankRouting ?? '', wpsPersonId: x.wpsPersonId ?? '',
     insuranceNo: x.insuranceNo ?? '', insuranceRegistered: x.insuranceRegistered ?? '', annualLeaveDays: x.annualLeaveDays == null ? '' : String(x.annualLeaveDays),
     openingLeaveDays: x.hasProfile && Number(x.openingLeaveDays) ? x.openingLeaveDays : '', openingAsOf: x.openingAsOf ?? '', openingEos: x.hasProfile && toMinor(x.openingEos) ? x.openingEos : '',
+    openingLeaveProvision: x.hasProfile && toMinor(x.openingLeaveProvision ?? '0') ? x.openingLeaveProvision! : '', openingTicketProvision: x.hasProfile && toMinor(x.openingTicketProvision ?? '0') ? x.openingTicketProvision! : '',
     // a new employee starts from the law (a vacation every 12 months of 21 days); an older profile with no terms stays without a provision until HR fills these in
     leaveCycleMonths: x.hasProfile ? (x.leaveCycleMonths == null ? '' : String(x.leaveCycleMonths)) : '12', leaveCycleDays: x.hasProfile ? (x.leaveCycleDays == null ? '' : String(x.leaveCycleDays)) : '21',
     ticketCycleMonths: x.hasProfile ? (x.ticketCycleMonths == null ? '' : String(x.ticketCycleMonths)) : '12', ticketAmount: x.hasProfile && toMinor(x.ticketAmount ?? '0') ? (x.ticketAmount ?? '') : '',
@@ -127,6 +128,8 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
               <label className="f">{t('hr.openingLeave')}<input id="hr-open-leave" inputMode="decimal" className="num ltr" value={form.openingLeaveDays} onChange={(ev) => set('openingLeaveDays', ev.target.value)} /></label>
               <label className="f">{t('hr.openingAsOf')}<input id="hr-open-date" type="date" value={form.openingAsOf} onChange={(ev) => set('openingAsOf', ev.target.value)} /></label>
               {amount('openingEos', 'hr.openingEos')}
+              {amount('openingLeaveProvision', 'hr.openingLeaveProv')}
+              {amount('openingTicketProvision', 'hr.openingTicketProv')}
             </div>
           </details>
           {books.canPost && !x.settled && <button className="b p" id="hr-save" type="submit" disabled={busy}>{t('hr.saveDetails')}</button>}

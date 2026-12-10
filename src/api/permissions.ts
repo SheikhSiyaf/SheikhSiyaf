@@ -11,7 +11,11 @@ import { amountsHidden, maskMoney, mayInvoice, mayUseDocType, type Limits } from
 
 /** `docType`: the document type being read or made (a role may be limited to some types). `invoicing`: the action invoices customers, so a role
  *  that may not make invoices is refused. `docIds`: documents named in the request body, each checked against the role's types. */
-type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[]; docType?: string; invoicing?: boolean; docIds?: unknown } | null;
+type Need = { companyId: string; modules: string[]; approve?: boolean; also?: string[]; docType?: string; invoicing?: boolean; docIds?: unknown;
+  /** The answer is open to the role, but leaves with its money fields emptied unless the role reaches (View) at least one of these modules. */
+  maskUnless?: string[];
+  /** Sales counts as a module the role reaches only when the role may make invoices (a role limited to quotations has no invoice-side figures). */
+  salesAsInvoicing?: boolean } | null;
 type Rule = [method: 'GET' | 'POST' | '*', path: RegExp, resolve: (db: Db, m: RegExpMatchArray, req: FastifyRequest) => Promise<Need> | Need];
 
 const UUID = '([0-9a-f-]{36})';
@@ -32,7 +36,17 @@ const c = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ comp
 /** Like c(), for actions that invoice customers: a role limited to quotations is refused. */
 const inv = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules, invoicing: true });
 
+/** The module each kind of import belongs to (view to preview, view and enter to import). Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work. */
+const IMPORT_MODULES: Record<string, string[]> = { customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
+      // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
+      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] };
+const FIGURES = ['Sales', 'Purchases', 'Ledger', 'Reports', 'Journal', 'Bank'];
 const RULES: Rule[] = [
+  // Money that is not in its own module (found by the role audit): the open documents of a contact, the figures on contact lists, approvals, the Review and the migration report.
+  ['GET', new RegExp(`^/api/companies/${UUID}/open-documents$`), (_db, m, req) => query(req).direction === 'made'
+    ? { companyId: m[1]!, modules: ['Purchases'], docType: 'bill' } : { companyId: m[1]!, modules: ['Sales'], docType: 'invoice' }],
+  ['GET', new RegExp(`^/api/companies/${UUID}/approvals(/.*)?$`), (_db, m): Need => ({ companyId: m[1]!, modules: [], maskUnless: [...FIGURES, 'Expenses'], salesAsInvoicing: true })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/(review|go-live)(/.*)?$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Sales', 'Ledger', 'Reports', 'Journal', 'Bank', 'Expenses'], salesAsInvoicing: true })],
   // documents and their attachments
   ['*', new RegExp(`^/api/companies/${UUID}/documents$`), (_db, m, req) => {
     const type = req.method === 'GET' ? query(req).type : body(req).type;
@@ -177,9 +191,13 @@ const RULES: Rule[] = [
   // The kind can carry a hyphen (open-invoices, open-bills), so the pattern must allow one: with [a-z]+ those two
   // matched no rule at all and fell through to the catch-all.
   ['POST', new RegExp(`^/api/companies/${UUID}/import/([a-z-]+)/(preview|run|health)$`), (_db, m) => ({ companyId: m[1]!,
-    modules: ({ customers: ['Sales'], suppliers: ['Purchases'], items: ['Inventory', 'Restaurant'], accounts: ['Ledger'], opening: ['Journal'],
-      // Bringing in what customers still owe is sales work; what is owed to suppliers is purchases work.
-      'open-invoices': ['Sales'], 'open-bills': ['Purchases'], assets: ['Assets'], 'history-invoices': ['Sales'], 'history-bills': ['Purchases'], 'history-expenses': ['Purchases'], 'history-payments': ['Sales', 'Purchases'], 'history-journals': ['Journal'], 'history-bank': ['Bank'], 'reference-tb': ['Journal'] } as Record<string, string[]>)[m[2]!] ?? ['Ledger'] })],
+    modules: IMPORT_MODULES[m[2]!] ?? ['Ledger'] })],
+  // the import history (any module an import can feed) and taking one back (the module of its kind)
+  ['GET', new RegExp(`^/api/companies/${UUID}/import-history$`), (_db, m): Need => ({ companyId: m[1]!, modules: [...new Set(Object.values(IMPORT_MODULES).flat())] })],
+  ['POST', new RegExp(`^/api/import-runs/${UUID}/undo$`), async (db, m) => {
+    const r = (await db.query('SELECT company_id, kind FROM import_runs WHERE id = $1', [m[1]])).rows[0];
+    return r ? { companyId: r.company_id, modules: IMPORT_MODULES[r.kind as string] ?? ['Ledger'] } : null;
+  }],
   // e-invoicing belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],
@@ -227,6 +245,20 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/projects/${UUID}$`), (db, m) => companyOf(db, 'cost_centres', m[1]!, ['Projects'])],
 ];
 
+/** True when a request is matched by a role rule (used by the audit test to list routes that no rule covers). */
+export const hasRoleRule = (method: string, path: string): boolean => RULES.some(([m, re]) => (m === '*' || m === method) && re.test(path));
+
+/** Which figures this person may see on a contact list: what customers owe (invoice side), what is owed to suppliers (purchase side), and the books (any figure).
+ *  A person with no client role (the firm's own staff) sees all. */
+export async function contactFigures(db: Db, companyId: string): Promise<{ customers: boolean; suppliers: boolean; employees: boolean }> {
+  const r = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0];
+  if (!r) return { customers: true, suppliers: true, employees: true };
+  const limits = ((await db.query('SELECT app_client_limits($1) AS l', [companyId])).rows[0]?.l ?? {}) as Limits;
+  const has = (m: string) => rank[accessTo(r.permissions, m)] >= 1;
+  const books = ['Ledger', 'Reports', 'Journal', 'Bank'].some(has);
+  return { customers: books || (has('Sales') && mayInvoice(limits)), suppliers: books || has('Purchases'), employees: books || has('HRM') || has('Expenses') };
+}
+
 const rank: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 
 const masked = new WeakSet<FastifyRequest>();
@@ -245,12 +277,15 @@ export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
     if (!req.userId) return;   // signed out: the route answers "please sign in"
     await as(req, async (db) => {
       const need = await rule[2](db, path.match(rule[1])!, req);
-      if (!need || !need.modules.length) return;
+      if (!need || (!need.modules.length && !need.maskUnless)) return;
       const r = (await db.query('SELECT permissions, can_approve FROM app_client_role($1)', [need.companyId])).rows[0];
       if (!r) return;   // no client role: full access for the person's role (the database still applies it)
       const wanted = req.method === 'GET' ? 'view' : 'edit';
       const limits = ((await db.query('SELECT app_client_limits($1) AS l', [need.companyId])).rows[0]?.l ?? {}) as Limits;
-      const best = Math.max(...need.modules.map((m) => rank[accessTo(r.permissions, m)]));
+      const level = (m: string): number => (m === 'Sales' && need.salesAsInvoicing && !mayInvoice(limits) ? 0 : rank[accessTo(r.permissions, m)]);
+      if (need.maskUnless && !need.maskUnless.some((m) => level(m) >= 1)) masked.add(req);
+      if (!need.modules.length) return;
+      const best = Math.max(...need.modules.map(level));
       if (best < rank[wanted]) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
       // Some actions touch a second module too (a deal's quotation is a Sales document): both are needed.
       if (need.also?.some((m) => rank[accessTo(r.permissions, m)] < rank[wanted])) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');

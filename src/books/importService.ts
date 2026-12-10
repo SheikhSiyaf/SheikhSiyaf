@@ -16,7 +16,7 @@ import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, 
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
-export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown }
+export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string }
 export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
 
 export function kindOf(v: unknown): ImportKind {
@@ -219,7 +219,19 @@ function historyProblems(h: HistoryContext, kind: ImportKind, v: Record<string, 
 
 const METHODS: Record<string, string> = { banktransfer: 'bank_transfer', cash: 'cash', cheque: 'cheque', check: 'cheque', card: 'card', other: 'other' };
 
+/** What an import run created, kept so a run that can be taken back is taken back exactly (customers, suppliers and items only). */
+interface Created { table: 'contacts' | 'items' | null; ids: string[] }
+
+/** Runs the import, then writes it into the import history (what, which file, how many, who) so it can be looked at and, where it is clean, undone. */
 export async function run(db: Db, companyId: string, kind: ImportKind, rows: unknown, o: Options = {}) {
+  const created: Created = { table: null, ids: [] };
+  const out = await runRows(db, companyId, kind, rows, o, created);
+  const runId = (await db.query('SELECT record_import_run($1, $2, $3, $4, $5, $6, $7, $8::uuid[]) AS id',
+    [companyId, kind, typeof o.fileName === 'string' ? o.fileName : null, out.imported, out.skipped, out.entryId, created.table, created.ids])).rows[0].id as string;
+  return { ...out, runId };
+}
+
+async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknown, o: Options, created: Created) {
   // One import of a kind at a time per company: the same file sent twice at once (a double click, two tabs) must not add everything twice.
   // The lock lasts to the end of this request's transaction, so the second one waits, then sees what the first added and adds nothing.
   await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`import:${companyId}:${kind}`]);
@@ -286,9 +298,10 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
   for (const r of todo) {
     const v = r.values;
     if (kind === 'customers' || kind === 'suppliers') {
-      await saveContact(db, companyId, { isCustomer: kind === 'customers', isSupplier: kind === 'suppliers', name: v.name, nameAr: v.nameAr, vatNumber: v.vatNumber, crNumber: v.crNumber,
+      created.table = 'contacts';
+      created.ids.push(await saveContact(db, companyId, { isCustomer: kind === 'customers', isSupplier: kind === 'suppliers', name: v.name, nameAr: v.nameAr, vatNumber: v.vatNumber, crNumber: v.crNumber,
         email: v.email, phone: v.phone, address: v.address, city: v.city, country: v.country?.toUpperCase() || undefined, paymentTermsDays: v.paymentTermsDays || null,
-        buildingNumber: v.buildingNumber, district: v.district, postalCode: v.postalCode });
+        buildingNumber: v.buildingNumber, district: v.district, postalCode: v.postalCode }));
     } else if (isOpenDocs(kind)) {
       // Each row is one already-open document from the previous system, kept with its own number and dates.
       await addOpeningDocument(db, companyId, { type: kind === 'open-invoices' ? 'invoice' : 'bill',
@@ -320,10 +333,41 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
         serialNo: v.serialNo, location: v.location, reference: 'Imported at migration' });
     } else if (kind === 'items') {
       const price = v.salePrice ? fromMinor(amount(v.salePrice)!) : null;
-      await saveItem(db, companyId, { sku: v.sku, name: v.name, nameAr: v.nameAr, unit: v.unit || 'pcs', salePrice: price, reorderLevel: v.reorderLevel || null });
+      created.table = 'items';
+      created.ids.push(await saveItem(db, companyId, { sku: v.sku, name: v.name, nameAr: v.nameAr, unit: v.unit || 'pcs', salePrice: price, reorderLevel: v.reorderLevel || null }));
     } else {
       await saveAccount(db, companyId, { code: v.code, name: v.name, nameAr: v.nameAr, type: ACCOUNT_TYPE_WORDS[(v.type ?? '').toLowerCase().trim()], costCentreRequired: isYes(v.costCentreRequired ?? '') });
     }
   }
   return { imported: todo.length, skipped: p.counts.exists + p.counts.error, entryId: null };
+}
+
+// ---------------------------------------------------------------- history and undo
+export interface RunRow { id: string; kind: string; fileName: string | null; imported: number; skipped: number; by: string | null; at: string; undone: boolean; undoneAt: string | null; undoReason: string | null; undoable: boolean }
+export const UNDOABLE_KINDS = ['customers', 'suppliers', 'items', 'opening'];
+
+/** The imports of a company, newest first, and which of them can still be taken back. */
+export async function history(db: Db, companyId: string): Promise<RunRow[]> {
+  const rows = (await db.query(`SELECT r.id, r.kind, r.file_name AS "fileName", r.imported, r.skipped, person_name(r.created_by) AS by, r.created_at AS at,
+      u.id IS NOT NULL AS undone, u.undone_at AS "undoneAt", u.reason AS "undoReason"
+    FROM import_runs r LEFT JOIN import_run_undos u ON u.run_id = r.id WHERE r.company_id = $1 ORDER BY r.created_at DESC LIMIT 100`, [companyId])).rows;
+  return rows.map((r) => ({ ...r, undoable: !r.undone && UNDOABLE_KINDS.includes(r.kind) }));
+}
+
+/** Takes an import back: customers, suppliers and items that nothing uses yet are removed; opening balances are reversed. Anything else was posted. */
+export async function undo(db: Db, runId: string, reason: unknown, date?: unknown) {
+  const why = typeof reason === 'string' ? reason.trim() : '';
+  if (!why) bad('Say why the import is undone.', 'err.importUndoReason');
+  const d = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : new Date().toISOString().slice(0, 10);
+  try { await db.query('SELECT undo_import_run($1, $2, $3::date)', [runId, why, d]); }
+  catch (e) {
+    const m = e instanceof Error ? e.message.replace(/^error: /i, '') : 'This import cannot be undone.';
+    if (/already used/.test(m)) throw new HttpError(400, m, 'err.importUndoUsed');
+    if (/already undone/.test(m)) throw new HttpError(400, m, 'err.importUndoDone');
+    if (/posted to the books/.test(m)) throw new HttpError(400, m, 'err.importUndoPosted');
+    if (/cannot undo an import/.test(m)) throw new HttpError(403, m, 'err.importUndoRole');
+    if (/Import not found/.test(m)) throw new HttpError(404, m, 'err.notFound');
+    throw e;
+  }
+  return { ok: true };
 }

@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
-import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { isLocked } from '../books/Workspace.tsx';
@@ -110,6 +110,10 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
   const [costCentreId, setCostCentreId] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: { id: string; number: string; total: string }; bad?: string }>({});
+  // Each sale here issues a tax invoice. Where ZATCA is live it is reported at once and cannot be edited, so it is confirmed first.
+  const zatca = useApi<{ mode: 'off' | 'test' | 'live'; environment: string | null }>(`/api/companies/${books.company.id}/einvoicing/mode`);
+  const zatcaMode = zatca.data?.mode ?? 'off';
+  const [confirmSale, setConfirmSale] = useState(false);
 
   const active = (menu.data ?? []).filter((r) => r.status === 'active');
   const byId = new Map(active.map((r) => [r.id, r]));
@@ -235,7 +239,10 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
                 </select>
               </label>
             </div>
-            {books.canPost && <button id="fs-sell" className="b p wide" disabled={busy || !canSell} onClick={sell}>{t('rest.sell', { total: fmt(fromMinor(totals.net + totals.vat)) })}</button>}
+            {zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
+            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+            {confirmSale && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmIssue', { total: fmt(fromMinor(totals.net + totals.vat)), cur: books.company.currency })} busy={busy} onYes={() => { setConfirmSale(false); void sell(); }} onNo={() => setConfirmSale(false)} /></div>}
+            {books.canPost && <button id="fs-sell" className="b p wide" disabled={busy || !canSell} onClick={() => (zatcaMode === 'live' ? setConfirmSale(true) : void sell())}>{t('rest.sell', { total: fmt(fromMinor(totals.net + totals.vat)) })}</button>}
             <p className="small mut">{t('rest.sellNote')}</p>
           </div>
         </div>

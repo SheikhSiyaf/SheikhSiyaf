@@ -51,6 +51,8 @@ export interface Emp {
   basic: string; housing: string; transport: string; otherAllowance: string; wage: string;
   iban: string | null; bankRouting: string | null; wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null;
   annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null; openingEos: string;
+  /** Leave and ticket provisions already built up in the old books (they come in with the opening balances). */
+  openingLeaveProvision: string; openingTicketProvision: string;
   leaveCycleMonths: number | null; leaveCycleDays: number | null; ticketCycleMonths: number | null; ticketAmount: string;
   ticketFamily: boolean; familyTickets: string; family: FamilyMember[];
   leavingDate: string | null; leavingReason: string | null; settled: boolean; country: P.Country;
@@ -62,7 +64,7 @@ const EMP_SQL = `SELECT c.id, c.company_id AS "companyId", c.name, c.name_ar AS 
     coalesce(p.basic, 0)::text AS basic, coalesce(p.housing, 0)::text AS housing, coalesce(p.transport, 0)::text AS transport, coalesce(p.other_allowance, 0)::text AS "otherAllowance",
     p.iban, p.bank_routing AS "bankRouting", p.wps_person_id AS "wpsPersonId", p.insurance_no AS "insuranceNo", p.insurance_registered::text AS "insuranceRegistered",
     p.annual_leave_days AS "annualLeaveDays", coalesce(p.opening_leave_days, 0)::text AS "openingLeaveDays", p.opening_as_of::text AS "openingAsOf",
-    coalesce(p.opening_eos, 0)::text AS "openingEos",
+    coalesce(p.opening_eos, 0)::text AS "openingEos", coalesce(p.opening_leave_provision, 0)::text AS "openingLeaveProvision", coalesce(p.opening_ticket_provision, 0)::text AS "openingTicketProvision",
     p.leave_cycle_months AS "leaveCycleMonths", p.leave_cycle_days AS "leaveCycleDays", p.ticket_cycle_months AS "ticketCycleMonths", coalesce(p.ticket_amount, 0)::text AS "ticketAmount", coalesce(p.ticket_family, false) AS "ticketFamily",
     coalesce((SELECT sum(f.ticket_amount) FROM employee_family_tickets f WHERE f.contact_id = c.id), 0)::numeric(18,2)::text AS "familyTickets",
     coalesce((SELECT json_agg(json_build_object('name', f.name, 'relation', f.relation, 'ticketAmount', f.ticket_amount::text) ORDER BY f.position, f.id) FROM employee_family_tickets f WHERE f.contact_id = c.id), '[]'::json) AS family,
@@ -86,7 +88,7 @@ export async function employee(db: Db, id: string): Promise<Emp> {
 export interface ProfileInput {
   nationality?: string | null; idNumber?: string | null; passportNo?: string | null; dateOfBirth?: string | null; joinDate?: string | null; contractType?: string | null; contractEnd?: string | null;
   basic?: string | null; housing?: string | null; transport?: string | null; otherAllowance?: string | null; iban?: string | null; bankRouting?: string | null; wpsPersonId?: string | null;
-  insuranceNo?: string | null; insuranceRegistered?: string | null; annualLeaveDays?: string | number | null; openingLeaveDays?: string | null; openingAsOf?: string | null; openingEos?: string | null;
+  insuranceNo?: string | null; insuranceRegistered?: string | null; annualLeaveDays?: string | number | null; openingLeaveDays?: string | null; openingAsOf?: string | null; openingEos?: string | null; openingLeaveProvision?: string | null; openingTicketProvision?: string | null;
   leaveCycleMonths?: string | number | null; leaveCycleDays?: string | number | null; ticketCycleMonths?: string | number | null; ticketAmount?: string | null;
   ticketFamily?: boolean; family?: { name?: string; relation?: string; ticketAmount?: string | null }[];
 }
@@ -125,16 +127,16 @@ export async function saveProfile(db: Db, contactId: string, p: ProfileInput): P
   const v = [contactId, e.companyId, nationality, t(p.idNumber), t(p.passportNo), dateOrNull(p.dateOfBirth), join, p.contractType === 'limited' ? 'limited' : 'unlimited',
     dateOrNull(p.contractEnd), fromMinor(basic), fromMinor(money(p.housing)), fromMinor(money(p.transport)), fromMinor(money(p.otherAllowance)), iban,
     t(p.bankRouting), t(p.wpsPersonId), t(p.insuranceNo), dateOrNull(p.insuranceRegistered), leaveDays, opening, dateOrNull(p.openingAsOf), fromMinor(money(p.openingEos)),
-    cycleMonths, cycleDays, ticketMonths, fromMinor(ticketAmount), !!p.ticketFamily];
+    cycleMonths, cycleDays, ticketMonths, fromMinor(ticketAmount), !!p.ticketFamily, fromMinor(money(p.openingLeaveProvision)), fromMinor(money(p.openingTicketProvision))];
   await db.query(
     `INSERT INTO employee_profiles (contact_id, company_id, nationality, id_number, passport_no, date_of_birth, join_date, contract_type, contract_end,
        basic, housing, transport, other_allowance, iban, bank_routing, wps_person_id, insurance_no, insurance_registered, annual_leave_days,
-       opening_leave_days, opening_as_of, opening_eos, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount, ticket_family)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
+       opening_leave_days, opening_as_of, opening_eos, leave_cycle_months, leave_cycle_days, ticket_cycle_months, ticket_amount, ticket_family, opening_leave_provision, opening_ticket_provision)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
      ON CONFLICT (contact_id) DO UPDATE SET nationality=$3, id_number=$4, passport_no=$5, date_of_birth=$6, join_date=$7, contract_type=$8, contract_end=$9,
        basic=$10, housing=$11, transport=$12, other_allowance=$13, iban=$14, bank_routing=$15, wps_person_id=$16, insurance_no=$17, insurance_registered=$18,
        annual_leave_days=$19, opening_leave_days=$20, opening_as_of=$21, opening_eos=$22,
-       leave_cycle_months=$23, leave_cycle_days=$24, ticket_cycle_months=$25, ticket_amount=$26, ticket_family=$27`, v);
+       leave_cycle_months=$23, leave_cycle_days=$24, ticket_cycle_months=$25, ticket_amount=$26, ticket_family=$27, opening_leave_provision=$28, opening_ticket_provision=$29`, v);
   // the family on the contract: the list sent replaces the list kept (the provision uses their total; it is not a posted record)
   await db.query('DELETE FROM employee_family_tickets WHERE contact_id = $1', [contactId]);
   for (const [i, m] of family.entries()) await db.query('INSERT INTO employee_family_tickets (company_id, contact_id, name, relation, ticket_amount, position) VALUES ($1,$2,$3,$4,$5,$6)', [e.companyId, contactId, m.name, m.relation, fromMinor(m.amount), i]);
@@ -331,24 +333,24 @@ const hasTicketTerms = (e: Emp) => ticketTotal(e) > 0n && e.ticketCycleMonths !=
 const postedSum = async (db: Db, col: 'leave_accrual' | 'ticket_accrual', contactId: string): Promise<Minor> =>
   toMinor((await db.query(`SELECT coalesce(sum(l.${col}), 0)::text AS v FROM payroll_lines l JOIN payroll_runs r ON r.id = l.run_id WHERE l.contact_id = $1 AND r.status <> 'draft'`, [contactId])).rows[0].v);
 async function leaveProvisionHeld(db: Db, e: Emp): Promise<Minor> {
-  const used = toMinor((await db.query(`SELECT coalesce(sum(pay_from_provision), 0)::text AS v FROM employee_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
-  return (await postedSum(db, 'leave_accrual', e.id)) - used;
+  const used = toMinor((await db.query(`SELECT coalesce(sum(pay_from_provision), 0)::text AS v FROM live_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
+  return toMinor(e.openingLeaveProvision) + (await postedSum(db, 'leave_accrual', e.id)) - used;
 }
 /** Days of recorded vacation after a date (still to come): their pay has already left the provision, so the balance the provision follows is taken down by them now. */
 async function vacationDaysAfter(db: Db, contactId: string, asOf: string): Promise<number> {
-  return (await db.query(`SELECT coalesce(sum(end_date - greatest(start_date - 1, $2::date)), 0)::int AS d FROM employee_vacations WHERE contact_id = $1 AND end_date > $2::date`, [contactId, asOf])).rows[0].d;
+  return (await db.query(`SELECT coalesce(sum(end_date - greatest(start_date - 1, $2::date)), 0)::int AS d FROM live_vacations WHERE contact_id = $1 AND end_date > $2::date`, [contactId, asOf])).rows[0].d;
 }
 /** Days of recorded vacation inside a month. The salary for them is not paid in the month: the vacation pay was paid when the vacation was recorded. */
 async function vacationDaysIn(db: Db, contactId: string, from: string, to: string): Promise<number> {
-  return (await db.query(`SELECT coalesce(sum(least(end_date, $3::date) - greatest(start_date, $2::date) + 1), 0)::int AS d FROM employee_vacations WHERE contact_id = $1 AND start_date <= $3::date AND end_date >= $2::date`, [contactId, from, to])).rows[0].d;
+  return (await db.query(`SELECT coalesce(sum(least(end_date, $3::date) - greatest(start_date, $2::date) + 1), 0)::int AS d FROM live_vacations WHERE contact_id = $1 AND start_date <= $3::date AND end_date >= $2::date`, [contactId, from, to])).rows[0].d;
 }
 async function ticketProvisionHeld(db: Db, e: Emp): Promise<Minor> {
-  const used = toMinor((await db.query(`SELECT coalesce(sum(ticket_from_provision), 0)::text AS v FROM employee_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
-  return (await postedSum(db, 'ticket_accrual', e.id)) - used;
+  const used = toMinor((await db.query(`SELECT coalesce(sum(ticket_from_provision), 0)::text AS v FROM live_vacations WHERE contact_id = $1`, [e.id])).rows[0].v);
+  return toMinor(e.openingTicketProvision) + (await postedSum(db, 'ticket_accrual', e.id)) - used;
 }
 /** The vacation last taken (first and last day), or null. */
 async function lastVacation(db: Db, contactId: string): Promise<{ start: string; end: string } | null> {
-  return (await db.query(`SELECT start_date::text AS start, end_date::text AS "end" FROM employee_vacations WHERE contact_id = $1 ORDER BY start_date DESC LIMIT 1`, [contactId])).rows[0] ?? null;
+  return (await db.query(`SELECT start_date::text AS start, end_date::text AS "end" FROM live_vacations WHERE contact_id = $1 ORDER BY start_date DESC LIMIT 1`, [contactId])).rows[0] ?? null;
 }
 /** What a payroll month books for one person: each provision's target at the month end less what is already held (negative releases it). */
 async function provisionAccruals(db: Db, e: Emp, periodEnd: string): Promise<{ leave: Minor; ticket: Minor }> {
@@ -490,11 +492,14 @@ export async function listVacationRequests(db: Db, companyId: string) {
   const a = await vacationAccess(db, companyId);
   if (!a.maySee) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
   const rows = (await db.query(`SELECT ${REQUEST_COLS} FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows;
+  const posted = new Map((await db.query(`SELECT r.id, r.vacation_id AS "vacationId", x.reason AS "cancelReason" FROM vacation_requests r
+    LEFT JOIN vacation_cancellations x ON x.vacation_id = r.vacation_id WHERE r.company_id = $1 AND r.vacation_id IS NOT NULL`, [companyId])).rows.map((x) => [x.id as string, x]));
   const out = [];
   for (const r of rows) {
     let vacationPay: string | null = null;
     if (r.status === 'requested') { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
-    out.push({ ...withRights(r), vacationPay });
+    const p = posted.get(String(r.id));
+    out.push({ ...withRights(r), vacationPay, vacationId: p?.vacationId ?? null, vacationCancelReason: p?.cancelReason ?? null });
   }
   return { mayRequest: a.mayRequest, approver: a.approver, requests: out };
 }
@@ -534,8 +539,28 @@ export async function decideVacationRequest(db: Db, id: string, action: string, 
 }
 export async function listVacations(db: Db, companyId: string) {
   return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,
-      v.vacation_pay::text AS "vacationPay", v.pay_from_provision::text AS "payFromProvision", v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId"
-    FROM employee_vacations v JOIN contacts c ON c.id = v.contact_id WHERE v.company_id = $1 ORDER BY v.start_date DESC`, [companyId])).rows;
+      v.vacation_pay::text AS "vacationPay", v.pay_from_provision::text AS "payFromProvision", v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId",
+      x.reason AS "cancelReason", x.cancelled_at AS "cancelledAt", person_name(x.cancelled_by) AS "cancelledBy"
+    FROM employee_vacations v JOIN contacts c ON c.id = v.contact_id
+    LEFT JOIN vacation_cancellations x ON x.vacation_id = v.id WHERE v.company_id = $1 ORDER BY v.start_date DESC`, [companyId])).rows;
+}
+
+/** Cancels a recorded vacation: the vacation pay and air ticket entry is reversed on the date given (today by default), the leave is cancelled,
+ *  and the salary for those days is paid by payroll again. The record itself stays, with the reason. A locked month refuses the reversal. */
+export async function cancelVacation(db: Db, companyId: string, id: string, x: { reason?: string; date?: string }): Promise<void> {
+  const reason = String(x.reason ?? '').trim();
+  if (!reason) bad('Say why the vacation is cancelled.', 'err.vacationCancelReason');
+  if (reason.length > 300) bad('The reason can be at most 300 characters.', 'err.format');
+  const v = (await db.query('SELECT company_id FROM employee_vacations WHERE id = $1', [id])).rows[0] ?? notFound();
+  if (v.company_id !== companyId) notFound();
+  try { await db.query('SELECT cancel_vacation($1, $2, $3)', [id, reason, dateOrNull(x.date) ?? today()]); }
+  catch (e) {
+    const m = String((e as Error)?.message ?? '');
+    if (/already cancelled/.test(m)) throw new HttpError(400, m, 'err.vacationCancelled');
+    if (/cannot cancel a vacation/.test(m)) throw new HttpError(403, m, 'err.vacationCancelRole');
+    if (/Payroll is posted for these dates/.test(m)) throw new HttpError(400, 'Payroll is already posted for these days, so this vacation can no longer be cancelled here.', 'err.vacationCancelPayroll');
+    throw e;
+  }
 }
 
 /** End of service for everyone: what the law gives today (and on resignation) next to the provision in the books. */

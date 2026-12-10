@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
-import { ErrorNote, errorText } from '../ui.tsx';
+import { ConfirmBar, ErrorNote, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 import type { BankAccount } from '../bank/Bank.tsx';
 import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
@@ -79,6 +79,9 @@ export function PosImport({ books }: { books: CompanyBooks }) {
       setMap(next); setFile({ name: f.name, rows });
     } catch { setErr(t('imp.unreadable')); }
   };
+  const zatca = useApi<{ mode: 'off' | 'test' | 'live'; environment: string | null }>(`/api/companies/${books.company.id}/einvoicing/mode`);
+  const zatcaMode = zatca.data?.mode ?? 'off';
+  const [confirmRun, setConfirmRun] = useState(false);
   const run = async () => {
     if (!body) return;
     setBusy(true); setErr(undefined);
@@ -155,7 +158,10 @@ export function PosImport({ books }: { books: CompanyBooks }) {
           </table></div>
           {shown.length > 300 && <p className="small mut">{t('imp.more', { n: shown.length - 300 })}</p>}
           <div className="actions" style={{ marginTop: 10 }}>
-            <button className="b p" id="pos-run" disabled={busy || !books.canPost || p.counts.new === 0} onClick={() => void run()}>{t('imp.run', { n: p.counts.new })}</button>
+            {zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
+            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+            {confirmRun && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmImport', { n: p.counts.new })} busy={busy} onYes={() => { setConfirmRun(false); void run(); }} onNo={() => setConfirmRun(false)} /></div>}
+            <button className="b p" id="pos-run" disabled={busy || !books.canPost || p.counts.new === 0} onClick={() => (zatcaMode === 'live' ? setConfirmRun(true) : void run())}>{t('imp.run', { n: p.counts.new })}</button>
             <span className="small mut">{p.counts.error > 0 ? t('pos.runHintErrors') : t('pos.runHint')}</span>
           </div>
         </div>

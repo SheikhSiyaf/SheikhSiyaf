@@ -8,7 +8,7 @@ import { today } from '../router.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from './Workspace.tsx';
 import { YearEnd } from './YearEnd.tsx';
-import { parseRate, rateText, toBase } from '../../../src/books/fx.ts';
+import { parseRate, rateDisplay, rateText, tidyRate, toBase } from '../../../src/books/fx.ts';
 
 /** On an account kept in another currency, debit and credit hold the foreign amount, and `rate` turns it into the company's currency. */
 interface Line { accountId: string; contactId: string; costCentreId: string; debit: string; credit: string; rate: string; rateNote: string }
@@ -69,7 +69,7 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
     if (!cur) return;
     try {
       const r = await api<{ rate: { rate: string; rateDate: string; source: string } | null }>(`/api/companies/${books.company.id}/fx/rate?currency=${cur}&date=${on}`);
-      set(i, r.rate ? { rate: r.rate.rate, rateNote: t('fx.rateFrom', { date: r.rate.rateDate, source: r.rate.source === 'company' ? t('fx.ownRate') : r.rate.source }) } : { rate: '', rateNote: t('fx.noRateYet') });
+      set(i, r.rate ? { rate: rateDisplay(rateText(tidyRate(parseRate(r.rate.rate)))), rateNote: t('fx.rateFrom', { date: r.rate.rateDate, source: r.rate.source === 'company' ? t('fx.ownRate') : r.rate.source }) } : { rate: '', rateNote: t('fx.noRateYet') });
     } catch { /* typed by hand */ }
   };
   // Every account, and every customer, supplier and employee by name. A person posts to their own control account and carries the person.
@@ -270,7 +270,7 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
             {entry.lines.map((l) => (
               <tr key={l.id}>
                 <td>{l.accountCode} {local(l.accountName, l.accountNameAr)}{l.contact && <b> · {local(l.contact, l.contactAr ?? null)}</b>}{l.costCentre && <span className="mut small"> · {local(l.costCentre, l.costCentreAr)}</span>}
-                  {l.currency && l.fxAmount && toMinor(l.fxAmount) !== 0n && <div className="small mut ltr">{l.currency} {fmt(l.fxAmount)} @ {l.fxRate}</div>}</td>
+                  {l.currency && l.fxAmount && toMinor(l.fxAmount) !== 0n && <div className="small mut ltr">{l.currency} {fmt(l.fxAmount)} @ {rateDisplay(l.fxRate)}</div>}</td>
                 <td className="num ltr" style={{ width: '18%' }}>{toMinor(l.debit) ? fmt(l.debit) : ''}</td>
                 <td className="num ltr" style={{ width: '18%' }}>{toMinor(l.credit) ? fmt(l.credit) : ''}</td>
               </tr>

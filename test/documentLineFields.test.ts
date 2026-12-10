@@ -24,11 +24,12 @@ const save = (lines: any[], type: 'invoice' | 'quotation' = 'invoice') => as(f.s
 const doc = (id: string) => as(f.partner, (db) => S.getDocument(db, id));
 
 describe('stored per line', () => {
-  it('the Arabic description and the unit are saved and read back; a blank is stored as nothing', async () => {
+  it('the Arabic description and the unit are saved and read back; a blank unit is stored as nothing and a blank Arabic text gets a suggestion', async () => {
     const id = await save([ln(), ln({ descriptionAr: '  ', unit: '', description: 'Delivery' })]);
     const d = await doc(id);
     expect([d.lines[0].descriptionAr, d.lines[0].unit]).toEqual(['عوارض فولاذية', 'ton']);
-    expect([d.lines[1].descriptionAr, d.lines[1].unit]).toEqual([null, null]);
+    expect(d.lines[1].unit).toBeNull();                       // a blank unit is stored as nothing
+    expect(d.lines[1].descriptionAr).toMatch(/[\u0600-\u06FF]/);   // a blank Arabic description gets the offline suggestion, which stays editable
   });
   it('a long unit or Arabic text is refused', async () => {
     await expect(save([ln({ unit: 'x'.repeat(21) })])).rejects.toThrow();

@@ -22,7 +22,7 @@ export interface HrEmp {
   nationality: string | null; national: boolean; idNumber: string | null; passportNo: string | null; dateOfBirth: string | null; joinDate: string | null; contractType: string | null;
   contractEnd: string | null; basic: string; housing: string; transport: string; otherAllowance: string; wage: string; iban: string | null; bankRouting: string | null;
   wpsPersonId: string | null; insuranceNo: string | null; insuranceRegistered: string | null; annualLeaveDays: number | null; openingLeaveDays: string; openingAsOf: string | null;
-  openingEos: string; leavingDate: string | null; leavingReason: string | null; settled: boolean; country: 'SA';
+  openingEos: string; openingLeaveProvision?: string; openingTicketProvision?: string; leavingDate: string | null; leavingReason: string | null; settled: boolean; country: 'SA';
 }
 const monthEndOf = (ym: string) => { const [y, m] = ym.split('-').map(Number) as [number, number]; return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
 const lastMonth = () => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); };

@@ -88,7 +88,7 @@ describe('voiding an expense', () => {
   it('voiding an expense written in another currency reverses the same converted amounts: the month nets to zero everywhere', async () => {
     const before = await spent('2026-06-01', '2026-06-30');
     const id = await as(f.staff, async (db) => { const d = await S.saveDraft(db, f.a.id, usd({ issueDate: '2026-06-10', fxRate: '3.7512' })); await S.issueDocument(db, d); return d; });
-    expect(await spent('2026-06-01', '2026-06-30')).toBe('75.02');   // 20 x 3.7512 = 75.024 -> 75.02
+    expect(await spent('2026-06-01', '2026-06-30')).toBe('75.00');   // a typed rate of 3.7512 is kept as 3.75 (two decimals): 20 x 3.75 = 75.00
     await as(f.staff, (db) => E.voidExpense(db, id));
     const rev = (await owner.query(`SELECT a.code, l.debit::text AS debit, l.credit::text AS credit FROM documents d JOIN journal_lines l ON l.entry_id = d.void_entry_id JOIN accounts a ON a.id = l.account_id WHERE d.id = $1 ORDER BY a.code`, [id])).rows;
     const orig = await entryOf(id);

@@ -3646,6 +3646,29 @@ describe('Client self-service data import', () => {
     await page.locator('#imp-done').waitFor({ timeout: 15000 });
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, twice])).toBe(1);
   });
+  it('a wrong file is taken back from the past imports, with a reason, and the page says what is posted to the books', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const stamp = Date.now();
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    const wrong = `Wrong File Supplier ${stamp}`;
+    await upload('wrong-suppliers.csv', `Name *,City\n${wrong},Dammam\n`);
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 15000 });
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, wrong])).toBe(1);
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data`, { waitUntil: 'networkidle' });
+    await page.locator('#imp-history summary').click();
+    const row = page.locator('#imp-history li[data-undone="0"]', { hasText: 'wrong-suppliers.csv' }).first();
+    await row.waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-history').innerText()).toContain('Posted to the books');   // the past-invoice imports above cannot be undone here
+    await screenshotTo(page, 'import-history');
+    await row.locator('button[id^="imp-undo-"]').click();
+    await page.locator('#imp-undo-reason').fill('Wrong file');
+    await page.getByRole('button', { name: 'Yes, continue' }).or(page.locator('#imp-history .notice.warn button.b.p')).first().click();
+    await page.locator('#imp-history li[data-undone="1"]', { hasText: 'wrong-suppliers.csv' }).waitFor({ timeout: 15000 });
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, wrong])).toBe(0);
+    expect((await db.query(`SELECT u.reason FROM import_run_undos u JOIN import_runs r ON r.id = u.run_id WHERE r.company_id = $1 AND r.file_name = 'wrong-suppliers.csv'`, [company])).rows).toEqual([{ reason: 'Wrong file' }]);
+  });
 });
 
 describe('Role limits: an Operations person sees no figures, and plans on their own calendar', () => {

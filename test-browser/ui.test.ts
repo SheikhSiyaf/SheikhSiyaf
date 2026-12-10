@@ -4059,6 +4059,72 @@ describe('Multi-country', () => {
     }
   }, 180000);
 
+  it('a company outside Saudi Arabia keeps staff details simple: no GOSI, contract ticket terms, final settlement or vacation approvals; a Saudi company keeps them', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    const was = (await db.query(`SELECT country, currency, modules FROM companies WHERE id = $1`, [solo.company])).rows[0];
+    const menu = (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [solo.company])).rows[0];
+    await db.query('DELETE FROM company_menu WHERE company_id = $1', [solo.company]);
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT x) FROM unnest(modules || ARRAY['HRM']) x) WHERE id = $1`, [solo.company]);
+    const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"HRM":"edit"}'::jsonb WHERE id = $1`, [role.id]);        // the standard Owner title only views HRM
+    const emp = (await db.query(`INSERT INTO contacts (company_id, is_employee, name, employee_no, job_title) VALUES ($1, true, 'Priya Gulf Employee', 'GLF-1', 'Accountant') RETURNING id`, [solo.company])).rows[0].id;
+    await db.query(`INSERT INTO employee_profiles (contact_id, company_id, nationality, join_date, basic, annual_leave_days) VALUES ($1,$2,'IN','2024-01-01',6000,24)`, [emp, solo.company]);
+    try {
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      const text = async (path: string, wait: string) => { await p.goto(`${BASE}/c/${solo.company}/${path}`, { waitUntil: 'networkidle' }); await p.locator(wait).first().waitFor({ timeout: 15000 }); return p.locator('main').innerText(); };
+      const saEmp = await text(`HRM/employees/${emp}`, '#hr-save');
+      expect(saEmp).toContain('Social insurance (GOSI)');
+      expect(saEmp).toContain('Contract: leave and air ticket');
+      expect(await p.locator('#em-settle').count()).toBe(1);
+      expect(await text('HRM/leave', '#leave-new')).toContain('Vacation approvals');
+      await db.query(`UPDATE companies SET country = 'AE', currency = 'AED' WHERE id = $1`, [solo.company]);
+      const aeEmp = await text(`HRM/employees/${emp}`, '#hr-save');
+      expect(aeEmp).not.toContain('Social insurance (GOSI)');
+      expect(aeEmp).not.toContain('Contract: leave and air ticket');
+      expect(aeEmp).not.toContain('End of service provision');
+      expect(aeEmp).toContain('ID number');
+      expect(await p.locator('#hr-join').count()).toBe(1);                              // the simple details stay: join date, pay, bank, and the days of leave a year
+      expect(await p.locator('#hr-leave-days').count()).toBe(1);
+      expect(await p.locator('#hr-ins-no').count()).toBe(0);
+      expect(await p.locator('#hr-leave-months').count()).toBe(0);
+      expect(await p.locator('#em-settle').count()).toBe(0);
+      expect(await p.locator('#hr-family-on').count()).toBe(0);
+      await screenshotTo(p, 'multi-country-hr-employee');
+      const aeLeave = await text('HRM/leave', '#leave-new');
+      expect(aeLeave).not.toContain('Vacation approvals');
+      expect(await p.locator('#tab-vacations').count()).toBe(0);
+      await p.locator('button', { hasText: 'Balances' }).click();
+      await p.locator('main table').first().waitFor({ timeout: 15000 });
+      const bal = await p.locator('main').innerText();
+      expect(bal).toContain('Priya Gulf Employee');
+      expect(bal).not.toContain('Next vacation');
+      expect(await p.locator(`#vac-new-${emp}`).count()).toBe(0);
+      await screenshotTo(p, 'multi-country-hr-leave');
+      await p.context().close();
+      // Arabic on a phone
+      const { page: ph } = await newPage(390);
+      await signIn(ph, solo.email);
+      await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+      await ph.goto(`${BASE}/c/${solo.company}/HRM/employees/${emp}`, { waitUntil: 'networkidle' });
+      await ph.locator('#hr-save').waitFor({ timeout: 15000 });
+      expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      expect(await ph.locator('main').innerText()).toContain('رقم الهوية');
+      await screenshotTo(ph, 'multi-country-hr-ar-phone');
+      await ph.context().close();
+    } finally {
+      await db.query(`UPDATE companies SET country = $2, currency = $3, modules = $4 WHERE id = $1`, [solo.company, was.country, was.currency, was.modules]);
+      await db.query(`UPDATE client_roles SET permissions = $2 WHERE id = $1`, [role.id, role.permissions]);
+      await db.query(`DELETE FROM employee_profiles WHERE contact_id = $1`, [emp]);
+      await db.query(`DELETE FROM contacts WHERE id = $1`, [emp]);
+      if (menu) await db.query(`INSERT INTO company_menu (company_id, hidden_modules) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET hidden_modules = $2`, [solo.company, menu.h]);
+    }
+  }, 240000);
+
   it('a company outside Saudi Arabia has a Tax summary in its own tax name instead of the VAT return, in English and in Arabic on a phone', async () => {
     const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
       JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];

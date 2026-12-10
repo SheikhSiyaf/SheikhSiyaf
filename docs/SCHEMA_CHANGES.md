@@ -1213,3 +1213,6 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New column `contacts.currency` (`char(3)`, optional, three capital letters) | A customer or supplier abroad can have a default currency; a new document to them starts in it. It only pre-fills the document: nothing is converted or posted by the column, and every existing contact stays empty |
 | No ledger, VAT or report logic changes; no posted entry is edited | The country of a contact is now checked against the real country list when it is saved (the column was already two letters); only a Saudi tax number is still format-checked, and the Excel import follows the same country list |
 
+### Multi-country M4 (2026-12-10): no database change
+
+People and pay outside Saudi Arabia (Saudi-only HR features refused for a non-Saudi company, simple leave in days) is a rule change in the code only. No migration, no ledger, VAT or report logic change, and no posted entry is edited.

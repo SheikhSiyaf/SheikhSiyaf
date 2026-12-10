@@ -210,7 +210,7 @@ export async function checklist(db: Db, companyId: string, periodEnd: string) {
     ...(mods.includes('Assets') ? { depreciation_run: await one(`SELECT EXISTS (SELECT 1 FROM depreciation_runs WHERE company_id = $1 AND period_end = $3 AND $2::date IS NOT NULL)
       OR NOT EXISTS (SELECT 1 FROM fixed_assets WHERE company_id = $1 AND status = 'active') AS v`) } : {}),
   };
-  const applies = (i: Item) => (i === 'payroll_posted' ? mods.includes('HRM') : i === 'depreciation_run' ? mods.includes('Assets')
+  const applies = (i: Item) => (i === 'payroll_posted' ? mods.includes('HRM') && co.country === 'SA' : i === 'depreciation_run' ? mods.includes('Assets')
     : i === 'stock_counted' ? mods.includes('Inventory') || mods.includes('Restaurant') : i === 'vat_reviewed' ? co.vatStatus === 'registered' : true);
   const ticks = new Map((await db.query(`SELECT item, done, note, person_name(done_by) AS by, done_at AS at FROM review_checklist WHERE company_id = $1 AND period_end = $2`,
     [companyId, periodEnd])).rows.map((r) => [r.item, r]));

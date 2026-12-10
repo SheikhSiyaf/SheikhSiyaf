@@ -1,8 +1,9 @@
 // Internal commissions on sales invoices.
 //
 // A commission is a private agreement between the company and a person (a member of staff or an outside agent): it is
-// set on a DRAFT invoice, it is earned only when the customer has paid that invoice in full, and from then it is a cost
-// (Dr 5230 Commission expense) and a debt to the person (Cr 2260 Commissions payable) until the company pays it.
+// set on a DRAFT invoice, it is earned the moment the invoice is ISSUED, and from then it is a cost
+// (Dr 5230 Commission expense) and a debt to the person (Cr 2260 Commissions payable) until the company pays it
+// (Dr 2260 / Cr bank). It never creates a credit note and the customer's payments never change it.
 // It is never printed on a document, never sent to ZATCA and never shown on the customer's link.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { as, owner, seed, type Fixture, type Company } from './helpers.js';
@@ -116,77 +117,134 @@ describe('Setting a commission on a draft invoice', () => {
   });
 });
 
-describe('Earning: only when the invoice is paid in full', () => {
-  it('posts nothing while the invoice is unpaid or part paid, then Dr 5230 / Cr 2260 on the payment that completes it', async () => {
+const issueDay = async (docId: string) => (await owner.query('SELECT issue_date::text AS d FROM documents WHERE id = $1', [docId])).rows[0].d as string;
+const commissionEntries = async (docId: string) => (await owner.query(`SELECT count(*)::int AS n FROM journal_entries WHERE source_type = 'commission' AND source_id = $1`, [docId])).rows[0].n as number;
+
+describe('Earning: when the tax invoice is issued', () => {
+  it('posts nothing on the draft, then Dr 5230 Commission expense / Cr 2260 Commissions payable the moment the invoice is issued', async () => {
     const id = await draft();   // total 2,300.00 with VAT; commission 5% of 2,000.00 = 100.00
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '5' }));
+    expect((await get(id))).toMatchObject({ status: 'pending', earnedEntryId: null });
+    expect(await commissionEntries(id)).toBe(0);
     await issue(id);
-    expect((await get(id))!.status).toBe('pending');
-    await pay(id, '1000.00');
-    expect(await get(id)).toMatchObject({ status: 'pending', earnedEntryId: null });
-    await pay(id, '1300.00', '2026-03-25');
     const c = (await get(id))!;
-    expect(c).toMatchObject({ status: 'earned', amount: '100.00', earnedOn: '2026-03-25' });
+    expect(c).toMatchObject({ status: 'earned', amount: '100.00', earnedOn: await issueDay(id) });
     expect(await entryLines(c.earnedEntryId!)).toEqual([
       { code: '2260', debit: '0.00', credit: '100.00' },
       { code: '5230', debit: '100.00', credit: '0.00' },
     ]);
   });
 
-  it('is earned once only, however many payments touch the invoice', async () => {
+  it('is booked at issue whether or not the customer ever pays, and paying or voiding the customer payment changes nothing', async () => {
+    const id = await draft();
+    await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '5' }));
+    await issue(id);
+    const before = (await get(id))!;
+    const pid = await pay(id, '1000.00');
+    await pay(id, '1300.00', '2026-03-25');
+    expect(await get(id)).toMatchObject({ status: 'earned', amount: '100.00', earnedEntryId: before.earnedEntryId });
+    await as(f.staff, (db) => S.voidPayment(db, pid, '2026-03-28'));
+    expect(await get(id)).toMatchObject({ status: 'earned', amount: '100.00', earnedEntryId: before.earnedEntryId });
+    expect(await commissionEntries(id)).toBe(1);   // no reversal, no second entry
+  });
+
+  it('is earned once only', async () => {
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'fixed', amount: '40.00' }));
     await issue(id);
-    await pay(id, '2300.00');
-    await as(f.staff, (db) => C.earnIfPaid(db, id, '2026-03-26'));
-    expect((await owner.query(`SELECT count(*)::int AS n FROM journal_entries WHERE source_type = 'commission' AND source_id = $1`, [id])).rows[0].n).toBe(1);
+    await as(f.staff, (db) => C.earnOnIssue(db, id));
+    await as(f.staff, (db) => C.earnOutstanding(db, f.a.id));
+    expect(await commissionEntries(id)).toBe(1);
   });
 
   it('is worked out in exact money, rounded half up to the halala', async () => {
     const id = await draft([line({ quantity: '1', unitPrice: '333.33' })]);   // 333.33 x 2.5% = 8.33325
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '2.5' }));
     await issue(id);
-    await pay(id, '383.33');   // 333.33 + 15% VAT 50.00 (rounded)
     expect((await get(id))!).toMatchObject({ status: 'earned', amount: '8.33' });
     const id2 = await draft([line({ quantity: '1', unitPrice: '100.10' })]);   // 100.10 x 2.5% = 2.5025
     await as(f.staff, (db) => C.saveCommission(db, id2, { payeeId: employee, basis: 'percent', rate: '2.5' }));
     await issue(id2);
-    await pay(id2, '115.12');
     expect((await get(id2))!.amount).toBe('2.50');
+    const id3 = await draft([line({ quantity: '1', unitPrice: '100.30' })]);   // 100.30 x 2.5% = 2.5075 -> 2.51
+    await as(f.staff, (db) => C.saveCommission(db, id3, { payeeId: employee, basis: 'percent', rate: '2.5' }));
+    await issue(id3);
+    expect((await get(id3))!.amount).toBe('2.51');
   });
 
-  it('keeps the amount it was earned at, even if the rate is looked at later', async () => {
+  it('keeps the amount it was earned at; not even the owner role can change it, and it cannot be deleted', async () => {
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '5' }));
     await issue(id);
-    await pay(id, '2300.00');
     const c = (await get(id))!;
     expect(c.amount).toBe('100.00');
-    await expect(owner.query(`UPDATE document_commissions SET amount = 1 WHERE id = $1`, [c.id])).rejects.toThrow();   // not even the owner role can change what was earned
+    await expect(owner.query(`UPDATE document_commissions SET amount = 1 WHERE id = $1`, [c.id])).rejects.toThrow();
     await expect(as(f.staff, (db) => db.query(`UPDATE document_commissions SET rate = 9 WHERE id = $1`, [c.id]))).rejects.toThrow();
     await expect(as(f.staff, (db) => db.query(`DELETE FROM document_commissions WHERE id = $1`, [c.id]))).rejects.toThrow();
   });
 
-  it('is taken back (reversed) if the payment that completed the invoice is voided before the commission was paid', async () => {
+  it('is on the cost centre of the invoice line, so the cost follows the job or vehicle', async () => {
+    const cc = (await owner.query(`INSERT INTO cost_centres (company_id, kind, name) VALUES ($1, 'project', 'Commission job') RETURNING id`, [f.a.id])).rows[0].id as string;
+    const id = await draft([line({ costCentreId: cc })]);
+    await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '5' }));
+    await issue(id);
+    const c = (await get(id))!;
+    const row = (await owner.query(`SELECT cost_centre_id FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 AND a.code = '5230'`, [c.earnedEntryId])).rows[0];
+    expect(row.cost_centre_id).toBe(cc);
+  });
+
+  it('is not booked on an invoice that has no commission', async () => {
+    const id = await draft();
+    await issue(id);
+    expect(await get(id)).toBeNull();
+    expect(await commissionEntries(id)).toBe(0);
+  });
+
+  it('is cancelled, with nothing booked, when a percentage of a tiny invoice rounds to nothing', async () => {
+    const id = await draft([line({ quantity: '1', unitPrice: '0.10' })]);   // 0.10 x 1% = 0.001
+    await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '1' }));
+    await issue(id);
+    expect(await get(id)).toMatchObject({ status: 'cancelled' });
+    expect(await commissionEntries(id)).toBe(0);
+  });
+
+  it('never creates a credit note or any other document: issuing the invoice adds only the invoice', async () => {
+    const before = (await owner.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1`, [f.a.id])).rows[0].n as number;
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: employee, basis: 'percent', rate: '5' }));
     await issue(id);
-    const pid = await pay(id, '2300.00');
-    const earned = (await get(id))!.earnedEntryId!;
-    await as(f.staff, (db) => S.voidPayment(db, pid, '2026-03-28'));
-    expect(await get(id)).toMatchObject({ status: 'pending', earnedEntryId: null });
-    const rev = (await owner.query('SELECT id FROM journal_entries WHERE reverses_entry_id = $1', [earned])).rows;
-    expect(rev).toHaveLength(1);
-    await pay(id, '2300.00', '2026-03-29');   // paid again: earned again, on the new date
-    expect(await get(id)).toMatchObject({ status: 'earned', earnedOn: '2026-03-29' });
+    const after = (await owner.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1`, [f.a.id])).rows[0].n as number;
+    expect(after - before).toBe(1);
+    expect((await owner.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type IN ('credit_note','debit_note') AND reference = (SELECT number FROM documents WHERE id = $2)`, [f.a.id, id])).rows[0].n).toBe(0);
   });
 
-  it('is not earned on an invoice that has no commission', async () => {
+  it('does not touch the invoice itself: its own entry, totals and receivable are the same with or without a commission', async () => {
+    const withC = await draft();
+    const without = await draft();
+    await as(f.staff, (db) => C.saveCommission(db, withC, { payeeId: employee, basis: 'percent', rate: '5' }));
+    await issue(withC); await issue(without);
+    const totals = async (id: string) => (await owner.query(`SELECT net_total::text AS n, vat_total::text AS v, gross_total::text AS g FROM documents WHERE id = $1`, [id])).rows[0];
+    expect(await totals(withC)).toEqual(await totals(without));
+    const invoiceEntry = async (id: string) => (await owner.query(
+      `SELECT a.code, sum(l.debit)::text AS dr, sum(l.credit)::text AS cr FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id JOIN accounts a ON a.id = l.account_id
+       WHERE e.source_type = 'document' AND e.source_id = $1 GROUP BY a.code ORDER BY a.code`, [id])).rows;
+    expect(await invoiceEntry(withC)).toEqual(await invoiceEntry(without));
+  });
+
+  it('is booked by the catch-up for an invoice that was issued before commissions were booked at issue', async () => {
     const id = await draft();
     await issue(id);
-    await pay(id, '2300.00');
-    expect(await get(id)).toBeNull();
-    expect((await owner.query(`SELECT count(*)::int AS n FROM journal_entries WHERE source_type = 'commission' AND source_id = $1`, [id])).rows[0].n).toBe(0);
+    // an invoice issued under the old rule: its commission was set while it was a draft and is still waiting
+    await owner.query('ALTER TABLE document_commissions DISABLE TRIGGER document_commissions_before');
+    try {
+      await owner.query(`INSERT INTO document_commissions (company_id, document_id, payee_id, basis, rate) VALUES ($1, $2, $3, 'percent', 5)`, [f.a.id, id, employee]);
+    } finally { await owner.query('ALTER TABLE document_commissions ENABLE TRIGGER document_commissions_before'); }
+    expect(await get(id)).toMatchObject({ status: 'pending' });
+    const n = await as(f.staff, (db) => C.earnOutstanding(db, f.a.id, '2026-12-10'));
+    expect(n).toBeGreaterThanOrEqual(1);
+    expect(await get(id)).toMatchObject({ status: 'earned', amount: '100.00', earnedOn: '2026-12-10' });
+    expect(await commissionEntries(id)).toBe(1);
+    expect(await as(f.staff, (db) => C.earnOutstanding(db, f.a.id, '2026-12-10'))).toBe(0);   // nothing left to book
   });
 });
 
@@ -195,41 +253,45 @@ describe('Paying the person', () => {
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: supplier, basis: 'percent', rate }));
     await issue(id);
-    await pay(id, '2300.00');
     return (await get(id))!;
   }
 
-  it('posts Dr 2260 / Cr bank for exactly what was earned, and marks it paid', async () => {
+  it('posts Dr 2260 / Cr bank for exactly what was earned: the payable goes down and the cash goes down', async () => {
     const c = await earned();
-    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-04-02', accountId: bank }));
+    const bal = async (code: string) => Number((await owner.query(
+      `SELECT coalesce(sum(l.debit) - sum(l.credit), 0)::text AS b FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN journal_entries e ON e.id = l.entry_id
+       WHERE a.company_id = $1 AND a.code = $2`, [f.a.id, code])).rows[0].b);
+    const payableBefore = await bal('2260'); const cashBefore = await bal('1000');
+    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-12-11', accountId: bank }));
     const p = (await get(c.documentId))!;
-    expect(p).toMatchObject({ status: 'paid', paidOn: '2026-04-02' });
+    expect(p).toMatchObject({ status: 'paid', paidOn: '2026-12-11' });
     expect(await entryLines(p.paidEntryId!)).toEqual([
       { code: '1000', debit: '0.00', credit: '100.00' },
       { code: '2260', debit: '100.00', credit: '0.00' },
     ]);
+    expect(await bal('2260')).toBeCloseTo(payableBefore + 100, 2);   // the payable account is a credit balance: debiting it brings it nearer to nothing
+    expect(await bal('1000')).toBeCloseTo(cashBefore - 100, 2);
   });
 
-  it('refuses to pay twice, to pay one that is not earned yet, and to pay from an account that is not a bank or cash account', async () => {
+  it('refuses to pay twice, to pay one that is not earned, and to pay from an account that is not a bank or cash account', async () => {
     const c = await earned();
-    await expect(as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-04-02', accountId: f.a.rent }))).rejects.toMatchObject({ key: 'err.bankAccount' });
-    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-04-02', accountId: bank }));
-    await expect(as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-04-03', accountId: bank }))).rejects.toMatchObject({ key: 'err.commissionNotPayable' });
+    await expect(as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-12-11', accountId: f.a.rent }))).rejects.toMatchObject({ key: 'err.bankAccount' });
+    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-12-11', accountId: bank }));
+    await expect(as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-12-12', accountId: bank }))).rejects.toMatchObject({ key: 'err.commissionNotPayable' });
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: supplier, basis: 'percent', rate: '5' }));
-    await issue(id);
-    const pending = (await get(id))!;
-    await expect(as(f.staff, (db) => C.payCommission(db, pending.id, { date: '2026-04-03', accountId: bank }))).rejects.toMatchObject({ key: 'err.commissionNotPayable' });
+    const notYet = (await get(id))!;   // still a draft: pending
+    await expect(as(f.staff, (db) => C.payCommission(db, notYet.id, { date: '2026-12-12', accountId: bank }))).rejects.toMatchObject({ key: 'err.commissionNotPayable' });
   });
 
-  it('cannot be taken back by voiding the customer payment once the person has been paid', async () => {
+  it('is not affected by the customer paying or by a void of that payment', async () => {
     const id = await draft();
     await as(f.staff, (db) => C.saveCommission(db, id, { payeeId: supplier, basis: 'percent', rate: '5' }));
     await issue(id);
-    const pid = await pay(id, '2300.00');
     const c = (await get(id))!;
-    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-04-02', accountId: bank }));
-    await as(f.staff, (db) => S.voidPayment(db, pid, '2026-04-05'));
+    await as(f.staff, (db) => C.payCommission(db, c.id, { date: '2026-12-11', accountId: bank }));
+    const pid = await pay(id, '2300.00');
+    await as(f.staff, (db) => S.voidPayment(db, pid, '2026-12-12'));
     expect((await get(id))!.status).toBe('paid');   // the money has gone; correct it with a journal, never silently
   });
 });

@@ -155,6 +155,7 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/month-close$`), c(['Journal'])],
   // Commissions on invoices are internal money: the same right as invoicing customers (a role limited to quotations is refused).
   ['GET', new RegExp(`^/api/companies/${UUID}/(commissions|commission-payees)$`), inv(['Sales'])],
+  ['POST', new RegExp(`^/api/companies/${UUID}/commissions/catch-up$`), inv(['Sales'])],
   ['POST', new RegExp(`^/api/commissions/${UUID}/pay$`), async (db, m) => {
     const r = (await db.query('SELECT company_id FROM document_commissions WHERE id = $1', [m[1]])).rows[0];
     return r ? { companyId: r.company_id, modules: ['Sales'], invoicing: true } : null;

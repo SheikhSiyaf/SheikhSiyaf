@@ -1,13 +1,13 @@
 // Internal commissions on sales invoices (db/migrations/0154).
 //
-// A commission is a private agreement with a member of staff or an outside agent (a supplier). It is set on a DRAFT sales invoice, one per invoice, as a
-// percentage of the invoice before tax or a fixed amount. It is earned when the customer has paid the invoice in full: then Dr 5230 Commission expense /
-// Cr 2260 Commissions payable, for an amount fixed at that moment. Paying the person is Dr 2260 / Cr bank. If the payment that completed the invoice is voided
-// before the person was paid, the earning is reversed (a reversal entry, never an edit) and the commission waits again.
+// A commission is a private agreement with a member of staff or an outside agent (a supplier). It is set on a DRAFT sales invoice, one per invoice, a
+// percentage of the invoice before tax or a fixed amount. It is booked when the invoice is ISSUED (owner's decision, 2026-12-10): Dr 5230 Commission expense /
+// Cr 2260 Commissions payable, for an amount fixed at that moment. Paying the person is Dr 2260 / Cr bank. Nothing that happens to the invoice afterwards
+// (a payment, a void, a credit note) changes it, and a commission never creates a credit note; a correction is a journal entry.
 // Nothing here is read by the PDFs, the ZATCA XML or the customer's link: they are built from the documents tables only.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { postEntry, reverseEntry } from '../ledger/ledger.js';
+import { postEntry } from '../ledger/ledger.js';
 import { toMinor, fromMinor, divRoundHalfUp } from '../money.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 
@@ -103,36 +103,38 @@ async function accountByCode(db: Db, companyId: string, code: string): Promise<s
   return r?.id ?? bad(`This client's chart of accounts has no account ${code}.`, 'err.chart');
 }
 
-/** Called after every payment received: when the invoice is now paid in full and has a commission waiting, the commission is earned (once). */
-export async function earnIfPaid(db: Db, documentId: string, date: string): Promise<void> {
+/** Called when an invoice is issued: a commission on it is booked at once as a cost and a debt (Dr 5230 Commission expense / Cr 2260 Commissions payable), exactly once.
+ *  It does not wait for the customer to pay, and nothing that happens to the invoice afterwards (a payment, a void, a credit note) changes it: it is a private matter
+ *  between the company and the person, and any correction is made by a journal. `date` is the invoice's issue date unless a later one is given (the catch-up below). */
+export async function earnOnIssue(db: Db, documentId: string, date?: string): Promise<void> {
   const k = (await db.query(
-    `SELECT k.id, k.company_id AS "companyId", k.basis, k.rate::text AS rate, k.fixed_amount::text AS fixed, d.net_total::text AS net, d.number, d.status,
-            document_amount_due(d.id)::numeric(18,2)::text AS due,
+    `SELECT k.id, k.company_id AS "companyId", k.basis, k.rate::text AS rate, k.fixed_amount::text AS fixed, d.net_total::text AS net, d.number, d.status, d.type::text AS type,
+            d.issue_date::text AS "issueDate",
             (SELECT cost_centre_id FROM document_lines WHERE document_id = d.id AND cost_centre_id IS NOT NULL ORDER BY line_no LIMIT 1) AS "costCentreId"
      FROM document_commissions k JOIN documents d ON d.id = k.document_id WHERE k.document_id = $1 AND k.status = 'pending' FOR UPDATE OF k`, [documentId])).rows[0];
-  if (!k || k.status !== 'issued' || toMinor(k.due) > 0n) return;
+  if (!k || k.type !== 'invoice' || k.status !== 'issued') return;
   const amount = k.basis === 'fixed' ? toMinor(k.fixed) : percentOf(toMinor(k.net), rateHundredths(k.rate));
   if (amount <= 0n) {   // a percentage of a very small invoice can round to nothing: nothing is owed
     await db.query(`UPDATE document_commissions SET status = 'cancelled' WHERE id = $1`, [k.id]);
     return;
   }
+  const entryDate = date && DATE.test(date) ? date : k.issueDate;
   const expense = await accountByCode(db, k.companyId, SYSTEM_ACCOUNTS.commissionExpense);
   const payable = await accountByCode(db, k.companyId, SYSTEM_ACCOUNTS.commissionsPayable);
   const entryId = await postEntry(db, {
-    companyId: k.companyId, entryDate: date, memo: `Commission · ${k.number}`, sourceType: 'commission', sourceId: documentId,
+    companyId: k.companyId, entryDate, memo: `Commission · ${k.number}`, sourceType: 'commission', sourceId: documentId,
     lines: [{ accountId: expense, costCentreId: k.costCentreId, debit: fromMinor(amount) }, { accountId: payable, credit: fromMinor(amount) }],
   });
-  await db.query(`UPDATE document_commissions SET status = 'earned', amount = $2, earned_entry_id = $3, earned_on = $4 WHERE id = $1`, [k.id, fromMinor(amount), entryId, date]);
+  await db.query(`UPDATE document_commissions SET status = 'earned', amount = $2, earned_entry_id = $3, earned_on = $4 WHERE id = $1`, [k.id, fromMinor(amount), entryId, entryDate]);
 }
 
-/** Called after a payment is voided: an earned commission that has not been paid out goes back to waiting when the invoice is no longer paid in full. */
-export async function reverseIfUnpaid(db: Db, documentId: string, date: string): Promise<void> {
-  const k = (await db.query(
-    `SELECT k.id, k.earned_entry_id AS "entryId", document_amount_due(d.id)::numeric(18,2)::text AS due
-     FROM document_commissions k JOIN documents d ON d.id = k.document_id WHERE k.document_id = $1 AND k.status = 'earned' FOR UPDATE OF k`, [documentId])).rows[0];
-  if (!k || toMinor(k.due) <= 0n) return;
-  await reverseEntry(db, k.entryId, date, 'Commission taken back: the payment was voided');
-  await db.query(`UPDATE document_commissions SET status = 'pending', amount = NULL, earned_entry_id = NULL, earned_on = NULL WHERE id = $1`, [k.id]);
+/** Books, on the date given (today by default), every commission still waiting on an invoice that was issued before commissions were booked at issue. Returns how many. */
+export async function earnOutstanding(db: Db, companyId: string, date?: string): Promise<number> {
+  const day = date && DATE.test(date) ? date : (await db.query(`SELECT (now() AT TIME ZONE 'Asia/Riyadh')::date::text AS d`)).rows[0].d as string;
+  const ids = (await db.query(`SELECT k.document_id AS id FROM document_commissions k JOIN documents d ON d.id = k.document_id
+    WHERE k.company_id = $1 AND k.status = 'pending' AND d.status = 'issued' ORDER BY d.issue_date, d.number`, [companyId])).rows as { id: string }[];
+  for (const r of ids) await earnOnIssue(db, r.id, day);
+  return ids.length;
 }
 
 export interface PayInput { date?: string; accountId?: string }

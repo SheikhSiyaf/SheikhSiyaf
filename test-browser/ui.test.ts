@@ -4534,8 +4534,8 @@ describe('Multi-country', () => {
   }, 240000);
 });
 
-describe('Commissions on invoices: set on a draft, earned when paid in full, paid out; never on the document', () => {
-  it('the accountant sets a commission, it is earned by the full payment, and is paid from the Commissions page; Arabic fits a phone', async () => {
+describe('Commissions on invoices: set on a draft, earned when the invoice is issued, paid out; never on the document', () => {
+  it('the accountant sets a commission, it is earned when the invoice is issued, and is paid from the Commissions page; Arabic fits a phone', async () => {
     const stamp = Date.now();
     const agent = (await db.query(`INSERT INTO contacts (company_id, name, is_supplier) VALUES ($1, $2, true) RETURNING id`, [company, `Agent Commission ${stamp}`])).rows[0].id as string;
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
@@ -4556,20 +4556,22 @@ describe('Commissions on invoices: set on a draft, earned when paid in full, pai
     await page.locator('#commission-saved').waitFor({ timeout: 15000 });
     const k = (await db.query(`SELECT status, rate::text AS rate, amount FROM document_commissions WHERE document_id = $1`, [id])).rows[0];
     expect(k).toMatchObject({ status: 'pending', rate: '5.00', amount: null });
-    // issued: the card turns into a plain status line, and nothing about it is in the document the server sends
+    // issued: the commission is earned at once (Dr 5230 / Cr 2260), the card turns into a plain status line, and nothing about it is in the document the server sends
     expect((await call(page, `/api/documents/${id}/issue`, {})).status).toBe(200);
     await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
     await page.locator('#commission-status').waitFor({ timeout: 15000 });
-    expect(await page.locator('#commission-status').innerText()).toContain('Waiting');
+    expect(await page.locator('#commission-status').innerText()).toContain('Earned');
     expect(JSON.stringify((await call(page, `/api/documents/${id}`)).json)).not.toMatch(/commission/i);
-    // the customer pays it in full: the commission is earned (Dr 5230 / Cr 2260)
-    const day = new Date().toISOString().slice(0, 10);
-    expect((await call(page, `/api/companies/${company}/payments`, { direction: 'received', contactId: customer, date: day, amount: '345.00', accountId: bank,
-      allocations: [{ documentId: id, amount: '345.00' }] })).status).toBe(200);
     const earned = (await db.query(`SELECT status, amount::text AS amount, earned_entry_id FROM document_commissions WHERE document_id = $1`, [id])).rows[0];
     expect(earned).toMatchObject({ status: 'earned', amount: '15.00' });
     const ls = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [earned.earned_entry_id])).rows;
     expect(ls).toEqual([{ code: '2260', d: '0.00', c: '15.00' }, { code: '5230', d: '15.00', c: '0.00' }]);
+    // the customer paying afterwards changes nothing about the commission
+    const day = new Date().toISOString().slice(0, 10);
+    expect((await call(page, `/api/companies/${company}/payments`, { direction: 'received', contactId: customer, date: day, amount: '345.00', accountId: bank,
+      allocations: [{ documentId: id, amount: '345.00' }] })).status).toBe(200);
+    expect((await db.query(`SELECT status, earned_entry_id FROM document_commissions WHERE document_id = $1`, [id])).rows[0]).toMatchObject({ status: 'earned', earned_entry_id: earned.earned_entry_id });
+    expect((await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE source_type = 'commission' AND source_id = $1`, [id])).rows[0].n).toBe(1);
     // paid from the Commissions page
     await page.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
     await page.locator('#commissions-link').click();

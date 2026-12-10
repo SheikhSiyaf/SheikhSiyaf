@@ -13,5 +13,7 @@ export function registerCommissionRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P }>('/api/companies/:id/commission-payees', async (req) => as(req, (db) => C.payees(db, uuidParam(req.params.id))));
   app.get<{ Params: P; Querystring: C.ListFilter }>('/api/companies/:id/commissions', async (req) => as(req, (db) => C.listCommissions(db, uuidParam(req.params.id), {
     status: req.query.status, payeeId: req.query.payeeId, from: req.query.from, to: req.query.to })));
+  // Books the commissions of invoices that were issued before commissions were booked at issue (today's date).
+  app.post<{ Params: P }>('/api/companies/:id/commissions/catch-up', async (req) => as(req, async (db) => ({ booked: await C.earnOutstanding(db, uuidParam(req.params.id)) })));
   app.post<{ Params: P; Body: C.PayInput }>('/api/commissions/:id/pay', async (req) => as(req, async (db) => { await C.payCommission(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
 }

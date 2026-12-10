@@ -143,6 +143,11 @@ export function Commissions({ books }: { books: CompanyBooks }) {
     try { await api(`/api/commissions/${id}/pay`, { body: { date, accountId } }); setPaying(null); setOk(true); list.reload(); }
     catch (e) { setError(e); } finally { setBusy(false); }
   };
+  const catchUp = async () => {
+    setBusy(true); setError(undefined); setOk(false);
+    try { await api(`/api/companies/${books.company.id}/commissions/catch-up`, { body: {} }); setOk(true); list.reload(); }
+    catch (e) { setError(e); } finally { setBusy(false); }
+  };
   if (!list.data) return list.error ? <ErrorNote error={list.error} /> : <Loading />;
   const money = (v: string | null | undefined) => (v === null || v === undefined ? '–' : fmt(v));
   const tot = list.data.totals;
@@ -150,6 +155,9 @@ export function Commissions({ books }: { books: CompanyBooks }) {
     <div className="card" id="commissions-page">
       <h2>{t('com.page')}</h2>
       <p className="mut small">{t('com.pageHint')}</p>
+      {list.data.rows.some((r) => r.status === 'pending' && r.documentNumber) && (
+        <div className="notice small" id="commissions-catchup-note">{t('com.catchUp')} <button className="b" id="commissions-catchup" disabled={busy} onClick={() => void catchUp()}>{t('com.catchUpBtn')}</button></div>
+      )}
       <div className="row" style={{ gap: 12, flexWrap: 'wrap', margin: '8px 0' }}>
         <label className="f" style={{ minWidth: 160 }}>{t('com.f.status')}
           <select id="commissions-status" value={status} onChange={(e) => setStatus(e.target.value)}>

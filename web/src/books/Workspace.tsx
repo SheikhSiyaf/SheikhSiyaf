@@ -60,6 +60,7 @@ import { MpReports } from '../manpower/ManpowerDemoPages.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
 import { Budgets, RecurringInvoices, Reminders, Statements } from '../sales/Tools.tsx';
+import { Commissions } from '../sales/Commission.tsx';
 import { Bell } from './Notifications.tsx';
 import { ChecklistButton } from './Checklist.tsx';
 import { Counter } from '../inventory/Counter.tsx';
@@ -338,6 +339,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'zatca') return <ZatcaMonitor books={books} />;
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
+      if (sub === 'commissions') return <Commissions books={books} />;
       if ((sub === 'customers' || sub === 'suppliers') && item === 'import') return <ImportData key={sub} books={books} initial={sub} only />;
       // Past and open invoices and bills: the same import, started from the list, with every kind one tap away (past documents need the migration open).
       if ((sub === 'invoices' || sub === 'bills') && item === 'import') return <ImportData key={sub} books={books} initial={sub === 'invoices' ? 'open-invoices' : 'open-bills'} />;

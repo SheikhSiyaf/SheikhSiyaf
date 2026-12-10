@@ -30,6 +30,7 @@ import { registerHrmRoutes } from './hrm.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
 import { registerMonthCloseRoutes } from './monthClose.js';
+import { registerCommissionRoutes } from './commissions.js';
 import { registerGoLiveRoutes } from './goLive.js';
 import { pagesHiddenBy } from '../books/roleLimits.js';
 import { hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
@@ -316,6 +317,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerStockDepthRoutes(app, ctx);
   registerHrmRoutes(app, ctx);
   registerMonthCloseRoutes(app, ctx);
+  registerCommissionRoutes(app, ctx);
   registerCrmRoutes(app, ctx);
   registerReviewRoutes(app, ctx);
   registerGoLiveRoutes(app, ctx);

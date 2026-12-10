@@ -1220,3 +1220,14 @@ People and pay outside Saudi Arabia (Saudi-only HR features refused for a non-Sa
 ### Multi-country M5 (2026-12-10): no database change
 
 The printed and on-screen tax name (companies.tax_name from migration 0152) is read where documents and screens are drawn. No migration, no ledger, VAT or report logic change, and no posted entry is edited.
+
+### Commissions on invoices (2026-12-10, migration 0154)
+
+| Change | Why |
+|---|---|
+| Accounts 2260 Commissions payable (liability) and 5230 Commission expense (expense), added to every company by `add_commission_accounts(company)` and to the chart template | An earned commission is a cost and a debt to the person until it is paid. |
+| New table `document_commissions` (one per sales invoice: person, percentage or fixed amount, note, status pending / earned / paid / cancelled, the amount fixed when earned, the earning and payment entries) with row-level security (read for the company, write for the posting roles) and an audit trigger | A private agreement with a member of staff or an outside agent. It is read by no document, PDF, ZATCA or customer-link code. |
+| Trigger `before_commission`: only a sales invoice of the same company, only a member of staff or a supplier of that company as the person, set on a draft only; after that only the status moves forward (pending to earned or cancelled, earned to paid, or earned back to pending when the payment that earned it is voided); an earned amount never changes | Posted work is never edited. |
+| Trigger `before_commission_delete`: an earned or paid commission cannot be deleted | It is part of the books. |
+
+Earning, paying and taking back (a customer payment voided before the person was paid) are ordinary journal entries (the last is a reversal). No existing table, posted entry, VAT or ZATCA logic changed.

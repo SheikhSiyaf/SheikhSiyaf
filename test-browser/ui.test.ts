@@ -4275,3 +4275,70 @@ describe('Multi-country', () => {
     }
   }, 240000);
 });
+
+describe('Commissions on invoices: set on a draft, earned when paid in full, paid out; never on the document', () => {
+  it('the accountant sets a commission, it is earned by the full payment, and is paid from the Commissions page; Arabic fits a phone', async () => {
+    const stamp = Date.now();
+    const agent = (await db.query(`INSERT INTO contacts (company_id, name, is_supplier) VALUES ($1, $2, true) RETURNING id`, [company, `Agent Commission ${stamp}`])).rows[0].id as string;
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#commission-card').waitFor({ timeout: 15000 });
+    expect(await page.locator('#commission-card').innerText()).toContain('Save the draft first');
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, 'Steel plate, agent check', '2', '150.00');   // 300.00 before VAT, 345.00 with it
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    await page.waitForTimeout(2000);
+    const id = await newestDoc('invoice');
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await page.locator('#commission-payee').waitFor({ timeout: 15000 });
+    await page.locator('#commission-payee').selectOption(agent);
+    await page.locator('#commission-rate').fill('5');
+    expect(await page.locator('#commission-preview').innerText()).toContain('15.00');
+    await page.locator('#commission-save').click();
+    await page.locator('#commission-saved').waitFor({ timeout: 15000 });
+    const k = (await db.query(`SELECT status, rate::text AS rate, amount FROM document_commissions WHERE document_id = $1`, [id])).rows[0];
+    expect(k).toMatchObject({ status: 'pending', rate: '5.00', amount: null });
+    // issued: the card turns into a plain status line, and nothing about it is in the document the server sends
+    expect((await call(page, `/api/documents/${id}/issue`, {})).status).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await page.locator('#commission-status').waitFor({ timeout: 15000 });
+    expect(await page.locator('#commission-status').innerText()).toContain('Waiting');
+    expect(JSON.stringify((await call(page, `/api/documents/${id}`)).json)).not.toMatch(/commission/i);
+    // the customer pays it in full: the commission is earned (Dr 5230 / Cr 2260)
+    const day = new Date().toISOString().slice(0, 10);
+    expect((await call(page, `/api/companies/${company}/payments`, { direction: 'received', contactId: customer, date: day, amount: '345.00', accountId: bank,
+      allocations: [{ documentId: id, amount: '345.00' }] })).status).toBe(200);
+    const earned = (await db.query(`SELECT status, amount::text AS amount, earned_entry_id FROM document_commissions WHERE document_id = $1`, [id])).rows[0];
+    expect(earned).toMatchObject({ status: 'earned', amount: '15.00' });
+    const ls = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [earned.earned_entry_id])).rows;
+    expect(ls).toEqual([{ code: '2260', d: '0.00', c: '15.00' }, { code: '5230', d: '15.00', c: '0.00' }]);
+    // paid from the Commissions page
+    await page.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
+    await page.locator('#commissions-link').click();
+    await page.locator('#commissions-table').waitFor({ timeout: 15000 });
+    const row = page.locator('#commissions-table tr', { hasText: `Agent Commission ${stamp}` });
+    await row.waitFor({ timeout: 15000 });
+    expect(await row.innerText()).toContain('Owed');
+    await screenshotTo(page, 'commissions-page');
+    await row.locator('button').click();
+    await page.locator('#commission-pay-form').waitFor({ timeout: 15000 });
+    await page.locator('#commission-pay-go').click();
+    await page.locator('#commissions-paid-ok').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT status FROM document_commissions WHERE document_id = $1`, [id])).rows[0].status).toBe('paid');
+    // Arabic, right to left, phone width
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Sales/commissions`, { waitUntil: 'networkidle' });
+    await ph.locator('#commissions-page').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#commissions-page').innerText()).toContain('العمولات');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'commissions-ar-phone');
+    await ph.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await ph.locator('#commission-status').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'commission-card-ar-phone');
+    await ph.context().close();
+  }, 180000);
+});

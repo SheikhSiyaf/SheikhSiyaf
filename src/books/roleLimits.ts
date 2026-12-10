@@ -82,7 +82,7 @@ const DOC_PAGES: [type: string, module: string, page: string][] = [
   ['purchase_order', 'Purchases', 'purchase-orders'], ['bill', 'Purchases', 'bills'], ['supplier_credit', 'Purchases', 'supplier-credits'],
   ['expense', 'Expenses', 'expenses'], ['claim', 'Expenses', 'claims'],
 ];
-const INVOICING_PAGES = ['recurring-invoices', 'payments-received', 'online-payments', 'e-invoicing', 'zatca'];
+const INVOICING_PAGES = ['recurring-invoices', 'payments-received', 'commissions', 'online-payments', 'e-invoicing', 'zatca'];
 export function pagesHiddenBy(l: Limits | null | undefined): string[] {
   if (!l) return [];
   const out: string[] = [];

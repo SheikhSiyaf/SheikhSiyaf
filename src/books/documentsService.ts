@@ -11,6 +11,7 @@ import { postEntry, reverseEntry } from '../ledger/ledger.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { earnIfPaid, reverseIfUnpaid } from './commissionService.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
@@ -671,6 +672,8 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
     await db.query('INSERT INTO payment_allocations (payment_id, document_id, amount, fx_amount) VALUES ($1, $2, $3, $4)',
       [id, a.documentId, fromMinor(mine === undefined ? a.amount : mine), currency ? fromMinor(a.amount) : null]);
   }
+  // A commission set on an invoice (internal, db/migrations/0154) is earned by the payment that completes it.
+  if (direction === 'received' && !refund) for (const a of allocs) await earnIfPaid(db, a.documentId, p.date!);
   return id;
 }
 
@@ -681,6 +684,8 @@ export async function voidPayment(db: Db, id: string, date: string): Promise<voi
   if (p.voided_at) bad('This payment has already been voided.', 'err.alreadyVoided');
   const rev = await reverseEntry(db, p.journal_entry_id, date, 'Void payment');
   await db.query('UPDATE payments SET voided_at = now(), void_entry_id = $2 WHERE id = $1', [id, rev]);
+  // An earned commission nobody has been paid yet goes back to waiting when this leaves its invoice unpaid.
+  for (const r of (await db.query('SELECT DISTINCT document_id FROM payment_allocations WHERE payment_id = $1', [id])).rows) await reverseIfUnpaid(db, r.document_id, date);
 }
 
 const PAY_COLS = `p.id, p.direction, p.number, p.contact_id AS "contactId", c.name AS "contactName", p.payment_date::text AS date,

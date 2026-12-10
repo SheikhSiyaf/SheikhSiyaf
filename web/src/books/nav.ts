@@ -19,7 +19,7 @@ export const NAV: Module[] = [
   { key: 'Portal', subs: [s('overview'), s('requests'), s('documents'), s('monthly-reports')] },
   { key: 'Calendar', subs: [s('upcoming'), h('calendar-settings')] },
   { key: 'Approvals', subs: [s('waiting'), s('approval-history'), h('approval-rules')] },
-  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments'), q('e-invoicing'), q('zatca')] },
+  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), q('commissions'), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments'), q('e-invoicing'), q('zatca')] },
   { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made')] },
   { key: 'Expenses', subs: [s('overview'), s('expenses'), h('recurring'), h('categories'), s('claims'), h('approvals')] },
   { key: 'Bank', subs: [s('accounts'), s('import'), s('reconcile'), h('rules')] },

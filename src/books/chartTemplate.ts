@@ -43,6 +43,8 @@ export const SYSTEM_ACCOUNTS = {
   eosExpense: '5220',
   leaveExpense: '5225',
   ticketExpense: '5226',
+  commissionsPayable: '2260',
+  commissionExpense: '5230',
 } as const;
 
 export const CHART_TEMPLATE: TemplateAccount[] = [
@@ -68,6 +70,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '2230', name: 'End of service provision', nameAr: 'مخصص مكافأة نهاية الخدمة', type: 'liability' },
   { code: '2240', name: 'Leave provision', nameAr: 'مخصص الإجازات', type: 'liability' },
   { code: '2245', name: 'Air ticket provision', nameAr: 'مخصص تذاكر السفر', type: 'liability' },
+  { code: '2260', name: 'Commissions payable', nameAr: 'عمولات مستحقة الدفع', type: 'liability' },
   { code: '3000', name: "Owner's equity", nameAr: 'حقوق الملكية', type: 'equity' },
   { code: '4000', name: 'Sales', nameAr: 'المبيعات', type: 'income' },
   { code: '4100', name: 'Rental income', nameAr: 'إيرادات التأجير', type: 'income' },
@@ -84,6 +87,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '5220', name: 'End of service benefits', nameAr: 'مكافأة نهاية الخدمة', type: 'expense' },
   { code: '5225', name: 'Leave accrual expense', nameAr: 'مصروف مخصص الإجازات', type: 'expense' },
   { code: '5226', name: 'Air ticket expense', nameAr: 'مصروف تذاكر السفر', type: 'expense' },
+  { code: '5230', name: 'Commission expense', nameAr: 'مصروف العمولات', type: 'expense' },
   { code: '5300', name: 'Utilities and telecom', nameAr: 'المرافق والاتصالات', type: 'expense' },
   { code: '5400', name: 'Office and general expenses', nameAr: 'مصروفات مكتبية وعامة', type: 'expense' },
   { code: '5430', name: 'IT and software expenses', nameAr: 'مصروفات تقنية المعلومات والبرمجيات', type: 'expense' },   // IT costs that are spent, not bought as equipment (1530)

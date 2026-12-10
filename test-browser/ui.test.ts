@@ -4228,6 +4228,7 @@ describe('Logistics', () => {
     await ph.context().close();
     await db.query(`UPDATE companies SET modules = array_remove(modules, 'Logistics') WHERE id = $1`, [solo.company]);   // leave the shared company as it was
   }, 120000);
+});
 
 // Multi-country, step M1 (db/migrations/0151): a customer can be added in another country with its own currency, tax rate and timezone, and a company
 // outside Saudi Arabia does not get the Saudi-only pages.

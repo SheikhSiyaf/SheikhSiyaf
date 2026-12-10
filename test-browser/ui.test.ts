@@ -4071,3 +4071,161 @@ describe('After a new version: an old page heals itself', () => {
     expect(await q.evaluate(() => sessionStorage.getItem('nb.healed'))).toBeNull();   // cleared once the app opened, so the next new version can heal too
   }, 60000);
 });
+
+// Logistics, step L1 (db/migrations/0149): the module shows only when the company has it; places, vehicles and drivers, a price list, and a job that goes
+// from draft to Job completed; the screens work in English and, on a phone, in Arabic.
+describe('Logistics', () => {
+  let solo: { email: string; firm: string; company: string };
+  const inDays = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Logistics":"edit"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'Logistics') WHERE id = $1`, [solo.company]);
+  });
+
+  it('a company without the module has no Logistics in its menu and none of its accounts; switching it on adds both', async () => {
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '4130'`, [solo.company])).rows[0].n).toBe(0);
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
+    expect(await p.locator('nav.side').innerText()).not.toContain('Logistics');
+    await db.query(`UPDATE companies SET modules = modules || ARRAY['Logistics'] WHERE id = $1`, [solo.company]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '4130'`, [solo.company])).rows[0].n).toBe(1);
+    await p.goto(`${BASE}/c/${solo.company}`, { waitUntil: 'networkidle' });
+    expect(await p.locator('nav.side').innerText()).toContain('Logistics');
+  });
+
+  it('places, a vehicle and a driver, a price list, then a job from draft to Job completed', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    // places
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-places`, { waitUntil: 'networkidle' });
+    for (const [name, kind] of [['Riyadh depot', 'depot'], ['Dammam port', 'port']]) {
+      await p.locator('#lg-new-place').click();
+      await p.locator('#lg-place-form').waitFor({ timeout: 15000 });
+      await p.locator('#lg-place-form [name=name]').fill(name!);
+      await p.locator('#lg-place-form [name=kind]').selectOption(kind!);
+      await p.locator('#lg-place-save').click();
+      await expect.poll(async () => p.locator('#lg-places').innerText().catch(() => ''), { timeout: 15000 }).toContain(name!);
+    }
+    // a vehicle and a driver, each with a date that is soon, so the reminder list shows them
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-fleet`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-new-vehicle').click();
+    await p.locator('#lg-vehicle-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-vehicle-form [name=plateNo]').fill('ABC 1234');
+    await p.locator('#lg-vehicle-form [name=registrationExpiry]').fill(inDays(10));
+    await p.locator('#lg-vehicle-save').click();
+    await expect.poll(async () => p.locator('#lg-vehicles').innerText().catch(() => ''), { timeout: 15000 }).toContain('ABC 1234');
+    await p.locator('#lg-new-driver').click();
+    await p.locator('#lg-driver-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-driver-form [name=name]').fill('Khalid Saeed');
+    await p.locator('#lg-driver-form [name=licenceNo]').fill('L-100');
+    await p.locator('#lg-driver-form [name=licenceExpiry]').fill(inDays(20));
+    await p.locator('#lg-driver-save').click();
+    await expect.poll(async () => p.locator('#lg-drivers').innerText().catch(() => ''), { timeout: 15000 }).toContain('Khalid Saeed');
+    await expect.poll(async () => p.locator('#lg-alerts').innerText().catch(() => ''), { timeout: 15000 }).toContain('ABC 1234');
+    expect(await p.locator('#lg-alerts').innerText()).toContain('Khalid Saeed');
+    await screenshotTo(p, 'logistics-fleet');
+    // a price list
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-rates`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-new-rate').click();
+    await p.locator('#lg-rate-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-rate-form [name=name]').fill('Riyadh to Dammam');
+    await p.locator('#lg-rate-form [name=basis]').selectOption('trip');
+    await p.locator('#lg-rate-form [name=unitPrice]').fill('1500');
+    await p.locator('#lg-rate-form [name=waitingHourRate]').fill('50');
+    await p.locator('#lg-rate-save').click();
+    await expect.poll(async () => p.locator('#lg-rates').innerText().catch(() => ''), { timeout: 15000 }).toContain('Riyadh to Dammam');
+    // a job: 1,500 for the trip and 2 waiting hours at 50 make 1,600
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-jobs`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-new-job').click();
+    await p.locator('#lg-job-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-job-form [name=customerId]').selectOption({ index: 1 });
+    await p.locator('#lg-job-form [name=pickupLocationId]').selectOption({ label: 'Riyadh depot' });
+    await p.locator('#lg-job-form [name=deliveryLocationId]').selectOption({ label: 'Dammam port' });
+    await p.locator('#lg-job-form [name=vehicleId]').selectOption({ index: 1 });
+    await p.locator('#lg-job-form [name=driverId]').selectOption({ index: 1 });
+    await p.locator('#lg-job-form [name=rateId]').selectOption({ index: 1 });
+    await p.locator('#lg-job-form [name=waitingHours]').fill('2');
+    await p.locator('#lg-job-save').click();
+    await expect.poll(async () => p.locator('#lg-jobs').innerText().catch(() => ''), { timeout: 15000 }).toMatch(/LJ-\d+/);
+    await p.locator('#lg-jobs tbody tr').first().getByRole('button').click();
+    await p.locator('#lg-price').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-price').innerText()).toContain('1,600');
+    expect(await p.locator('#lg-job-form h3').innerText()).toContain('Draft');
+    await p.locator('#lg-act-assign').click();
+    await expect.poll(async () => p.locator('#lg-job-form h3').innerText(), { timeout: 15000 }).toContain('Assigned');
+    await p.locator('#lg-act-start').click();
+    await expect.poll(async () => p.locator('#lg-job-form h3').innerText(), { timeout: 15000 }).toContain('On the way');
+    expect(await p.locator('#lg-waiting-invoice').count()).toBe(0);                                // not delivered yet
+    await p.locator('#lg-act-complete').click();
+    await p.locator('#lg-waiting-invoice').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-job-form h3').innerText()).toContain('Delivered');
+    await screenshotTo(p, 'logistics-job-delivered');
+    const j = (await db.query(`SELECT status::text AS status, completed_at IS NOT NULL AS stamped, completed_by IS NOT NULL AS who, document_id FROM logistics_jobs WHERE company_id = $1`, [solo.company])).rows;
+    expect(j).toEqual([{ status: 'delivered', stamped: true, who: true, document_id: null }]);     // delivered, stamped with who and when; no invoice is made yet
+    await p.context().close();
+  }, 180000);
+
+  it('a fuel cost is recorded from the screen, lands on the vehicle\'s own cost centre, and the vehicle\'s expiry shows in the calendar', async () => {
+    // The standard Owner title only views Expenses, so recording a cost is hidden from it; this test gives it Expenses edit and puts it back afterwards.
+    const was = (await db.query(`SELECT permissions->>'Expenses' AS e FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0]?.e ?? null;
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Expenses":"edit"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-costs`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-new-cost').click();
+    await p.locator('#lg-cost-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-cost-form [name=vehicleId]').selectOption({ index: 1 });
+    await p.locator('#lg-cost-form [name=kind]').selectOption('fuel');
+    await p.locator('#lg-cost-form [name=amount]').fill('200');
+    await p.locator('#lg-cost-form [name=paidFromAccountId]').selectOption({ index: 1 });
+    await p.locator('#lg-cost-form [name=payee]').fill('Station fuel');
+    await p.locator('#lg-cost-form [name=litres]').fill('90');
+    await p.locator('#lg-cost-save').click();
+    await expect.poll(async () => p.locator('#lg-costs').innerText().catch(() => ''), { timeout: 20000 }).toContain('ABC 1234');
+    expect(await p.locator('#lg-costs').innerText()).toContain('230.00');                         // 200.00 plus 15% VAT
+    await screenshotTo(p, 'logistics-costs');
+    // the vehicle got its own cost centre, and the fuel is on it
+    const cc = (await db.query(`SELECT cc.name, cc.kind::text AS kind FROM logistics_vehicles v JOIN cost_centres cc ON cc.id = v.cost_centre_id WHERE v.company_id = $1 AND v.plate_no = 'ABC 1234'`, [solo.company])).rows;
+    expect(cc.length).toBe(1);
+    expect(cc[0].kind).toBe('vehicle');
+    expect(cc[0].name).toContain('ABC 1234');
+    const posted = (await db.query(`SELECT a.code, l.debit::text AS d FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN cost_centres c ON c.id = l.cost_centre_id
+      WHERE c.company_id = $1 AND c.kind = 'vehicle' AND l.debit > 0 ORDER BY a.code`, [solo.company])).rows;
+    expect(posted.some((r) => r.code === '5310' && r.d === '200.00')).toBe(true);
+    // the vehicle's registration date (10 days away) is on the calendar
+    await p.goto(`${BASE}/c/${solo.company}/Calendar/upcoming`, { waitUntil: 'networkidle' });
+    await expect.poll(async () => p.locator('main').innerText(), { timeout: 15000 }).toContain('ABC 1234');
+    // cost centres: the vehicle's one cannot be edited in Setup
+    await p.goto(`${BASE}/c/${solo.company}/Ledger/cost-centres-setup`, { waitUntil: 'networkidle' });
+    await p.locator('.card').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('main').innerText()).toContain('made by Logistics');
+    await p.context().close();
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Expenses' ELSE jsonb_set(permissions, '{Expenses}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was]);
+  }, 180000);
+
+  it('the screens read right to left in Arabic and fit a phone', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    for (const sub of ['lg-jobs', 'lg-fleet', 'lg-places', 'lg-rates', 'lg-costs']) {
+      await ph.goto(`${BASE}/c/${solo.company}/Logistics/${sub}`, { waitUntil: 'networkidle' });
+      await ph.locator('.card').first().waitFor({ timeout: 15000 });
+      expect(await ph.evaluate(() => document.documentElement.dir), sub).toBe('rtl');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), sub).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, `${sub}-ar-phone`);
+    }
+    await ph.goto(`${BASE}/c/${solo.company}/Logistics/lg-jobs`, { waitUntil: 'networkidle' });
+    await ph.locator('#lg-jobs tbody tr').first().getByRole('button').click();
+    await ph.locator('#lg-job-form').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#lg-job-form h3').innerText()).toContain('تم التسليم');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'logistics-job-ar-phone');
+    await ph.context().close();
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'Logistics') WHERE id = $1`, [solo.company]);   // leave the shared company as it was
+  }, 120000);
+});

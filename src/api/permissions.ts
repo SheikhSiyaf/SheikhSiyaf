@@ -231,6 +231,11 @@ const RULES: Rule[] = [
   ['POST', new RegExp(`^/api/manpower-timesheets/${UUID}/(customer|approve|lock|reopen)$`), async (db, m) => { const n = await companyOf(db, 'manpower_timesheets', m[1]!, ['Manpower']); return n && { ...n, approve: true }; }],
   ['*', new RegExp(`^/api/manpower-timesheets/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_timesheets', m[1]!, ['Manpower'])],
   ['*', new RegExp(`^/api/manpower-assignments/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_assignments', m[1]!, ['Manpower'])],
+  // logistics (stands alone: only the Logistics module is asked for, never HRM, CRM, Assets or Inventory)
+  // recording a vehicle cost posts an expense, so it needs the Expenses module too (and a role allowed to make expenses); reading the list needs Logistics only
+  ['POST', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], also: ['Expenses'], docType: 'expense' })],
+  ['*', new RegExp(`^/api/companies/${UUID}/logistics(/.*)?$`), c(['Logistics'])],
+  ['*', new RegExp(`^/api/logistics-jobs/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'logistics_jobs', m[1]!, ['Logistics'])],
   ['*', new RegExp(`^/api/manpower-charge-types/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_charge_types', m[1]!, ['Manpower'])],
   // rentals (billing makes a sales invoice, so it needs Sales too)
   ['POST', new RegExp(`^/api/rental-contracts/${UUID}/bill$`), async (db, m) => { const n = await companyOf(db, 'rental_contracts', m[1]!, ['Rentals']); return n && { ...n, also: ['Sales'] }; }],

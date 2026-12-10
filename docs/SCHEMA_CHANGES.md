@@ -1196,3 +1196,23 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New tables `company_stamps` (details, audited) and `company_stamp_files` (bytes, never audited), RLS: everyone in the company reads, only the company administrator writes | The company's own stamp, kept privately like the logo, so the server PDFs of any member can print it |
 | `company_document_settings.print_stamp` (boolean, default false) and trigger `company_document_settings_stamp` | Per document type switch; it cannot be on while no stamp exists |
 | No ledger, VAT or e-invoice table is touched | The stamp is a picture on the printed copy only |
+
+## 0149 Logistics, step L1 (2026-12-10)
+
+| Change | Why |
+|---|---|
+| `companies_industry_check` adds `logistics`; `companies_modules_check` and `client_roles_requires_module_check` add `Logistics`; the module lists spelled out in the database functions are extended | Logistics is an industry and an optional module that a company can buy on its own |
+| `add_default_client_roles` and the existing standard job titles: Operations edits Logistics with amounts hidden, Client accountant edits it, Finance, Client management and Owner view it | Operations records the job; only roles with finance access see rates and amounts. Titles a company edited are left as they are |
+| New function `add_logistics_accounts` and trigger on `companies` | 4130 Freight revenue and 5310 to 5350 (fuel, maintenance and tyres, tolls and permits, trip allowances, subcontracted freight) exist only while the company has the module; the costs require a cost centre |
+| New tables `logistics_locations`, `logistics_drivers`, `logistics_vehicles`, `logistics_rates`, `logistics_jobs` (company_id on every row, RLS by company, audit, no delete) | Places, drivers, vehicles, customer price lists and transport jobs. They point only at companies, users, customers, cost centres, documents and accounts, never at HR, CRM, Assets or Inventory (a test guards this) |
+| Triggers `logistics_same_company` and `before_logistics_job_change` | A job's customer must belong to the same company; a job moves only draft, assigned, in transit, delivered (stamped with who and when), invoiced or cancelled, and a closed job cannot change |
+| No posted entry is edited; no ledger, VAT or ZATCA logic changes | Step L1 makes no invoice or entry; invoicing from delivered jobs is a later step |
+
+## 0150 Logistics, step L2: vehicle costs (2026-12-10)
+
+| Change | Why |
+|---|---|
+| `cc_kind` enum gets the value `vehicle` | Each vehicle gets its own cost centre, made by the system, so fuel, repairs and tolls add up per vehicle. Setup cannot edit or reuse it as a parent |
+| New table `logistics_vehicle_costs` (company_id, vehicle, optional job, kind, date, the expense document, odometer, litres; RLS by company, audit, insert only) | The link between a vehicle and the expense that posted its cost. The money lives only in the expense and its journal entry |
+| Triggers `logistics_cost_document` and `logistics_cost_final` | The document must be an expense of the same company; a recorded cost cannot be changed or deleted (cancel it by voiding the expense) |
+| No posted entry is edited; no VAT or ZATCA logic changes | A cost is a normal expense posted with `issueDocument`, with the vehicle's cost centre on its line |

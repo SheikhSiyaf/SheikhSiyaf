@@ -14,7 +14,7 @@ export interface Limits {
 }
 
 export const DOC_TYPES = ['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'purchase_order', 'expense', 'claim'] as const;
-export const HIDEABLE_DEADLINES = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry'] as const;
+export const HIDEABLE_DEADLINES = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'fleet_expiry'] as const;
 /** The module(s) a deadline belongs to: a role needs View on one of them to see it. Custom entries belong to their creator. */
 export const DEADLINE_MODULES: Record<string, string[]> = {
   vat_return: ['Reports', 'Ledger', 'Journal'],
@@ -22,6 +22,7 @@ export const DEADLINE_MODULES: Record<string, string[]> = {
   cr_renewal: ['Reports', 'Ledger', 'Journal'],
   social_insurance: ['HRM'],
   document_expiry: ['HRM'],
+  fleet_expiry: ['Logistics'],
 };
 
 const list = (v: unknown, ok: (s: string) => boolean, max: number): string[] | undefined => {

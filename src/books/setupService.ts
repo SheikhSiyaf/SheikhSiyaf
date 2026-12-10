@@ -77,7 +77,7 @@ export async function saveAccount(db: Db, companyId: string, a: AccountInput, id
     [companyId, ...v, currency ?? null, a.revalue ?? null, a.parentId || null])).rows[0].id;
 }
 
-// ------------------------------------------------------------------ cost centres (branches and departments; projects are in Projects)
+// ------------------------------------------------------------------ cost centres (branches and departments; projects are in Projects, vehicles in Logistics)
 export async function costCentres(db: Db, companyId: string) {
   const { rows } = await db.query(
     `SELECT cc.id, cc.name, cc.name_ar AS "nameAr", cc.kind, cc.status, cc.parent_id AS "parentId", p.name AS "parentName", p.name_ar AS "parentNameAr",
@@ -93,7 +93,7 @@ export async function saveCostCentre(db: Db, companyId: string, c: CostCentreInp
   const name = String(c.name ?? '').trim();
   if (!name) bad('Enter the cost centre name.', 'err.costCentreName');
   const kind = c.kind === 'department' ? 'department' : 'branch';
-  if (c.parentId && (c.parentId === id || !(await db.query(`SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2 AND kind <> 'project'`, [c.parentId, companyId])).rows[0])) {
+  if (c.parentId && (c.parentId === id || !(await db.query(`SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2 AND kind NOT IN ('project', 'vehicle')`, [c.parentId, companyId])).rows[0])) {
     bad('Choose a branch or department of this client as the parent.', 'err.costCentreParent');
   }
   const dup = await db.query(`SELECT 1 FROM cost_centres WHERE company_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3`, [companyId, name, id ?? null]);
@@ -101,7 +101,7 @@ export async function saveCostCentre(db: Db, companyId: string, c: CostCentreInp
   const v = [name, c.nameAr?.trim() || null, kind, c.parentId || null, c.status === 'closed' ? 'closed' : 'active'];
   if (id) {
     const { rowCount } = await db.query(
-      `UPDATE cost_centres SET name = $2, name_ar = $3, kind = $4, parent_id = $5, status = $6 WHERE id = $1 AND company_id = $7 AND kind <> 'project'`, [id, ...v, companyId]);
+      `UPDATE cost_centres SET name = $2, name_ar = $3, kind = $4, parent_id = $5, status = $6 WHERE id = $1 AND company_id = $7 AND kind NOT IN ('project', 'vehicle')`, [id, ...v, companyId]);
     if (!rowCount) notFound();
     return id;
   }

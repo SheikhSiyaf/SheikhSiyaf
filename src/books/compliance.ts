@@ -6,8 +6,8 @@
 // client relies on it (docs/DECISIONS.md): ZATCA (VAT, zakat) and GOSI.
 
 export type Country = 'SA';
-export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'custom';
-export const DEADLINE_KINDS: DeadlineKind[] = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'custom'];
+export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'fleet_expiry' | 'custom';
+export const DEADLINE_KINDS: DeadlineKind[] = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'fleet_expiry', 'custom'];
 export type Repeat = 'none' | 'monthly' | 'quarterly' | 'yearly';
 export const REPEATS: Repeat[] = ['none', 'monthly', 'quarterly', 'yearly'];
 export type Status = 'done' | 'overdue' | 'soon' | 'later';
@@ -27,11 +27,13 @@ export interface ComplianceSettings {
 export interface Deadline {
   key: string; kind: DeadlineKind; due: string;
   periodStart?: string; periodEnd?: string;
-  /** The HR document or custom deadline it comes from. */
+  /** The HR document, fleet vehicle or driver, or custom deadline it comes from (docKind: the kind of document, or of fleet date). */
   ref?: string; docKind?: string; label?: string;
 }
 export interface DocumentInput { id: string; kind: string; label: string; expiry: string }
 export interface CustomInput { id: string; title: string; firstDue: string; repeat: Repeat }
+/** A date of a vehicle (registration, insurance, inspection) or a driver (licence), for a company with the Logistics module. */
+export interface FleetInput { id: string; kind: string; label: string; expiry: string }
 
 /** Days before the due date a deadline counts as "due soon". */
 export const SOON_DAYS = 14;
@@ -82,7 +84,7 @@ export function vatDue(country: Country, periodEnd: string): string {
 // ------------------------------------------------------------------ the list
 /** Every deadline due between from and to (inclusive), sorted by due date. */
 export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, from: string, to: string,
-  extra: { documents?: DocumentInput[]; custom?: CustomInput[] } = {}): Deadline[] {
+  extra: { documents?: DocumentInput[]; custom?: CustomInput[]; fleet?: FleetInput[] } = {}): Deadline[] {
   const out: Deadline[] = [];
   const [fy, fm] = parts(from);
   const before = endOf(fy, fm - 3).slice(0, 8) + '01';   // periods ending up to 3 months before `from` can fall due inside it
@@ -120,6 +122,9 @@ export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, f
   if (co.crExpiry && inside(co.crExpiry)) out.push({ key: `cr:${co.crExpiry}`, kind: 'cr_renewal', due: co.crExpiry });
   for (const d of extra.documents ?? []) {
     if (inside(d.expiry)) out.push({ key: `doc:${d.id}:${d.expiry}`, kind: 'document_expiry', due: d.expiry, ref: d.id, docKind: d.kind, label: d.label });
+  }
+  for (const d of extra.fleet ?? []) {
+    if (inside(d.expiry)) out.push({ key: `fleet:${d.kind}:${d.id}:${d.expiry}`, kind: 'fleet_expiry', due: d.expiry, ref: d.id, docKind: d.kind, label: d.label });
   }
   for (const c of extra.custom ?? []) {
     for (const due of occurrences(c.firstDue, c.repeat, from, to)) out.push({ key: `custom:${c.id}:${due}`, kind: 'custom', due, ref: c.id, label: c.title });

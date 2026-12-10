@@ -176,7 +176,8 @@ export function CostCentres({ books, onChanged }: { books: CompanyBooks; onChang
   const [busy, setBusy] = useState(false);
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
-  const centres = list.data.filter((c) => c.kind !== 'project');
+  const centres = list.data.filter((c) => c.kind !== 'project' && c.kind !== 'vehicle');
+  const vehicleCentres = list.data.filter((c) => c.kind === 'vehicle');
   const projects = list.data.filter((c) => c.kind === 'project');
   const taken = edit && list.data.some((c) => c.id !== edit.id && c.name.trim().toLowerCase() === edit.name.trim().toLowerCase());
   const save = async () => {
@@ -237,6 +238,7 @@ export function CostCentres({ books, onChanged }: { books: CompanyBooks; onChang
           ))}</tbody>
         </table></div>
       </div>
+      {vehicleCentres.length > 0 && <p className="mut small">{t('cc.vehiclesApart', { n: vehicleCentres.length })}</p>}
       {projects.length > 0 && (
         <p className="mut small">{t('cc.projectsApart', { n: projects.length })} {books.company.modules?.includes('Projects') && <button className="link small" onClick={() => go('Projects', 'projects')}>{t('cc.openProjects')}</button>}</p>
       )}

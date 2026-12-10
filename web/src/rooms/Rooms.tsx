@@ -94,7 +94,7 @@ function Desk({ books, canEdit }: { books: CompanyBooks; canEdit: boolean }) {
         {fig(t('room.arrivals'), x.arrivals.length, t('room.notArrivedN', { n: x.notArrived.length }))}
         {fig(t('room.inHouse'), x.inHouse.length, t('room.departuresN', { n: x.departures.length }))}
       </div>
-      {canEdit && <div className="actions" style={{ marginBottom: 10 }}><span className="spacer" /><button className="b p" id="room-book" onClick={() => go('Rooms', 'bookings', 'new')}>{t('room.newBooking')}</button></div>}
+      {canEdit && <BannerAction><button className="b p" id="room-book" onClick={() => go('Rooms', 'bookings', 'new')}>{t('room.newBooking')}</button></BannerAction>}
       {list(t('room.arrivalsToday'), x.arrivals, (b) => canEdit ? <button className="b small p" disabled={busy} id={`checkin-${b.room}`}
         onClick={() => void run(() => api(`/api/bookings/${b.id}/check-in`, { body: {} }), t('room.checkedIn'), d.reload)}>{t('room.checkIn')}</button> : null)}
       {list(t('room.departuresToday'), x.departures, (b) => <button className="b small" onClick={() => go('Rooms', 'bookings', b.id)}>{t('room.checkOut')}</button>)}

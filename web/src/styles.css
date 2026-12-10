@@ -1729,3 +1729,14 @@ td.dl-disc input { min-width: 84px; }
 .te-main h2:first-child { margin-top: 0; }
 .te-steps h2 { margin-top: 0; }
 @media (max-width: 900px) { .te-wrap { grid-template-columns: 1fr; } }
+
+/* A tick box inside a form grid sits level with its words (a plain field label stacks its parts). */
+label.f.check, .form-grid label.check, form label.f:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; align-self: end; min-height: 44px; }
+
+/* Phone: a wide table (the VAT worksheet, ledgers) scrolls inside its card instead of being cut off at the card edge. */
+@media (max-width: 700px) {
+  .card:has(table:not(.stack)) { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+
+/* The Save button under a grid of fields keeps a clear gap from the last row. */
+form.card > div:has(> label.f) + button.b, form.card > .grid + button.b { margin-top: 14px; }

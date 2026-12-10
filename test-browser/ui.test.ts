@@ -682,6 +682,28 @@ describe('Add customer: Company own accounts', () => {
   });
 });
 
+describe('Owner customer detail', () => {
+  it('opens one customer from the list and shows its five tabs', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const tenant = (await db.query(`SELECT f.id, f.name FROM firms f WHERE f.kind = 'company' AND f.removed_at IS NULL ORDER BY f.created_at DESC LIMIT 1`)).rows[0] as { id: string; name: string };
+    const { page: p } = await newPage(1280);
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
+    await p.locator(`#own-details-${tenant.id}`).waitFor({ timeout: 15000 });
+    await p.locator(`#own-details-${tenant.id}`).click();
+    await p.locator('#ocust-overview').waitFor({ timeout: 15000 });
+    expect(await p.locator('#ocust-overview').innerText()).toContain(tenant.name);
+    await screenshotTo(p, 'owner-customer-overview');
+    for (const [i, id] of [[1, 'ocust-sub'], [2, 'ocust-trial'], [3, 'ocust-support'], [4, 'ocust-users']] as const) {
+      await p.locator(`#ocust-tab-${i}`).click();
+      await p.locator(`#${id}`).waitFor({ timeout: 15000 });
+    }
+    await p.locator('#ocust-back').click();
+    await p.locator('table').waitFor({ timeout: 15000 });
+    expect(new URL(p.url()).pathname).toBe('/owner');
+  });
+});
+
 describe('Remove a customer and see a password', () => {
   it('the owner removes a customer (it is hidden, nobody there can sign in), then restores it', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;

@@ -5,7 +5,7 @@ import { api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
 import { navigate } from '../router.ts';
-import { ErrorNote, Loading, TopControls, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, TopControls, errorText } from '../ui.tsx';
 
 export interface Plan { id: string; code: string; name: string; nameAr: string | null; forKind: 'firm' | 'company' | 'any'; monthlyPrice: string; yearlyPrice: string;
   includedCompanies: number; includedUsers: number; extraCompanyPrice: string; extraUserPrice: string; trialDays: number; active: boolean; customers?: number; onWebsite?: boolean;
@@ -60,6 +60,7 @@ export function OwnerBilling() {
   const [voiding, setVoiding] = useState<{ id: string; reason: string }>();
   const [filter, setFilter] = useState<'unpaid' | 'all'>('unpaid');
   const [mk, setMk] = useState<NewInvoice>();
+  const [pick, setPick] = useState<string>();   // the banner's "New invoice": choose the customer first
   const reload = () => { data.reload(); inv.reload(); };
   if (data.error) return <ErrorNote error={data.error} onRetry={data.reload} />;
   if (!data.data) return <Loading />;
@@ -106,6 +107,17 @@ export function OwnerBilling() {
           <small>{t('bill.pastDueN', { n: customers.filter((c) => c.subscription?.status === 'past_due').length })}</small></div>
       </div>
       {note}
+      {customers.length > 0 && <BannerAction><button className="b p" id="bill-new" onClick={() => setPick(pick === undefined ? (customers[0]?.firmId ?? '') : undefined)}>{t('bill.newInvoice')}</button></BannerAction>}
+      {pick !== undefined && !mk && (
+        <form className="card inset" id="bill-pick" onSubmit={(e) => { e.preventDefault(); const c = customers.find((x) => x.firmId === pick); if (c) { setPick(undefined); void newInvoice(c); } }}>
+          <h2>{t('bill.newInvoice')}</h2>
+          <div className="small mut" style={{ marginBottom: 8 }}>{t('bill.newInvoiceHint')}</div>
+          <div className="row">
+            <label className="f" style={{ flex: 2 }}>{t('own.customer')}<select id="bill-pick-customer" value={pick} onChange={(e) => setPick(e.target.value)}>{customers.map((c) => <option key={c.firmId} value={c.firmId}>{c.name}</option>)}</select></label>
+          </div>
+          <div className="actions"><button className="b p" id="bill-pick-go">{t('wiz.next')}</button><button type="button" className="b" onClick={() => setPick(undefined)}>{t('cancel')}</button></div>
+        </form>
+      )}
       {mk && (
         <form className="card inset" id="bill-new-invoice" onSubmit={saveInvoice}>
           <h2>{t('bill.newInvoice')} · {mk.name}</h2>

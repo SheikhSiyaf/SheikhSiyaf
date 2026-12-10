@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
-import { ConfirmBar, ErrorNote, InviteBox, Loading, errorText, type Invite } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, errorText, type Invite } from '../ui.tsx';
 
 interface Person { id: string; name: string; email: string; status: 'active' | 'suspended'; roleId: string; roleName: string; full: boolean; me: boolean }
 interface Role { id: string; name: string; description: string; full: boolean; builtIn: boolean; archived: boolean; people: number; permissions: string[] }
@@ -58,7 +58,7 @@ export function OwnerStaff() {
 
       <div className="actions" style={{ marginBottom: 10 }}>
         <h2 style={{ margin: 0 }}>{t('staff.people')}</h2><span className="spacer" />
-        {!form && <button className="b p" id="staff-new" onClick={() => setForm({ name: '', email: '', roleId: roles.find((r) => !r.full)?.id ?? roles[0]?.id ?? '' })}>{t('staff.new')}</button>}
+        {!form && <BannerAction><button className="b p" id="staff-new" onClick={() => setForm({ name: '', email: '', roleId: roles.find((r) => !r.full)?.id ?? roles[0]?.id ?? '' })}>{t('staff.new')}</button></BannerAction>}
       </div>
       {form && (
         <form className="card inset" onSubmit={add} id="staff-form">

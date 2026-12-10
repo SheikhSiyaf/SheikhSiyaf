@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
-import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 
 interface Item {
   id: string; name: string; nameAr: string; role: string; roleAr: string; company: string; companyAr: string; quote: string; quoteAr: string;
@@ -62,7 +62,7 @@ export function OwnerWebsite() {
         </div>
         <div className="small mut">{t('wedit.limit.hint')}</div>
         {!f && <div className="actions" style={{ marginTop: 10 }}>
-          <button className="b p" id="web-add" disabled={full} onClick={() => { setMsg({}); setF({ ...EMPTY }); }}>{t('wedit.add')}</button>
+          <BannerAction><button className="b p" id="web-add" disabled={full} onClick={() => { setMsg({}); setF({ ...EMPTY }); }}>{t('wedit.add')}</button></BannerAction>
           {full && <span className="small mut" id="web-full">{t('wedit.full', { n: data.limit })}</span>}</div>}
         {f && (
           <form className="card inset" id="web-form" onSubmit={(e) => {

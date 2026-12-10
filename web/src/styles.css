@@ -1781,3 +1781,7 @@ label.f.inline, .golive-dates label { gap: 10px; }
 .card .row:has(> label.f) { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
 .card .row > label.f { flex: 0 1 220px; }
 .imp-kinds .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; }
+
+/* The page colour fills the whole window, even where a short public page does not reach the bottom. */
+html { background: var(--bg); min-height: 100%; }
+body { min-height: 100vh; }

@@ -12,6 +12,7 @@ import { OwnerSettings } from './OwnerSettings.tsx';
 import { OwnerDashboard } from './OwnerDashboard.tsx';
 import { OwnerStaff, StaffHome } from './OwnerStaff.tsx';
 import { OwnerReview } from './OwnerReview.tsx';
+import { OwnerCustomer } from './OwnerCustomer.tsx';
 import { OwnerHealth } from './OwnerHealth.tsx';
 import { NewCompanyCustomer } from './NewCompany.tsx';
 import { OwnerSupport, useOwnerSupportUnread } from '../support/Support.tsx';
@@ -44,6 +45,7 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
     } catch (e) { w?.close(); setDemoMsg(errorText(t, has, e)); }
   };
   const tab = path.startsWith('/owner/dashboard') ? 'dashboard' : path.startsWith('/owner/billing') ? 'billing' : path.startsWith('/owner/trials') ? 'trials' : path.startsWith('/owner/health') ? 'health' : path.startsWith('/owner/website') ? 'website' : path.startsWith('/owner/review') ? 'review' : path.startsWith('/owner/payments') || path.startsWith('/owner/plans') ? 'settings' : path.startsWith('/owner/staff') ? 'staff' : path.startsWith('/owner/settings') ? 'settings' : path.startsWith('/owner/support') ? 'support' : 'customers';
+  const custId = /^\/owner\/customers\/([^/]+)/.exec(path)?.[1];
   const unread = useOwnerSupportUnread();
   const full = me.access ? me.access.full : true;   // staff without the Owner role open only what their role allows (nothing else answers them)
   const perms = me.access?.permissions ?? [];
@@ -59,13 +61,13 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
         <button id="demo-mode" className="side-extra" onClick={() => void openDemo()}>▶ {t('demoSite.button')}</button>
       </Sidebar>
       <main>
-        {full && tab === 'customers'
+        {full && tab === 'customers' && !custId
           ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t('own.hint')}</p></div><TopControls keep={<button className="b top-action" id="own-new" onClick={() => window.dispatchEvent(new Event('own:new'))}>{t('own.new')}</button>} /></div>
           : full && SUB_OF[tab]
-            ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t(SUB_OF[tab])}</p></div><TopControls /></div>
-            : <div className="top"><h1>{title}</h1><TopControls /></div>}
+            ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t(SUB_OF[tab])}</p></div><div id="banner-slot" className="banner-slot" /><TopControls /></div>
+            : <div className="top"><h1>{title}</h1><div id="banner-slot" className="banner-slot" /><TopControls /></div>}
         {demoMsg && <div className="notice bad" role="alert" id="demo-msg">{demoMsg}</div>}
-        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : <Customers />}
+        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : (custId ? <OwnerCustomer id={custId} onOpen={(x) => openTenant(x)} /> : <Customers />)}
       </main>
     </div>
   );
@@ -185,6 +187,7 @@ function Customers() {
                         ? <button className="b small bad" id={`own-erase-${x.id}`} disabled={busy} onClick={() => { setEraseFor(x); setTyped(''); }}>{t('own.erase')}</button>
                         : x.eraseBlockers && <span className="small mut" id={`own-erase-no-${x.id}`} style={{ maxWidth: 260, textAlign: 'start' }}>{t('own.erase.cannot', { why: x.eraseBlockers.map((k) => t(`own.erase.why.${k}` as 'own.erase')).join(', ') })}</span>}
                     </>) : (<>
+                      <button className="b small" id={`own-details-${x.id}`} onClick={() => navigate(`/owner/customers/${x.id}`)}>{t('ocust.details')}</button>
                       <button className="b small p" disabled={x.status !== 'active'} onClick={() => openTenant(x)}>{t('own.open')}</button>
                       {addAdmin?.id !== x.id && <button className="b small" onClick={() => setAddAdmin({ id: x.id, name: '', email: '' })}>{t('own.addAdmin')}</button>}
                       <button className="b small" onClick={() => setConfirm(x)}>{x.status === 'active' ? t('admin.suspend') : t('admin.reactivate')}</button>

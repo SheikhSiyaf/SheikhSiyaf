@@ -55,8 +55,8 @@ async function asRole(name: string): Promise<string> {
 }
 
 
-/** Routes that carry a number which is not a company figure: the VAT rate and number, setup progress, the product's own price list. */
-const NOT_FIGURES = [/^\/api\/companies\/:id$/, /\/calendar\/settings$/, /\/checklist$/, /\/print-header$/, /^\/api\/me$/, /^\/api\/owner\/plans$/, /^\/api\/public\/site-data$/];
+/** Routes that carry a number which is not a company figure: the VAT rate and number, setup progress, the product's own price list, the market exchange rates (open to everyone by rule). */
+const NOT_FIGURES = [/^\/api\/companies\/:id$/, /\/calendar\/settings$/, /\/checklist$/, /\/print-header$/, /^\/api\/me$/, /^\/api\/owner\/plans$/, /^\/api\/public\/site-data$/, /\/fx\/rates?$/];
 /** Company routes with no role rule, each looked at: they carry names, dates, counts or the person's own settings, never a figure. */
 const REVIEWED_OPEN = ['/api/companies/:id', '/api/companies/:id/branding', '/api/companies/:id/calendar', '/api/companies/:id/calendar/custom', '/api/companies/:id/calendar/settings', '/api/companies/:id/checklist',
   '/api/companies/:id/checklist/setup', '/api/companies/:id/contacts', '/api/companies/:id/dashboard', '/api/companies/:id/dashboard/defaults', '/api/companies/:id/document-fields', '/api/companies/:id/document-settings',

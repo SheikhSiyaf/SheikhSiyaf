@@ -4018,3 +4018,16 @@ describe('Phone header menu (the three dots)', () => {
     }
   }, 120000);
 });
+
+describe('After a new version: an old page heals itself', () => {
+  it('when the script it asks for is gone (not found), the page loads itself again once and then opens', async () => {
+    const { page: q } = await newPage(390);
+    let asked = 0;
+    await q.route('**/assets/index-*.js', (r) => { asked += 1; return asked === 1 ? r.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' }) : r.continue(); });
+    await q.goto(`${BASE}/`, { waitUntil: 'load' });
+    await q.waitForFunction(() => !!document.querySelector('#root')?.children.length, undefined, { timeout: 20000 });
+    expect(asked).toBeGreaterThanOrEqual(2);
+    expect(q.url()).toContain('_r=');
+    expect(await q.evaluate(() => sessionStorage.getItem('nb.healed'))).toBeNull();   // cleared once the app opened, so the next new version can heal too
+  }, 60000);
+});

@@ -362,10 +362,18 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     app.get('/*', async (req, reply) => {
       const rel = decodeURIComponent((req.url.split('?')[0] ?? '/').replace(/^\/+/, ''));
       let file = path.resolve(root, rel || 'index.html');
-      if (!file.startsWith(root + path.sep) || !existsSync(file) || !path.extname(file)) file = path.join(root, 'index.html');
+      if (!file.startsWith(root + path.sep) || !existsSync(file) || !path.extname(file)) {
+        // A missing script, style, font or picture is a plain "not found", never the front page: an old page asking for a file from the
+        // previous version must fail clearly (and heal.js then reloads it), not receive HTML where it expected a script.
+        if (/\.(js|mjs|css|map|woff2?|png|jpe?g|webp|gif|svg|ico|json|txt|xml)$/i.test(rel)) return reply.code(404).header('cache-control', 'no-store').header('content-type', 'text/plain; charset=utf-8').send('Not found');
+        file = path.join(root, 'index.html');
+      }
       const ext = path.extname(file);
       reply.header('content-type', types[ext] ?? 'application/octet-stream');
-      if (ext !== '.html') reply.header('cache-control', 'public, max-age=31536000, immutable');
+      // Built files under /assets/ have the content in their name, so they never change: kept for a year. The front page and the small
+      // loader are never kept, so a new version is picked up on the next visit; other files (icons, fonts) are kept for an hour.
+      const rf = path.relative(root, file).split(path.sep).join('/');
+      reply.header('cache-control', rf.startsWith('assets/') ? 'public, max-age=31536000, immutable' : (ext === '.html' || rf === 'heal.js') ? 'no-store' : 'public, max-age=3600');
       // The 2 MB script and the stylesheet are sent compressed (about a quarter of the size), made once and kept in memory.
       if (['.js', '.css', '.html', '.svg', '.json'].includes(ext)) {
         const accept = String(req.headers['accept-encoding'] ?? '');

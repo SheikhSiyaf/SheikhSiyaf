@@ -6,6 +6,7 @@ import { initTheme } from './theme.ts';
 import './styles.css';
 
 initTheme();
+try { sessionStorage.removeItem('nb.healed'); } catch { /* storage unavailable */ }
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>

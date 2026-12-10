@@ -23,7 +23,7 @@ export interface Page {
   screenshot(o: { path: string; fullPage?: boolean }): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
   reload(o?: { waitUntil?: string }): Promise<unknown>;
-  route(url: string, handler: (r: { fulfill(o: { contentType: string; body: string }): Promise<void> }) => unknown): Promise<void>;
+  route(url: string, handler: (r: { fulfill(o: { contentType: string; body: string; status?: number }): Promise<void>; continue(): Promise<void> }) => unknown): Promise<void>;
   exposeFunction(name: string, fn: (...a: never[]) => unknown): Promise<void>;
   on(event: string, fn: (x: { type(): string; text(): string; message?: string }) => void): void;
   url(): string;

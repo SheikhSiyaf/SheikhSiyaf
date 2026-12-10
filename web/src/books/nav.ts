@@ -35,6 +35,7 @@ export const NAV: Module[] = [
       cap('mp-money', s('mp-advances')), s('mp-charges'), h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')]
     : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'),
       h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')] },
+  { key: 'Logistics', subs: [s('lg-jobs'), s('lg-fleet'), s('lg-places'), s('lg-rates')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), h('staff-costs'), h('saudization')])] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },
@@ -51,7 +52,7 @@ export const NAV: Module[] = [
 export const GROUPS: [string, string[]][] = [
   ['today', ['Home', 'Portal', 'Calendar', 'Approvals']],
   ['money', ['Sales', 'Purchases', 'Expenses', 'Bank']],
-  ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Manpower', 'Projects']],
+  ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Manpower', 'Logistics', 'Projects']],
   ['people', ['HRM', 'CRM']],
   ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings']],
 ];

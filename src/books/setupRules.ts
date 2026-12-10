@@ -65,7 +65,7 @@ export const INDUSTRY_ACCOUNTS: Record<BusinessType, Row[]> = {
 export const industryRows = (b: BusinessType): string[][] => (INDUSTRY_ACCOUNTS[b].length ? [ACCOUNT_HEADER, ...INDUSTRY_ACCOUNTS[b].map((r) => [...r, 'no'])] : []);
 
 /** Which module guide a path belongs to: the first part of /c/<company>/<Module>/... or 'Home'. */
-export const GUIDE_PAGES = ['Home', 'Portal', 'Calendar', 'Approvals', 'Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings'] as const;
+export const GUIDE_PAGES = ['Home', 'Portal', 'Calendar', 'Approvals', 'Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics', 'Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings'] as const;
 export const guideOf = (path: string): string | null => {
   const m = /^\/c\/[0-9a-f-]{36}(?:\/([A-Za-z]+))?/.exec(path);
   if (!m) return null;

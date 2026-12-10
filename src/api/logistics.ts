@@ -1,0 +1,39 @@
+// Logistics, step L1: locations, drivers, vehicles, price lists and jobs, and the job's buttons (assign, start, complete, reopen, cancel).
+// Access: the Logistics module (permissions.ts); every function in the service also refuses a company without the module.
+import type { FastifyInstance } from 'fastify';
+import { dateParam, today, uuidParam, type Ctx } from './context.js';
+import * as L from '../books/logisticsService.js';
+
+type P = { id: string };
+export function registerLogisticsRoutes(app: FastifyInstance, { as }: Ctx) {
+  const co = (req: { params: unknown }) => uuidParam((req.params as P).id);
+
+  app.get<{ Params: P }>('/api/companies/:id/logistics/pick', async (req) => as(req, (db) => L.pickLists(db, co(req))));
+  app.get<{ Params: P; Querystring: { day?: string } }>('/api/companies/:id/logistics/alerts', async (req) => as(req, (db) => L.alerts(db, co(req), dateParam(req.query.day, today()))));
+
+  app.get<{ Params: P }>('/api/companies/:id/logistics/locations', async (req) => as(req, (db) => L.listLocations(db, co(req))));
+  app.post<{ Params: P; Body: L.LocationInput & { id?: string } }>('/api/companies/:id/logistics/locations', async (req) =>
+    as(req, async (db) => ({ id: await L.saveLocation(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+
+  app.get<{ Params: P }>('/api/companies/:id/logistics/drivers', async (req) => as(req, (db) => L.listDrivers(db, co(req))));
+  app.post<{ Params: P; Body: L.DriverInput & { id?: string } }>('/api/companies/:id/logistics/drivers', async (req) =>
+    as(req, async (db) => ({ id: await L.saveDriver(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+
+  app.get<{ Params: P }>('/api/companies/:id/logistics/vehicles', async (req) => as(req, (db) => L.listVehicles(db, co(req))));
+  app.post<{ Params: P; Body: L.VehicleInput & { id?: string } }>('/api/companies/:id/logistics/vehicles', async (req) =>
+    as(req, async (db) => ({ id: await L.saveVehicle(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+
+  app.get<{ Params: P; Querystring: { customerId?: string } }>('/api/companies/:id/logistics/rates', async (req) => as(req, (db) => L.listRates(db, co(req), { customerId: req.query.customerId })));
+  app.post<{ Params: P; Body: L.RateInput & { id?: string } }>('/api/companies/:id/logistics/rates', async (req) =>
+    as(req, async (db) => ({ id: await L.saveRate(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+
+  app.get<{ Params: P; Querystring: { status?: string; q?: string } }>('/api/companies/:id/logistics/jobs', async (req) => as(req, (db) => L.listJobs(db, co(req), req.query)));
+  app.post<{ Params: P; Body: L.JobInput }>('/api/companies/:id/logistics/jobs', async (req) =>
+    as(req, async (db) => ({ id: await L.saveJob(db, co(req), await L.uid(db), req.body ?? {}) })));
+  app.get<{ Params: P }>('/api/logistics-jobs/:id', async (req) => as(req, (db) => L.getJob(db, uuidParam(req.params.id))));
+  app.post<{ Params: P; Body: L.JobInput }>('/api/logistics-jobs/:id', async (req) => as(req, async (db) => {
+    const j = await L.getJob(db, uuidParam(req.params.id));
+    return { id: await L.saveJob(db, j.companyId, await L.uid(db), req.body ?? {}, j.id) };
+  }));
+  app.post<{ Params: P; Body: { action?: string } }>('/api/logistics-jobs/:id/move', async (req) => as(req, (db) => L.moveJob(db, uuidParam(req.params.id), req.body?.action)));
+}

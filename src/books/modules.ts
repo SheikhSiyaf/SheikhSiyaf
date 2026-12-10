@@ -1,8 +1,8 @@
 // Industries and the optional modules they turn on. Core modules (Home, Sales, Purchases, Expenses, Bank,
 // Journal, Ledger, Reports, Review) are always on. Shared by the API, the web app and the demo build.
-export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manpower', 'manufacturing', 'other'] as const;
+export const INDUSTRIES = ['trading', 'retail', 'restaurant', 'hospitality', 'services', 'construction', 'manpower', 'logistics', 'manufacturing', 'other'] as const;
 export type Industry = (typeof INDUSTRIES)[number];
-export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Portal'] as const;
+export const OPTIONAL_MODULES = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics', 'Portal'] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
 /** Modules not for sale yet: the platform owner can switch them on for a company, but the buy panel and the website's order do not offer them. (None now: Manpower rental is for sale.) */
 export const NOT_FOR_SALE: readonly OptionalModule[] = [];
@@ -17,6 +17,7 @@ export const DEFAULT_MODULES: Record<Industry, OptionalModule[]> = {
   services: ['Projects', 'Assets', 'HRM', 'CRM'],
   construction: ['Inventory', 'Projects', 'Assets', 'Rentals', 'HRM'],
   manpower: ['Manpower', 'HRM', 'CRM', 'Assets'],
+  logistics: ['Logistics'],   // stands alone: a company adds Assets, HRM, CRM or Inventory only if it buys them
   manufacturing: ['Inventory', 'Assets', 'Projects', 'HRM', 'CRM'],
   other: ['Inventory', 'Assets', 'Projects', 'HRM', 'CRM'],
 };
@@ -27,7 +28,7 @@ export const cleanModules = (v: unknown): OptionalModule[] =>
   OPTIONAL_MODULES.filter((m) => Array.isArray(v) && v.includes(m));
 
 /** Modules a client role sets access for (none, view or edit). Home is always shown. */
-export const ROLE_MODULES = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects', 'HRM', 'CRM', 'Manpower', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports'] as const;
+export const ROLE_MODULES = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports'] as const;
 export type RoleModule = (typeof ROLE_MODULES)[number];
 export type AccessLevel = 'none' | 'view' | 'edit';
 export const ACCESS_LEVELS: AccessLevel[] = ['none', 'view', 'edit'];

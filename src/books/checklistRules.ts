@@ -66,7 +66,7 @@ export const BUILT_IN: BuiltIn[] = [
 export const BUILT_IN_KEYS = new Set(BUILT_IN.map((b) => b.key));
 
 /** The module pages a custom item may lead to (a name not on this list is refused, so a saved link can never point anywhere odd). */
-export const GO_MODULES = ['Home', 'Approvals', 'Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower',
+export const GO_MODULES = ['Home', 'Approvals', 'Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics',
   'Journal', 'Ledger', 'Reports', 'Review', 'Calendar', 'Portal'] as const;
 
 /** The month a month-end item is about: the one that has just finished. `today` is the date in Riyadh. */

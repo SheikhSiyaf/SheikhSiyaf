@@ -1188,3 +1188,14 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New tables `import_runs`, `import_run_items`, `import_run_undos` (RLS by company, audit, no update or delete) | Every import is written down (kind, file name, counts, who, when); what a customers, suppliers or items run created is kept so it can be taken back exactly; an undo is its own record with a reason |
 | New functions `record_import_run`, `undo_import_run` (SECURITY DEFINER, posting roles only) and `row_is_referenced` (not callable by the app directly) | Undo removes never-used customers and suppliers, archives never-used items (items are never deleted), and reverses an opening-balance import with `reverse_entry`. Anything used elsewhere, found from the database's own foreign keys, blocks the whole undo |
 | No posted entry is edited | An opening-balance undo is a reversal entry; other posted imports are refused |
+
+## 0149 Logistics, step L1 (2026-12-10)
+
+| Change | Why |
+|---|---|
+| `companies_industry_check` adds `logistics`; `companies_modules_check` and `client_roles_requires_module_check` add `Logistics`; the module lists spelled out in the database functions are extended | Logistics is an industry and an optional module that a company can buy on its own |
+| `add_default_client_roles` and the existing standard job titles: Operations edits Logistics with amounts hidden, Client accountant edits it, Finance, Client management and Owner view it | Operations records the job; only roles with finance access see rates and amounts. Titles a company edited are left as they are |
+| New function `add_logistics_accounts` and trigger on `companies` | 4130 Freight revenue and 5310 to 5350 (fuel, maintenance and tyres, tolls and permits, trip allowances, subcontracted freight) exist only while the company has the module; the costs require a cost centre |
+| New tables `logistics_locations`, `logistics_drivers`, `logistics_vehicles`, `logistics_rates`, `logistics_jobs` (company_id on every row, RLS by company, audit, no delete) | Places, drivers, vehicles, customer price lists and transport jobs. They point only at companies, users, customers, cost centres, documents and accounts, never at HR, CRM, Assets or Inventory (a test guards this) |
+| Triggers `logistics_same_company` and `before_logistics_job_change` | A job's customer must belong to the same company; a job moves only draft, assigned, in transit, delivered (stamped with who and when), invoiced or cancelled, and a closed job cannot change |
+| No posted entry is edited; no ledger, VAT or ZATCA logic changes | Step L1 makes no invoice or entry; invoicing from delivered jobs is a later step |

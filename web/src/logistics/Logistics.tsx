@@ -1,0 +1,321 @@
+// Logistics (step L1): jobs with the "Job completed" step, vehicles and drivers (with what expires soon), places, and customer price lists.
+// It stands alone: customers are the usual customers, and nothing here needs HR, CRM, Assets or Inventory.
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { api, useApi, type CompanyBooks } from '../api.ts';
+import { useI18n, type Key } from '../i18n.tsx';
+import { ErrorNote, Loading, errorText } from '../ui.tsx';
+import { fmt } from '../money.ts';
+
+interface Pick { customers: { id: string; name: string }[]; locations: { id: string; name: string }[]; drivers: { id: string; name: string }[];
+  vehicles: { id: string; plateNo: string; name: string | null }[]; costCentres: { id: string; name: string }[]; bases: string[] }
+interface Priced { base: string; waiting: string; extraStops: string; surcharge: string; total: string }
+interface Job { id: string; number: string; customerId: string; customerName: string; status: string; pickupLocationId: string | null; pickupName: string | null; pickupText: string | null;
+  deliveryLocationId: string | null; deliveryName: string | null; deliveryText: string | null; pickupAt: string | null; deliveryDue: string | null; cargoDescription: string | null;
+  weightKg: string | null; quantity: string | null; distanceKm: string | null; waitingHours: string; extraStops: number; vehicleId: string | null; plateNo: string | null; driverId: string | null;
+  driverName: string | null; rateId: string | null; agreedAmount: string | null; transportDocNo: string | null; customerReference: string | null; notes: string | null;
+  completedAt: string | null; price?: Priced | { missing: string } | null }
+interface Vehicle { id: string; plateNo: string; name: string | null; vehicleType: string; capacityKg: string | null; make: string | null; model: string | null; modelYear: number | null;
+  registrationExpiry: string | null; insuranceExpiry: string | null; inspectionExpiry: string | null; costCentreId: string | null; status: string; notes: string | null }
+interface Driver { id: string; name: string; phone: string | null; idNumber: string | null; licenceNo: string | null; licenceExpiry: string | null; status: string; notes: string | null }
+interface Place { id: string; name: string; nameAr: string | null; kind: string; city: string | null; address: string | null; status: string }
+interface Rate { id: string; customerId: string | null; customerName: string | null; name: string; basis: string; unitPrice: string | null; originId: string | null; destinationId: string | null;
+  waitingHourRate: string | null; extraStopRate: string | null; fuelSurchargeRatePct: string | null; validFrom: string; validTo: string | null; status: string }
+interface Alert { kind: string; id: string; label: string; expiresOn: string; overdue: boolean }
+
+function useAction() {
+  const { t, has } = useI18n();
+  const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, ok?: string, after?: () => void) => {
+    setBusy(true); setMsg({});
+    try { await fn(); if (ok) setMsg({ ok }); after?.(); } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
+  };
+  return { run, busy, note: <>{msg.ok && <div className="notice">{msg.ok}</div>}{msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}</> };
+}
+const val = (e: FormEvent<HTMLFormElement>, name: string) => String(new FormData(e.currentTarget).get(name) ?? '');
+const dash = (v: string | null | undefined) => (v === null || v === undefined || v === '' ? '—' : v);
+const Opts = ({ rows, label }: { rows: { id: string; name: string }[]; label?: (r: never) => string }) => <>{rows.map((r) => <option key={r.id} value={r.id}>{label ? label(r as never) : r.name}</option>)}</>;
+
+export function Logistics({ books, sub }: { books: CompanyBooks; sub?: string }) {
+  if (sub === 'lg-fleet') return <Fleet books={books} />;
+  if (sub === 'lg-places') return <Places books={books} />;
+  if (sub === 'lg-rates') return <Rates books={books} />;
+  return <Jobs books={books} />;
+}
+
+const STATUSES = ['draft', 'assigned', 'in_transit', 'delivered', 'invoiced', 'cancelled'] as const;
+const ACTIONS: Record<string, { action: string; label: Key; primary?: boolean }[]> = {
+  draft: [{ action: 'assign', label: 'lg.act.assign', primary: true }, { action: 'cancel', label: 'lg.act.cancel' }],
+  assigned: [{ action: 'start', label: 'lg.act.start', primary: true }, { action: 'unassign', label: 'lg.act.unassign' }, { action: 'cancel', label: 'lg.act.cancel' }],
+  in_transit: [{ action: 'complete', label: 'lg.act.complete', primary: true }, { action: 'cancel', label: 'lg.act.cancel' }],
+  delivered: [{ action: 'reopen', label: 'lg.act.reopen' }],
+};
+
+// ------------------------------------------------------------------ jobs
+function Jobs({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const [status, setStatus] = useState(''), [q, setQ] = useState(''), [open, setOpen] = useState<string | null>(null);
+  const list = useApi<Job[]>(`${base}/jobs?status=${status}&q=${encodeURIComponent(q)}`);
+  const pick = useApi<Pick>(`${base}/pick`);
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data || !pick.data) return <Loading />;
+  const route = (j: Job) => `${dash(j.pickupName ?? j.pickupText)} → ${dash(j.deliveryName ?? j.deliveryText)}`;
+  return (
+    <>
+      <div className="card" id="lg-jobs-card">
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+          <h2 style={{ margin: 0 }}>{t('lg.jobs')}</h2>
+          <button className="b p" id="lg-new-job" onClick={() => setOpen('new')}>{t('lg.newJob')}</button>
+        </div>
+        <div className="grid2" style={{ marginTop: 8 }}>
+          <label className="f">{t('lg.status')}<select id="lg-filter-status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">{t('lg.allStatuses')}</option>
+            {STATUSES.map((s) => <option key={s} value={s}>{t(`lg.st.${s}` as Key)}</option>)}</select></label>
+          <label className="f">{t('lg.search')}<input id="lg-search" value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        </div>
+        {list.data.length === 0 ? <p className="muted" id="lg-no-jobs">{t('lg.noJobs')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-jobs"><thead><tr><th>{t('lg.number')}</th><th>{t('lg.customer')}</th><th>{t('lg.route')}</th><th>{t('lg.vehicle')}</th><th>{t('lg.status')}</th><th /></tr></thead>
+            <tbody>{list.data.map((j) => (<tr key={j.id}><td data-label={t('lg.number')}>{j.number}</td><td data-label={t('lg.customer')}>{j.customerName}</td><td data-label={t('lg.route')}>{route(j)}</td>
+              <td data-label={t('lg.vehicle')}>{dash(j.plateNo)}</td><td data-label={t('lg.status')}><span className={`chip st-${j.status}`}>{t(`lg.st.${j.status}` as Key)}</span></td>
+              <td><button className="b small" onClick={() => setOpen(j.id)}>{t('lg.open')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {open && <JobForm key={open} base={base} id={open} pick={pick.data} onClose={() => setOpen(null)} onChange={list.reload} />}
+    </>
+  );
+}
+
+function JobForm({ base, id, pick, onClose, onChange }: { base: string; id: string; pick: Pick; onClose: () => void; onChange: () => void }) {
+  const { t } = useI18n();
+  const isNew = id === 'new';
+  const one = useApi<Job>(isNew ? `${base}/pick` : `/api/logistics-jobs/${id}`);
+  const rates = useApi<Rate[]>(`${base}/rates`);
+  const { run, busy, note } = useAction();
+  if (one.error) return <ErrorNote error={one.error} onRetry={one.reload} />;
+  if (!one.data || !rates.data) return <Loading />;
+  const j = isNew ? null : one.data;
+  const editable = !j || ['draft', 'assigned', 'in_transit'].includes(j.status);
+  const body = (e: FormEvent<HTMLFormElement>) => ({
+    customerId: val(e, 'customerId'), pickupLocationId: val(e, 'pickupLocationId') || null, pickupText: val(e, 'pickupText') || null, deliveryLocationId: val(e, 'deliveryLocationId') || null,
+    deliveryText: val(e, 'deliveryText') || null, pickupAt: val(e, 'pickupAt') || null, deliveryDue: val(e, 'deliveryDue') || null, cargoDescription: val(e, 'cargo') || null,
+    weightKg: val(e, 'weightKg') || null, quantity: val(e, 'quantity') || null, distanceKm: val(e, 'distanceKm') || null, waitingHours: val(e, 'waitingHours') || null,
+    extraStops: val(e, 'extraStops') || 0, vehicleId: val(e, 'vehicleId') || null, driverId: val(e, 'driverId') || null, rateId: val(e, 'rateId') || null,
+    agreedAmount: val(e, 'agreedAmount') || null, transportDocNo: val(e, 'transportDocNo') || null, customerReference: val(e, 'customerReference') || null, notes: val(e, 'notes') || null,
+  });
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(isNew ? `${base}/jobs` : `/api/logistics-jobs/${id}`, { body: body(e) }), t('lg.saved'), () => { onChange(); if (isNew) onClose(); else one.reload(); });
+  };
+  const move = (action: string) => void run(() => api(`/api/logistics-jobs/${id}/move`, { body: { action } }), t('lg.saved'), () => { onChange(); one.reload(); });
+  const price = j?.price;
+  return (
+    <form className="card" id="lg-job-form" onSubmit={save}>
+      <h3>{j ? `${j.number} · ${t(`lg.st.${j.status}` as Key)}` : t('lg.newJob')}</h3>
+      {note}
+      {j?.status === 'delivered' && <div className="notice" id="lg-waiting-invoice">{t('lg.waitingInvoice')}</div>}
+      <fieldset disabled={!editable || busy} style={{ border: 0, padding: 0, margin: 0 }}>
+        <div className="grid2">
+          <label className="f">{t('lg.customer')}<select name="customerId" defaultValue={j?.customerId ?? ''} required><option value="">—</option><Opts rows={pick.customers} /></select></label>
+          <label className="f">{t('lg.customerRef')}<input name="customerReference" defaultValue={j?.customerReference ?? ''} /></label>
+          <label className="f">{t('lg.pickup')}<select name="pickupLocationId" defaultValue={j?.pickupLocationId ?? ''}><option value="">—</option><Opts rows={pick.locations} /></select></label>
+          <label className="f">{t('lg.pickupText')}<input name="pickupText" defaultValue={j?.pickupText ?? ''} /></label>
+          <label className="f">{t('lg.delivery')}<select name="deliveryLocationId" defaultValue={j?.deliveryLocationId ?? ''}><option value="">—</option><Opts rows={pick.locations} /></select></label>
+          <label className="f">{t('lg.deliveryText')}<input name="deliveryText" defaultValue={j?.deliveryText ?? ''} /></label>
+          <label className="f">{t('lg.pickupAt')}<input name="pickupAt" type="datetime-local" dir="ltr" defaultValue={j?.pickupAt ? j.pickupAt.slice(0, 16) : ''} /></label>
+          <label className="f">{t('lg.deliveryDue')}<input name="deliveryDue" type="date" dir="ltr" defaultValue={j?.deliveryDue ?? ''} /></label>
+          <label className="f">{t('lg.cargo')}<input name="cargo" defaultValue={j?.cargoDescription ?? ''} /></label>
+          <label className="f">{t('lg.weightKg')}<input name="weightKg" inputMode="decimal" dir="ltr" defaultValue={j?.weightKg ?? ''} /></label>
+          <label className="f">{t('lg.quantity')}<input name="quantity" inputMode="decimal" dir="ltr" defaultValue={j?.quantity ?? ''} /></label>
+          <label className="f">{t('lg.distanceKm')}<input name="distanceKm" inputMode="decimal" dir="ltr" defaultValue={j?.distanceKm ?? ''} /></label>
+          <label className="f">{t('lg.vehicle')}<select name="vehicleId" defaultValue={j?.vehicleId ?? ''}><option value="">—</option><Opts rows={pick.vehicles.map((v) => ({ id: v.id, name: v.plateNo }))} /></select></label>
+          <label className="f">{t('lg.driver')}<select name="driverId" defaultValue={j?.driverId ?? ''}><option value="">—</option><Opts rows={pick.drivers} /></select></label>
+          <label className="f">{t('lg.priceList')}<select name="rateId" defaultValue={j?.rateId ?? ''}><option value="">—</option>
+            <Opts rows={rates.data.filter((r) => r.status === 'active')} label={(r: Rate) => `${r.name}${r.customerName ? ` · ${r.customerName}` : ''}`} /></select></label>
+          <label className="f">{t('lg.agreedAmount')}<input name="agreedAmount" inputMode="decimal" dir="ltr" defaultValue={j?.agreedAmount ?? ''} placeholder={t('lg.agreedHint')} /></label>
+          <label className="f">{t('lg.waitingHours')}<input name="waitingHours" inputMode="decimal" dir="ltr" defaultValue={j?.waitingHours ?? ''} /></label>
+          <label className="f">{t('lg.extraStops')}<input name="extraStops" inputMode="numeric" dir="ltr" defaultValue={j?.extraStops ?? 0} /></label>
+          <label className="f">{t('lg.transportDoc')}<input name="transportDocNo" dir="ltr" defaultValue={j?.transportDocNo ?? ''} /></label>
+          <label className="f">{t('lg.notes')}<input name="notes" defaultValue={j?.notes ?? ''} /></label>
+        </div>
+      </fieldset>
+      {price && ('missing' in price
+        ? <p className="muted" id="lg-price-missing">{t('lg.priceNeeds')} {t(`lg.need.${price.missing}` as Key)}</p>
+        : <table className="stack" id="lg-price"><tbody>
+            <tr><td>{t('lg.p.base')}</td><td dir="ltr">{fmt(price.base)}</td></tr><tr><td>{t('lg.p.waiting')}</td><td dir="ltr">{fmt(price.waiting)}</td></tr>
+            <tr><td>{t('lg.p.stops')}</td><td dir="ltr">{fmt(price.extraStops)}</td></tr><tr><td>{t('lg.p.surcharge')}</td><td dir="ltr">{fmt(price.surcharge)}</td></tr>
+            <tr><td><b>{t('lg.p.total')}</b></td><td dir="ltr"><b>{fmt(price.total)}</b></td></tr></tbody></table>)}
+      <div className="actions">
+        {editable && <button className="b p" id="lg-job-save" disabled={busy}>{t('save')}</button>}
+        {j && (ACTIONS[j.status] ?? []).map((a) => <button type="button" key={a.action} id={`lg-act-${a.action}`} className={a.primary ? 'b p' : 'b'} disabled={busy} onClick={() => move(a.action)}>{t(a.label)}</button>)}
+        <button type="button" className="b" onClick={onClose}>{t('lg.close')}</button>
+      </div>
+    </form>
+  );
+}
+
+// ------------------------------------------------------------------ vehicles and drivers
+function Fleet({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const vehicles = useApi<Vehicle[]>(`${base}/vehicles`), drivers = useApi<Driver[]>(`${base}/drivers`), alerts = useApi<Alert[]>(`${base}/alerts`), pick = useApi<Pick>(`${base}/pick`);
+  const [v, setV] = useState<Vehicle | 'new' | null>(null), [d, setD] = useState<Driver | 'new' | null>(null);
+  const { run, busy, note } = useAction();
+  for (const x of [vehicles, drivers, alerts, pick]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
+  if (!vehicles.data || !drivers.data || !alerts.data || !pick.data) return <Loading />;
+  const saveV = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/vehicles`, { body: { id: v !== 'new' && v ? v.id : undefined, plateNo: val(e, 'plateNo'), name: val(e, 'name') || null, vehicleType: val(e, 'vehicleType'), capacityKg: val(e, 'capacityKg') || null,
+      make: val(e, 'make') || null, model: val(e, 'model') || null, modelYear: val(e, 'modelYear') || null, registrationExpiry: val(e, 'registrationExpiry') || null, insuranceExpiry: val(e, 'insuranceExpiry') || null,
+      inspectionExpiry: val(e, 'inspectionExpiry') || null, costCentreId: val(e, 'costCentreId') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setV(null); vehicles.reload(); alerts.reload(); });
+  };
+  const saveD = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/drivers`, { body: { id: d !== 'new' && d ? d.id : undefined, name: val(e, 'name'), phone: val(e, 'phone') || null, idNumber: val(e, 'idNumber') || null, licenceNo: val(e, 'licenceNo') || null,
+      licenceExpiry: val(e, 'licenceExpiry') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setD(null); drivers.reload(); alerts.reload(); });
+  };
+  const cv = v && v !== 'new' ? v : null, cd = d && d !== 'new' ? d : null;
+  return (
+    <>
+      {alerts.data.length > 0 && (
+        <div className="card" id="lg-alerts"><h2>{t('lg.expiring')}</h2>
+          <ul>{alerts.data.map((a) => <li key={`${a.kind}-${a.id}`} className={a.overdue ? 'bad' : ''}>{t(`lg.al.${a.kind}` as Key)} · {a.label} · <span dir="ltr">{a.expiresOn}</span>{a.overdue ? ` · ${t('lg.expired')}` : ''}</li>)}</ul></div>)}
+      {note}
+      <div className="card" id="lg-vehicles-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{t('lg.vehicles')}</h2><button className="b p" id="lg-new-vehicle" onClick={() => setV('new')}>{t('lg.newVehicle')}</button></div>
+        {vehicles.data.length === 0 ? <p className="muted">{t('lg.noVehicles')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-vehicles"><thead><tr><th>{t('lg.plate')}</th><th>{t('lg.vehicleName')}</th><th>{t('lg.type')}</th><th>{t('lg.capacity')}</th><th>{t('lg.registration')}</th><th>{t('lg.status')}</th><th /></tr></thead>
+            <tbody>{vehicles.data.map((x) => (<tr key={x.id}><td data-label={t('lg.plate')}>{x.plateNo}</td><td data-label={t('lg.vehicleName')}>{dash(x.name)}</td><td data-label={t('lg.type')}>{t(`lg.vt.${x.vehicleType}` as Key)}</td>
+              <td data-label={t('lg.capacity')} dir="ltr">{dash(x.capacityKg)}</td><td data-label={t('lg.registration')} dir="ltr">{dash(x.registrationExpiry)}</td><td data-label={t('lg.status')}>{t(`lg.vs.${x.status}` as Key)}</td>
+              <td><button className="b small" onClick={() => setV(x)}>{t('lg.edit')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {v && (
+        <form className="card" id="lg-vehicle-form" key={cv?.id ?? 'new'} onSubmit={saveV}><h3>{cv ? cv.plateNo : t('lg.newVehicle')}</h3>
+          <div className="grid2">
+            <label className="f">{t('lg.plate')}<input name="plateNo" defaultValue={cv?.plateNo ?? ''} required dir="ltr" /></label>
+            <label className="f">{t('lg.vehicleName')}<input name="name" defaultValue={cv?.name ?? ''} /></label>
+            <label className="f">{t('lg.type')}<select name="vehicleType" defaultValue={cv?.vehicleType ?? 'truck'}>{['truck', 'trailer', 'van', 'pickup', 'car', 'other'].map((k) => <option key={k} value={k}>{t(`lg.vt.${k}` as Key)}</option>)}</select></label>
+            <label className="f">{t('lg.capacity')}<input name="capacityKg" inputMode="decimal" dir="ltr" defaultValue={cv?.capacityKg ?? ''} /></label>
+            <label className="f">{t('lg.make')}<input name="make" defaultValue={cv?.make ?? ''} /></label>
+            <label className="f">{t('lg.model')}<input name="model" defaultValue={cv?.model ?? ''} /></label>
+            <label className="f">{t('lg.modelYear')}<input name="modelYear" inputMode="numeric" dir="ltr" defaultValue={cv?.modelYear ?? ''} /></label>
+            <label className="f">{t('lg.registration')}<input name="registrationExpiry" type="date" dir="ltr" defaultValue={cv?.registrationExpiry ?? ''} /></label>
+            <label className="f">{t('lg.insurance')}<input name="insuranceExpiry" type="date" dir="ltr" defaultValue={cv?.insuranceExpiry ?? ''} /></label>
+            <label className="f">{t('lg.inspection')}<input name="inspectionExpiry" type="date" dir="ltr" defaultValue={cv?.inspectionExpiry ?? ''} /></label>
+            <label className="f">{t('lg.costCentre')}<select name="costCentreId" defaultValue={cv?.costCentreId ?? ''}><option value="">—</option><Opts rows={pick.data.costCentres} /></select></label>
+            <label className="f">{t('lg.status')}<select name="status" defaultValue={cv?.status ?? 'active'}>{['active', 'inactive', 'sold'].map((k) => <option key={k} value={k}>{t(`lg.vs.${k}` as Key)}</option>)}</select></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-vehicle-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setV(null)}>{t('lg.close')}</button></div>
+        </form>)}
+      <div className="card" id="lg-drivers-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{t('lg.drivers')}</h2><button className="b p" id="lg-new-driver" onClick={() => setD('new')}>{t('lg.newDriver')}</button></div>
+        {drivers.data.length === 0 ? <p className="muted">{t('lg.noDrivers')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-drivers"><thead><tr><th>{t('lg.driverName')}</th><th>{t('lg.phone')}</th><th>{t('lg.licenceNo')}</th><th>{t('lg.licenceExpiry')}</th><th>{t('lg.status')}</th><th /></tr></thead>
+            <tbody>{drivers.data.map((x) => (<tr key={x.id}><td data-label={t('lg.driverName')}>{x.name}</td><td data-label={t('lg.phone')} dir="ltr">{dash(x.phone)}</td><td data-label={t('lg.licenceNo')} dir="ltr">{dash(x.licenceNo)}</td>
+              <td data-label={t('lg.licenceExpiry')} dir="ltr">{dash(x.licenceExpiry)}</td><td data-label={t('lg.status')}>{t(`lg.ds.${x.status}` as Key)}</td><td><button className="b small" onClick={() => setD(x)}>{t('lg.edit')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {d && (
+        <form className="card" id="lg-driver-form" key={cd?.id ?? 'new'} onSubmit={saveD}><h3>{cd ? cd.name : t('lg.newDriver')}</h3>
+          <div className="grid2">
+            <label className="f">{t('lg.driverName')}<input name="name" defaultValue={cd?.name ?? ''} required /></label>
+            <label className="f">{t('lg.phone')}<input name="phone" dir="ltr" defaultValue={cd?.phone ?? ''} /></label>
+            <label className="f">{t('lg.idNumber')}<input name="idNumber" dir="ltr" defaultValue={cd?.idNumber ?? ''} /></label>
+            <label className="f">{t('lg.licenceNo')}<input name="licenceNo" dir="ltr" defaultValue={cd?.licenceNo ?? ''} /></label>
+            <label className="f">{t('lg.licenceExpiry')}<input name="licenceExpiry" type="date" dir="ltr" defaultValue={cd?.licenceExpiry ?? ''} /></label>
+            <label className="f">{t('lg.status')}<select name="status" defaultValue={cd?.status ?? 'active'}>{['active', 'inactive'].map((k) => <option key={k} value={k}>{t(`lg.ds.${k}` as Key)}</option>)}</select></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-driver-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setD(null)}>{t('lg.close')}</button></div>
+        </form>)}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ places
+function Places({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const list = useApi<Place[]>(`${base}/locations`);
+  const [open, setOpen] = useState<Place | 'new' | null>(null);
+  const { run, busy, note } = useAction();
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <Loading />;
+  const cur = open && open !== 'new' ? open : null;
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/locations`, { body: { id: cur?.id, name: val(e, 'name'), nameAr: val(e, 'nameAr') || null, kind: val(e, 'kind'), city: val(e, 'city') || null, address: val(e, 'address') || null, status: val(e, 'status') } }),
+      t('lg.saved'), () => { setOpen(null); list.reload(); });
+  };
+  return (
+    <>
+      {note}
+      <div className="card" id="lg-places-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{t('lg.places')}</h2><button className="b p" id="lg-new-place" onClick={() => setOpen('new')}>{t('lg.newPlace')}</button></div>
+        {list.data.length === 0 ? <p className="muted">{t('lg.noPlaces')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-places"><thead><tr><th>{t('lg.placeName')}</th><th>{t('lg.kind')}</th><th>{t('lg.city')}</th><th>{t('lg.status')}</th><th /></tr></thead>
+            <tbody>{list.data.map((x) => (<tr key={x.id}><td data-label={t('lg.placeName')}>{x.name}</td><td data-label={t('lg.kind')}>{t(`lg.pk.${x.kind}` as Key)}</td><td data-label={t('lg.city')}>{dash(x.city)}</td>
+              <td data-label={t('lg.status')}>{t(`lg.ps.${x.status}` as Key)}</td><td><button className="b small" onClick={() => setOpen(x)}>{t('lg.edit')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {open && (
+        <form className="card" id="lg-place-form" key={cur?.id ?? 'new'} onSubmit={save}><h3>{cur ? cur.name : t('lg.newPlace')}</h3>
+          <div className="grid2">
+            <label className="f">{t('lg.placeName')}<input name="name" defaultValue={cur?.name ?? ''} required /></label>
+            <label className="f">{t('lg.placeNameAr')}<input name="nameAr" dir="rtl" defaultValue={cur?.nameAr ?? ''} /></label>
+            <label className="f">{t('lg.kind')}<select name="kind" defaultValue={cur?.kind ?? 'other'}>{['depot', 'customer_site', 'port', 'other'].map((k) => <option key={k} value={k}>{t(`lg.pk.${k}` as Key)}</option>)}</select></label>
+            <label className="f">{t('lg.city')}<input name="city" defaultValue={cur?.city ?? ''} /></label>
+            <label className="f">{t('lg.address')}<input name="address" defaultValue={cur?.address ?? ''} /></label>
+            <label className="f">{t('lg.status')}<select name="status" defaultValue={cur?.status ?? 'active'}>{['active', 'archived'].map((k) => <option key={k} value={k}>{t(`lg.ps.${k}` as Key)}</option>)}</select></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-place-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setOpen(null)}>{t('lg.close')}</button></div>
+        </form>)}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ price lists
+function Rates({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const list = useApi<Rate[]>(`${base}/rates`), pick = useApi<Pick>(`${base}/pick`);
+  const [open, setOpen] = useState<Rate | 'new' | null>(null);
+  const { run, busy, note } = useAction();
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data || !pick.data) return <Loading />;
+  const cur = open && open !== 'new' ? open : null;
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/rates`, { body: { id: cur?.id, customerId: val(e, 'customerId') || null, name: val(e, 'name'), basis: val(e, 'basis'), unitPrice: val(e, 'unitPrice'), originId: val(e, 'originId') || null,
+      destinationId: val(e, 'destinationId') || null, waitingHourRate: val(e, 'waitingHourRate') || 0, extraStopRate: val(e, 'extraStopRate') || 0, fuelSurchargeRatePct: val(e, 'fuelSurchargeRatePct') || 0,
+      validFrom: val(e, 'validFrom') || null, validTo: val(e, 'validTo') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setOpen(null); list.reload(); });
+  };
+  return (
+    <>
+      {note}
+      <div className="card" id="lg-rates-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{t('lg.priceLists')}</h2><button className="b p" id="lg-new-rate" onClick={() => setOpen('new')}>{t('lg.newRate')}</button></div>
+        <p className="small mut">{t('lg.ratesHint')}</p>
+        {list.data.length === 0 ? <p className="muted">{t('lg.noRates')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-rates"><thead><tr><th>{t('lg.rateName')}</th><th>{t('lg.customer')}</th><th>{t('lg.basis')}</th><th>{t('lg.unitPrice')}</th><th>{t('lg.status')}</th><th /></tr></thead>
+            <tbody>{list.data.map((x) => (<tr key={x.id}><td data-label={t('lg.rateName')}>{x.name}</td><td data-label={t('lg.customer')}>{x.customerName ?? t('lg.everyone')}</td><td data-label={t('lg.basis')}>{t(`lg.b.${x.basis}` as Key)}</td>
+              <td data-label={t('lg.unitPrice')} dir="ltr">{x.unitPrice === null ? '—' : fmt(x.unitPrice)}</td><td data-label={t('lg.status')}>{t(`lg.ps.${x.status}` as Key)}</td><td><button className="b small" onClick={() => setOpen(x)}>{t('lg.edit')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {open && (
+        <form className="card" id="lg-rate-form" key={cur?.id ?? 'new'} onSubmit={save}><h3>{cur ? cur.name : t('lg.newRate')}</h3>
+          <div className="grid2">
+            <label className="f">{t('lg.rateName')}<input name="name" defaultValue={cur?.name ?? ''} required /></label>
+            <label className="f">{t('lg.customer')}<select name="customerId" defaultValue={cur?.customerId ?? ''}><option value="">{t('lg.everyone')}</option><Opts rows={pick.data.customers} /></select></label>
+            <label className="f">{t('lg.basis')}<select name="basis" defaultValue={cur?.basis ?? 'trip'}>{pick.data.bases.map((k) => <option key={k} value={k}>{t(`lg.b.${k}` as Key)}</option>)}</select></label>
+            <label className="f">{t('lg.unitPrice')}<input name="unitPrice" inputMode="decimal" dir="ltr" defaultValue={cur?.unitPrice ?? ''} required /></label>
+            <label className="f">{t('lg.from')}<select name="originId" defaultValue={cur?.originId ?? ''}><option value="">—</option><Opts rows={pick.data.locations} /></select></label>
+            <label className="f">{t('lg.to')}<select name="destinationId" defaultValue={cur?.destinationId ?? ''}><option value="">—</option><Opts rows={pick.data.locations} /></select></label>
+            <label className="f">{t('lg.waitingRate')}<input name="waitingHourRate" inputMode="decimal" dir="ltr" defaultValue={cur?.waitingHourRate ?? ''} /></label>
+            <label className="f">{t('lg.extraStopRate')}<input name="extraStopRate" inputMode="decimal" dir="ltr" defaultValue={cur?.extraStopRate ?? ''} /></label>
+            <label className="f">{t('lg.fuelPct')}<input name="fuelSurchargeRatePct" inputMode="decimal" dir="ltr" defaultValue={cur?.fuelSurchargeRatePct ?? ''} /></label>
+            <label className="f">{t('lg.validFrom')}<input name="validFrom" type="date" dir="ltr" defaultValue={cur?.validFrom ?? ''} /></label>
+            <label className="f">{t('lg.validTo')}<input name="validTo" type="date" dir="ltr" defaultValue={cur?.validTo ?? ''} /></label>
+            <label className="f">{t('lg.status')}<select name="status" defaultValue={cur?.status ?? 'active'}>{['active', 'archived'].map((k) => <option key={k} value={k}>{t(`lg.ps.${k}` as Key)}</option>)}</select></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-rate-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setOpen(null)}>{t('lg.close')}</button></div>
+        </form>)}
+    </>
+  );
+}
+
+export type { ReactNode };

@@ -17,6 +17,6 @@ describe('Manpower rental industry', () => {
   it('the database accepts it and still refuses an unknown industry', async () => {
     await owner.query(`UPDATE companies SET industry = 'manpower', modules = $2 WHERE id = $1`, [f.a.id, DEFAULT_MODULES.manpower]);
     expect((await owner.query('SELECT industry FROM companies WHERE id = $1', [f.a.id])).rows[0].industry).toBe('manpower');
-    await expect(owner.query(`UPDATE companies SET industry = 'logistics' WHERE id = $1`, [f.a.id])).rejects.toThrow();
+    await expect(owner.query(`UPDATE companies SET industry = 'nonsense' WHERE id = $1`, [f.a.id])).rejects.toThrow();
   });
 });

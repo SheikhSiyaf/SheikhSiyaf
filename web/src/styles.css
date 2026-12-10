@@ -1740,3 +1740,28 @@ label.f.check, .form-grid label.check, form label.f:has(> input[type="checkbox"]
 
 /* The Save button under a grid of fields keeps a clear gap from the last row. */
 form.card > div:has(> label.f) + button.b, form.card > .grid + button.b { margin-top: 14px; }
+
+/* Demo mode picker, as on the Flow board: the logo and the language and theme controls on top, then the title and the client types as option cards. */
+.demo-picker { max-width: 1040px; padding: 28px clamp(14px, 4vw, 32px) 56px; }
+.demo-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 28px; }
+.demo-brand { display: inline-flex; align-items: center; gap: 12px; font-size: 20px; }
+.demo-head .actions { display: flex; align-items: center; gap: 8px; }
+.demo-hero h1 { font-size: clamp(26px, 4vw, 38px); font-weight: 300; letter-spacing: -.01em; margin: 0 0 8px; }
+.demo-hero p { max-width: 62ch; line-height: 1.55; }
+.demo-hero .notice { max-width: 62ch; }
+.demo-grid { gap: 16px; margin-top: 22px; }
+.demo-card { padding: 20px; border-radius: var(--radius); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.demo-card:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(6, 34, 43, .12); }
+.demo-card > b { font-size: 18px; }
+.demo-card .b.p { margin-top: auto; }
+@media (prefers-reduced-motion: reduce) { .demo-card { transition: none; } .demo-card:hover:not(:disabled) { transform: none; } }
+.demo-card span.b.p { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 18px; border-radius: 999px; background: var(--teal); border: 1px solid var(--teal); color: var(--onteal, #fff); font-weight: 600; margin-top: auto; }
+
+/* Money figures on counter cards stay on one line; on a phone they shrink a little instead of wrapping. */
+.card.fig > b { white-space: nowrap; }
+@media (max-width: 700px) { .card.fig > b { font-size: clamp(17px, 5.4vw, 24px); } }
+
+/* Public pages (employee self-service, customer approval, sandbox payment): the logo and name on the starting side, the controls on the other. */
+.pub-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+.pub-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 18px; }
+main > .card, main .card#esl-page, main .card#appr-page { border-radius: var(--radius); }

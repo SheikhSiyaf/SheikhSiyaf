@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { Loading, TopControls, errorText } from '../ui.tsx';
+import { NusuhMark } from '../brand.tsx';
 
 interface Day { date: string; type: string; hours: string }
 interface Sheet { id: string; worker: string; role: string; status: string; days: Day[] }
@@ -78,7 +79,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   return (
     <main style={{ maxWidth: 900, margin: '0 auto', padding: 16 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}><b>{t('app.name')}</b><span className="actions"><TopControls /></span></header>
+      <header className="pub-head"><span className="pub-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span><span className="actions"><TopControls /></span></header>
       {children}
     </main>
   );

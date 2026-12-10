@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
-import { Loading, errorText } from '../ui.tsx';
+import { Loading, TopControls, errorText } from '../ui.tsx';
+import { NusuhMark } from '../brand.tsx';
 
 interface Entry { key: string; title: string; titleAr: string | null; industry: string | null; blurb: string | null; blurbAr: string | null }
 
@@ -46,6 +47,10 @@ export function DemoPicker() {
 
   return (
     <main className="demo-picker">
+      <header className="demo-head">
+        <span className="demo-brand"><NusuhMark size={40} /><b>{t('app.name')}</b></span>
+        <span className="actions"><TopControls /></span>
+      </header>
       <div className="demo-hero">
         <h1>{t('demoSite.title')}</h1>
         <p className="mut">{t('demoSite.intro')}</p>

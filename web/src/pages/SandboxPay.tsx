@@ -5,6 +5,7 @@ import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { ErrorNote, Loading, TopControls, errorText } from '../ui.tsx';
+import { NusuhMark } from '../brand.tsx';
 import { goTo } from './PublicDocument.tsx';
 
 export function SandboxPay({ refId }: { refId: string }) {
@@ -19,8 +20,9 @@ export function SandboxPay({ refId }: { refId: string }) {
   };
   return (
     <main className="public-doc">
-      <div className="public-actions"><b>{t('sbx.title')}</b><span className="spacer" /><TopControls /></div>
+      <div className="public-actions pub-head"><span className="pub-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span><span className="spacer" /><TopControls /></div>
       <div className="card" style={{ maxWidth: 440, margin: '0 auto' }}>
+        <h1 style={{ fontSize: 24, fontWeight: 400, margin: '0 0 12px' }}>{t('sbx.title')}</h1>
         {c.error ? <ErrorNote error={c.error} /> : !c.data ? <Loading /> : <>
           <div className="notice warn">{t('sbx.hint')}</div>
           <div style={{ fontSize: 28, margin: '16px 0' }}><b>{c.data.currency} {fmt(c.data.amount)}</b></div>

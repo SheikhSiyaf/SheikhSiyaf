@@ -11,7 +11,7 @@ import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
-import { ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
+import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
 import { RAISE_ISSUE } from '../support/raise.ts';
@@ -85,6 +85,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
         )}
         {!(clientId || ownCompany) && <div className="top">
           <h1>{title}</h1>
+          <div id="banner-slot" className="banner-slot" />
           <TopControls />
         </div>}
         <TenantCtx.Provider value={tenant}>
@@ -681,10 +682,7 @@ function Staff() {
           </div>
         </form>
       ) : (
-        <div className="actions" style={{ marginBottom: 10 }}>
-          <span className="spacer" />
-          <button className="b p" onClick={() => { setAdding(true); setInvite(undefined); }}>{t('admin.addStaff')}</button>
-        </div>
+        <BannerAction><button className="b p" onClick={() => { setAdding(true); setInvite(undefined); }}>{t('admin.addStaff')}</button></BannerAction>
       )}
 
       <div className="card">
@@ -888,10 +886,7 @@ function Roles() {
       <div className="mut small" style={{ marginBottom: 10 }}>{t('roles.hint')}</div>
       {msg.ok && <div className="notice">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
-      <div className="actions" style={{ marginBottom: 10 }}>
-        <span className="spacer" />
-        {!edit && <button className="b p" id="role-new" onClick={() => { setMsg({}); setEdit(emptyRole()); }}>{t('roles.new')}</button>}
-      </div>
+      {!edit && <BannerAction><button className="b p" id="role-new" onClick={() => { setMsg({}); setEdit(emptyRole()); }}>{t('roles.new')}</button></BannerAction>}
       {edit && !edit.id && form}
       <div className="card">
         <div className="wrap">

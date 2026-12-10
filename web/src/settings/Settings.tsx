@@ -9,9 +9,10 @@ import { DEFAULT_ACCENT, LOGO_MAX_BYTES, accentReadable, isHexColour, isValidSaI
 
 interface All {
   canEdit: boolean;
+  stamp?: { contentType: string; width: number; height: number; size: number; printSize: 'small' | 'medium' | 'large'; sha256: string } | null;
   branding: { accentColor: string; showMadeWith: boolean; buildingNumber: string | null; street: string | null; district: string | null; postalCode: string | null; additionalNumber: string | null;
     logo: { contentType: string; width: number; height: number; size: number; sha256: string } | null; country: string | null };
-  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper; defaultAccountId: string | null; defaultCostCentreId: string | null; defaultVatCode: string | null }[] };
+  documents: { companyTerms: number; types: { docType: string; papers: Paper[]; paymentTermsDays: number | null; notesEn: string | null; notesAr: string | null; paper: Paper; defaultAccountId: string | null; defaultCostCentreId: string | null; defaultVatCode: string | null; printStamp?: boolean }[] };
   menu: { hiddenModules: string[]; hideable: string[] };
   bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null; showOnDocuments: boolean };
 }
@@ -38,6 +39,7 @@ export function Settings({ books, sub, onChanged }: { books: CompanyBooks; sub?:
     <>
       {!d.canEdit && <div className="notice" id="cs-readonly">{t('cs.adminOnly')}</div>}
       <LogoCard books={books} d={d} reload={all.reload} />
+      <StampCard books={books} d={d} reload={all.reload} />
       <BrandCard books={books} d={d} reload={all.reload} />
       <DocsCard books={books} d={d} reload={all.reload} />
       <FieldsCard books={books} d={d} />
@@ -85,6 +87,63 @@ function LogoCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
           {logo && <button className="b" id="cs-logo-remove" disabled={busy} onClick={() => void run(() => api(`/api/companies/${books.company.id}/logo/remove`, { body: {} }), t('cs.logoRemoved'), changed)}>{t('cs.logoRemove')}</button>}
         </div>
       )}
+    </div>
+  );
+}
+// ------------------------------------------------------------------ the stamp
+function StampCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+  const { t } = useI18n();
+  const { run, busy, note } = useAction();
+  const file = useRef<HTMLInputElement>(null);
+  const stamp = d.stamp ?? null;
+  const base = `/api/companies/${books.company.id}`;
+  const pick = async (f?: File) => {
+    if (!f) return;
+    if (!/\.(png|jpe?g|svg)$/i.test(f.name) || !['image/png', 'image/jpeg', 'image/svg+xml'].includes(f.type)) { void run(async () => { throw new Error('type'); }); return; }
+    if (f.size > LOGO_MAX_BYTES) { void run(async () => { throw new Error('size'); }); return; }
+    const data = btoa(Array.from(new Uint8Array(await f.arrayBuffer()), (b) => String.fromCharCode(b)).join(''));
+    void run(() => api(`${base}/stamp`, { body: { fileName: f.name, data } }), stamp ? t('cs.stampReplaced') : t('cs.stampSaved'), reload);
+    if (file.current) file.current.value = '';
+  };
+  return (
+    <div className="card" id="cs-stamp">
+      <h2>{t('cs.stamp')}</h2>
+      <div className="small mut">{t('cs.stampHint')}</div>
+      {note}
+      <div className="cs-logo-box">
+        {stamp ? <img id="cs-stamp-img" alt={t('cs.stampAlt')} src={`${base}/stamp?v=${stamp.sha256.slice(0, 12)}`} width={Math.min(stamp.width, 160)} />
+          : <div className="small mut" id="cs-stamp-none">{t('cs.noStampText')}</div>}
+        {stamp && <div className="small mut">{t('cs.logoInfo', { w: stamp.width, h: stamp.height, kb: Math.max(1, Math.round(stamp.size / 1024)) })}</div>}
+      </div>
+      {d.canEdit && (
+        <div className="actions">
+          <label className="b p" id="cs-stamp-upload-label">{stamp ? t('cs.stampReplace') : t('cs.stampUpload')}
+            <input ref={file} id="cs-stamp-file" type="file" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" hidden disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} /></label>
+          {stamp && <button className="b" id="cs-stamp-remove" disabled={busy} onClick={() => void run(() => api(`${base}/stamp/remove`, { body: {} }), t('cs.stampRemoved'), reload)}>{t('cs.stampRemove')}</button>}
+        </div>
+      )}
+      {stamp && (
+        <div className="inset" style={{ marginTop: 10 }}>
+          <label className="f">{t('cs.stampSize')}
+            <select id="cs-stamp-size" disabled={!d.canEdit || busy} value={stamp.printSize}
+              onChange={(e) => void run(() => api(`${base}/stamp/size`, { body: { size: e.target.value } }), t('cs.saved'), reload)}>
+              <option value="small">{t('cs.stampSmall')}</option><option value="medium">{t('cs.stampMedium')}</option><option value="large">{t('cs.stampLarge')}</option>
+            </select></label>
+        </div>
+      )}
+      <div style={{ marginTop: 10 }}>
+        <b>{t('cs.stampPrintOn')}</b>
+        <div className="small mut">{stamp ? t('cs.stampWhen') : t('cs.stampFirst')}</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', marginTop: 6 }}>
+          {d.documents.types.map((x) => (
+            <label key={x.docType} className="chk" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input type="checkbox" id={`cs-stamp-on-${x.docType}`} disabled={!d.canEdit || !stamp || busy} checked={Boolean(x.printStamp)}
+                onChange={(e) => void run(() => api(`${base}/document-settings/${x.docType}/stamp`, { body: { on: e.target.checked } }), t('cs.saved'), reload)} />
+              {t(TYPE_KEYS[x.docType]!)}
+            </label>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

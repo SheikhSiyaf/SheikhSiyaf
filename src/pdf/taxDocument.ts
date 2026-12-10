@@ -3,7 +3,7 @@
 // A pure function of its input: the service (src/books/documentPdf.ts) gathers the data, this draws it.
 import QRCode from 'qrcode';
 import { PdfDoc, pageLabel, type Weight } from './engine.js';
-import { AMBER, TINT, banner, cardRow, notice, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, topStrip, totalBar, totalRow, type PartyBox, type Pair } from './design.js';
+import { AMBER, TINT, banner, cardRow, notice, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, stampBlock, topStrip, totalBar, totalRow, type PartyBox, type Pair, type StampImage } from './design.js';
 import { amountInWords } from './words.js';
 import { addMoney, toCents, type EInvoiceData, type ELine, type VatCode } from '../einvoice/invoiceData.js';
 
@@ -13,6 +13,7 @@ export interface TaxDocInput {
   data: EInvoiceData;
   accent: string;                                   // a colour that carries white text
   logo: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null;
+  stamp?: StampImage | null;                        // the company's stamp (A4 only, issued documents only; the caller decides)
   showMadeWith: boolean;
   bank: { bankName: string | null; accountName: string | null; iban: string | null; swift: string | null } | null;
   notesEn: string | null; notesAr: string | null; paymentTermsDays: number | null;
@@ -242,6 +243,7 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
   }
   if (kind === 'purchase_order') signatureBoxes(doc, [N.preparedBy, N.authorised, N.date], i.accent);
 
+  if (i.stamp) await stampBlock(doc, i.stamp);
   footer(doc, { left: `${d.seller.name}${d.seller.vatNumber ? ` · ${taxIdLabel(i)[0]} ${d.seller.vatNumber}` : ''}`, madeWith: i.showMadeWith ? L.madeWith : null });
   return doc.save();
 }

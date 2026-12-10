@@ -60,7 +60,7 @@ const NOT_FIGURES = [/^\/api\/companies\/:id$/, /\/calendar\/settings$/, /\/chec
 /** Company routes with no role rule, each looked at: they carry names, dates, counts or the person's own settings, never a figure. */
 const REVIEWED_OPEN = ['/api/companies/:id', '/api/companies/:id/branding', '/api/companies/:id/calendar', '/api/companies/:id/calendar/custom', '/api/companies/:id/calendar/settings', '/api/companies/:id/checklist',
   '/api/companies/:id/checklist/setup', '/api/companies/:id/contacts', '/api/companies/:id/dashboard', '/api/companies/:id/dashboard/defaults', '/api/companies/:id/document-fields', '/api/companies/:id/document-settings',
-  '/api/companies/:id/logo', '/api/companies/:id/notifications', '/api/companies/:id/portal/letters', '/api/companies/:id/portal/overview', '/api/companies/:id/portal/requests', '/api/companies/:id/portal/uploads',
+  '/api/companies/:id/logo', '/api/companies/:id/stamp', '/api/companies/:id/notifications', '/api/companies/:id/portal/letters', '/api/companies/:id/portal/overview', '/api/companies/:id/portal/requests', '/api/companies/:id/portal/uploads',
   '/api/companies/:id/print-header', '/api/companies/:id/search'];
 
 describe('role audit', () => {

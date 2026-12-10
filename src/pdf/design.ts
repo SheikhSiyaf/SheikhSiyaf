@@ -212,6 +212,19 @@ export function signatureBoxes(doc: PdfDoc, titles: Pair[], accent: string) {
   doc.y = y + h + 10;
 }
 
+/** The company's stamp image and how large to print it. */
+export interface StampImage { bytes: Uint8Array; kind: 'png' | 'jpg'; size: 'small' | 'medium' | 'large' }
+const STAMP_PT = { small: 70, medium: 100, large: 130 } as const;
+/** The company's stamp, in a block of its own at the right, after the signature boxes and before the footer. It takes its own space,
+ *  so it never covers a total, a required field or the QR code. */
+export async function stampBlock(doc: PdfDoc, s: StampImage) {
+  const img = await doc.pdf[s.kind === 'png' ? 'embedPng' : 'embedJpg'](s.bytes);
+  const max = STAMP_PT[s.size], k = Math.min(max / img.width, max / img.height, 1), w = img.width * k, h = img.height * k;
+  doc.ensure(h + 12);
+  await doc.image(s.bytes, s.kind, doc.margin.left + doc.contentW - w, doc.y + 2, w, h);
+  doc.y += h + 10;
+}
+
 /** Three figure boxes in a row (the last one dark): used under a credit or debit note and in the statement. */
 export function figureBoxes(doc: PdfDoc, boxes: { label: Pair; value: string; dark?: boolean }[], accent: string) {
   const X = doc.margin.left, W = doc.contentW, gap = 8, w = (W - gap * (boxes.length - 1)) / boxes.length, h = 62;

@@ -1188,3 +1188,11 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New tables `import_runs`, `import_run_items`, `import_run_undos` (RLS by company, audit, no update or delete) | Every import is written down (kind, file name, counts, who, when); what a customers, suppliers or items run created is kept so it can be taken back exactly; an undo is its own record with a reason |
 | New functions `record_import_run`, `undo_import_run` (SECURITY DEFINER, posting roles only) and `row_is_referenced` (not callable by the app directly) | Undo removes never-used customers and suppliers, archives never-used items (items are never deleted), and reverses an opening-balance import with `reverse_entry`. Anything used elsewhere, found from the database's own foreign keys, blocks the whole undo |
 | No posted entry is edited | An opening-balance undo is a reversal entry; other posted imports are refused |
+
+## 0148 Company stamp (2026-12-10)
+
+| Change | Why |
+|---|---|
+| New tables `company_stamps` (details, audited) and `company_stamp_files` (bytes, never audited), RLS: everyone in the company reads, only the company administrator writes | The company's own stamp, kept privately like the logo, so the server PDFs of any member can print it |
+| `company_document_settings.print_stamp` (boolean, default false) and trigger `company_document_settings_stamp` | Per document type switch; it cannot be on while no stamp exists |
+| No ledger, VAT or e-invoice table is touched | The stamp is a picture on the printed copy only |

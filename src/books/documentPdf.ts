@@ -9,6 +9,7 @@ import * as D from './companyDocsService.js';
 import * as R from './companyDocsRules.js';
 import { toCents, fromCents } from '../einvoice/invoiceData.js';
 import { renderTaxDocument, TITLES, type TaxKind } from '../pdf/taxDocument.js';
+import type { StampImage } from '../pdf/design.js';
 import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
 import { toPdfA3 } from '../pdf/pdfa.js';
 import { getPayment } from './documentsService.js';
@@ -27,7 +28,7 @@ export function kindOf(type: string, buyerVatNumber: string | null | undefined):
 }
 
 export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
-  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
+  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books, d.voided_at FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
   if (!d) throw new HttpError(404, 'Not found.', 'err.notFound');
   if (d.status === 'draft' || !d.number) bad('Issue the document first: the PDF carries its number and QR code.', 'err.pdfDraft');
   const { data, country } = await invoiceData(db, documentId, documentId);
@@ -59,9 +60,11 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     if (r) { originalTotal = r.total; balanceAfter = r.balance; }
   }
   const lk = logo ? R.logoKind(logo.data) : null;
+  // the company's stamp: only when this document type has it switched on, on an A4 document that is issued and not voided
+  const stamp = setting.printStamp && paper !== '80mm' && !d.voided_at ? await stampFor(db, companyId) : null;
   const bytes = await renderTaxDocument({
     kind: kind!, paper, data, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
-    logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: lk === 'png' ? 'png' : 'jpg' } : null,
+    logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: lk === 'png' ? 'png' : 'jpg' } : null, stamp,
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
     qr, notCleared, idLabel: 'VAT', originalTotal, balanceAfter,
@@ -84,8 +87,16 @@ async function brand(db: Db, companyId: string, docType: R.DocType) {
   const [branding, settings, logo] = await Promise.all([D.getBranding(db, companyId), D.getDocSettings(db, companyId), D.getLogo(db, companyId)]);
   const setting = settings.types.find((t) => t.docType === docType)!;
   const lk = logo ? R.logoKind(logo.data) : null;
+  const stamp = setting.printStamp ? await stampFor(db, companyId) : null;
   return { currency: co.currency as string, brand: { sellerName: co.name as string, sellerNameAr: co.nameAr as string | null, vatNumber: co.vatNumber as string | null, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
-    logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: (lk === 'png' ? 'png' : 'jpg') as 'png' | 'jpg' } : null, notesEn: setting.notesEn, notesAr: setting.notesAr } };
+    logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: (lk === 'png' ? 'png' : 'jpg') as 'png' | 'jpg' } : null, notesEn: setting.notesEn, notesAr: setting.notesAr, stamp } };
+}
+
+/** The stamp image to print, or null when the company has none. */
+async function stampFor(db: Db, companyId: string): Promise<StampImage | null> {
+  const st = await D.getStamp(db, companyId);
+  if (!st) return null;
+  return { bytes: new Uint8Array(st.data), kind: st.contentType === 'image/png' ? 'png' : 'jpg', size: st.printSize };
 }
 
 /** A payment receipt (money in), payment voucher (money out) or refund voucher. */
@@ -96,7 +107,7 @@ export async function paymentReceiptPdf(db: Db, paymentId: string): Promise<{ fi
   const foreign = p.currency && p.currency !== currency;
   const allocated = (p.allocations as { amount: string; fxAmount: string | null }[]).reduce((t, a) => t + toCents(foreign ? (a.fxAmount ?? a.amount) : a.amount), 0n);
   const amount = foreign ? (p.fxAmount ?? p.amount) : p.amount;
-  const bytes = await renderReceipt({ ...b, number: p.number, date: p.date, direction: p.direction, isRefund: Boolean(p.isRefund), voided: Boolean(p.voidedAt), amount, currency: foreign ? p.currency : currency,
+  const bytes = await renderReceipt({ ...b, stamp: p.voidedAt ? null : b.stamp, number: p.number, date: p.date, direction: p.direction, isRefund: Boolean(p.isRefund), voided: Boolean(p.voidedAt), amount, currency: foreign ? p.currency : currency,
     method: p.method, reference: p.reference ?? null, accountName: p.accountName ?? null, party: { name: p.contactName, nameAr: c.nameAr ?? null, vatNumber: c.vatNumber ?? null },
     allocations: (p.allocations as { number: string; issueDate: string; grossTotal: string; fxGrossTotal: string | null; amount: string; fxAmount: string | null }[])
       .map((a) => ({ number: a.number, issueDate: a.issueDate, total: foreign ? (a.fxGrossTotal ?? a.grossTotal) : a.grossTotal, applied: foreign ? (a.fxAmount ?? a.amount) : a.amount })),

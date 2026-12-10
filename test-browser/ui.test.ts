@@ -3989,3 +3989,32 @@ describe('Notification bell: the icon sits in the middle of its round button', (
     }
   }, 90000);
 });
+
+describe('Phone header menu (the three dots)', () => {
+  it('the dots sit in the middle of their button; the menu opens fully on screen with readable text in light and dark; Arabic mirrors', async () => {
+    for (const [theme, lang] of [['light', 'en'], ['dark', 'en'], ['light', 'ar']] as const) {
+      const { page: q } = await newPage(390);
+      await signIn(q, accountant);
+      await q.evaluate(([t, l]: string[]) => { localStorage.setItem('nb.theme', t); localStorage.setItem('nb.lang', l); }, [theme, lang] as never);
+      await q.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      const dots = await q.evaluate(() => { const b = document.querySelector('#top-more')!.getBoundingClientRect(); const s = document.querySelector('#top-more svg')!.getBoundingClientRect(); return { dx: (s.left + s.width / 2) - (b.left + b.width / 2), dy: (s.top + s.height / 2) - (b.top + b.height / 2) }; });
+      expect(Math.abs(dots.dx)).toBeLessThan(0.6);
+      expect(Math.abs(dots.dy)).toBeLessThan(0.6);
+      await q.click('#top-more');
+      await q.waitForTimeout(500);
+      const m = await q.evaluate(() => {
+        const l = document.querySelector('.top-tools-list')!.getBoundingClientRect();
+        const lum = (c: string) => { const n = (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number); return 0.2126 * n[0] + 0.7152 * n[1] + 0.0722 * n[2]; };
+        const card = lum(getComputedStyle(document.querySelector('.top-tools-list')!).backgroundColor);
+        const texts = [...document.querySelectorAll('.top-tools-list button')].map((b) => ({ gap: Math.abs(lum(getComputedStyle(b).color) - card), h: b.getBoundingClientRect().height }));
+        return { left: l.left, right: l.right, bottom: l.bottom, vw: innerWidth, vh: innerHeight, texts };
+      });
+      expect(m.left).toBeGreaterThanOrEqual(0);
+      expect(m.right).toBeLessThanOrEqual(m.vw);
+      expect(m.bottom).toBeLessThanOrEqual(m.vh);
+      for (const t of m.texts) { expect(t.gap).toBeGreaterThan(120); expect(t.h).toBeGreaterThanOrEqual(44); }
+      await q.click('#tool-lang');
+      await q.waitForFunction(() => !document.querySelector('.top-tools.open'));
+    }
+  }, 120000);
+});

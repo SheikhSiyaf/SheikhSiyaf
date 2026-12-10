@@ -43,11 +43,18 @@ export function TopControls({ children, keep }: { children?: ReactNode; keep?: R
   return (
     <>
       <div className={`top-tools${open ? ' open' : ''}`} ref={box}>
-        <button className="b top-more" id="top-more" aria-expanded={open} aria-haspopup="true" aria-label={t('top.more')} onClick={() => setOpen(!open)}>⋯</button>
-        <div className="top-tools-list">
+        <button className="b top-more" id="top-more" aria-expanded={open} aria-haspopup="true" aria-label={t('top.more')} onClick={() => setOpen(!open)}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5.5" cy="12" r="1.9" fill="currentColor" /><circle cx="12" cy="12" r="1.9" fill="currentColor" /><circle cx="18.5" cy="12" r="1.9" fill="currentColor" /></svg>
+        </button>
+        {open && <div className="tool-scrim" onClick={() => setOpen(false)} />}
+        <div className="top-tools-list" data-title={t('top.more')} role={open ? 'dialog' : undefined} aria-label={t('top.more')}>
           {children}
-          <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')} aria-label={t('lang.toggle')}>{t('lang.toggle')}</button>
-          <button className="b" onClick={toggleTheme} title={t('theme.toggle')} aria-label={t('theme.toggle')}>◐<span className="tool-label">{t('theme.toggle')}</span></button>
+          <button className="b" id="tool-lang" onClick={() => { setLang(lang === 'en' ? 'ar' : 'en'); setOpen(false); }} aria-label={t('lang.toggle')}>
+            <span className="tool-short">{t('lang.toggle')}</span><span className="tool-label"><b className="tool-ico" aria-hidden="true">{lang === 'en' ? 'ع' : 'A'}</b>{lang === 'en' ? 'العربية' : 'English'}</span>
+          </button>
+          <button className="b" id="tool-theme" onClick={() => { toggleTheme(); setOpen(false); }} title={t('theme.toggle')} aria-label={t('theme.toggle')}>
+            <span className="tool-short">◐</span><span className="tool-label"><b className="tool-ico" aria-hidden="true">◐</b>{t('theme.toggle')}</span>
+          </button>
         </div>
       </div>
       {keep}

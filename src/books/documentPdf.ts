@@ -27,7 +27,7 @@ export function kindOf(type: string, buyerVatNumber: string | null | undefined):
 }
 
 export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
-  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books FROM documents d WHERE d.id = $1`, [documentId])).rows[0];
+  const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books, c.tax_name, c.currency AS company_currency FROM documents d JOIN companies c ON c.id = d.company_id WHERE d.id = $1`, [documentId])).rows[0];
   if (!d) throw new HttpError(404, 'Not found.', 'err.notFound');
   if (d.status === 'draft' || !d.number) bad('Issue the document first: the PDF carries its number and QR code.', 'err.pdfDraft');
   const { data, country } = await invoiceData(db, documentId, documentId);
@@ -47,9 +47,9 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
       ?? (data.seller.vatNumber ? zatcaQrPayload({ sellerName: data.seller.name, vatNumber: data.seller.vatNumber, timestamp: zatcaTimestamp(d.issued_at ? new Date(d.issued_at).toISOString() : null, data.issueDate), total: data.grossTotal, vatTotal: data.vatTotal }) : null);
   }
   // A credit or debit note says what it does to the invoice it corrects: the invoice's total, and what is left of it once
-  // this note and the notes issued before it are counted (a credit takes away, a debit adds). Riyal documents only.
+  // this note and the notes issued before it are counted (a credit takes away, a debit adds). Documents in the company's own currency only.
   let originalTotal: string | null = null, balanceAfter: string | null = null;
-  if ((d.type === 'credit_note' || d.type === 'debit_note') && data.currency === 'SAR') {
+  if ((d.type === 'credit_note' || d.type === 'debit_note') && data.currency === d.company_currency) {
     const r = (await db.query(
       `SELECT o.gross_total::text AS total,
               (o.gross_total + coalesce((SELECT sum(CASE WHEN n.type = 'debit_note' THEN n.gross_total ELSE -n.gross_total END) FROM documents n
@@ -64,7 +64,7 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: lk === 'png' ? 'png' : 'jpg' } : null,
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
-    qr, notCleared, idLabel: 'VAT', originalTotal, balanceAfter,
+    qr, notCleared, idLabel: 'VAT', taxName: d.tax_name, originalTotal, balanceAfter,
     extraFields: await printedFields(db, documentId),
   });
   const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'
@@ -79,12 +79,12 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
 
 /** What every document of a company shares: the name, tax number, logo, colour and notes. */
 async function brand(db: Db, companyId: string, docType: R.DocType) {
-  const co = (await db.query('SELECT name, name_ar AS "nameAr", vat_number AS "vatNumber", currency FROM companies WHERE id = $1', [companyId])).rows[0];
+  const co = (await db.query('SELECT name, name_ar AS "nameAr", vat_number AS "vatNumber", currency, tax_name AS "taxName" FROM companies WHERE id = $1', [companyId])).rows[0];
   if (!co) throw new HttpError(404, 'Not found.', 'err.notFound');
   const [branding, settings, logo] = await Promise.all([D.getBranding(db, companyId), D.getDocSettings(db, companyId), D.getLogo(db, companyId)]);
   const setting = settings.types.find((t) => t.docType === docType)!;
   const lk = logo ? R.logoKind(logo.data) : null;
-  return { currency: co.currency as string, brand: { sellerName: co.name as string, sellerNameAr: co.nameAr as string | null, vatNumber: co.vatNumber as string | null, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
+  return { currency: co.currency as string, brand: { taxName: co.taxName as string, sellerName: co.name as string, sellerNameAr: co.nameAr as string | null, vatNumber: co.vatNumber as string | null, accent: branding.accentColor, showMadeWith: branding.showMadeWith,
     logo: logo && lk ? { bytes: new Uint8Array(logo.data), kind: (lk === 'png' ? 'png' : 'jpg') as 'png' | 'jpg' } : null, notesEn: setting.notesEn, notesAr: setting.notesAr } };
 }
 

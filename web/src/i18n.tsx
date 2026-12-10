@@ -14291,7 +14291,13 @@ export const DICTS: Record<Lang, Record<Key, string>> = { en, ar };
 
 export type T = (key: Key, vars?: Record<string, string | number>) => string;
 
-interface I18n { lang: Lang; setLang: (l: Lang) => void; t: T; has: (key: string) => key is Key }
+/** A company outside Saudi Arabia names its own tax (VAT, GST, sales tax): the word VAT in a fixed label becomes that name. Typed data (names, descriptions) never goes through here. */
+export function retax(s: string, taxName: string | null | undefined): string {
+  const n = (taxName ?? '').trim();
+  if (!n || n === 'VAT') return s;
+  return s.replace(/\bVAT\b/g, n).replaceAll('ضريبة القيمة المضافة', 'الضريبة');
+}
+interface I18n { lang: Lang; setLang: (l: Lang) => void; t: T; has: (key: string) => key is Key; taxName: string; setTaxName: (n: string) => void }
 const Ctx = createContext<I18n | null>(null);
 
 function stored(): Lang {
@@ -14300,6 +14306,7 @@ function stored(): Lang {
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(stored);
+  const [taxName, setTaxNameState] = useState('VAT');          // set by the open company: its own name for its tax
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -14309,18 +14316,19 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     lang,
     setLang: (l) => { setLangState(l); try { localStorage.setItem('nb.lang', l); } catch { /* private mode */ } },
     t: (key, vars) => {
-      let s = DICTS[lang][key] ?? en[key] ?? key;
+      let s = retax(DICTS[lang][key] ?? en[key] ?? key, taxName);
       if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
       return s;
     },
     has: (key: string): key is Key => key in en,
-  }), [lang]);
+    taxName, setTaxName: (n) => setTaxNameState(n || 'VAT'),
+  }), [lang, taxName]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 /** Text in a given language, whatever the screen language (bilingual PDFs show English and Arabic together). */
-export function translate(lang: Lang, key: Key, vars?: Record<string, string | number>): string {
-  let s = DICTS[lang][key] ?? en[key] ?? key;
+export function translate(lang: Lang, key: Key, vars?: Record<string, string | number>, taxName?: string): string {
+  let s = retax(DICTS[lang][key] ?? en[key] ?? key, taxName);
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }

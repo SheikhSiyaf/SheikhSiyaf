@@ -4125,6 +4125,47 @@ describe('Multi-country', () => {
     }
   }, 240000);
 
+  it('a company outside Saudi Arabia reads its own tax name (GST) on the month-end close, in English and Arabic; a Saudi company still says VAT', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    const was = (await db.query(`SELECT country, currency, tax_name, vat_status FROM companies WHERE id = $1`, [solo.company])).rows[0];
+    const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Journal":"edit","Reports":"view"}'::jsonb WHERE id = $1`, [role.id]);
+    const menu = (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [solo.company])).rows[0];
+    await db.query('DELETE FROM company_menu WHERE company_id = $1', [solo.company]);
+    try {
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      const closeText = async () => { await p.goto(`${BASE}/c/${solo.company}/Journal/close-month`, { waitUntil: 'networkidle' }); await p.locator('main').first().waitFor({ timeout: 15000 }); return p.locator('main').innerText(); };
+      const sa = await closeText();
+      expect(sa).toContain('VAT');
+      expect(sa).not.toContain('GST');
+      await db.query(`UPDATE companies SET country = 'AE', currency = 'AED', tax_name = 'GST', vat_status = 'registered' WHERE id = $1`, [solo.company]);
+      const ae = await closeText();
+      expect(ae).toContain('GST');
+      expect(ae).not.toMatch(/\bVAT\b/);
+      await screenshotTo(p, 'multi-country-gst-close');
+      await p.context().close();
+      const { page: ph } = await newPage(390);
+      await signIn(ph, solo.email);
+      await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+      await ph.goto(`${BASE}/c/${solo.company}/Journal/close-month`, { waitUntil: 'networkidle' });
+      await ph.locator('main').first().waitFor({ timeout: 15000 });
+      const ar = await ph.locator('main').innerText();
+      expect(ar).not.toContain('ضريبة القيمة المضافة');
+      expect(ar).toContain('الضريبة');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, 'multi-country-gst-close-ar-phone');
+      await ph.context().close();
+    } finally {
+      await db.query(`UPDATE companies SET country = $2, currency = $3, tax_name = $4, vat_status = $5 WHERE id = $1`, [solo.company, was.country, was.currency, was.tax_name, was.vat_status]);
+      await db.query(`UPDATE client_roles SET permissions = $2 WHERE id = $1`, [role.id, role.permissions]);
+      if (menu) await db.query(`INSERT INTO company_menu (company_id, hidden_modules) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET hidden_modules = $2`, [solo.company, menu.h]);
+    }
+  }, 240000);
+
   it('a company outside Saudi Arabia has a Tax summary in its own tax name instead of the VAT return, in English and in Arabic on a phone', async () => {
     const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
       JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];

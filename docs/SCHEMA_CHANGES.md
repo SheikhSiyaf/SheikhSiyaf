@@ -1216,3 +1216,7 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 ### Multi-country M4 (2026-12-10): no database change
 
 People and pay outside Saudi Arabia (Saudi-only HR features refused for a non-Saudi company, simple leave in days) is a rule change in the code only. No migration, no ledger, VAT or report logic change, and no posted entry is edited.
+
+### Multi-country M5 (2026-12-10): no database change
+
+The printed and on-screen tax name (companies.tax_name from migration 0152) is read where documents and screens are drawn. No migration, no ledger, VAT or report logic change, and no posted entry is edited.

@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { PdfDoc, pageLabel, type Weight } from './engine.js';
 import { AMBER, TINT, banner, cardRow, notice, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, topStrip, totalBar, totalRow, type PartyBox, type Pair } from './design.js';
 import { amountInWords } from './words.js';
+import { withTaxName } from './taxName.js';
 import { addMoney, toCents, type EInvoiceData, type ELine, type VatCode } from '../einvoice/invoiceData.js';
 
 export type TaxKind = 'tax_invoice' | 'simplified_invoice' | 'credit_note' | 'debit_note' | 'quotation' | 'purchase_order';
@@ -21,6 +22,8 @@ export interface TaxDocInput {
   extraFields?: { label: string; labelAr: string | null; value: string }[];   // the company's own fields (db/migrations/0116): printed only, never in the XML or the QR
   /** Credit and debit notes: the original invoice's total, and its balance once this note (and the ones before it) are counted. */
   originalTotal?: string | null; balanceAfter?: string | null;
+  /** The company's own name for its tax (companies.tax_name): "GST" prints "GST no." and "Total GST". Absent or "VAT": exactly as before. */
+  taxName?: string;
   idLabel: 'VAT' | 'TRN';                           // the tax number's name (always VAT in Saudi Arabia)
 }
 
@@ -66,7 +69,8 @@ function exemptions(d: EInvoiceData): { code: string; text: string; kind: VatCod
   }
   return out;
 }
-const taxIdLabel = (i: TaxDocInput) => (i.idLabel === 'TRN' ? L.trn : L.vat);
+const L_ = L;
+const taxIdLabel = (i: TaxDocInput) => (i.idLabel === 'TRN' ? L.trn : withTaxName(L_, i.taxName).vat);
 
 export async function renderTaxDocument(i: TaxDocInput): Promise<Uint8Array> {
   return i.paper === '80mm' ? receipt(i) : a4(i);
@@ -85,12 +89,12 @@ const NUMBER_LABEL: Record<TaxKind, readonly [string, string]> = {
   tax_invoice: ['Invoice no.', 'رقم الفاتورة'], simplified_invoice: ['Invoice no.', 'رقم الفاتورة'], credit_note: ['Credit note no.', 'رقم الإشعار'],
   debit_note: ['Debit note no.', 'رقم الإشعار'], quotation: ['Quote no.', 'رقم العرض'], purchase_order: ['PO no.', 'رقم أمر الشراء'],
 };
-const BAR_LABEL: Record<TaxKind, readonly [string, string]> = {
+const BAR_LABEL_: Record<TaxKind, readonly [string, string]> = {
   tax_invoice: ['Total amount due (incl. VAT)', 'إجمالي المبلغ المستحق شامل الضريبة'], simplified_invoice: ['Total amount (incl. VAT)', 'إجمالي المبلغ شامل الضريبة'],
   credit_note: ['Total credited (incl. VAT)', 'إجمالي الإشعار شامل الضريبة'], debit_note: ['Total debited (incl. VAT)', 'إجمالي الإشعار شامل الضريبة'],
   quotation: ['Total quoted (incl. VAT)', 'إجمالي العرض شامل الضريبة'], purchase_order: ['Order total (incl. VAT)', 'إجمالي الطلب شامل الضريبة'],
 };
-const N = {
+const N_ = {
   excl: ['Total (excl. VAT)', 'الإجمالي غير شامل الضريبة'], discount: ['Discount', 'الخصم'], taxable: ['Total taxable amount', 'الإجمالي الخاضع للضريبة'],
   vat: ['Total VAT', 'إجمالي ضريبة القيمة المضافة'], taxableCol: ['Taxable', 'الخاضع'], vatPct: ['VAT %', 'الضريبة'], vatAmt: ['VAT amt', 'مبلغ الضريبة'], itemCol: ['Item', 'الصنف'], unitCol: ['Unit', 'الوحدة'],
   allIn: (cur: string): [string, string] => [`All amounts in ${cur === 'SAR' ? 'Saudi riyals (SAR)' : cur}`, cur === 'SAR' ? 'جميع المبالغ بالريال السعودي' : `جميع المبالغ بـ ${cur}`],
@@ -105,6 +109,7 @@ const N = {
 } as const;
 
 async function a4(i: TaxDocInput): Promise<Uint8Array> {
+  const L = withTaxName(L_, i.taxName), N = withTaxName(N_, i.taxName), BAR_LABEL = withTaxName(BAR_LABEL_, i.taxName);   // the company's own tax name in every label
   const d = i.data, kind = i.kind, [tEn, tAr] = TITLES[kind];
   const doc = await PdfDoc.create({ title: `${tEn} ${d.number}`, author: d.seller.name, subject: tEn, lang: 'en' });
   await doc.preload();
@@ -253,6 +258,7 @@ async function receipt(i: TaxDocInput): Promise<Uint8Array> {
   return (await drawReceipt(i, Math.ceil(first.used + 14))).bytes;
 }
 async function drawReceipt(i: TaxDocInput, height: number): Promise<{ bytes: Uint8Array; used: number }> {
+  const L = withTaxName(L_, i.taxName), N = withTaxName(N_, i.taxName), BAR_LABEL = withTaxName(BAR_LABEL_, i.taxName);   // the company's own tax name in every label
   const d = i.data, [tEn, tAr] = TITLES[i.kind], w80 = 226.77;
   const doc = await PdfDoc.create({ title: `${tEn} ${d.number}`, author: d.seller.name, subject: tEn, lang: 'en', size: { w: w80, h: height }, margin: { top: 10, bottom: 10, left: 10, right: 10 } });
   await doc.preload();

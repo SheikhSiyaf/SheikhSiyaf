@@ -77,9 +77,12 @@ function CompanyBadge({ books, name }: { books: CompanyBooks; name: string }) {
 }
 
 export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyId: string; path: string; onSignOut: () => void }) {
-  const { t } = useI18n();
+  const { t, setTaxName } = useI18n();
   const local = useLocalName();
   const books = useApi<CompanyBooks>(`/api/companies/${companyId}`);
+  // A company outside Saudi Arabia names its own tax (GST, sales tax ...): every screen and printout of this company says that name instead of VAT.
+  const taxName = books.data?.company.taxName;
+  useEffect(() => { setTaxName(taxName ?? 'VAT'); return () => setTaxName('VAT'); }, [taxName]);
   const demoSite = useDemoSite();
   const [, , , modKey, subKey, rawItem, extra, extra2] = path.split('/');
   const item = rawItem === '-' ? undefined : rawItem;

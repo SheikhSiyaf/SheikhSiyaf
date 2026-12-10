@@ -3,6 +3,7 @@
 // themselves are the review checklist's (reviewService.ts), so there is one definition of "payroll posted" and so on.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
+import { companyToday } from './dateRules.js';
 import { checklist, checkMonth, monthStartOf } from './reviewService.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
@@ -20,7 +21,7 @@ export interface MonthOverview {
 }
 
 /** The month, its questions with what the system found, the standing closing (if any) and every earlier closing of it. */
-export async function overview(db: Db, companyId: string, periodEnd: string): Promise<MonthOverview> {
+export async function overview(db: Db, companyId: string, periodEnd: string, at?: Date): Promise<MonthOverview> {   // `at` is only for tests (the clock)
   checkMonth(periodEnd);
   const cl = await checklist(db, companyId, periodEnd);
   const questions: MonthOverview['questions'] = cl.items.filter((i) => (CLOSE_QUESTIONS as readonly string[]).includes(i.item))
@@ -31,11 +32,11 @@ export async function overview(db: Db, companyId: string, periodEnd: string): Pr
             person_name(m.reopened_by) AS "reopenedBy", m.reopened_at AS "reopenedAt", m.reopen_reason AS "reopenReason"
      FROM month_closings m WHERE m.company_id = $1 AND m.period_end = $2 ORDER BY m.closed_at DESC`, [companyId, periodEnd])).rows;
   const state = (await db.query(
-    `SELECT (SELECT (now() AT TIME ZONE 'Asia/Riyadh')::date > $3::date) AS ended,
-            EXISTS (SELECT 1 FROM periods p WHERE p.company_id = $1 AND p.locked_at IS NOT NULL AND daterange(p.start_date, p.end_date, '[]') && daterange($2::date, $3::date, '[]')) AS locked,
+    `SELECT EXISTS (SELECT 1 FROM periods p WHERE p.company_id = $1 AND p.locked_at IS NOT NULL AND daterange(p.start_date, p.end_date, '[]') && daterange($2::date, $3::date, '[]')) AS locked,
             app_has_role($1, month_close_roles()) AS "canClose", year_is_closed($1, $3::date) AS "yearClosed",
             period_signed_off($1, $2::date, $3::date) AS "signedOff"`, [companyId, monthStartOf(periodEnd), periodEnd])).rows[0];
-  return { periodEnd, ...state, questions, closing: history.find((h) => !h.reopenedAt) ?? null, history };
+  const ended = (await companyToday(db, companyId, at)) > periodEnd;       // by the company's own clock
+  return { periodEnd, ended, ...state, questions, closing: history.find((h) => !h.reopenedAt) ?? null, history };
 }
 
 /** Closes the month with the answers. Every question that applies must be answered; a "No" says why it is closed anyway. */

@@ -701,6 +701,42 @@ describe('Arabic text for the built-in roles', () => {
   });
 });
 
+// Multi-country, step M5: the platform owner adds a client in another country through the Add client form.
+describe('Multi-country: Add client', () => {
+  it("the owner's Add client form takes another country, currency, tax name and timezone, the client is saved with them", async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    const firmId = (await db.query(`SELECT id FROM firms WHERE kind = 'firm' ORDER BY name LIMIT 1`)).rows[0].id as string;
+    await signIn(p, platform);
+    await p.evaluate((id) => sessionStorage.setItem('nb_acting_tenant', id), firmId);   // the owner works inside one accounting firm: only then is there an Add client form
+    await p.goto(`${BASE}/admin/clients/new`, { waitUntil: 'networkidle' });
+    await p.locator('#reg-country').waitFor({ timeout: 15000 });
+    expect(await p.locator('#reg-currency').count()).toBe(0);                    // Saudi Arabia: the riyal, 15% and Riyadh time are fixed
+    await p.locator('#reg-country').selectOption('AE');
+    await p.locator('#reg-currency').waitFor({ timeout: 15000 });
+    const stamp = String(Date.now()).slice(-8);
+    await p.locator('#reg-name').fill(`Firm Gulf Client ${stamp}`);
+    await p.locator('#reg-industry').selectOption('trading');
+    await p.locator('#reg-currency').selectOption('AED');
+    await p.locator('#reg-timezone').selectOption('Asia/Dubai');
+    await p.locator('#reg-cr').fill(`DED-${stamp}`);
+    await p.locator('#reg-vat').fill(`1002003${stamp}`);   // 15 digits and not the number the other multi-country tests use: a tax number is unique
+    await p.locator('#reg-vat-rate').fill('5');
+    await p.locator('#reg-tax-name').fill('GST');
+    await p.locator('#reg-address').fill('Sheikh Zayed Road');
+    await p.locator('#reg-city').fill('Dubai');
+    await p.locator('#reg-user-name').fill('Gulf Client User');
+    await p.locator('#reg-user-email').fill(`gulf.client.${stamp}@example.com`);
+    await screenshotTo(p, 'multi-country-add-client');
+    await p.locator('button[type=submit]').click();
+    await waitForText(p, 'Client registered', 20000);
+    const c = (await db.query(`SELECT id, country, currency, vat_rate::text AS rate, timezone, tax_name FROM companies WHERE name = $1`, [`Firm Gulf Client ${stamp}`])).rows;
+    expect(c).toHaveLength(1);
+    expect({ ...c[0], id: undefined }).toEqual({ id: undefined, country: 'AE', currency: 'AED', rate: '5.00', timezone: 'Asia/Dubai', tax_name: 'GST' });
+    await p.context().close();
+  }, 180000);
+});
+
 describe('Owner customer detail', () => {
   it('opens one customer from the list and shows its five tabs', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;

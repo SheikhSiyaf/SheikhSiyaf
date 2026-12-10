@@ -35,7 +35,7 @@ export const NAV: Module[] = [
       cap('mp-money', s('mp-advances')), s('mp-charges'), h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')]
     : [cap('mp-setup', s('mp-contracts')), s('mp-assignments'), cap('mp-month', s('mp-timesheets')), s('mp-monthend'), cap('mp-money', s('mp-advances')), s('mp-charges'),
       h('mp-approvals'), h('mp-reminders'), h('mp-rules'), q('mp-outputs'), q('mp-reports')] },
-  { key: 'Logistics', subs: [s('lg-jobs'), s('lg-fleet'), s('lg-places'), s('lg-rates'), s('lg-costs')] },
+  { key: 'Logistics', subs: [s('lg-jobs'), s('lg-invoice', true, 'Sales'), s('lg-fleet'), s('lg-places'), s('lg-rates'), s('lg-costs'), s('lg-profit', true, 'Reports')] },
   { key: 'Projects', subs: [s('projects'), s('project-report')] },
   { key: 'HRM', subs: [s('overview'), s('employees'), s('attendance'), s('leave'), s('payroll'), h('loans'), h('end-of-service'), h('hr-documents'), ...(DEMO ? [] : [s('joiners'), h('staff-costs'), h('saudization')])] },
   { key: 'CRM', subs: [s('pipeline'), s('leads'), h('activities'), h('campaigns')] },

@@ -1,4 +1,5 @@
 // Logistics (step L1): jobs with the "Job completed" step, vehicles and drivers (with what expires soon), places, and customer price lists.
+// Steps L3 and L4: the Ready to invoice list (a draft invoice from delivered jobs), supplier bills linked to a job, and the trip profit.
 // It stands alone: customers are the usual customers, and nothing here needs HR, CRM, Assets or Inventory.
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
@@ -44,6 +45,8 @@ export function Logistics({ books, sub }: { books: CompanyBooks; sub?: string })
   if (sub === 'lg-places') return <Places books={books} />;
   if (sub === 'lg-rates') return <Rates books={books} />;
   if (sub === 'lg-costs') return <Costs books={books} />;
+  if (sub === 'lg-invoice') return <ReadyToInvoice books={books} />;
+  if (sub === 'lg-profit') return <TripProfit books={books} />;
   return <Jobs books={books} />;
 }
 
@@ -83,12 +86,12 @@ function Jobs({ books }: { books: CompanyBooks }) {
               <td data-label={t('lg.vehicle')}>{dash(j.plateNo)}</td><td data-label={t('lg.status')}><span className={`chip st-${j.status}`}>{t(`lg.st.${j.status}` as Key)}</span></td>
               <td><button className="b small" onClick={() => setOpen(j.id)}>{t('lg.open')}</button></td></tr>))}</tbody></table></div>)}
       </div>
-      {open && <JobForm key={open} base={base} id={open} pick={pick.data} onClose={() => setOpen(null)} onChange={list.reload} />}
+      {open && <JobForm key={open} base={base} id={open} pick={pick.data} books={books} onClose={() => setOpen(null)} onChange={list.reload} />}
     </>
   );
 }
 
-function JobForm({ base, id, pick, onClose, onChange }: { base: string; id: string; pick: Pick; onClose: () => void; onChange: () => void }) {
+function JobForm({ base, id, pick, books, onClose, onChange }: { base: string; id: string; pick: Pick; books: CompanyBooks; onClose: () => void; onChange: () => void }) {
   const { t } = useI18n();
   const isNew = id === 'new';
   const one = useApi<Job>(isNew ? `${base}/pick` : `/api/logistics-jobs/${id}`);
@@ -147,6 +150,7 @@ function JobForm({ base, id, pick, onClose, onChange }: { base: string; id: stri
             <tr><td>{t('lg.p.base')}</td><td dir="ltr">{fmt(price.base)}</td></tr><tr><td>{t('lg.p.waiting')}</td><td dir="ltr">{fmt(price.waiting)}</td></tr>
             <tr><td>{t('lg.p.stops')}</td><td dir="ltr">{fmt(price.extraStops)}</td></tr><tr><td>{t('lg.p.surcharge')}</td><td dir="ltr">{fmt(price.surcharge)}</td></tr>
             <tr><td><b>{t('lg.p.total')}</b></td><td dir="ltr"><b>{fmt(price.total)}</b></td></tr></tbody></table>)}
+      {j && <JobBills jobId={j.id} books={books} />}
       <div className="actions">
         {editable && <button className="b p" id="lg-job-save" disabled={busy}>{t('save')}</button>}
         {j && (ACTIONS[j.status] ?? []).map((a) => <button type="button" key={a.action} id={`lg-act-${a.action}`} className={a.primary ? 'b p' : 'b'} disabled={busy} onClick={() => move(a.action)}>{t(a.label)}</button>)}
@@ -385,6 +389,111 @@ function Rates({ books }: { books: CompanyBooks }) {
           <div className="actions"><button className="b p" id="lg-rate-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setOpen(null)}>{t('lg.close')}</button></div>
         </form>)}
     </>
+  );
+}
+
+// ------------------------------------------------------------------ L4: Ready to invoice
+interface Ready { id: string; number: string; customerId: string; customerName: string; route: string; completedAt: string | null; customerReference: string | null; source: string | null; missing: string | null; netAmount: string | null }
+function ReadyToInvoice({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const list = useApi<Ready[]>(`${base}/ready-to-invoice`);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [made, setMade] = useState<{ documentId: string; jobs: number } | null>(null);
+  const { run, busy, note } = useAction();
+  const perms = books.access?.permissions, docTypes = books.access?.limits?.docTypes;
+  const canBill = !books.access || (perms?.Logistics === 'edit' && perms?.Sales === 'edit' && (!docTypes || docTypes.includes('invoice')));
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <Loading />;
+  const customer = chosen.length ? list.data.find((r) => r.id === chosen[0])?.customerId : null;
+  const toggle = (r: Ready) => setChosen((c) => (c.includes(r.id) ? c.filter((x) => x !== r.id) : [...c, r.id]));
+  const create = () => void run(async () => { setMade(await api<{ documentId: string; jobs: number }>(`${base}/invoice-jobs`, { body: { jobIds: chosen } })); setChosen([]); }, undefined, list.reload);
+  return (
+    <div className="card" id="lg-invoice-card">
+      <h2 style={{ marginTop: 0 }}>{t('lg.readyToInvoice')}</h2>
+      <p className="small mut">{t('lg.readyHint')}</p>
+      {note}
+      {made && <div className="notice" id="lg-invoice-made">{t('lg.invoiceMade', { n: made.jobs })} <a href={`/c/${books.company.id}/Sales/invoices/${made.documentId}`} id="lg-open-invoice">{t('lg.openInvoice')}</a></div>}
+      {list.data.length === 0 ? <p className="muted" id="lg-nothing-ready">{t('lg.nothingReady')}</p> : (
+        <div className="wrap"><table className="stack" id="lg-ready"><thead><tr>{canBill && <th />}<th>{t('lg.number')}</th><th>{t('lg.customer')}</th><th>{t('lg.route')}</th><th>{t('lg.completedOn')}</th><th>{t('lg.netAmount')}</th></tr></thead>
+          <tbody>{list.data.map((r) => {
+            const blocked = !!r.missing || (customer !== null && customer !== undefined && customer !== r.customerId);
+            return (<tr key={r.id}>{canBill && <td><input type="checkbox" aria-label={r.number} id={`lg-pick-${r.number}`} checked={chosen.includes(r.id)} disabled={blocked} onChange={() => toggle(r)} /></td>}
+              <td data-label={t('lg.number')}>{r.number}</td><td data-label={t('lg.customer')}>{r.customerName}</td><td data-label={t('lg.route')}>{r.route}</td>
+              <td data-label={t('lg.completedOn')} dir="ltr">{r.completedAt ? r.completedAt.slice(0, 10) : '—'}</td>
+              <td data-label={t('lg.netAmount')} dir="ltr">{r.missing ? <span className="chip">{r.missing === 'price' ? t('lg.noPriceYet') : t('lg.priceNeeds')} {r.missing === 'price' ? '' : t(`lg.need.${r.missing}` as Key)}</span> : r.netAmount === null ? '—' : fmt(r.netAmount)}</td></tr>);
+          })}</tbody></table></div>)}
+      {canBill && <div className="actions"><button className="b p" id="lg-create-invoice" disabled={busy || chosen.length === 0} onClick={create}>{t('lg.createDraft', { n: chosen.length })}</button></div>}
+      {!canBill && list.data.length > 0 && <p className="muted small">{t('lg.accountantBills')}</p>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ L3: supplier bills on a job
+interface JobBill { id: string; documentId: string; number: string; issueDate: string; supplierName: string | null; netAmount?: string }
+interface Linkable { id: string; number: string; issueDate: string; supplierName: string | null; netAmount?: string }
+function JobBills({ jobId, books }: { jobId: string; books: CompanyBooks }) {
+  const { t } = useI18n();
+  const perms = books.access?.permissions;
+  const allowed = !books.access || perms?.Purchases === 'edit' || perms?.Purchases === 'view';
+  const canLink = !books.access || perms?.Purchases === 'edit';
+  const bills = useApi<JobBill[]>(allowed ? `/api/logistics-jobs/${jobId}/bills` : null);
+  const options = useApi<Linkable[]>(canLink ? `/api/companies/${books.company.id}/logistics/linkable-bills` : null);
+  const [pick, setPick] = useState('');
+  const { run, busy, note } = useAction();
+  if (!allowed) return null;
+  if (bills.error) return <ErrorNote error={bills.error} onRetry={bills.reload} />;
+  if (!bills.data) return <Loading />;
+  const reload = () => { bills.reload(); options.reload(); };
+  return (
+    <div id="lg-job-bills" style={{ marginTop: 12 }}>
+      <h4 style={{ margin: '8px 0' }}>{t('lg.supplierBills')}</h4>
+      <p className="small mut">{t('lg.supplierBillsHint')}</p>
+      {note}
+      {bills.data.length === 0 ? <p className="muted small" id="lg-no-bills">{t('lg.noBills')}</p> : (
+        <div className="wrap"><table className="stack" id="lg-bills"><tbody>{bills.data.map((b) => (
+          <tr key={b.id}><td data-label={t('lg.number')}>{b.number}</td><td data-label={t('lg.supplier')}>{b.supplierName ?? '—'}</td><td data-label={t('lg.netAmount')} dir="ltr">{b.netAmount ? fmt(b.netAmount) : '—'}</td>
+            <td>{canLink && <button type="button" className="b small" disabled={busy} onClick={() => void run(() => api(`/api/logistics-jobs/${jobId}/bills/unlink`, { body: { linkId: b.id } }), undefined, reload)}>{t('lg.unlink')}</button>}</td></tr>))}</tbody></table></div>)}
+      {canLink && (
+        <div className="actions">
+          <select id="lg-bill-pick" aria-label={t('lg.supplierBills')} value={pick} onChange={(e) => setPick(e.target.value)}><option value="">{t('lg.chooseBill')}</option>
+            {(options.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.number} · {o.supplierName ?? '—'}{o.netAmount ? ` · ${fmt(o.netAmount)}` : ''}</option>)}</select>
+          <button type="button" className="b" id="lg-bill-link" disabled={busy || !pick} onClick={() => void run(() => api(`/api/logistics-jobs/${jobId}/bills`, { body: { documentId: pick } }), undefined, () => { setPick(''); reload(); })}>{t('lg.linkBill')}</button>
+        </div>)}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ L3: trip profit
+interface ProfitRow { id: string; number: string; customerName: string; plateNo: string | null; invoiceNumber: string; invoiceDate: string; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null }
+interface ProfitVehicle { vehicleId: string | null; plateNo: string | null; jobs: number; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null }
+interface Profit { rows: ProfitRow[]; byVehicle: ProfitVehicle[]; totals: { jobs: number; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null } }
+function TripProfit({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const [from, setFrom] = useState(''), [to, setTo] = useState('');
+  const r = useApi<Profit>(`/api/companies/${books.company.id}/logistics/trip-profit?from=${from}&to=${to}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  if (!r.data) return <Loading />;
+  const n = (v: string | null) => (v === null ? '—' : fmt(v));
+  return (
+    <div className="card" id="lg-profit-card">
+      <h2 style={{ marginTop: 0 }}>{t('lg.tripProfit')}</h2>
+      <p className="small mut">{t('lg.profitHint')}</p>
+      <div className="grid2">
+        <label className="f">{t('lg.from')}<input id="lg-profit-from" type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="f">{t('lg.to')}<input id="lg-profit-to" type="date" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+      </div>
+      {r.data.rows.length === 0 ? <p className="muted" id="lg-no-profit">{t('lg.noProfit')}</p> : (<>
+        <div className="wrap"><table className="stack" id="lg-profit"><thead><tr><th>{t('lg.number')}</th><th>{t('lg.customer')}</th><th>{t('lg.vehicle')}</th><th>{t('lg.invoiceNo')}</th><th>{t('lg.billed')}</th><th>{t('lg.vehicleCosts')}</th><th>{t('lg.supplierCosts')}</th><th>{t('lg.profit')}</th></tr></thead>
+          <tbody>{r.data.rows.map((x) => (<tr key={x.id}><td data-label={t('lg.number')}>{x.number}</td><td data-label={t('lg.customer')}>{x.customerName}</td><td data-label={t('lg.vehicle')}>{dash(x.plateNo)}</td><td data-label={t('lg.invoiceNo')}>{x.invoiceNumber}</td>
+            <td data-label={t('lg.billed')} dir="ltr">{n(x.revenue)}</td><td data-label={t('lg.vehicleCosts')} dir="ltr">{n(x.vehicleCost)}</td><td data-label={t('lg.supplierCosts')} dir="ltr">{n(x.supplierCost)}</td><td data-label={t('lg.profit')} dir="ltr"><b>{n(x.profit)}</b></td></tr>))}
+            <tr><td colSpan={4}><b>{t('lg.total')}</b></td><td dir="ltr"><b>{n(r.data.totals.revenue)}</b></td><td dir="ltr"><b>{n(r.data.totals.vehicleCost)}</b></td><td dir="ltr"><b>{n(r.data.totals.supplierCost)}</b></td><td dir="ltr"><b id="lg-profit-total">{n(r.data.totals.profit)}</b></td></tr></tbody></table></div>
+        <h3>{t('lg.byVehicle')}</h3>
+        <div className="wrap"><table className="stack" id="lg-profit-vehicles"><thead><tr><th>{t('lg.vehicle')}</th><th>{t('lg.jobsCount')}</th><th>{t('lg.billed')}</th><th>{t('lg.vehicleCosts')}</th><th>{t('lg.supplierCosts')}</th><th>{t('lg.profit')}</th></tr></thead>
+          <tbody>{r.data.byVehicle.map((v) => (<tr key={v.vehicleId ?? 'none'}><td data-label={t('lg.vehicle')}>{dash(v.plateNo)}</td><td data-label={t('lg.jobsCount')}>{v.jobs}</td><td data-label={t('lg.billed')} dir="ltr">{n(v.revenue)}</td>
+            <td data-label={t('lg.vehicleCosts')} dir="ltr">{n(v.vehicleCost)}</td><td data-label={t('lg.supplierCosts')} dir="ltr">{n(v.supplierCost)}</td><td data-label={t('lg.profit')} dir="ltr"><b>{n(v.profit)}</b></td></tr>))}</tbody></table></div>
+      </>)}
+    </div>
   );
 }
 

@@ -455,6 +455,9 @@ export async function createCredit(db: Db, id: string): Promise<string> {
 }
 
 export async function deleteDraft(db: Db, id: string): Promise<void> {
+  // a draft invoice made from logistics jobs: the jobs go back to the Ready to invoice list (the table is empty for a company without Logistics)
+  await db.query(`UPDATE logistics_jobs SET status = 'delivered', document_id = NULL, invoiced_amount = NULL WHERE document_id = $1 AND status = 'invoiced'
+    AND EXISTS (SELECT 1 FROM documents d WHERE d.id = $1 AND d.status = 'draft')`, [id]);
   const { rowCount } = await db.query(`DELETE FROM documents WHERE id = $1 AND status = 'draft'`, [id]);
   if (!rowCount) bad('Only drafts can be deleted.', 'err.notDraft');
 }

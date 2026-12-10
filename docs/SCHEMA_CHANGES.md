@@ -1272,3 +1272,14 @@ Earning, paying and taking back (a customer payment voided before the person was
 |---|---|
 | Any stamp switch already on for tax invoice, simplified invoice, credit note or debit note is turned off | The owner's decision of 2026-12-10. |
 | New check `stamp_not_on_tax_documents` on `company_document_settings`: `print_stamp` cannot be true for those four types | The database refuses it even if a screen or an API call tries. |
+
+## 0157 Logistics, steps L3 and L4: billing delivered jobs, supplier bills on a job, trip profit
+
+| Change | Why |
+|---|---|
+| New column `logistics_jobs.invoiced_amount` (before VAT) and check `logistics_jobs_invoiced_amount`: it is set exactly when `document_id` is set | What a job was billed, fixed when its draft invoice is made, so the trip profit does not depend on later edits to a price list. |
+| `before_logistics_job_change` replaced: one new way back, invoiced to delivered, only when `document_id` is cleared and the invoice is still a draft; an issued invoice keeps the job invoiced | Deleting a draft invoice sends its jobs back to the Ready to invoice list. Everything else about the steps is unchanged. |
+| New trigger `logistics_jobs_invoice` (`logistics_job_invoice_check`): a job is invoiced only on a sales invoice of its own company and customer | The database refuses an invoice of another customer or another company. |
+| New table `logistics_job_bills` (company, job, document), one issued purchase bill to at most one job, with row-level security, audit and a trigger `logistics_job_bill_check` (an issued bill of the same company). Select, insert and delete only | The outside carrier, crane or broker a company pays for a job: the bill stays an ordinary purchase bill; this only says which job it belongs to. Linking is a tag, so it can be undone. |
+
+No new account (freight revenue 4130 and subcontracted freight 5350 came with 0149). Nothing here posts to the ledger by itself.

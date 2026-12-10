@@ -4207,11 +4207,59 @@ describe('Logistics', () => {
     await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Expenses' ELSE jsonb_set(permissions, '{Expenses}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was]);
   }, 180000);
 
+  it('a completed job is billed from Ready to invoice as a draft invoice, a supplier bill is linked to it, and the trip profit shows the result', async () => {
+    // The standard Owner title only views Sales and Purchases, so billing and linking are hidden from it; this test gives it those and puts them back afterwards.
+    const was = (await db.query(`SELECT permissions->>'Sales' AS s, permissions->>'Purchases' AS p, permissions->>'Reports' AS r FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Sales":"edit","Purchases":"edit","Reports":"view"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-invoice`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-ready').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-ready').innerText()).toContain('1,600.00');                       // 1,500 trip + 2 waiting hours at 50
+    expect(await p.locator('#lg-create-invoice').isDisabled()).toBe(true);                       // nothing chosen yet
+    await p.locator('#lg-ready tbody input[type=checkbox]').first().check();
+    await screenshotTo(p, 'logistics-ready');
+    await p.locator('#lg-create-invoice').click();
+    await p.locator('#lg-invoice-made').waitFor({ timeout: 20000 });
+    const made = (await db.query(`SELECT j.status::text AS status, j.invoiced_amount::text AS amount, d.type::text AS type, d.status::text AS dstatus, d.net_total::text AS net, d.id AS doc
+      FROM logistics_jobs j JOIN documents d ON d.id = j.document_id WHERE j.company_id = $1`, [solo.company])).rows;
+    expect(made).toEqual([expect.objectContaining({ status: 'invoiced', amount: '1600.00', type: 'invoice', dstatus: 'draft', net: '1600.00' })]);
+    expect(await p.locator('#lg-nothing-ready').count()).toBe(1);                                // nothing is left to bill
+    const docId = made[0].doc as string;
+    // the accountant issues it as always; then a supplier bill (an outside carrier) is entered and linked to the job
+    expect((await call(p, `/api/documents/${docId}/issue`, {})).status).toBe(200);
+    const supplier = (await db.query(`INSERT INTO contacts (company_id, name, is_supplier) VALUES ($1, 'Outside Carrier Co', true) RETURNING id`, [solo.company])).rows[0].id as string;
+    const cc = (await db.query(`SELECT cost_centre_id FROM logistics_vehicles WHERE company_id = $1 AND plate_no = 'ABC 1234'`, [solo.company])).rows[0].cost_centre_id as string;
+    const exp = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '5350'`, [solo.company])).rows[0].id as string;
+    const draft = await call(p, `/api/companies/${solo.company}/documents`, { type: 'bill', contactId: supplier, issueDate: inDays(0), dueDate: inDays(30),
+      lines: [{ description: 'Outside carrier', quantity: '1', unitPrice: '300.00', accountId: exp, costCentreId: cc, vatCode: 'standard' }] }) as { status: number; json: { id: string } };
+    expect(draft.status).toBe(200);
+    expect((await call(p, `/api/documents/${draft.json.id}/issue`, {})).status).toBe(200);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-jobs`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-jobs tbody tr').first().getByRole('button').click();
+    await p.locator('#lg-job-bills').waitFor({ timeout: 15000 });
+    await p.locator('#lg-bill-pick').selectOption({ index: 1 });
+    await p.locator('#lg-bill-link').click();
+    await expect.poll(async () => p.locator('#lg-bills').innerText().catch(() => ''), { timeout: 15000 }).toContain('Outside Carrier Co');
+    await screenshotTo(p, 'logistics-job-bills');
+    // trip profit: billed 1,600.00, the fuel cost recorded earlier was not entered on this job, the outside carrier 300.00
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-profit`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-profit').waitFor({ timeout: 15000 });
+    const row = await p.locator('#lg-profit tbody tr').first().innerText();
+    expect(row).toContain('1,600.00'); expect(row).toContain('300.00');
+    expect(await p.locator('#lg-profit-total').innerText()).toBe('1,300.00');
+    await screenshotTo(p, 'logistics-profit');
+    await p.context().close();
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Sales' ELSE jsonb_set(permissions, '{Sales}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was.s]);
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Purchases' ELSE jsonb_set(permissions, '{Purchases}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was.p]);
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Reports' ELSE jsonb_set(permissions, '{Reports}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was.r]);
+  }, 240000);
+
   it('the screens read right to left in Arabic and fit a phone', async () => {
     const { page: ph } = await newPage(390);
     await signIn(ph, solo.email);
     await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
-    for (const sub of ['lg-jobs', 'lg-fleet', 'lg-places', 'lg-rates', 'lg-costs']) {
+    for (const sub of ['lg-jobs', 'lg-invoice', 'lg-fleet', 'lg-places', 'lg-rates', 'lg-costs', 'lg-profit']) {
       await ph.goto(`${BASE}/c/${solo.company}/Logistics/${sub}`, { waitUntil: 'networkidle' });
       await ph.locator('.card').first().waitFor({ timeout: 15000 });
       expect(await ph.evaluate(() => document.documentElement.dir), sub).toBe('rtl');
@@ -4221,7 +4269,7 @@ describe('Logistics', () => {
     await ph.goto(`${BASE}/c/${solo.company}/Logistics/lg-jobs`, { waitUntil: 'networkidle' });
     await ph.locator('#lg-jobs tbody tr').first().getByRole('button').click();
     await ph.locator('#lg-job-form').waitFor({ timeout: 15000 });
-    expect(await ph.locator('#lg-job-form h3').innerText()).toContain('تم التسليم');
+    expect(await ph.locator('#lg-job-form h3').innerText()).toContain('تمت فوترتها');   // the job was billed in the test above
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
     await screenshotTo(ph, 'logistics-job-ar-phone');
     await ph.context().close();

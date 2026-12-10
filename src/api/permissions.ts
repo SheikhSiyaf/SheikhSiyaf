@@ -244,6 +244,11 @@ const RULES: Rule[] = [
   // the total of each cost that was entered; where amounts are hidden, nothing else about the money is shown, and no combined figure is ever sent.
   ['POST', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], docType: 'expense' })],
   ['GET', new RegExp(`^/api/companies/${UUID}/logistics/vehicle-costs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], keepKeys: ['totalAmount'] })],
+  // billing a delivered job makes a sales invoice (so a role that can make invoices, with Sales); the trip profit is a figure (so Reports); linking a supplier's bill needs Purchases
+  ['POST', new RegExp(`^/api/companies/${UUID}/logistics/invoice-jobs$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], also: ['Sales'], docType: 'invoice' })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/logistics/trip-profit$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], also: ['Reports'] })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/logistics/linkable-bills$`), (_db, m) => ({ companyId: m[1]!, modules: ['Logistics'], also: ['Purchases'] })],
+  ['*', new RegExp(`^/api/logistics-jobs/${UUID}/bills(/.*)?$`), async (db, m) => { const n = await companyOf(db, 'logistics_jobs', m[1]!, ['Logistics']); return n && { ...n, also: ['Purchases'] }; }],
   ['*', new RegExp(`^/api/companies/${UUID}/logistics(/.*)?$`), c(['Logistics'])],
   ['*', new RegExp(`^/api/logistics-jobs/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'logistics_jobs', m[1]!, ['Logistics'])],
   ['*', new RegExp(`^/api/manpower-charge-types/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_charge_types', m[1]!, ['Manpower'])],

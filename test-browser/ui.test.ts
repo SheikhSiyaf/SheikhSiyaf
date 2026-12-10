@@ -2550,8 +2550,11 @@ describe('Settings: the company logo', () => {
     // the size and the document types
     await p.locator('#cs-stamp-size').selectOption('large');
     await expect.poll(async () => (await db.query(`SELECT print_size FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0]?.print_size, { timeout: 15000 }).toBe('large');
-    await p.locator('#cs-stamp-on-tax_invoice').check();
-    await p.locator('#cs-stamp-on-quotation').check();
+    // the boxes show the saved state, so they tick once the save has come back (not at the instant of the click)
+    for (const type of ['tax_invoice', 'quotation']) {
+      await p.locator(`#cs-stamp-on-${type}`).click();
+      await expect.poll(() => p.locator(`#cs-stamp-on-${type}`).isChecked(), { timeout: 15000 }).toBe(true);
+    }
     await expect.poll(async () => (await db.query(`SELECT doc_type FROM company_document_settings WHERE company_id = $1 AND print_stamp ORDER BY doc_type`, [solo.company])).rows.map((r: { doc_type: string }) => r.doc_type), { timeout: 15000 }).toEqual(['quotation', 'tax_invoice']);
     // the picture is served to this company's own signed-in people
     const served = await p.evaluate(async (id) => { const r = await fetch(`/api/companies/${id}/stamp`); return [r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')]; }, solo.company);

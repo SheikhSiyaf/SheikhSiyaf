@@ -43,16 +43,17 @@ export async function saveBranding(db: Db, companyId: string, x: BrandingInput):
 }
 
 // ------------------------------------------------------------------ the logo
-/** Saves or replaces the logo. The file must really be a PNG, a JPEG or an SVG (its first bytes decide), up to 2 MB as sent. An SVG is made safe and drawn to a PNG; the SVG itself is never stored. The server decodes it, turns it upright,
- *  strips every piece of metadata, resizes it to at most 600 px wide and stores that: a PNG stays a PNG with its transparency; a JPEG stays a JPEG. */
-export async function saveLogo(db: Db, companyId: string, f: { fileName?: unknown; data?: unknown }): Promise<{ width: number; height: number; contentType: string }> {
-  await requireAdmin(db, companyId);
+/** Reads a picture sent as base64 (the logo or the stamp): it must really be a PNG, a JPEG or an SVG (its first bytes decide), up to 2 MB as sent. An SVG is made safe and
+ *  drawn to a PNG (the SVG itself is never stored). The server strips every piece of metadata and resizes it to at most 600 px wide: a PNG stays a PNG with its
+ *  transparency; a JPEG stays a JPEG. Returns what is to be stored. */
+async function readPicture(f: { data?: unknown }, what: 'logo' | 'stamp'): Promise<{ data: Buffer; width: number; height: number; contentType: string; sha: string }> {
   const raw = typeof f.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(f.data) ? Buffer.from(f.data, 'base64') : null;
-  if (!raw || !raw.length) bad('The logo could not be read. Choose a PNG, JPG or SVG file.', 'err.logoRead');
-  if (raw!.length > R.LOGO_MAX_BYTES) bad('The logo is larger than 2 MB. Choose a smaller PNG, JPG or SVG file.', 'err.logoSize');
+  const label = what === 'stamp' ? 'stamp' : 'logo', key = what === 'stamp' ? 'stamp' : 'logo';
+  if (!raw || !raw.length) bad(`The ${label} could not be read. Choose a PNG, JPG or SVG file.`, `err.${key}Read`);
+  if (raw!.length > R.LOGO_MAX_BYTES) bad(`The ${label} is larger than 2 MB. Choose a smaller PNG, JPG or SVG file.`, `err.${key}Size`);
   let kind = R.logoKind(raw!);
   const svg = !kind && R.isSvg(raw!);
-  if (!kind && !svg) bad('The logo must be a PNG, JPG or SVG file.', 'err.logoType');
+  if (!kind && !svg) bad(`The ${label} must be a PNG, JPG or SVG file.`, `err.${key}Type`);
   if (svg) kind = 'png';                                                  // an SVG is cleaned, drawn to a PNG here, and only the PNG is kept
   let out: { data: Buffer; info: sharp.OutputInfo };
   try {
@@ -60,14 +61,19 @@ export async function saveLogo(db: Db, companyId: string, f: { fileName?: unknow
     const img = sharp(source, { ...(svg ? { density: 288 } : {}), limitInputPixels: 40_000_000, failOn: 'error' }).rotate();   // upright by the camera's note; then the metadata is dropped on output
     const resized = img.resize({ width: R.LOGO_MAX_WIDTH, height: 4000, fit: 'inside', withoutEnlargement: true });
     out = await (kind === 'png' ? resized.png({ compressionLevel: 9 }) : resized.jpeg({ quality: 88, mozjpeg: true })).toBuffer({ resolveWithObject: true });
-  } catch { return bad('This file is not a valid PNG, JPG or SVG picture.', 'err.logoType'); }
-  const contentType = kind === 'png' ? 'image/png' : 'image/jpeg';
-  const sha = createHash('sha256').update(out.data).digest('hex');
+  } catch { return bad(`This file is not a valid PNG, JPG or SVG picture.`, `err.${key}Type`); }
+  return { data: out.data, width: out.info.width, height: out.info.height, contentType: kind === 'png' ? 'image/png' : 'image/jpeg', sha: createHash('sha256').update(out.data).digest('hex') };
+}
+
+/** Saves or replaces the logo (see readPicture for what is accepted and stored). */
+export async function saveLogo(db: Db, companyId: string, f: { fileName?: unknown; data?: unknown }): Promise<{ width: number; height: number; contentType: string }> {
+  await requireAdmin(db, companyId);
+  const p = await readPicture(f, 'logo');
   await db.query(`INSERT INTO company_logos (company_id, content_type, width, height, size_bytes, sha256, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6, app_user_id(), now())
     ON CONFLICT (company_id) DO UPDATE SET content_type = $2, width = $3, height = $4, size_bytes = $5, sha256 = $6, updated_by = app_user_id(), updated_at = now()`,
-    [companyId, contentType, out.info.width, out.info.height, out.data.length, sha]);
-  await db.query(`INSERT INTO company_logo_files (company_id, data) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET data = $2`, [companyId, out.data]);
-  return { width: out.info.width, height: out.info.height, contentType };
+    [companyId, p.contentType, p.width, p.height, p.data.length, p.sha]);
+  await db.query(`INSERT INTO company_logo_files (company_id, data) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET data = $2`, [companyId, p.data]);
+  return { width: p.width, height: p.height, contentType: p.contentType };
 }
 export async function removeLogo(db: Db, companyId: string): Promise<void> {
   await requireAdmin(db, companyId);
@@ -80,13 +86,49 @@ export async function getLogo(db: Db, companyId: string): Promise<{ contentType:
   return r ?? null;
 }
 
+// ------------------------------------------------------------------ the company's stamp (db/migrations/0148)
+export const STAMP_SIZES = ['small', 'medium', 'large'] as const;
+export type StampSize = (typeof STAMP_SIZES)[number];
+/** The stamp's details for the settings screen; null when there is none. The bytes are served by getStamp. */
+export async function getStampDetails(db: Db, companyId: string) {
+  return (await db.query(`SELECT content_type AS "contentType", width, height, size_bytes AS size, print_size AS "printSize", updated_at AS "updatedAt", sha256 FROM company_stamps WHERE company_id = $1`, [companyId])).rows[0] ?? null;
+}
+/** Saves or replaces the stamp (the same file checks as the logo). The size is kept when a stamp is replaced. */
+export async function saveStamp(db: Db, companyId: string, f: { fileName?: unknown; data?: unknown }): Promise<{ width: number; height: number; contentType: string }> {
+  await requireAdmin(db, companyId);
+  const p = await readPicture(f, 'stamp');
+  await db.query(`INSERT INTO company_stamps (company_id, content_type, width, height, size_bytes, sha256, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6, app_user_id(), now())
+    ON CONFLICT (company_id) DO UPDATE SET content_type = $2, width = $3, height = $4, size_bytes = $5, sha256 = $6, updated_by = app_user_id(), updated_at = now()`,
+    [companyId, p.contentType, p.width, p.height, p.data.length, p.sha]);
+  await db.query(`INSERT INTO company_stamp_files (company_id, data) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET data = $2`, [companyId, p.data]);
+  return { width: p.width, height: p.height, contentType: p.contentType };
+}
+export async function saveStampSize(db: Db, companyId: string, size: unknown): Promise<void> {
+  await requireAdmin(db, companyId);
+  if (!(STAMP_SIZES as readonly string[]).includes(String(size))) bad('Choose small, medium or large.', 'err.stampPrintSize');
+  const r = await db.query(`UPDATE company_stamps SET print_size = $2, updated_by = app_user_id(), updated_at = now() WHERE company_id = $1`, [companyId, String(size)]);
+  if (!r.rowCount) bad('Upload the stamp first.', 'err.stampFirst');
+}
+/** Removing the stamp also switches it off for every document type, so nothing is left pointing at a stamp that is gone. */
+export async function removeStamp(db: Db, companyId: string): Promise<void> {
+  await requireAdmin(db, companyId);
+  await db.query('UPDATE company_document_settings SET print_stamp = false WHERE company_id = $1 AND print_stamp', [companyId]);
+  await db.query('DELETE FROM company_stamp_files WHERE company_id = $1', [companyId]);
+  await db.query('DELETE FROM company_stamps WHERE company_id = $1', [companyId]);
+}
+/** The stamp's bytes and print size, for a signed-in person of the company (the PDF code runs as the person who asks for the document); null when there is none. */
+export async function getStamp(db: Db, companyId: string): Promise<{ contentType: string; data: Buffer; sha256: string; printSize: StampSize } | null> {
+  const r = (await db.query(`SELECT s.content_type AS "contentType", f.data, s.sha256, s.print_size AS "printSize" FROM company_stamps s JOIN company_stamp_files f ON f.company_id = s.company_id WHERE s.company_id = $1`, [companyId])).rows[0];
+  return r ?? null;
+}
+
 // ------------------------------------------------------------------ defaults per document type
 export interface DocSettingInput { paymentTermsDays?: number | string | null; notesEn?: string | null; notesAr?: string | null; paper?: string;
   defaultAccountId?: string | null; defaultCostCentreId?: string | null; defaultVatCode?: string | null }
 export async function getDocSettings(db: Db, companyId: string) {
-  const rows = (await db.query(`SELECT doc_type AS "docType", payment_terms_days AS "paymentTermsDays", notes_en AS "notesEn", notes_ar AS "notesAr", paper, default_account_id AS "defaultAccountId", default_cost_centre_id AS "defaultCostCentreId", default_vat_code AS "defaultVatCode" FROM company_document_settings WHERE company_id = $1`, [companyId])).rows;
+  const rows = (await db.query(`SELECT doc_type AS "docType", payment_terms_days AS "paymentTermsDays", notes_en AS "notesEn", notes_ar AS "notesAr", paper, default_account_id AS "defaultAccountId", default_cost_centre_id AS "defaultCostCentreId", default_vat_code AS "defaultVatCode", print_stamp AS "printStamp" FROM company_document_settings WHERE company_id = $1`, [companyId])).rows;
   const co = (await db.query('SELECT payment_terms_days AS terms FROM companies WHERE id = $1', [companyId])).rows[0];
-  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', defaultAccountId: null as string | null, defaultCostCentreId: null as string | null, defaultVatCode: null as string | null, ...(rows.find((r) => r.docType === t) ?? {}) })) };
+  return { companyTerms: co?.terms ?? 30, types: R.DOC_TYPES.map((t) => ({ docType: t, papers: R.papersFor(t), paymentTermsDays: null as number | null, notesEn: null as string | null, notesAr: null as string | null, paper: 'a4', defaultAccountId: null as string | null, defaultCostCentreId: null as string | null, defaultVatCode: null as string | null, printStamp: false, ...(rows.find((r) => r.docType === t) ?? {}) })) };
 }
 export async function saveDocSetting(db: Db, companyId: string, docType: string, x: DocSettingInput): Promise<void> {
   await requireAdmin(db, companyId);
@@ -107,6 +149,16 @@ export async function saveDocSetting(db: Db, companyId: string, docType: string,
   await db.query(`INSERT INTO company_document_settings (company_id, doc_type, payment_terms_days, notes_en, notes_ar, paper, default_account_id, default_cost_centre_id, default_vat_code, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now())
     ON CONFLICT (company_id, doc_type) DO UPDATE SET payment_terms_days = $3, notes_en = $4, notes_ar = $5, paper = $6, default_account_id = $7, default_cost_centre_id = $8, default_vat_code = $9, updated_at = now()`,
     [companyId, t, days, txt(x.notesEn, 2000), txt(x.notesAr, 2000), paper, account, cc, vat]);
+}
+
+/** Switches the stamp on or off for one document type. Only this one column is written, so the notes, terms and paper of the type stay as they are. */
+export async function saveDocStamp(db: Db, companyId: string, docType: string, on: unknown): Promise<void> {
+  await requireAdmin(db, companyId);
+  if (!R.isDocType(docType)) bad('Choose a document type.', 'err.docType');
+  if (typeof on !== 'boolean') bad('Choose on or off.', 'err.invalid');
+  if (on && !(await getStampDetails(db, companyId))) bad('Upload the stamp first.', 'err.stampFirst');
+  await db.query(`INSERT INTO company_document_settings (company_id, doc_type, print_stamp, updated_at) VALUES ($1, $2, $3, now())
+    ON CONFLICT (company_id, doc_type) DO UPDATE SET print_stamp = $3, updated_at = now()`, [companyId, docType, on]);
 }
 
 // ------------------------------------------------------------------ the company's own bank details
@@ -131,7 +183,7 @@ export async function saveBank(db: Db, companyId: string, x: BankInput): Promise
 /** Everything the settings screen shows, in one answer. */
 export async function getAll(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');   // not a company of this person
-  return { branding: await getBranding(db, companyId), documents: await getDocSettings(db, companyId), bank: await getBank(db, companyId), menu: await getMenu(db, companyId),
+  return { branding: await getBranding(db, companyId), stamp: await getStampDetails(db, companyId), documents: await getDocSettings(db, companyId), bank: await getBank(db, companyId), menu: await getMenu(db, companyId),
     canEdit: (await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok === true };
 }
 

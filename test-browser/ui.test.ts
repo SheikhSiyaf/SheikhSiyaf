@@ -2502,6 +2502,8 @@ describe('Settings: the company logo', () => {
     await db.query(`UPDATE client_roles SET can_manage_users = true WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
     await db.query('DELETE FROM company_logo_files WHERE company_id = $1', [solo.company]);
     await db.query('DELETE FROM company_logos WHERE company_id = $1', [solo.company]);
+    await db.query('DELETE FROM company_stamp_files WHERE company_id = $1', [solo.company]);
+    await db.query('DELETE FROM company_stamps WHERE company_id = $1', [solo.company]);
     viewerEmail = (await db.query(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.company_id = $1 AND u.kind = 'client' AND m.role = 'client_viewer' AND u.status = 'active' LIMIT 1`, [company])).rows[0]?.email;
   });
 
@@ -2530,6 +2532,44 @@ describe('Settings: the company logo', () => {
     await p.locator('#cs-logo-none').waitFor({ timeout: 15000 });
     expect((await db.query(`SELECT count(*)::int AS n FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0].n).toBe(0);
     expect((await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'company_logos'`, [solo.company])).rows[0].n).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the administrator uploads a stamp, chooses its size and the documents it prints on, then removes it and every switch goes off', async () => {
+    const sharp = (await import('sharp')).default;
+    const stampPng = await sharp({ create: { width: 500, height: 400, channels: 4, background: { r: 30, g: 60, b: 200, alpha: 0.8 } } }).png().toBuffer();
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-stamp').waitFor({ timeout: 15000 });
+    expect(await p.locator('#cs-stamp-none').count()).toBe(1);                                  // no stamp yet
+    expect(await p.locator('#cs-stamp-on-tax_invoice').isDisabled()).toBe(true);                // nothing to switch on until a stamp is uploaded
+    await p.locator('#cs-stamp-file').setInputFiles({ name: 'stamp.png', mimeType: 'image/png', buffer: stampPng });
+    await p.locator('#cs-stamp-img').waitFor({ timeout: 15000 });
+    expect(await p.locator('#cs-stamp').innerText()).toContain('500 × 400');
+    expect((await db.query(`SELECT content_type, width, height, print_size FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0]).toEqual({ content_type: 'image/png', width: 500, height: 400, print_size: 'medium' });
+    // the size and the document types
+    await p.locator('#cs-stamp-size').selectOption('large');
+    await expect.poll(async () => (await db.query(`SELECT print_size FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0]?.print_size, { timeout: 15000 }).toBe('large');
+    // the boxes show the saved state, so they tick once the save has come back (not at the instant of the click)
+    for (const type of ['tax_invoice', 'quotation']) {
+      await p.locator(`#cs-stamp-on-${type}`).click();
+      await expect.poll(() => p.locator(`#cs-stamp-on-${type}`).isChecked(), { timeout: 15000 }).toBe(true);
+    }
+    await expect.poll(async () => (await db.query(`SELECT doc_type FROM company_document_settings WHERE company_id = $1 AND print_stamp ORDER BY doc_type`, [solo.company])).rows.map((r: { doc_type: string }) => r.doc_type), { timeout: 15000 }).toEqual(['quotation', 'tax_invoice']);
+    // the picture is served to this company's own signed-in people
+    const served = await p.evaluate(async (id) => { const r = await fetch(`/api/companies/${id}/stamp`); return [r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')]; }, solo.company);
+    expect(served).toEqual([200, 'image/png', 'nosniff']);
+    // a file that is not a picture is refused with a plain message and nothing changes
+    await p.locator('#cs-stamp-file').setInputFiles({ name: 'stamp.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await p.locator('#cs-stamp [role=alert]').waitFor({ timeout: 10000 });
+    expect((await db.query(`SELECT width FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0].width).toBe(500);
+    await p.locator('#cs-stamp').screenshot({ path: '/tmp/claude-0/stamp-card.png' });
+    // removing the stamp switches it off everywhere
+    await p.locator('#cs-stamp-remove').click();
+    await p.locator('#cs-stamp-none').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM company_stamps WHERE company_id = $1`, [solo.company])).rows[0].n).toBe(0);
+    expect((await db.query(`SELECT count(*)::int AS n FROM company_document_settings WHERE company_id = $1 AND print_stamp`, [solo.company])).rows[0].n).toBe(0);
+    expect((await db.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'company_stamps'`, [solo.company])).rows[0].n).toBeGreaterThanOrEqual(3);
   });
 
   it('the accent colour must carry white text, and the settings read right to left in Arabic and fit a phone', async () => {

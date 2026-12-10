@@ -1,7 +1,7 @@
 // PDF phase D: the payment receipt (or payment voucher) and the statement of account, on the phase B engine, English and Arabic on one page.
 // Pure functions of their input; src/books/documentPdf.ts gathers the data.
 import { PdfDoc } from './engine.js';
-import { banner, cardRow, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, tint, topStrip, totalBar, GREY as G2, RULE as R2, type PartyBox } from './design.js';
+import { banner, cardRow, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, stampBlock, tint, topStrip, totalBar, GREY as G2, RULE as R2, type PartyBox, type StampImage } from './design.js';
 import { amountInWords } from './words.js';
 import { money, clean } from './taxDocument.js';
 import { toCents } from '../einvoice/invoiceData.js';
@@ -23,7 +23,7 @@ export const AL = {
   methods: { bank_transfer: ['Bank transfer', 'تحويل بنكي'], cash: ['Cash', 'نقداً'], card: ['Card', 'بطاقة'], cheque: ['Cheque', 'شيك'], other: ['Other', 'أخرى'] } as Record<string, Pair>,
 };
 
-interface Brand { sellerName: string; sellerNameAr: string | null; vatNumber: string | null; accent: string; logo: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null; showMadeWith: boolean; notesEn: string | null; notesAr: string | null }
+interface Brand { sellerName: string; sellerNameAr: string | null; vatNumber: string | null; accent: string; logo: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null; showMadeWith: boolean; notesEn: string | null; notesAr: string | null; stamp?: StampImage | null }
 
 export interface ReceiptInput extends Brand {
   number: string; date: string; direction: 'received' | 'made'; isRefund: boolean; voided: boolean;
@@ -79,6 +79,7 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
   }
   cardRow(doc, [{ title: ['Notes and terms', 'الملاحظات والشروط'], en: i.notesEn ?? 'This receipt confirms payment only. Tax invoices, credit notes and debit notes are issued as separate documents.', ar: i.notesAr ?? 'يؤكد هذا السند استلام الدفعة فقط. تصدر الفواتير الضريبية وإشعارات الدائن والمدين كمستندات منفصلة.' }], i.accent);
   signatureBoxes(doc, customerSide ? [['Received by (signature and stamp)', 'المستلم (التوقيع والختم)'], ['Paid by (name and signature)', 'الدافع (الاسم والتوقيع)']] : [['Paid by (signature and stamp)', 'الدافع (التوقيع والختم)'], ['Received by (name and signature)', 'المستلم (الاسم والتوقيع)']], i.accent);
+  if (i.stamp) await stampBlock(doc, i.stamp);
   footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${AL.vat[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
   if (i.voided) doc.eachPage((page) => {
     doc.rect(X + W - 150, 128, 150, 30, { stroke: RED, lineWidth: 2 }, page);
@@ -158,6 +159,7 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
     doc.y = y + 56;
   }
   cardRow(doc, [{ title: ['Notes and terms', 'الملاحظات والشروط'], en: i.notesEn, ar: i.notesAr }], i.accent);
+  if (i.stamp) await stampBlock(doc, i.stamp);
   footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${AL.vat[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
   return doc.save();
 }

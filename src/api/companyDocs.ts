@@ -23,6 +23,17 @@ export function registerCompanyDocsRoutes(app: FastifyInstance, { as }: Ctx) {
   // the logo: a PNG or JPG sent as base64 (up to 2 MB), kept privately and shown only to the company's own signed-in people
   app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/companies/:id/logo', { bodyLimit: 3.5 * 1024 * 1024 }, async (req) => as(req, (db) => D.saveLogo(db, id(req), req.body ?? {})));
   app.post<{ Params: P }>('/api/companies/:id/logo/remove', async (req) => as(req, async (db) => { await D.removeLogo(db, id(req)); return ok; }));
+  // the company's stamp (0148): the same checks as the logo; the switch per document type and the print size are separate calls
+  app.post<{ Params: P; Body: { fileName?: string; data?: string } }>('/api/companies/:id/stamp', { bodyLimit: 3.5 * 1024 * 1024 }, async (req) => as(req, (db) => D.saveStamp(db, id(req), req.body ?? {})));
+  app.post<{ Params: P }>('/api/companies/:id/stamp/remove', async (req) => as(req, async (db) => { await D.removeStamp(db, id(req)); return ok; }));
+  app.post<{ Params: P; Body: { size?: unknown } }>('/api/companies/:id/stamp/size', async (req) => as(req, async (db) => { await D.saveStampSize(db, id(req), req.body?.size); return ok; }));
+  app.post<{ Params: P & { type: string }; Body: { on?: unknown } }>('/api/companies/:id/document-settings/:type/stamp', async (req) => as(req, async (db) => { await D.saveDocStamp(db, id(req), String(req.params.type), req.body?.on); return ok; }));
+  app.get<{ Params: P }>('/api/companies/:id/stamp', async (req, reply) => {
+    const l = await as(req, (db) => D.getStamp(db, id(req)));
+    if (!l) throw new HttpError(404, 'Not found.', 'err.notFound');
+    return reply.header('content-type', l.contentType).header('x-content-type-options', 'nosniff').header('cache-control', 'private, max-age=0, must-revalidate').header('etag', `"${l.sha256}"`)
+      .header('content-security-policy', "default-src 'none'; sandbox").send(l.data);
+  });
   app.get<{ Params: P }>('/api/companies/:id/logo', async (req, reply) => {
     const l = await as(req, (db) => D.getLogo(db, id(req)));
     if (!l) throw new HttpError(404, 'Not found.', 'err.notFound');

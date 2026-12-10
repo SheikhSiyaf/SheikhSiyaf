@@ -4,6 +4,7 @@ import { PdfDoc } from './engine.js';
 import { banner, cardRow, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, stampBlock, tint, topStrip, totalBar, GREY as G2, RULE as R2, type PartyBox, type StampImage } from './design.js';
 import { amountInWords } from './words.js';
 import { money, clean } from './taxDocument.js';
+import { withTaxName } from './taxName.js';
 import { toCents } from '../einvoice/invoiceData.js';
 
 const GREY = G2, RULE = R2, RED = '#b42318';
@@ -23,7 +24,7 @@ export const AL = {
   methods: { bank_transfer: ['Bank transfer', 'تحويل بنكي'], cash: ['Cash', 'نقداً'], card: ['Card', 'بطاقة'], cheque: ['Cheque', 'شيك'], other: ['Other', 'أخرى'] } as Record<string, Pair>,
 };
 
-interface Brand { sellerName: string; sellerNameAr: string | null; vatNumber: string | null; accent: string; logo: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null; showMadeWith: boolean; notesEn: string | null; notesAr: string | null; stamp?: StampImage | null }
+interface Brand { taxName?: string; sellerName: string; sellerNameAr: string | null; vatNumber: string | null; accent: string; logo: { bytes: Uint8Array; kind: 'png' | 'jpg' } | null; showMadeWith: boolean; notesEn: string | null; notesAr: string | null; stamp?: StampImage | null }
 
 export interface ReceiptInput extends Brand {
   number: string; date: string; direction: 'received' | 'made'; isRefund: boolean; voided: boolean;
@@ -47,8 +48,8 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
   facts.push({ label: ['Currency', 'العملة'], value: i.currency });
   if (i.accountName) facts.push({ label: AL.account, value: i.accountName });
   factsGrid(doc, facts);
-  const ours: PartyBox = { title: customerSide ? ['Received by', 'المستلم'] : ['Paid by', 'الدافع'], name: i.sellerName, nameAr: i.sellerNameAr, address: null, ids: i.vatNumber ? [{ label: AL.vat, value: i.vatNumber }] : [] };
-  const theirs: PartyBox = { title: customerSide ? AL.receivedFrom : AL.paidTo, name: i.party.name, nameAr: i.party.nameAr, address: null, ids: i.party.vatNumber ? [{ label: AL.vat, value: i.party.vatNumber }] : [] };
+  const ours: PartyBox = { title: customerSide ? ['Received by', 'المستلم'] : ['Paid by', 'الدافع'], name: i.sellerName, nameAr: i.sellerNameAr, address: null, ids: i.vatNumber ? [{ label: withTaxName(AL.vat, i.taxName), value: i.vatNumber }] : [] };
+  const theirs: PartyBox = { title: customerSide ? AL.receivedFrom : AL.paidTo, name: i.party.name, nameAr: i.party.nameAr, address: null, ids: i.party.vatNumber ? [{ label: withTaxName(AL.vat, i.taxName), value: i.party.vatNumber }] : [] };
   partyRow(doc, ours, theirs, i.accent);
   // the amount, with the words beside it
   doc.ensure(70);
@@ -80,7 +81,7 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
   cardRow(doc, [{ title: ['Notes and terms', 'الملاحظات والشروط'], en: i.notesEn ?? 'This receipt confirms payment only. Tax invoices, credit notes and debit notes are issued as separate documents.', ar: i.notesAr ?? 'يؤكد هذا السند استلام الدفعة فقط. تصدر الفواتير الضريبية وإشعارات الدائن والمدين كمستندات منفصلة.' }], i.accent);
   signatureBoxes(doc, customerSide ? [['Received by (signature and stamp)', 'المستلم (التوقيع والختم)'], ['Paid by (name and signature)', 'الدافع (الاسم والتوقيع)']] : [['Paid by (signature and stamp)', 'الدافع (التوقيع والختم)'], ['Received by (name and signature)', 'المستلم (الاسم والتوقيع)']], i.accent);
   if (i.stamp) await stampBlock(doc, i.stamp);
-  footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${AL.vat[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
+  footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${withTaxName(AL.vat, i.taxName)[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
   if (i.voided) doc.eachPage((page) => {
     doc.rect(X + W - 150, 128, 150, 30, { stroke: RED, lineWidth: 2 }, page);
     doc.line(`${AL.voided[0]} · ${AL.voided[1]}`, { x: X + W - 150, y: 135, w: 150, size: 11, weight: 700, color: RED, align: 'center' }, page);
@@ -115,8 +116,8 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
   await header(doc, { nameEn: i.sellerName, nameAr: i.sellerNameAr, logo: i.logo, accent: i.accent });
   banner(doc, { accent: i.accent, title: AL.statement, sub: [`${i.from} to ${i.to}`, 'كشف بحركة الحساب خلال الفترة'] });
   factsGrid(doc, [{ label: ['Statement date', 'تاريخ الكشف'], value: i.printedOn }, { label: AL.period, value: `${i.from} to ${i.to}` }, { label: ['Currency', 'العملة'], value: i.currency }]);
-  const ours: PartyBox = { title: ['From', 'من'], name: i.sellerName, nameAr: i.sellerNameAr, address: null, ids: i.vatNumber ? [{ label: AL.vat, value: i.vatNumber }] : [] };
-  const theirs: PartyBox = { title: sup ? ['Supplier', 'المورد'] : AL.customer, name: i.customer.name, nameAr: i.customer.nameAr, address: null, ids: i.customer.vatNumber ? [{ label: AL.vat, value: i.customer.vatNumber }] : [] };
+  const ours: PartyBox = { title: ['From', 'من'], name: i.sellerName, nameAr: i.sellerNameAr, address: null, ids: i.vatNumber ? [{ label: withTaxName(AL.vat, i.taxName), value: i.vatNumber }] : [] };
+  const theirs: PartyBox = { title: sup ? ['Supplier', 'المورد'] : AL.customer, name: i.customer.name, nameAr: i.customer.nameAr, address: null, ids: i.customer.vatNumber ? [{ label: withTaxName(AL.vat, i.taxName), value: i.customer.vatNumber }] : [] };
   partyRow(doc, ours, theirs, i.accent);
   const closeLab: Pair = sup ? ['Balance we owe', 'الرصيد المستحق للمورد'] : ['Closing balance', 'الرصيد الختامي'];
   const openLab: Pair = sup ? ['Open bills', 'فواتير الشراء المفتوحة'] : AL.openInv;
@@ -160,6 +161,6 @@ export async function renderStatement(i: StatementInput): Promise<Uint8Array> {
   }
   cardRow(doc, [{ title: ['Notes and terms', 'الملاحظات والشروط'], en: i.notesEn, ar: i.notesAr }], i.accent);
   if (i.stamp) await stampBlock(doc, i.stamp);
-  footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${AL.vat[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
+  footer(doc, { left: `${i.sellerName}${i.vatNumber ? ` · ${withTaxName(AL.vat, i.taxName)[0]} ${i.vatNumber}` : ''}`, madeWith: i.showMadeWith ? AL.madeWith : null });
   return doc.save();
 }

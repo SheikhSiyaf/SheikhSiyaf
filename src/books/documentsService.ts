@@ -1,6 +1,8 @@
 // Sales and purchases: database operations. Every function runs inside withUser(), so row-level
 // security and the database rules (db/migrations/0005) apply on top of the checks made here.
 import { suggestArabicName } from './arabicName.js';
+import { isCountry } from './countries.js';
+import { isCurrency as isConvertible } from './fx.js';
 import { suggestArabicText } from './arabicText.js';
 import { randomUUID } from 'node:crypto';
 import { afterIssue } from './einvoiceService.js';
@@ -9,6 +11,7 @@ import { postEntry, reverseEntry } from '../ledger/ledger.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { earnIfPaid, reverseIfUnpaid } from './commissionService.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
@@ -26,14 +29,14 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
  * in the company's local time, at the moment it is issued. What the stored draft holds is only the day it was last saved,
  * so screens and previews show today's date (and the due date moved the same way) instead of that old day.
  */
-function shownDates<T extends { type: string; status: string; issueDate: string; dueDate: string | null }>(r: T, country: string): T {
+function shownDates<T extends { type: string; status: string; issueDate: string; dueDate: string | null }>(r: T, country: string, timezone?: string | null): T {
   if (r.status !== 'draft' || !isZatcaType(r.type) || historicalDatesAllowed()) return r;
-  const day = localNow(country).date;
+  const day = localNow(country, new Date(), timezone).date;
   return r.issueDate === day ? r : { ...r, issueDate: day, dueDate: shiftDue(r.dueDate, r.issueDate, day) };
 }
 async function companyInfo(db: Db, companyId: string) {
   const { rows } = await db.query(
-    `SELECT id, currency, country, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
+    `SELECT id, currency, country, timezone, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
      FROM companies WHERE id = $1`, [companyId]);
   return rows[0] ?? notFound();
 }
@@ -65,6 +68,8 @@ export interface ContactInput {
   isCustomer?: boolean; isSupplier?: boolean; isEmployee?: boolean; employeeNo?: string; jobTitle?: string; defaultCostCentreId?: string | null;
   name?: string; nameAr?: string; vatNumber?: string; crNumber?: string;
   email?: string; phone?: string; address?: string; city?: string; country?: string; paymentTermsDays?: string | number | null;
+  /** The currency new documents to this customer or supplier start in (one the software can convert). Empty: the company's own currency. */
+  currency?: string;
   /** Saudi national address (needed on standard e-invoices): 4-digit building number, district, 5-digit postal code. */
   buildingNumber?: string; district?: string; postalCode?: string;
   status?: 'active' | 'archived';
@@ -72,7 +77,7 @@ export interface ContactInput {
 const CONTACT_COLS = `c.id, c.is_customer AS "isCustomer", c.is_supplier AS "isSupplier", c.name, c.name_ar AS "nameAr",
   c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.email, c.phone, c.address, c.city, c.country,
   c.payment_terms_days AS "paymentTermsDays", c.status, c.is_employee AS "isEmployee", c.employee_no AS "employeeNo",
-  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode"`;
+  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode", c.currency`;
 
 function contactValues(c: ContactInput) {
   const t = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -84,34 +89,42 @@ function contactValues(c: ContactInput) {
   const terms = c.paymentTermsDays === null || c.paymentTermsDays === undefined || c.paymentTermsDays === '' ? null : Number(c.paymentTermsDays);
   if (terms !== null && (!Number.isInteger(terms) || terms < 0 || terms > 365)) bad('Payment terms are 0 to 365 days.', 'err.terms');
   const country = t(c.country)?.toUpperCase() ?? null;
+  if (country && !isCountry(country)) bad('Choose the country.', 'err.country');
+  const currency = t(c.currency)?.toUpperCase() ?? null;
+  if (currency && !isConvertible(currency)) bad('Choose a currency the software can convert.', 'err.contactCurrency');
   const building = t(c.buildingNumber), postal = t(c.postalCode);
   if (building && !/^\d{4}$/.test(building)) bad('The building number has 4 digits.', 'err.buildingNumber');
   if (postal && !/^\d{5}$/.test(postal)) bad('The postal code has 5 digits.', 'err.postalCode');
   return [Boolean(c.isCustomer), Boolean(c.isSupplier), t(c.name), t(c.nameAr) ?? (t(c.name) ? suggestArabicName(t(c.name)!) || null : null), t(c.vatNumber)?.replace(/\s/g, '') ?? null, t(c.crNumber),
     email, t(c.phone), t(c.address), t(c.city), country, terms, c.status === 'archived' ? 'archived' : 'active',
     Boolean(c.isEmployee), c.isEmployee ? t(c.employeeNo) : null, c.isEmployee ? t(c.jobTitle) : null, c.isEmployee ? c.defaultCostCentreId || null : null,
-    building, t(c.district), postal];
+    building, t(c.district), postal, currency];
 }
 
 export async function saveContact(db: Db, companyId: string, c: ContactInput, id?: string): Promise<string> {
   const v = contactValues(c);
+  // The company's own currency is the default already: only another currency is kept.
+  if (v[20] && v[20] === (await db.query('SELECT currency FROM companies WHERE id = $1', [companyId])).rows[0]?.currency) v[20] = null;
   if (id) {
     const { rowCount } = await db.query(
       `UPDATE contacts SET is_customer=$2, is_supplier=$3, name=$4, name_ar=$5, vat_number=$6, cr_number=$7, email=$8, phone=$9,
          address=$10, city=$11, country=$12, payment_terms_days=$13, status=$14, is_employee=$15, employee_no=$16, job_title=$17,
-         default_cost_centre_id=$18, building_number=$19, district=$20, postal_code=$21 WHERE id = $1 AND company_id = $22`, [id, ...v, companyId]);
+         default_cost_centre_id=$18, building_number=$19, district=$20, postal_code=$21, currency=$22 WHERE id = $1 AND company_id = $23`, [id, ...v, companyId]);
     if (!rowCount) notFound();
     return id;
   }
   const { rows } = await db.query(
     `INSERT INTO contacts (company_id, is_customer, is_supplier, name, name_ar, vat_number, cr_number, email, phone, address, city, country,
-       payment_terms_days, status, is_employee, employee_no, job_title, default_cost_centre_id, building_number, district, postal_code)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, [companyId, ...v]);
+       payment_terms_days, status, is_employee, employee_no, job_title, default_cost_centre_id, building_number, district, postal_code, currency)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`, [companyId, ...v]);
   return rows[0].id;
 }
 
 /** role 'payee' = anyone money can be paid to: suppliers and employees. */
-export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '') {
+/** `country` (two letters) lists only the customers or suppliers in that country. */
+export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '', country?: string) {
+  const only = country ? country.trim().toUpperCase() : '';
+  if (only && !isCountry(only)) bad('Choose the country.', 'err.country');
   const flag = { customer: 'c.is_customer', supplier: 'c.is_supplier', employee: 'c.is_employee', payee: '(c.is_supplier OR c.is_employee)' }[role];
   const types = { customer: `('invoice')`, supplier: `('bill')`, employee: `('claim')`, payee: `('bill', 'claim')` }[role];
   const { rows } = await db.query(
@@ -124,7 +137,8 @@ export async function listContacts(db: Db, companyId: string, role: 'customer' |
      FROM contacts c
      WHERE c.company_id = $1 AND ${flag}
        AND ($2 = '' OR c.name ILIKE '%' || $2 || '%' OR coalesce(c.name_ar, '') ILIKE '%' || $2 || '%' OR coalesce(c.vat_number, '') LIKE $2 || '%')
-     ORDER BY c.status, c.name`, [companyId, q.trim()]);
+       AND ($3 = '' OR c.country = $3)
+     ORDER BY c.status, c.name`, [companyId, q.trim(), only]);
   return rows;
 }
 
@@ -193,7 +207,7 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   if (!d.contactId && !isExpense) bad('Choose the customer or supplier.', 'err.contact');
   // A tax document's issue date is the system's, set when it is issued (src/books/dateRules.ts): what is typed is ignored, and the future is refused.
   const zatca = isZatcaType(type) && !historicalDatesAllowed();
-  const today = localNow(company.country).date;
+  const today = localNow(company.country, new Date(), company.timezone).date;
   if (zatca) {
     if (d.issueDate && DATE.test(d.issueDate) && d.issueDate > today) bad('The issue date is set by the system when the document is issued. It cannot be in the future.', 'err.futureDate');
     // The same days of credit are kept when the typed date moves to today.
@@ -354,7 +368,7 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
   const company = await companyInfo(db, d.company_id);
   // The system sets the issue date of a tax document at this moment (the time is stamped by the database); the due date keeps its days of credit.
   if (isZatcaType(d.type) && !d.is_opening && !historicalDatesAllowed()) {
-    const today = localNow(company.country).date;
+    const today = localNow(company.country, new Date(), company.timezone).date;
     if (d.issue_day !== today) {
       const dueNow = (await db.query('SELECT due_date::text AS due FROM documents WHERE id = $1', [id])).rows[0].due as string | null;
       const due = shiftDue(dueNow, d.issue_day, today);
@@ -468,8 +482,9 @@ export async function listDocuments(db: Db, companyId: string, type: DocType, f:
     [companyId, type, (f.q ?? '').trim(), f.contactId || null]);
   const t = today();
   // A company the person cannot see has no rows and no country: the list is simply empty (no 'not found').
-  const country = ((await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country as string | undefined) ?? 'SA';
-  return rows.map((r) => ({ ...shownDates(r, country), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
+  const co = (await db.query('SELECT country, timezone FROM companies WHERE id = $1', [companyId])).rows[0] as { country: string; timezone: string } | undefined;
+  const country = co?.country ?? 'SA';
+  return rows.map((r) => ({ ...shownDates(r, country, co?.timezone), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
     || (f.status === 'unpaid' && ['unpaid', 'partly_paid', 'overdue'].includes(r.state)));
 }
 
@@ -505,7 +520,7 @@ export async function getDocument(db: Db, id: string) {
      FROM documents d WHERE (d.original_id = $1 OR d.id = $2) AND d.id <> $1 ORDER BY d.created_at`, [id, d.originalId]);
   const contact = d.contactId ? await getContact(db, d.contactId) : null;
   const seller = await db.query(
-    `SELECT c.name, c.name_ar AS "nameAr", c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.address, c.city, c.country, c.currency,
+    `SELECT c.name, c.name_ar AS "nameAr", c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.address, c.city, c.country, c.timezone, c.currency,
             c.phone, c.email, b.bank_name AS "bankName", b.iban, (SELECT o.number FROM documents o WHERE o.id = $2) AS "originalNumber"
      FROM companies c LEFT JOIN LATERAL (SELECT bank_name, iban FROM bank_accounts WHERE company_id = c.id AND kind = 'bank' AND status = 'active' AND iban IS NOT NULL
                                          ORDER BY created_at LIMIT 1) b ON true
@@ -516,10 +531,10 @@ export async function getDocument(db: Db, id: string) {
     FROM advance_deductions x JOIN documents a ON a.id = x.advance_id WHERE x.document_id = $1 ORDER BY a.issue_date, a.number`, [id])).rows;
   // The date rules (src/books/dateRules.ts): who sets the issue date, today in the company's time, and the late-issue reminder for a draft.
   const sellerRow = seller.rows[0];
-  const now = localNow(sellerRow?.country ?? 'SA');
+  const now = localNow(sellerRow?.country ?? 'SA', new Date(), sellerRow?.timezone);
   const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
-  return { ...shownDates(d, sellerRow?.country ?? 'SA'), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims
@@ -657,6 +672,8 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
     await db.query('INSERT INTO payment_allocations (payment_id, document_id, amount, fx_amount) VALUES ($1, $2, $3, $4)',
       [id, a.documentId, fromMinor(mine === undefined ? a.amount : mine), currency ? fromMinor(a.amount) : null]);
   }
+  // A commission set on an invoice (internal, db/migrations/0154) is earned by the payment that completes it.
+  if (direction === 'received' && !refund) for (const a of allocs) await earnIfPaid(db, a.documentId, p.date!);
   return id;
 }
 
@@ -667,6 +684,8 @@ export async function voidPayment(db: Db, id: string, date: string): Promise<voi
   if (p.voided_at) bad('This payment has already been voided.', 'err.alreadyVoided');
   const rev = await reverseEntry(db, p.journal_entry_id, date, 'Void payment');
   await db.query('UPDATE payments SET voided_at = now(), void_entry_id = $2 WHERE id = $1', [id, rev]);
+  // An earned commission nobody has been paid yet goes back to waiting when this leaves its invoice unpaid.
+  for (const r of (await db.query('SELECT DISTINCT document_id FROM payment_allocations WHERE payment_id = $1', [id])).rows) await reverseIfUnpaid(db, r.document_id, date);
 }
 
 const PAY_COLS = `p.id, p.direction, p.number, p.contact_id AS "contactId", c.name AS "contactName", p.payment_date::text AS date,

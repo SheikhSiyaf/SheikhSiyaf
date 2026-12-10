@@ -1216,3 +1216,46 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New table `logistics_vehicle_costs` (company_id, vehicle, optional job, kind, date, the expense document, odometer, litres; RLS by company, audit, insert only) | The link between a vehicle and the expense that posted its cost. The money lives only in the expense and its journal entry |
 | Triggers `logistics_cost_document` and `logistics_cost_final` | The document must be an expense of the same company; a recorded cost cannot be changed or deleted (cancel it by voiding the expense) |
 | No posted entry is edited; no VAT or ZATCA logic changes | A cost is a normal expense posted with `issueDocument`, with the vehicle's cost centre on its line |
+
+## 0151 Multi-country, step M1 (2026-12-10)
+
+| Change | Why |
+|---|---|
+| `companies_country_check` is now any two capital letters (was `country = 'SA'`) | The owner reversed the Saudi-only rule of 0110 on 2026-12-10: a company can be in any country. The country list the app offers is in `src/books/countries.ts` |
+| `currency_matches_country` is now: three capital letters, and a Saudi company must still be in SAR | A company outside Saudi Arabia keeps its books in its own currency, chosen once at registration |
+| New column `companies.timezone` (text, default `Asia/Riyadh`) | The date stamped on a tax document is the company's own local date; every existing company keeps Riyadh time |
+| Unchanged: `sa_cr_format`, `sa_vat_format`, `signup_requests_country_check`, `einvoices_scheme_check` | A Saudi company keeps the Saudi CR and VAT formats; self sign-up stays Saudi only; e-invoicing stays ZATCA only, so a company outside Saudi Arabia has no e-invoices |
+| No posted entry is edited; no ledger, VAT or ZATCA logic changes | Saudi-only pages (payroll, loans, end of service, Saudization, e-invoicing) are hidden and refused for other countries in code, the Saudi calendar deadlines are left out, and nothing is deleted |
+
+## 0152 Multi-country, step M2: the company's tax name
+
+| Change | Why |
+|---|---|
+| New column `companies.tax_name` (text, default `VAT`, 1 to 30 characters) | A company outside Saudi Arabia calls its sales tax VAT, GST, sales tax or whatever its country uses; the name is a label on screens and documents, never a rate or a rule |
+| No ledger, VAT or report logic changes; no posted entry is edited | The plain tax summary reads the same issued-document figures as the Saudi VAT return worksheet. Every existing company stays `VAT`; a Saudi company is always `VAT` (checked in code) |
+
+## 0153 Multi-country, step M3: a default currency for a customer or supplier
+
+| Change | Why |
+|---|---|
+| New column `contacts.currency` (`char(3)`, optional, three capital letters) | A customer or supplier abroad can have a default currency; a new document to them starts in it. It only pre-fills the document: nothing is converted or posted by the column, and every existing contact stays empty |
+| No ledger, VAT or report logic changes; no posted entry is edited | The country of a contact is now checked against the real country list when it is saved (the column was already two letters); only a Saudi tax number is still format-checked, and the Excel import follows the same country list |
+
+### Multi-country M4 (2026-12-10): no database change
+
+People and pay outside Saudi Arabia (Saudi-only HR features refused for a non-Saudi company, simple leave in days) is a rule change in the code only. No migration, no ledger, VAT or report logic change, and no posted entry is edited.
+
+### Multi-country M5 (2026-12-10): no database change
+
+The printed and on-screen tax name (companies.tax_name from migration 0152) is read where documents and screens are drawn. No migration, no ledger, VAT or report logic change, and no posted entry is edited.
+
+### Commissions on invoices (2026-12-10, migration 0154)
+
+| Change | Why |
+|---|---|
+| Accounts 2260 Commissions payable (liability) and 5230 Commission expense (expense), added to every company by `add_commission_accounts(company)` and to the chart template | An earned commission is a cost and a debt to the person until it is paid. |
+| New table `document_commissions` (one per sales invoice: person, percentage or fixed amount, note, status pending / earned / paid / cancelled, the amount fixed when earned, the earning and payment entries) with row-level security (read for the company, write for the posting roles) and an audit trigger | A private agreement with a member of staff or an outside agent. It is read by no document, PDF, ZATCA or customer-link code. |
+| Trigger `before_commission`: only a sales invoice of the same company, only a member of staff or a supplier of that company as the person, set on a draft only; after that only the status moves forward (pending to earned or cancelled, earned to paid, or earned back to pending when the payment that earned it is voided); an earned amount never changes | Posted work is never edited. |
+| Trigger `before_commission_delete`: an earned or paid commission cannot be deleted | It is part of the books. |
+
+Earning, paying and taking back (a customer payment voided before the person was paid) are ordinary journal entries (the last is a reversal). No existing table, posted entry, VAT or ZATCA logic changed.

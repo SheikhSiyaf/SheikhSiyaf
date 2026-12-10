@@ -4,7 +4,7 @@ import { Checklists } from '../hrm/Checklists.tsx';
 import { StaffOverview } from '../hrm/StaffCosts.tsx';
 import { Saudization } from '../hrm/Saudization.tsx';
 import { SentClaims } from '../expenses/SentClaims.tsx';
-import { BalanceSheet, CashFlow, OwnerSummary, VatReturnSheet } from './Statements.tsx';
+import { BalanceSheet, CashFlow, OwnerSummary, TaxSummary, VatReturnSheet } from './Statements.tsx';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
@@ -61,6 +61,7 @@ import { MpReports } from '../manpower/ManpowerDemoPages.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
 import { Budgets, RecurringInvoices, Reminders, Statements } from '../sales/Tools.tsx';
+import { Commissions } from '../sales/Commission.tsx';
 import { Bell } from './Notifications.tsx';
 import { ChecklistButton } from './Checklist.tsx';
 import { Counter } from '../inventory/Counter.tsx';
@@ -78,9 +79,12 @@ function CompanyBadge({ books, name }: { books: CompanyBooks; name: string }) {
 }
 
 export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyId: string; path: string; onSignOut: () => void }) {
-  const { t } = useI18n();
+  const { t, setTaxName } = useI18n();
   const local = useLocalName();
   const books = useApi<CompanyBooks>(`/api/companies/${companyId}`);
+  // A company outside Saudi Arabia names its own tax (GST, sales tax ...): every screen and printout of this company says that name instead of VAT.
+  const taxName = books.data?.company.taxName;
+  useEffect(() => { setTaxName(taxName ?? 'VAT'); return () => setTaxName('VAT'); }, [taxName]);
   const demoSite = useDemoSite();
   const [, , , modKey, subKey, rawItem, extra, extra2] = path.split('/');
   const item = rawItem === '-' ? undefined : rawItem;
@@ -89,7 +93,9 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   const perms = b?.access?.permissions;
   const hide = b?.hiddenPages ?? [];
   // The page asked for, or the first one in the menu that this job title may open (pages need not be in the menu to be opened).
-  const sub = subsFor(mod, perms, hide).find((s) => s.key === subKey) ?? menuSubs(mod, perms, hide)[0] ?? mod.subs[0];
+  // A company outside Saudi Arabia has no VAT return or VAT summary (the Saudi pages are hidden): an old link, shortcut or checklist item opens its tax summary instead.
+  const asked = mod.key === 'Reports' && (subKey === 'vat-return' || subKey === 'vat-summary') && hide.includes(`Reports/${subKey}`) && !hide.includes('Reports/tax-summary') ? 'tax-summary' : subKey;
+  const sub = subsFor(mod, perms, hide).find((s) => s.key === asked) ?? menuSubs(mod, perms, hide)[0] ?? mod.subs[0];
   const subBlocked = Boolean(b?.access && sub && mod.subs.find((s) => s.key === subKey && s.needs && accessTo(perms, s.needs) === 'none'));
   const goModule = (m: string, s?: string) => navigate(`/c/${companyId}/${m}${s ? `/${s}` : ''}`);
   const title = mod.key === 'Home' ? t('home.greeting', { name: me.user.name.split(' ')[0]! })
@@ -232,6 +238,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'budgets') return <Budgets key={item ?? ''} books={books} id={item} />;
       const page = sub === 'owner-summary' ? <OwnerSummary books={books} /> : sub === 'balance-sheet' ? <BalanceSheet books={books} /> : sub === 'cash-flow' ? <CashFlow books={books} />
         : sub === 'vat-return' ? <VatReturnSheet books={books} />
+        : sub === 'tax-summary' ? <TaxSummary books={books} />
         : sub === 'vat-summary' ? <Vat books={books} /> : sub === 'expenses-by-category' ? <ExpensesByCategory books={books} />
         : sub === 'expenses-by-payee' ? <ExpensesByPayee books={books} /> : <Reports books={books} sub={sub} />;
       return <ReportFrame key={sub} books={books} title={t(`sub.${sub}` as Key)}>{page}</ReportFrame>;
@@ -334,6 +341,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'zatca') return <ZatcaMonitor books={books} />;
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
+      if (sub === 'commissions') return <Commissions books={books} />;
       if ((sub === 'customers' || sub === 'suppliers') && item === 'import') return <ImportData key={sub} books={books} initial={sub} only />;
       // Past and open invoices and bills: the same import, started from the list, with every kind one tap away (past documents need the migration open).
       if ((sub === 'invoices' || sub === 'bills') && item === 'import') return <ImportData key={sub} books={books} initial={sub === 'invoices' ? 'open-invoices' : 'open-bills'} />;

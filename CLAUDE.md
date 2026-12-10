@@ -1,6 +1,6 @@
 # Nusuh Books
 
-Accounting platform for accounting firms and their clients in Saudi Arabia only (UAE and Oman removed by the owner, 2026-12).
+Accounting platform for accounting firms and their clients. Saudi Arabia is home (ZATCA, Saudi VAT, GOSI, Zakat); since the owner's decision of 2026-12-10 a company can be in any country, and every Saudi-only feature is off for it (see docs/DECISIONS.md).
 Stack: PostgreSQL 16, TypeScript (Node, Fastify) API, React (Vite) web, Vitest. One codebase; per-client settings.
 
 ## STANDING RULES (the owner's; they override everything else)

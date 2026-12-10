@@ -1,12 +1,14 @@
 // Saudization page (db/migrations/0119_saudization.sql): who is Saudi among the active employees, against the share the company typed in.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
+import { saudiOnly } from './hrmService.js';
 import { bpToPercent, percentToBp, saudization } from './saudizationRules.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function getSaudization(db: Db, companyId: string) {
+  await saudiOnly(db, companyId);
   const setting = (await db.query(
     `SELECT required_percent::text AS "requiredPercent", band_label AS "bandLabel", certificate_date::text AS "certificateDate", note, updated_at::text AS "updatedAt"
        FROM company_saudization WHERE company_id = $1`, [companyId])).rows[0] ?? null;
@@ -26,6 +28,7 @@ export async function getSaudization(db: Db, companyId: string) {
 }
 
 export async function saveSaudization(db: Db, companyId: string, x: { requiredPercent?: unknown; bandLabel?: unknown; certificateDate?: unknown; note?: unknown }) {
+  await saudiOnly(db, companyId);
   const bp = percentToBp(x.requiredPercent);
   if (bp === null) bad('Enter the required percentage from 0 to 100, with up to 2 decimals.', 'err.szPercent');
   const label = String(x.bandLabel ?? '').trim();

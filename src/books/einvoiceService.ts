@@ -77,6 +77,7 @@ export async function saveSettings(db: Db, companyId: string, b: Partial<Setting
   const v = { ...(await getSettings(db, companyId)), ...b };
   const co = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0] ?? notFound();
   const building = text(v.buildingNumber, 4), postal = text(v.postalCode, 5);
+  if (co.country !== 'SA' && v.enabled) bad('ZATCA e-invoicing is for Saudi companies.', 'err.einvCountry');
   if (co.country === 'SA' && v.enabled) {
     const missing = [!text(v.street) && 'street', !building && 'buildingNumber', !text(v.district) && 'district', !postal && 'postalCode'].filter(Boolean) as string[];
     if (missing.length) bad('Enter the full national address: street, building number, district and postal code.', 'err.einvAddress', missing);

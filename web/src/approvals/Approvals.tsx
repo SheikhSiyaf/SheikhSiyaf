@@ -174,7 +174,7 @@ function Rules({ books }: { books: CompanyBooks }) {
           </tr>
         );
       })}</tbody></table>
-      {(books.company.modules ?? []).includes('HRM') && <VacationSteps books={books} />}
+      {(books.company.modules ?? []).includes('HRM') && books.company.country === 'SA' && <VacationSteps books={books} />}
     </div>
   );
 }

@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { CHART_TEMPLATE } from '../books/chartTemplate.js';
 import { HttpError, listOf } from './errors.js';
+import { isCountry, isCurrency, isSaudi, isTimezone } from '../books/countries.js';
 import { baseUrl, uuidParam, type Ctx } from './context.js';
 import { hashInviteToken } from './auth.js';
 import { queue as queueEmail } from '../books/emailService.js';
@@ -14,9 +15,8 @@ import { invitation } from '../email/templates.js';
 
 const STAFF_ROLES = ['partner', 'reviewer', 'staff_accountant'];
 const CLIENT_ROLES = ['client_accountant', 'client_viewer'];
-const COUNTRY_DEFAULTS: Record<string, { currency: string; vatRate: string }> = {
-  SA: { currency: 'SAR', vatRate: '15.00' },
-};
+/** Saudi Arabia's own settings: the riyal, 15% VAT and Riyadh time are fixed. Every other country is set by the person who registers the company. */
+const SAUDI_DEFAULTS = { currency: 'SAR', vatRate: '15.00', timezone: 'Asia/Riyadh' };
 const INVITE_DAYS = 7;
 
 async function requireAdmin(db: Db) {
@@ -45,20 +45,40 @@ export function text(o: Record<string, unknown>, k: string): string | null {
 }
 
 /** Registration fields shared by "Add client" and "Edit client". Country is fixed after registration. */
+/** The VAT rate typed for a company outside Saudi Arabia: 0 to 100 with at most two decimals, kept as two decimals. */
+function vatRateOf(c: Record<string, unknown>): string {
+  const raw = text(c, 'vatRate');
+  if (raw === null || !/^\d{1,3}(\.\d{1,2})?$/.test(raw) || Number(raw) > 100) throw new HttpError(400, 'Enter the tax rate as a number from 0 to 100, with at most two decimals.', 'err.taxRate');
+  return Number(raw).toFixed(2);
+}
+/** The currency a new company keeps its books in: the riyal for Saudi Arabia, otherwise the one chosen. It cannot be changed afterwards. */
+export function companyCurrency(c: Record<string, unknown>, country: string): string {
+  if (isSaudi(country)) return SAUDI_DEFAULTS.currency;
+  const cur = text(c, 'currency');
+  if (!isCurrency(cur)) throw new HttpError(400, 'Choose the currency.', 'err.chooseCurrency');
+  return cur;
+}
+
 export function companyValues(c: Record<string, unknown>, country: string) {
-  const d = COUNTRY_DEFAULTS[country];
-  if (!d) throw new HttpError(400, 'Choose the country.', 'err.country');
+  if (!isCountry(country)) throw new HttpError(400, 'Choose the country.', 'err.country');
+  const saudi = isSaudi(country);
   const registered = text(c, 'vatStatus') !== 'unregistered';
+  const tz = saudi ? SAUDI_DEFAULTS.timezone : text(c, 'timezone');
+  if (!isTimezone(tz)) throw new HttpError(400, 'Choose the timezone.', 'err.timezone');
+  const rate = !registered ? '0' : saudi ? SAUDI_DEFAULTS.vatRate : vatRateOf(c);
   const fyEnd = text(c, 'fyEnd') ?? '12-31';
   if (!/^\d{2}-\d{2}$/.test(fyEnd)) throw new HttpError(400, 'Some values are not in the right format.', 'err.format');
   const terms = text(c, 'paymentTermsDays');
+  // What the company calls its sales tax (a label only). Saudi companies are always VAT; blank means VAT.
+  const taxName = saudi ? 'VAT' : (text(c, 'taxName') ?? 'VAT').trim() || 'VAT';
+  if (taxName.length > 30) throw new HttpError(400, 'The tax name is too long (30 characters at most).', 'err.taxName');
   return {
     name: text(c, 'name'), name_ar: text(c, 'nameAr'), trade_name: text(c, 'tradeName'),
     cr_number: text(c, 'crNumber'), cr_expiry: text(c, 'crExpiry'), legal_form: text(c, 'legalForm'),
     vat_status: registered ? 'registered' : 'unregistered',
     vat_number: registered ? text(c, 'vatNumber') : null,
     vat_registration_date: registered ? text(c, 'vatRegistrationDate') : null,
-    vat_rate: registered ? d.vatRate : '0',
+    vat_rate: rate, timezone: tz, tax_name: taxName,
     address: text(c, 'address'), city: text(c, 'city'),
     fy_end_month: Number(fyEnd.slice(0, 2)), fy_end_day: Number(fyEnd.slice(3)),
     phone: text(c, 'phone'), email: text(c, 'email'), website: text(c, 'website'),
@@ -72,12 +92,12 @@ export function companyValues(c: Record<string, unknown>, country: string) {
 }
 
 /** Adds the company row for the customer the database session is working in (shared by both ways of adding a company). */
-export async function insertCompany(db: Db, country: string, v: ReturnType<typeof companyValues>): Promise<string> {
+export async function insertCompany(db: Db, country: string, v: ReturnType<typeof companyValues>, currency: string = SAUDI_DEFAULTS.currency): Promise<string> {
   const cols = Object.keys(v);
   const { rows } = await db.query(
     `INSERT INTO companies (firm_id, country, currency, ${cols.join(', ')})
      VALUES (app_firm_id(), $1, $2, ${cols.map((_, i) => `$${i + 3}`).join(', ')}) RETURNING id`,
-    [country, COUNTRY_DEFAULTS[country]!.currency, ...Object.values(v)]);
+    [country, currency, ...Object.values(v)]);
   return rows[0].id as string;
 }
 
@@ -122,7 +142,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     const { rows } = await db.query(
       `SELECT id, name, name_ar AS "nameAr", trade_name AS "tradeName", country, currency, cr_number AS "crNumber",
               cr_expiry::text AS "crExpiry", legal_form AS "legalForm", vat_status AS "vatStatus", vat_number AS "vatNumber",
-              vat_registration_date::text AS "vatRegistrationDate", vat_rate AS "vatRate", address, city,
+              vat_registration_date::text AS "vatRegistrationDate", vat_rate AS "vatRate", timezone, tax_name AS "taxName", address, city,
               lpad(fy_end_month::text, 2, '0') || '-' || lpad(fy_end_day::text, 2, '0') AS "fyEnd",
               phone, email, website, compliance_notes AS "complianceNotes", invoice_prefix AS "invoicePrefix",
               payment_terms_days::text AS "paymentTermsDays", industry, modules, status, created_at AS "createdAt"
@@ -160,7 +180,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
       if ((await db.query(`SELECT 1 FROM firms f WHERE f.id = app_firm_id() AND f.kind = 'company' AND EXISTS (SELECT 1 FROM companies c WHERE c.firm_id = f.id)`)).rows[0]) {
         throw new HttpError(400, 'A company that keeps its own books has one company. Add people to it instead.', 'err.oneCompany');
       }
-      const companyId = await insertCompany(db, country, v);
+      const companyId = await insertCompany(db, country, v, companyCurrency(c, country));
       const u = await db.query(
         `INSERT INTO users (firm_id, kind, full_name, email) VALUES (app_firm_id(), 'client', $1, $2) RETURNING id`,
         [first.name, first.email]);

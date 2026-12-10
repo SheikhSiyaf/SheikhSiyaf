@@ -1,6 +1,7 @@
-// Saudi Arabia only: the database itself refuses a UAE or Oman company, a non-Saudi sign-up and a non-ZATCA e-invoice,
-// and the places that used to branch on the country no longer offer UAE or Oman.
+// Saudi Arabia keeps its own rules. Since 0151 (the owner's decision, 2026-12-10) a company may be in another country, but a Saudi company must be in
+// riyals, self sign-up is still Saudi only, e-invoicing is still ZATCA only, and the places that used to branch on the country offer Saudi banks and weekends.
 import { describe, it, expect, beforeAll } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { owner, seed, type Fixture } from './helpers.js';
 import { COUNTRIES } from '../src/books/signupRules.js';
 import { BANKS } from '../src/bank/statement.js';
@@ -9,16 +10,26 @@ import { defaultWeekend } from '../src/books/attendanceRules.js';
 let f: Fixture;
 beforeAll(async () => { f = await seed(); });
 
-const insertCompany = (country: string, currency: string) => owner.query(
-  `INSERT INTO companies (firm_id, name, country, currency, cr_number, legal_form, vat_status, vat_rate, address, city, fy_end_month, fy_end_day)
-   VALUES ($1, $2, $3, $4, '1010000000', 'LLC', 'unregistered', 0, 'Street 1', 'Riyadh', 12, 31)`, [f.firmId, `X ${country}`, country, currency]);
+const insertCompany = async (country: string, currency: string) => {
+  const c = await owner.connect();
+  try {
+    await c.query('BEGIN');                                                 // a company has its first client user in the same step
+    const id = (await c.query(
+      `INSERT INTO companies (firm_id, name, country, currency, cr_number, legal_form, vat_status, vat_rate, address, city, fy_end_month, fy_end_day)
+       VALUES ($1, $2, $3, $4, $5, 'LLC', 'unregistered', 0, 'Street 1', 'Riyadh', 12, 31) RETURNING id`,
+      [f.firmId, `X ${country}`, country, currency, String(Math.floor(Math.random() * 9e9) + 1e9)])).rows[0].id;
+    const u = (await c.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) VALUES ($1, 'client', 'Client user', $2, 'x') RETURNING id`, [f.firmId, `u-${randomUUID()}@example.com`])).rows[0].id;
+    await c.query(`INSERT INTO memberships (user_id, company_id, role) VALUES ($1, $2, 'client_accountant')`, [u, id]);
+    await c.query('COMMIT');
+    return id as string;
+  } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+};
 
-describe('The database refuses anything outside Saudi Arabia', () => {
-  it('a company must be Saudi, in riyals', async () => {
-    await expect(insertCompany('AE', 'AED')).rejects.toThrow(/companies_country_check|currency_matches_country/);
-    await expect(insertCompany('OM', 'OMR')).rejects.toThrow(/companies_country_check|currency_matches_country/);
+describe('The database holds a Saudi company to the Saudi rules', () => {
+  it('a Saudi company must be in riyals; a company in another country keeps its own currency (0151)', async () => {
     await expect(insertCompany('SA', 'AED')).rejects.toThrow(/currency_matches_country/);
-    await expect(owner.query(`UPDATE companies SET country = 'AE', currency = 'AED' WHERE id = $1`, [f.a.id])).rejects.toThrow(/companies_country_check|currency_matches_country/);
+    await expect(insertCompany('AE', 'AED')).resolves.toBeDefined();
+    await expect(insertCompany('AE', 'AE')).rejects.toThrow(/currency_matches_country/);
   });
   it('a new sign-up must be Saudi', async () => {
     const ins = (country: string) => owner.query(

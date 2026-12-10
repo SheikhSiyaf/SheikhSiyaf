@@ -1,6 +1,7 @@
 import { useDemoSite } from './DemoSite.tsx';
 import { useApi, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
+import { useCountryName } from '../countries.ts';
 import { useDates } from '../calendar/Calendar.tsx';
 import { navigate } from '../router.ts';
 import { PhoneNav, Sidebar, TopControls } from '../ui.tsx';
@@ -8,6 +9,7 @@ import { PhoneNav, Sidebar, TopControls } from '../ui.tsx';
 export function MyClients({ me, onSignOut }: { me: Me; onSignOut: () => void }) {
   const demoSite = useDemoSite();
   const { t } = useI18n();
+  const countryName = useCountryName();
   const local = useLocalName();
   const role = me.user.staffRole ?? me.companies[0]?.role;
   const review = useApi<{ companyId: string; open: number; answered: number; reviewedUpTo: string | null }[]>('/api/review/my-clients');
@@ -44,7 +46,7 @@ export function MyClients({ me, onSignOut }: { me: Me; onSignOut: () => void }) 
                   {me.companies.map((c) => (
                     <tr key={c.id}>
                       <td><b>{local(c.name, c.nameAr)}</b></td>
-                      <td data-label={t('col.country')}>{t(`country.${c.country}`)}</td>
+                      <td data-label={t('col.country')}>{countryName(c.country)}</td>
                       <td data-label={t('col.currency')}>{c.currency}</td>
                       <td className="num" data-label={t('col.vat')}>{Number(c.vatRate)}%</td>
                       <td data-label={t('col.yourRole')}>{t(`role.${c.role}`)}</td>

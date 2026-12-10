@@ -16,6 +16,7 @@ import { CURRENCIES, rateDisplay } from '../../../src/books/fx.ts';
 import { AttachmentsCard, PdfButton, printDocument } from '../print/Attachments.tsx';
 import { docTitle } from '../print/Pdf.tsx';
 import { DocFieldInputs, DocFieldsView, useDocFields } from './DocFields.tsx';
+import { CommissionCard } from './Commission.tsx';
 import { StateBadge, bankAccounts, lineAccounts, sideOf, useGo, type Contact, type DocDetail, type DocRow, type DocType } from './common.tsx';
 
 const FILTERS: Record<string, string[]> = {
@@ -77,6 +78,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
         {canCreate && <BannerAction><button className="b p" onClick={() => go(m, page, 'new')}>{t(`doc.new.${type}` as Key)}</button></BannerAction>}
         {(type === 'invoice' || type === 'bill') && books.canPost && <button className="b" id="import-docs" onClick={() => go(m, page, 'import')}>{t('imp.fromExcel')}</button>}
         {type === 'invoice' && <button className="b" id="recurring-link" onClick={() => go('Sales', 'recurring-invoices')}>{t('sub.recurring-invoices')}</button>}
+        {type === 'invoice' && <button className="b" id="commissions-link" onClick={() => go('Sales', 'commissions')}>{t('sub.commissions')}</button>}
       </div>
       {type === 'expense' && <p className="small mut" id="exp-bills-note">{t('exp.billsNote')} <button className="link" id="exp-bills-link" onClick={() => go('Purchases', 'bills')}>{t('exp.billsLink')}</button></p>}
       <div className="chips" role="tablist" style={{ marginBottom: 10 }}>
@@ -260,7 +262,10 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const setContact = (contactId: string) => {
     // A claim takes the employee's usual cost centre on lines that have none yet.
     const cc = isClaim ? contacts.data?.find((c) => c.id === contactId)?.defaultCostCentreId ?? '' : '';
+    // A customer or supplier with a default currency starts the document in it. It never changes the currency of a document that already has prices typed (they would be read in the new currency).
+    const dc = canFx && !isCreditDoc && !form.currency && form.lines.every((l) => !l.unitPrice.trim()) ? contacts.data?.find((c) => c.id === contactId)?.currency ?? '' : '';
     set({ contactId, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(form.issueDate, termsFor(contactId)) }),
+      ...(dc ? { currency: dc, fxRate: '', rateTouched: false } : {}),
       ...(cc ? { lines: form.lines.map((l) => (l.costCentreId ? l : { ...l, costCentreId: cc })) } : {}) });
   };
   const setIssueDate = (issueDate: string) => set({ issueDate, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(issueDate, termsFor(form.contactId)) }) });
@@ -469,6 +474,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           converted={converted ? { gross: fromMinor(converted.gross), cur } : undefined} />
         <label className="f" style={{ marginTop: 10 }}>{t('doc.notes')}<textarea id="doc-notes" rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={t('doc.notesHint')} /></label>
       </div>
+
+      {type === 'invoice' && <CommissionCard books={books} documentId={id} draft net={totals.net} />}
 
       {tried && problems.length > 0 && (
         <ul className="bad small" style={{ margin: '0 0 10px', paddingInlineStart: 18 }}>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
@@ -720,6 +727,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
         {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}
       </div>
 
+      {x.type === 'invoice' && x.status === 'issued' && <CommissionCard books={books} documentId={x.id} draft={false} />}
       <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={false} hint={side === 'purchases' ? t('att.billHint') : undefined} />
       {x.payments.length > 0 && (
         <div className="card">

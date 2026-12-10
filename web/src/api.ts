@@ -66,7 +66,7 @@ export function useApi<T>(path: string | null): Loaded<T> {
 export type Role = 'partner' | 'reviewer' | 'staff_accountant' | 'client_accountant' | 'client_viewer';
 export interface Me {
   user: { id: string; name: string; email: string; kind: 'owner' | 'admin' | 'firm_staff' | 'client'; staffRole: Role | null; firmName: string; firmKind?: 'platform' | 'firm' | 'company'; twoFactor: boolean };
-  companies: { id: string; name: string; nameAr: string | null; country: 'SA'; currency: string; vatRate: string; role: Role }[];
+  companies: { id: string; name: string; nameAr: string | null; country: string; currency: string; vatRate: string; role: Role }[];
   /** The Owner of a company that runs its own books may manage its users and job titles (opens the console from the workspace). */
   canManageUsers?: boolean;
   /** Platform staff only: the role and what it may open (the Owner role may open everything). */
@@ -78,7 +78,7 @@ export interface Period { startDate: string; endDate: string; lockedAt: string |
   /** A standing sign-off on this month: it stays locked until the sign-off is withdrawn (db/migrations/0039). */
   signedOff?: { by: string; at: string; month: string } | null }
 export interface CompanyBooks {
-  company: { id: string; name: string; nameAr: string | null; city?: string; country: 'SA'; currency: string; vatRate: string; vatStatus: string; invoicePrefix?: string; paymentTermsDays?: number; industry?: string; modules?: string[]; vatNumber?: string | null };
+  company: { id: string; name: string; nameAr: string | null; city?: string; country: string; currency: string; vatRate: string; taxName?: string; vatStatus: string; invoicePrefix?: string; paymentTermsDays?: number; industry?: string; modules?: string[]; vatNumber?: string | null };
   role: Role; canPost: boolean; canLock: boolean;
   /** The person's client role, when they have one: access per module. Null = full access for their role. */
   access?: { name: string; nameAr?: string | null; permissions: Record<string, string>; canApprove: boolean; canReview?: boolean; canSignOff?: boolean; posMode?: boolean; limits?: RoleLimits } | null;

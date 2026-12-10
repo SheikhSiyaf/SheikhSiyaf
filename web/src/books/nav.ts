@@ -19,7 +19,7 @@ export const NAV: Module[] = [
   { key: 'Portal', subs: [s('overview'), s('requests'), s('documents'), s('monthly-reports')] },
   { key: 'Calendar', subs: [s('upcoming'), h('calendar-settings')] },
   { key: 'Approvals', subs: [s('waiting'), s('approval-history'), h('approval-rules')] },
-  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments'), q('e-invoicing'), q('zatca')] },
+  { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), q('commissions'), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments'), q('e-invoicing'), q('zatca')] },
   { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made')] },
   { key: 'Expenses', subs: [s('overview'), s('expenses'), h('recurring'), h('categories'), s('claims'), h('approvals')] },
   { key: 'Bank', subs: [s('accounts'), s('import'), s('reconcile'), h('rules')] },
@@ -43,7 +43,7 @@ export const NAV: Module[] = [
   { key: 'Ledger', subs: [s('chart-of-accounts'), h('cost-centres-setup'), s('general-ledger'), h('cost-centre-ledger'), s('customer-ledger'), s('supplier-ledger'), h('employee-ledger'), h('currencies'), h('fx-revaluation'), s('import-data'), DEMO ? h('go-live') : s('go-live')] },
   { key: 'Ownership', subs: [s('owners'), s('owner-movements'), s('equity-statement')] },
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
-    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), { ...h('manpower-reports'), needs: 'Manpower' }, h('vat-summary'), s('vat-return')] },
+    h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), { ...h('manpower-reports'), needs: 'Manpower' }, h('vat-summary'), s('vat-return'), h('tax-summary')] },
   { key: 'Review', subs: [s('overview'), s('checks'), s('queries'), s('checklist'), s('sign-off')] },
   { key: 'Settings', subs: [s('company-settings'), h('email-log')] },
 ];

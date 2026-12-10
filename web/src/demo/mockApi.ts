@@ -30,6 +30,7 @@ import * as CkRules from '../../../src/books/checklistRules.ts';
 import * as DashRules from '../../../src/books/dashboardRules.ts';
 import { sampleResult as dashSample } from '../dash/samples.ts';
 import * as Fx from '../../../src/books/fx.ts';
+import { isCountry } from '../../../src/books/countries.ts';
 import { documentMail } from '../../../src/email/templates.ts';
 import type { EInvoiceData, EParty } from '../../../src/einvoice/invoiceData.ts';
 import { assess } from '../../../src/books/einvoiceAssess.ts';
@@ -298,7 +299,7 @@ interface MContact {
   crNumber: string | null; email: string | null; phone: string | null; address: string | null; city: string | null; country: string | null;
   paymentTermsDays: number | null; status: 'active' | 'archived';
   isEmployee: boolean; employeeNo: string | null; jobTitle: string | null; defaultCostCentreId: string | null;
-  buildingNumber?: string | null; district?: string | null; postalCode?: string | null;
+  buildingNumber?: string | null; district?: string | null; postalCode?: string | null; currency?: string | null;
 }
 interface MDoc {
   id: string; companyId: string; type: DocType; status: string; number: string | null; contactId: string | null; issueDate: string; dueDate: string | null;
@@ -397,13 +398,17 @@ function saveContactM(companyId: string, b: Record<string, unknown>, id?: string
   if (b.isEmployee && t('employeeNo') && sdb.contacts.some((c) => c.companyId === companyId && c.id !== id && c.employeeNo === t('employeeNo')))
     fail(400, 'Another employee already has this employee number.', 'err.employeeNoTaken');
   const country = t('country')?.toUpperCase() ?? null, vat = t('vatNumber')?.replace(/\s/g, '') ?? null;
+  if (country && !isCountry(country)) fail(400, 'Choose the country.', 'err.country');
+  let currency = t('currency')?.toUpperCase() ?? null;
+  if (currency && !Fx.isCurrency(currency)) fail(400, 'Choose a currency the software can convert.', 'err.contactCurrency');
+  if (currency && currency === db.companies.find((c) => c.id === companyId)?.currency) currency = null;
   if (vat && country === 'SA' && !/^3\d{13}3$/.test(vat)) fail(400, 'A Saudi VAT number has 15 digits, starting and ending with 3.', 'err.saVat');
   const terms = b.paymentTermsDays === '' || b.paymentTermsDays == null ? null : Number(b.paymentTermsDays);
   const v: Omit<MContact, 'id' | 'companyId'> = { isCustomer: Boolean(b.isCustomer), isSupplier: Boolean(b.isSupplier), name: t('name')!, nameAr: t('nameAr'),
     vatNumber: vat, crNumber: t('crNumber'), email: t('email'), phone: t('phone'), address: t('address'), city: t('city'), country, paymentTermsDays: terms,
     status: b.status === 'archived' ? 'archived' : 'active', isEmployee: Boolean(b.isEmployee), employeeNo: b.isEmployee ? t('employeeNo') : null,
     jobTitle: b.isEmployee ? t('jobTitle') : null, defaultCostCentreId: b.isEmployee ? (b.defaultCostCentreId as string) || null : null,
-    buildingNumber: t('buildingNumber'), district: t('district'), postalCode: t('postalCode') };
+    buildingNumber: t('buildingNumber'), district: t('district'), postalCode: t('postalCode'), currency };
   if (v.buildingNumber && !/^\d{4}$/.test(v.buildingNumber)) fail(400, 'The building number has 4 digits.', 'err.buildingNumber');
   if (v.postalCode && !/^\d{5}$/.test(v.postalCode)) fail(400, 'The postal code has 5 digits.', 'err.postalCode');
   if (id) { Object.assign(sdb.contacts.find((x) => x.id === id) ?? fail(404, 'Not found.', 'err.notFound'), v); return id; }
@@ -1877,7 +1882,8 @@ const routes: [string, RegExp, Handler][] = [
   // ---------------------------------------------------------------- sales and purchases
   ['GET', /^\/api\/companies\/([\w-]+)\/contacts$/, (m, _b, q) => {
     const id = inCo(m[1]!); const r = q.get('role'); const role = r === 'supplier' ? 'isSupplier' : r === 'employee' ? 'isEmployee' : 'isCustomer'; const needle = (q.get('q') ?? '').trim().toLowerCase();
-    return sdb.contacts.filter((c) => c.companyId === id && (r === 'payee' ? c.isSupplier || c.isEmployee : c[role]) && (!needle || [c.name, c.nameAr, c.vatNumber].join(' ').toLowerCase().includes(needle)))
+    const only = (q.get('country') ?? '').trim().toUpperCase(); if (only && !isCountry(only)) fail(400, 'Choose the country.', 'err.country');
+    return sdb.contacts.filter((c) => c.companyId === id && (r === 'payee' ? c.isSupplier || c.isEmployee : c[role]) && (!only || c.country === only) && (!needle || [c.name, c.nameAr, c.vatNumber].join(' ').toLowerCase().includes(needle)))
       .sort((a, b) => a.status.localeCompare(b.status) || a.name.localeCompare(b.name)).map(contactRow);
   }],
   ['POST', /^\/api\/companies\/([\w-]+)\/contacts$/, (m, b) => ({ id: saveContactM(inCo(m[1]!), b ?? {}) })],

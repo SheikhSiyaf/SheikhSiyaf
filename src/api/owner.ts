@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { baseUrl, uuidParam, type Ctx } from './context.js';
-import { companyValues, insertCompany, newInvite, person, setupCompanyBooks, text } from './admin.js';
+import { companyCurrency, companyValues, insertCompany, newInvite, person, setupCompanyBooks, text } from './admin.js';
 import { emailConfig } from '../email/transport.js';
 import { sendQueued } from '../email/mailer.js';
 import { testEmail } from '../email/templates.js';
@@ -81,6 +81,7 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     const c = req.body?.company ?? {};
     const country = text(c, 'country') ?? '';
     const v = companyValues(c, country);
+    const currency = companyCurrency(c, country);
     const name = v.name;
     if (!name) throw new HttpError(400, 'Enter the company name.', 'err.tenantName');
     const raw = Array.isArray(req.body?.users) ? req.body!.users! : [];
@@ -98,7 +99,7 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
       const customerId = (await db.query('SELECT owner_create_tenant($1, $2) AS id', [name, 'company'])).rows[0].id as string;
       await db.query("SELECT set_config('app.acting_firm', $1, true)", [customerId]);   // work inside the new customer for the rest
       const titles = new Map((await db.query(`SELECT name, id, default_for FROM client_roles WHERE firm_id = app_firm_id() AND status = 'active'`)).rows.map((r) => [r.name as string, r]));
-      const companyId = await insertCompany(db, country, v);
+      const companyId = await insertCompany(db, country, v, currency);
       const invites = [];
       // the company's first user of the books must exist in this same transaction (a deferred database rule), so books people go first
       for (const p of [...people.filter((x) => x.title !== ADMINISTRATOR), ...people.filter((x) => x.title === ADMINISTRATOR)]) {

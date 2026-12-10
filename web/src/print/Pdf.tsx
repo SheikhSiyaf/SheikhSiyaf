@@ -4,16 +4,19 @@
 import { rateDisplay } from '../../../src/books/fx.ts';
 import type { ReactNode } from 'react';
 import type { CompanyBooks } from '../api.ts';
-import { translate, type Key } from '../i18n.tsx';
+import { translate, useI18n, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
 
 export interface Attachment { id: string; fileName: string; contentType: string; size: number; uploadedAt: string; uploadedBy: string; dataUrl?: string }
 export const fileUrl = (a: Attachment) => a.dataUrl ?? `/api/attachments/${a.id}`;
 
-const en = (k: Key, v?: Record<string, string | number>) => translate('en', k, v);
-const ar = (k: Key, v?: Record<string, string | number>) => translate('ar', k, v);
-/** A label in both languages: English, then Arabic. */
-export const Bi = ({ k, v }: { k: Key; v?: Record<string, string | number> }) => <span className="bi"><span>{en(k, v)}</span><span className="ar" dir="rtl" lang="ar">{ar(k, v)}</span></span>;
+const en = (k: Key, v?: Record<string, string | number>, tax?: string) => translate('en', k, v, tax);
+const ar = (k: Key, v?: Record<string, string | number>, tax?: string) => translate('ar', k, v, tax);
+/** A label in both languages: English, then Arabic, in the open company's own name for its tax. */
+export const Bi = ({ k, v }: { k: Key; v?: Record<string, string | number> }) => {
+  const { taxName } = useI18n();
+  return <span className="bi"><span>{en(k, v, taxName)}</span><span className="ar" dir="rtl" lang="ar">{ar(k, v, taxName)}</span></span>;
+};
 const Name = ({ n, a }: { n: string; a?: string | null }) => <>{n}{a && a !== n && <div className="ar" dir="rtl" lang="ar">{a}</div>}</>;
 const Num = ({ v }: { v: string | null | undefined }) => <span className="num">{v == null || v === '' ? '' : fmt(v)}</span>;
 const qtyText = (q: string) => (q.includes('.') ? q.replace(/\.?0+$/, '') : q);

@@ -51,6 +51,7 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
   const familyTotal = members.reduce((s, m) => { try { return s + toMinor((m.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return s; } }, 0n);
   const ticketAlone = (() => { try { return toMinor((form.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return 0n; } })();
   const national = form.nationality === country;
+  const sa = country === 'SA';                         // Saudi labour-law details (GOSI, contract vacation and ticket terms, end of service) are for Saudi companies only
   const amount = (k: string, label: Key) => (
     <label className="f">{t(label)} ({books.company.currency})<input id={`hr-${k}`} inputMode="decimal" className="num ltr amount" value={form[k]} onChange={(ev) => set(k, ev.target.value)} /></label>
   );
@@ -68,7 +69,7 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           <div className="row">
             <label className="f">{t('hr.nationality')}<select id="hr-nationality" value={form.nationality} onChange={(ev) => set('nationality', ev.target.value)}>
               {NATIONALITIES.map((c) => <option key={c} value={c}>{names.of(c)}</option>)}</select></label>
-            <label className="f">{t(national ? 'hr.idSA' : 'hr.iqamaNo')}<input id="hr-id" dir="ltr" value={form.idNumber} onChange={(ev) => set('idNumber', ev.target.value)} /></label>
+            <label className="f">{t(!sa ? 'hr.idNumber' : national ? 'hr.idSA' : 'hr.iqamaNo')}<input id="hr-id" dir="ltr" value={form.idNumber} onChange={(ev) => set('idNumber', ev.target.value)} /></label>
             <label className="f">{t('hr.passportNo')}<input id="hr-passport" dir="ltr" value={form.passportNo} onChange={(ev) => set('passportNo', ev.target.value)} /></label>
             <label className="f">{t('hr.dateOfBirth')}<input id="hr-dob" type="date" value={form.dateOfBirth} onChange={(ev) => set('dateOfBirth', ev.target.value)} /></label>
           </div>
@@ -87,6 +88,7 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           <div className="row">
             <label className="f">{t('hr.iban')}<input id="hr-iban" dir="ltr" value={form.iban} onChange={(ev) => set('iban', ev.target.value.toUpperCase())} /></label>
           </div>
+          {sa && (<>
           <h3>{t('hr.gosiTitle')}</h3>
           <div className="small mut" style={{ marginBottom: 6 }}>{t(national ? 'hr.gosiSaudi' : 'hr.gosiOther')}</div>
           <div className="row">
@@ -120,16 +122,17 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           {Number(form.leaveCycleMonths) > 0 && <div className="small mut" id="hr-law-min" style={{ margin: '0 0 6px' }}>
             {t('hr.lawMin', { days: String(Math.ceil((21 * Number(form.leaveCycleMonths)) / 12)), months: form.leaveCycleMonths ?? '' })}
             {Number(form.leaveCycleDays) > 0 && Number(form.leaveCycleDays) < Math.ceil((21 * Number(form.leaveCycleMonths)) / 12) && <b className="neg"> {t('hr.belowLaw')}</b>}</div>}
+          </>)}
           <details style={{ margin: '8px 0 12px' }}>
             <summary className="small">{t('hr.openingTitle')}</summary>
-            <div className="small mut" style={{ margin: '6px 0' }}>{t('hr.openingHint')}</div>
+            <div className="small mut" style={{ margin: '6px 0' }}>{t(sa ? 'hr.openingHint' : 'hr.openingHintLeave')}</div>
             <div className="row">
-              <label className="f">{t('hr.annualLeaveDays')}<input id="hr-leave-days" inputMode="numeric" className="num ltr" placeholder={t('hr.byLaw')} value={form.annualLeaveDays} onChange={(ev) => set('annualLeaveDays', ev.target.value.replace(/\D/g, ''))} /></label>
+              <label className="f">{t('hr.annualLeaveDays')}<input id="hr-leave-days" inputMode="numeric" className="num ltr" placeholder={sa ? t('hr.byLaw') : '0'} value={form.annualLeaveDays} onChange={(ev) => set('annualLeaveDays', ev.target.value.replace(/\D/g, ''))} /></label>
               <label className="f">{t('hr.openingLeave')}<input id="hr-open-leave" inputMode="decimal" className="num ltr" value={form.openingLeaveDays} onChange={(ev) => set('openingLeaveDays', ev.target.value)} /></label>
               <label className="f">{t('hr.openingAsOf')}<input id="hr-open-date" type="date" value={form.openingAsOf} onChange={(ev) => set('openingAsOf', ev.target.value)} /></label>
-              {amount('openingEos', 'hr.openingEos')}
-              {amount('openingLeaveProvision', 'hr.openingLeaveProv')}
-              {amount('openingTicketProvision', 'hr.openingTicketProv')}
+              {sa && amount('openingEos', 'hr.openingEos')}
+              {sa && amount('openingLeaveProvision', 'hr.openingLeaveProv')}
+              {sa && amount('openingTicketProvision', 'hr.openingTicketProv')}
             </div>
           </details>
           {books.canPost && !x.settled && <button className="b p" id="hr-save" type="submit" disabled={busy}>{t('hr.saveDetails')}</button>}

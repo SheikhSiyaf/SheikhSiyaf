@@ -72,7 +72,7 @@ export function HrOverview({ books }: { books: CompanyBooks }) {
     <>
       {d.withoutDetails > 0 && <div className="notice warn">{t('hr.missingDetails', { n: d.withoutDetails })} <button className="link" onClick={() => go('HRM', 'employees')}>{t('sub.employees')}</button></div>}
       <div className="grid">
-        <Tile label={t('hr.headcount')} value={d.headcount} sub={t('hr.nationalsShare', { pct: share, country: t(`hr.nationals.${books.company.country}` as Key) })} />
+        <Tile label={t('hr.headcount')} value={d.headcount} sub={books.company.country === 'SA' ? t('hr.nationalsShare', { pct: share, country: t('hr.nationals.SA') }) : undefined} />
         <Tile label={t('hr.monthlyWages')} value={<span className="ltr">{fmt(d.monthlyWages)}</span>} sub={books.company.currency} />
         <Tile label={t('hr.onLeaveToday')} value={d.onLeave} sub={d.pendingLeave ? <button className="link" onClick={() => go('HRM', 'leave')}>{t('hr.pendingLeave', { n: d.pendingLeave })}</button> : t('hr.noPending')} />
         <Tile label={t('hr.lastPayroll')} value={d.lastRun ? monthName(d.lastRun.periodEnd) : '—'}
@@ -189,6 +189,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const local = useLocalName();
   const [status, setStatus] = useState('');
+  const sa = books.company.country === 'SA';          // vacation pay, air tickets and contract vacation cycles follow Saudi labour law: only Saudi companies
   const [tab, setTab] = useState<'requests' | 'balances' | 'vacations'>('requests');
   const list = useApi<LeaveRow[]>(`/api/companies/${books.company.id}/hr/leave?status=${status}`);
   const bal = useApi<Balance[]>(tab === 'balances' ? `/api/companies/${books.company.id}/hr/leave-balances` : null);
@@ -215,7 +216,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
         <div className="seg">
           <button className={tab === 'requests' ? 'on' : ''} onClick={() => setTab('requests')}>{t('hr.leaveRequests')}</button>
           <button className={tab === 'balances' ? 'on' : ''} onClick={() => setTab('balances')}>{t('hr.leaveBalances')}</button>
-          <button className={tab === 'vacations' ? 'on' : ''} id="tab-vacations" onClick={() => setTab('vacations')}>{t('hr.vacationRequests')}</button>
+          {sa && <button className={tab === 'vacations' ? 'on' : ''} id="tab-vacations" onClick={() => setTab('vacations')}>{t('hr.vacationRequests')}</button>}
         </div>
         <span className="spacer" />
         {books.canPost && !form && <BannerAction><button className="b p" id="leave-new" onClick={() => setForm({ contactId: people[0]?.id ?? '', kind: 'annual', startDate: today(), endDate: today(), reason: '', approve: canApprove })}>{t('hr.leaveNew')}</button></BannerAction>}
@@ -301,20 +302,22 @@ export function Leave({ books }: { books: CompanyBooks }) {
         </div>
       ) : (
         <div className="card">
-          <div className="mut small" style={{ marginBottom: 8 }}>{t('hr.balanceHint', { country: books.company.country === 'SA' ? t('hr.lawSA') : t('hr.lawAE') })}</div>
+          {books.company.country === 'SA' && <div className="mut small" style={{ marginBottom: 8 }}>{t('hr.balanceHint', { country: t('hr.lawSA') })}</div>}
           {bal.error && <ErrorNote error={bal.error} onRetry={bal.reload} />}
           {!bal.data ? <Loading /> : (
             <div className="wrap"><table className="stack">
-              <thead><tr><th>{t('hr.employee')}</th><th className="num">{t('hr.perYear')}</th><th className="num">{t('hr.earned')}</th><th className="num">{t('hr.opening')}</th><th className="num">{t('hr.taken')}</th><th className="num">{t('hr.balance')}</th><th>{t('hr.nextVacation')}</th><th /></tr></thead>
+              <thead><tr><th>{t('hr.employee')}</th><th className="num">{t('hr.perYear')}</th><th className="num">{t('hr.earned')}</th><th className="num">{t('hr.opening')}</th><th className="num">{t('hr.taken')}</th><th className="num">{t('hr.balance')}</th>{sa && <><th>{t('hr.nextVacation')}</th><th /></>}</tr></thead>
               <tbody>{bal.data.map((b) => (
                 <tr key={b.contactId}><td>{local(b.name, b.nameAr)}</td><td className="num" data-label={t('hr.perYear')}>{b.perYear}</td>
                   <td className="num ltr" data-label={t('hr.earned')}>{b.earned.toFixed(2)}</td><td className="num ltr" data-label={t('hr.opening')}>{b.opening.toFixed(2)}</td>
                   <td className="num ltr" data-label={t('hr.taken')}>{b.taken.toFixed(2)}</td><td className="num ltr" data-label={t('hr.balance')}><b>{b.balance.toFixed(2)}</b></td>
+                  {sa && (<>
                   <td data-label={t('hr.nextVacation')}>{b.nextDue ? <><span className="ltr">{b.nextDue}</span>{' '}
                     <span className={`badge ${b.dueInDays! < 0 ? 'bad' : b.dueInDays! <= 60 ? 'warn' : ''}`}>{b.dueInDays! < 0 ? t('hr.vacOverdue', { n: String(-b.dueInDays!) }) : t('hr.vacInDays', { n: String(b.dueInDays) })}</span>
                     <div className="small mut">{t('hr.vacTerms', { days: String(b.leaveCycleDays), months: String(b.leaveCycleMonths) })}</div></> : <span className="mut small">{t('hr.noTerms')}</span>}</td>
                   <td className="num">{books.canPost && <button className="b small" id={`vac-new-${b.contactId}`} onClick={() => { setMsg({}); const start = today(); setVac({ contactId: b.contactId, startDate: start,
-                    endDate: addDaysIso(start, (b.leaveCycleDays ?? 1) - 1), ticketCost: toMinor(b.ticketAmount) > 0n ? b.ticketAmount : '', bankAccountId: banks[0]?.id ?? '', ticketDate: start }); }}>{t('hr.vacationNew')}</button>}</td></tr>
+                    endDate: addDaysIso(start, (b.leaveCycleDays ?? 1) - 1), ticketCost: toMinor(b.ticketAmount) > 0n ? b.ticketAmount : '', bankAccountId: banks[0]?.id ?? '', ticketDate: start }); }}>{t('hr.vacationNew')}</button>}</td>
+                  </>)}</tr>
               ))}</tbody>
             </table></div>
           )}

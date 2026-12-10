@@ -20,9 +20,9 @@ describe('Sidebar', () => {
   it('Sales shows exactly Overview, Customers, Quotations, Invoices, Credit notes, Debit notes and Payments received', () => {
     expect(keys('Sales')).toEqual(['overview', 'customers', 'quotations', 'invoices', 'credit-notes', 'debit-notes', 'payments-received']);
   });
-  it('Sales lists nothing under More: recurring invoices has a button on Invoices, statements and reminders are in Reports, the e-invoicing pages and online payments are not listed for clients', () => {
+  it('Sales lists nothing under More: recurring invoices and commissions have a button on Invoices, statements and reminders are in Reports, the e-invoicing pages and online payments are not listed for clients', () => {
     expect(keys('Sales', null, moreSubs)).toEqual([]);
-    expect(NAV.find((m) => m.key === 'Sales')!.subs.filter((x) => x.quiet).map((x) => x.key)).toEqual(['recurring-invoices', 'online-payments', 'e-invoicing', 'zatca']);
+    expect(NAV.find((m) => m.key === 'Sales')!.subs.filter((x) => x.quiet).map((x) => x.key)).toEqual(['recurring-invoices', 'commissions', 'online-payments', 'e-invoicing', 'zatca']);
   });
   it('customer and supplier statements are in the Reports menu, and the email log is in Settings', () => {
     expect(keys('Reports', null, moreSubs)).toEqual(expect.arrayContaining(['customer-statements', 'supplier-statements']));

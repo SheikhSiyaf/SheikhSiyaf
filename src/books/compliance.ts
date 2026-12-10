@@ -5,7 +5,7 @@
 // The rules below follow the published guidance as we understand it; confirm each with the authority before a
 // client relies on it (docs/DECISIONS.md): ZATCA (VAT, zakat) and GOSI.
 
-export type Country = 'SA';
+export type Country = string;
 export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'fleet_expiry' | 'custom';
 export const DEADLINE_KINDS: DeadlineKind[] = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'fleet_expiry', 'custom'];
 export type Repeat = 'none' | 'monthly' | 'quarterly' | 'yearly';
@@ -86,18 +86,19 @@ export function vatDue(country: Country, periodEnd: string): string {
 export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, from: string, to: string,
   extra: { documents?: DocumentInput[]; custom?: CustomInput[]; fleet?: FleetInput[] } = {}): Deadline[] {
   const out: Deadline[] = [];
+  const saudi = co.country === 'SA';                          // the VAT return, GOSI, Zakat and CR renewal are Saudi rules; other companies add their own dates
   const [fy, fm] = parts(from);
   const before = endOf(fy, fm - 3).slice(0, 8) + '01';   // periods ending up to 3 months before `from` can fall due inside it
   const inside = (d: string) => d >= from && d <= to;
 
-  if (co.vatStatus === 'registered') {
+  if (saudi && co.vatStatus === 'registered') {
     for (const p of vatPeriods(s, before, to, co.vatRegistrationDate)) {
       const due = vatDue(co.country, p.end);
       if (inside(due)) out.push({ key: `vat:${p.end}`, kind: 'vat_return', due, periodStart: p.start, periodEnd: p.end });
     }
   }
   // Monthly payroll deadlines for each month that has ended, for clients that run payroll here (HRM).
-  if (co.modules.includes('HRM') && s.socialInsurance) {
+  if (saudi && co.modules.includes('HRM') && s.socialInsurance) {
     let [y, m] = parts(before);
     for (;;) {
       const end = endOf(y, m);
@@ -114,12 +115,12 @@ export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, f
   const [ty] = parts(to);
   for (let y = fy - 2; y <= ty; y++) {
     const fyEnd = dayIn(y, co.fyEndMonth, co.fyEndDay);
-    if (s.zakat) {
+    if (saudi && s.zakat) {
       const due = addDays(fyEnd, 120);                                  // zakat and income tax: 120 days after the year end
       if (inside(due)) out.push({ key: `zakat:${fyEnd}`, kind: 'zakat', due, periodEnd: fyEnd });
     }
   }
-  if (co.crExpiry && inside(co.crExpiry)) out.push({ key: `cr:${co.crExpiry}`, kind: 'cr_renewal', due: co.crExpiry });
+  if (saudi && co.crExpiry && inside(co.crExpiry)) out.push({ key: `cr:${co.crExpiry}`, kind: 'cr_renewal', due: co.crExpiry });
   for (const d of extra.documents ?? []) {
     if (inside(d.expiry)) out.push({ key: `doc:${d.id}:${d.expiry}`, kind: 'document_expiry', due: d.expiry, ref: d.id, docKind: d.kind, label: d.label });
   }

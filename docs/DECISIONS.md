@@ -79,3 +79,4 @@ Entry settings per client: invoice prefix, payment terms, period lock date.
 
 
 - **Saudi Arabia only (owner, 2026-12-03).** The UAE and Oman are removed from the product; earlier UAE/Oman notes above are history. Reversing it means a new migration and new adapters.
+- **Any country, Saudi rules only for Saudi companies (owner, 2026-12-10, reverses the line above).** A company can be in any country, with its own currency, timezone and one standard tax rate; customers and suppliers can be from any country. For a company outside Saudi Arabia everything Saudi is off (ZATCA e-invoicing, the Saudi VAT return, Zakat, GOSI and Saudi payroll), tax is entered by hand, and everything else is kept simple. Self sign-up stays Saudi only for now. Built in steps M1 to M5 (see ADVISOR_BRIEF).

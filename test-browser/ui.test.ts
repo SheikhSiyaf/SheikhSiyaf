@@ -4070,6 +4070,9 @@ describe('Logistics', () => {
   }, 180000);
 
   it('a fuel cost is recorded from the screen, lands on the vehicle\'s own cost centre, and the vehicle\'s expiry shows in the calendar', async () => {
+    // The standard Owner title only views Expenses, so recording a cost is hidden from it; this test gives it Expenses edit and puts it back afterwards.
+    const was = (await db.query(`SELECT permissions->>'Expenses' AS e FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0]?.e ?? null;
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Expenses":"edit"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
     const { page: p } = await newPage();
     await signIn(p, solo.email);
     await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-costs`, { waitUntil: 'networkidle' });
@@ -4091,7 +4094,7 @@ describe('Logistics', () => {
     expect(cc[0].kind).toBe('vehicle');
     expect(cc[0].name).toContain('ABC 1234');
     const posted = (await db.query(`SELECT a.code, l.debit::text AS d FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN cost_centres c ON c.id = l.cost_centre_id
-      WHERE l.company_id = $1 AND c.kind = 'vehicle' AND l.debit > 0 ORDER BY a.code`, [solo.company])).rows;
+      WHERE c.company_id = $1 AND c.kind = 'vehicle' AND l.debit > 0 ORDER BY a.code`, [solo.company])).rows;
     expect(posted.some((r) => r.code === '5310' && r.d === '200.00')).toBe(true);
     // the vehicle's registration date (10 days away) is on the calendar
     await p.goto(`${BASE}/c/${solo.company}/Calendar/upcoming`, { waitUntil: 'networkidle' });
@@ -4101,6 +4104,7 @@ describe('Logistics', () => {
     await p.locator('.card').first().waitFor({ timeout: 15000 });
     expect(await p.locator('main').innerText()).toContain('made by Logistics');
     await p.context().close();
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Expenses' ELSE jsonb_set(permissions, '{Expenses}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was]);
   }, 180000);
 
   it('the screens read right to left in Arabic and fit a phone', async () => {

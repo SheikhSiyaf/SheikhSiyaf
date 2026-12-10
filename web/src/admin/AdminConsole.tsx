@@ -15,6 +15,7 @@ import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Side
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
 import { RAISE_ISSUE } from '../support/raise.ts';
+import { roleDescription } from '../roleText.ts';
 
 type Country = 'SA';
 interface ClientRow {
@@ -60,6 +61,8 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
   const tabLabel = (x: string) => (x === 'Clients' && limited ? t('admin.usersTab') : x === 'Clients' && tenant.kind === 'company' ? t('admin.companyTab') : t(`admin.${x}` as Key));
   const ownCompany = tab === 'Clients' && tenant.kind === 'company' && !clientId;   // the company IS the customer: its page, not a list
   const title = adding ? t('reg.title') : tabLabel(tab);
+  // The line under the page title, as on the firm console boards.
+  const bannerSub = adding ? t('reg.required') : tab === 'Clients' ? (limited || tenant.kind === 'company' ? '' : t('admin.neverBooks')) : tab === 'Staff' ? t('admin.staffHint') : tab === 'Roles' ? t('roles.hint') : tab === 'Activity' ? t('activity.hint') : tab === 'EInvoices' ? t('unsent.hint') : tab === 'Billing' ? t('admin.billingSub') : tab === 'Settings' ? t('admin.settingsSub') : '';
   if (!settings.data) return <main>{settings.error ? <ErrorNote error={settings.error} onRetry={settings.reload} /> : <Loading />}</main>;
   return (
     <div className="app">
@@ -84,7 +87,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
           </div>
         )}
         {!(clientId || ownCompany) && <div className="top">
-          <h1>{title}</h1>
+          {bannerSub ? <div className="top-head"><h1>{title}</h1><p className="top-sub">{bannerSub}</p></div> : <h1>{title}</h1>}
           <div id="banner-slot" className="banner-slot" />
           <TopControls />
         </div>}
@@ -687,7 +690,6 @@ function Staff() {
 
       <div className="card">
         <h2>{t('admin.staffTitle')} ({list.data.length})</h2>
-        <div className="mut small" style={{ marginBottom: 8 }}>{t('admin.staffHint')}</div>
         <PeopleTable people={list.data} roleOf={(s) => t(`role.${s.role}` as Key)} onChanged={() => { list.reload(); clients.reload(); }} onInvite={setInvite}
           extra={(s) => editing === s.id ? (
             <div>
@@ -795,7 +797,7 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
 
 function Roles() {
   const tenantKind = useTenant().kind;
-  const { t, has } = useI18n();
+  const { t, has, lang } = useI18n();
   const local = useLocalName();
   const list = useApi<ClientRole[]>('/api/admin/roles');
   const [edit, setEdit] = useState<RoleDraft>();
@@ -883,7 +885,6 @@ function Roles() {
 
   return (
     <>
-      <div className="mut small" style={{ marginBottom: 10 }}>{t('roles.hint')}</div>
       {msg.ok && <div className="notice">{msg.ok}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
       {!edit && <BannerAction><button className="b p" id="role-new" onClick={() => { setMsg({}); setEdit(emptyRole()); }}>{t('roles.new')}</button></BannerAction>}
@@ -896,7 +897,7 @@ function Roles() {
               {list.data.map((r) => (
                 <tr key={r.id} className={r.status === 'archived' ? 'mut' : ''}>
                   <td data-label={t('roles.title')}><b>{local(r.name, r.nameAr)}</b>{r.status === 'archived' && <> <span className="badge">{t('roles.archived')}</span></>}
-                    {r.description && <div className="small mut">{r.description}</div>}</td>
+                    {r.description && <div className="small mut">{roleDescription(lang, r.description)}</div>}</td>
                   <td data-label={t('roles.access')}><AccessSummary permissions={r.permissions} /></td>
                   <td data-label={t('roles.approves')}>{r.canApprove ? t('yes') : t('no')}{r.canSignOff ? <div className="small"><span className="badge good">{t('roles.signsOff')}</span></div> : r.canReview ? <div className="small"><span className="badge">{t('roles.reviews')}</span></div> : null}{r.posMode && <div className="small"><span className="badge">{t('roles.counter')}</span></div>}</td>
                   <td className="num" data-label={t('roles.people')}>{r.users}</td>
@@ -938,7 +939,6 @@ function Activity() {
   };
   return (
     <div className="card">
-      <div className="mut small" style={{ marginBottom: 8 }}>{t('activity.hint')}</div>
       <div className="wrap">
         <table>
           <thead><tr><th>{t('activity.when')}</th><th>{t('activity.who')}</th><th>{t('activity.what')}</th></tr></thead>
@@ -972,7 +972,6 @@ function UnsentEInvoices() {
   const tone = { waiting: '', retrying: 'warn', rejected: 'bad' } as const;
   return (
     <div className="card">
-      <div className="mut small" style={{ marginBottom: 8 }}>{t('unsent.hint')}</div>
       {late > 0 && <div className="notice warn" role="alert" style={{ marginBottom: 8 }}>{t('unsent.late', { n: late })}</div>}
       <div className="wrap">
         <table className="stack">
@@ -1027,8 +1026,8 @@ function Settings() {
     [t('settings.suspendedUsers'), String(u.suspended), false],
   ];
   return (
-    <>
-      <form className="card" onSubmit={save} style={{ maxWidth: 620 }}>
+    <div className="set-two">
+      <form className="card" onSubmit={save}>
         <h2>{t(tenantInfo.kind === 'company' ? 'settings.company' : 'settings.firm')}</h2>
         {msg.ok && <div className="notice">{msg.ok}</div>}
         {msg.bad && <div className="notice bad">{msg.bad}</div>}
@@ -1039,7 +1038,7 @@ function Settings() {
           {canEditDetails(tenantInfo) && <button className="b p" type="submit" disabled={busy || name === undefined} style={{ alignSelf: 'flex-end' }}>{t('save')}</button>}
         </div>
       </form>
-      <div className="card" style={{ maxWidth: 620 }}>
+      <div className="card">
         <h2>{t('settings.security')}</h2>
         <table>
           <tbody>
@@ -1050,6 +1049,6 @@ function Settings() {
         </table>
         <p className="mut small">{t('settings.twoFactorAdvice')}</p>
       </div>
-    </>
+    </div>
   );
 }

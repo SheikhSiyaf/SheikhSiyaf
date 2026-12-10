@@ -682,6 +682,25 @@ describe('Add customer: Company own accounts', () => {
   });
 });
 
+describe('Arabic text for the built-in roles', () => {
+  it('shows the built-in role descriptions in Arabic in the owner and firm consoles, and a custom one as typed', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    await signIn(p, platform);
+    await p.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await p.goto(`${BASE}/owner/staff`, { waitUntil: 'networkidle' });
+    await waitForText(p, 'صلاحية كاملة');
+    expect(await p.locator('main').innerText()).not.toContain('Full access, including staff and settings.');
+    const firm = (await db.query(`SELECT u.email FROM users u JOIN firms f ON f.id = u.firm_id WHERE u.kind = 'admin' AND u.status = 'active' AND f.kind = 'firm' ORDER BY f.name LIMIT 1`)).rows[0].email as string;
+    const { page: q } = await newPage(1280);
+    await signIn(q, firm);
+    await q.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await q.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+    await waitForText(q, 'الإدخال اليومي');
+    expect(await q.locator('main').innerText()).not.toContain('Daily entry in every module');
+  });
+});
+
 describe('Owner customer detail', () => {
   it('opens one customer from the list and shows its five tabs', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;

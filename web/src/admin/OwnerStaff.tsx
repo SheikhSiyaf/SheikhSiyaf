@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
+import { roleDescription, staffRoleName } from '../roleText.ts';
 import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, errorText, type Invite } from '../ui.tsx';
 
 interface Person { id: string; name: string; email: string; status: 'active' | 'suspended'; roleId: string; roleName: string; full: boolean; me: boolean }
@@ -131,7 +132,7 @@ export function OwnerStaff() {
         <tbody>
           {roles.map((r) => (
             <tr key={r.id}>
-              <td data-label={t('staff.roleName')}><b>{r.name}</b>{r.builtIn && <span className="mut small"> ({t('staff.builtIn')})</span>}<div className="mut small">{r.description}</div></td>
+              <td data-label={t('staff.roleName')}><b>{staffRoleName(lang, r.name, r.builtIn)}</b>{r.builtIn && <span className="mut small"> ({t('staff.builtIn')})</span>}<div className="mut small">{r.builtIn ? roleDescription(lang, r.description) : r.description}</div></td>
               <td data-label={t('staff.access')} className="small">{r.full ? t('staff.fullAccess') : r.permissions.map((c) => permissions.find((p) => p.code === c)).filter((p): p is Perm => Boolean(p)).map(label).join(' · ') || t('staff.noAccess')}</td>
               <td data-label={t('staff.peopleN')}>{r.people}</td>
               <td className="actions">

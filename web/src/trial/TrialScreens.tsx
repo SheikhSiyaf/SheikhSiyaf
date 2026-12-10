@@ -6,6 +6,7 @@ import { api, useApi, type Me } from '../api.ts';
 import { navigate, usePath } from '../router.ts';
 import { BuyPanel } from './BuyPanel.tsx';
 import { useI18n, type Key } from '../i18n.tsx';
+import { supportHours } from '../roleText.ts';
 import { TopControls } from '../ui.tsx';
 import { AuthShell } from '../pages/AuthShell.tsx';
 
@@ -70,7 +71,8 @@ export function TrialBar() {
 }
 
 function ContactLine({ t, support = CONTACT }: { t: ReturnType<typeof useI18n>['t']; support?: { email: string; phone: string; hours: string } }) {
-  return <p className="small mut" id="trialui-contact">{t('trialui.contact', { email: support.email, phone: support.phone, hours: support.hours })}</p>;
+  const { lang } = useI18n();
+  return <p className="small mut" id="trialui-contact">{t('trialui.contact', { email: support.email, phone: support.phone, hours: supportHours(lang, support.hours) })}</p>;
 }
 
 /** The screen that replaces the software when the free trial has ended (locked) or the account is closed (export only). It is

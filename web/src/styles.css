@@ -1785,3 +1785,8 @@ label.f.inline, .golive-dates label { gap: 10px; }
 /* The page colour fills the whole window, even where a short public page does not reach the bottom. */
 html { background: var(--bg); min-height: 100%; }
 body { min-height: 100vh; }
+
+/* Firm Settings: the Firm card and the Sign-in security card side by side, as on the board (stacked on phones). */
+.set-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+.set-two > .card { margin: 0; }
+@media (max-width: 900px) { .set-two { grid-template-columns: 1fr; } }

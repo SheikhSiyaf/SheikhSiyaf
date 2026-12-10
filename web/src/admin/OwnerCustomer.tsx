@@ -17,10 +17,10 @@ interface Thread { id: string; firmId: string; subject: string; status: 'open' |
 
 const TABS = ['overview', 'sub', 'trial', 'support', 'users'] as const;
 type TabKey = (typeof TABS)[number];
-const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 export function OwnerCustomer({ id, onOpen }: { id: string; onOpen: (x: { id: string; name: string; kind: string }) => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Riyadh' }) : '—');
   const tenants = useApi<Tenant[]>('/api/owner/tenants');
   const billing = useApi<{ customers: BillCustomer[] }>('/api/owner/billing');
   const invoices = useApi<Inv[]>('/api/owner/billing/invoices');

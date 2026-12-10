@@ -68,7 +68,7 @@ function Contracts({ books }: { books: CompanyBooks }) {
         <h2>{t('mp.contracts')}</h2>
         {list.data.length === 0 ? <p className="muted" id="mp-no-contracts">{t('mp.noContracts')}</p> : (
           <div className="wrap"><table className="stack" id="mp-contracts"><thead><tr><th>{t('mp.number')}</th><th>{t('mp.customer')}</th><th>{t('mp.from')}</th><th>{t('mp.to')}</th><th>{t('mp.cutOff')}</th><th>{t('mp.status')}</th><th /></tr></thead>
-            <tbody>{list.data.map((k) => (<tr key={k.id}><td>{k.number}</td><td>{k.customerName}</td><td>{k.startDate}</td><td>{k.endDate ?? '—'}</td><td>{k.cutOffDay || t('mp.monthEnd')}</td><td>{t(`mp.st.${k.status}` as Key)}</td>
+            <tbody>{list.data.map((k) => (<tr key={k.id}><td data-label={t('mp.number')}>{k.number}</td><td data-label={t('mp.customer')}>{k.customerName}</td><td data-label={t('mp.from')}>{k.startDate}</td><td data-label={t('mp.to')}>{k.endDate ?? '—'}</td><td data-label={t('mp.cutOff')}>{k.cutOffDay || t('mp.monthEnd')}</td><td data-label={t('mp.status')}>{t(`mp.st.${k.status}` as Key)}</td>
               <td><button className="b small" onClick={() => setOpen(open === k.id ? null : k.id)}>{t('mp.rates')}</button></td></tr>))}</tbody></table></div>)}
       </div>
       {open && <RateCard id={open} onChange={list.reload} />}
@@ -107,7 +107,7 @@ function RateCard({ id, onChange }: { id: string; onChange: () => void }) {
     <div className="card" id="mp-ratecard">
       <h3>{t('mp.rateCard')}: {k.data.number}</h3>
       <div className="wrap"><table className="stack"><thead><tr><th>{t('mp.role')}</th><th>{t('mp.per')}</th><th>{t('mp.rate')}</th><th>{t('mp.from')}</th><th>{t('mp.to')}</th></tr></thead>
-        <tbody>{(k.data.rates ?? []).map((r) => <tr key={r.id}><td>{r.role}</td><td>{t(`mp.per.${r.per}` as Key)}</td><td dir="ltr">{r.rate}</td><td>{r.effectiveFrom}</td><td>{r.effectiveTo ?? '—'}</td></tr>)}</tbody></table></div>
+        <tbody>{(k.data.rates ?? []).map((r) => <tr key={r.id}><td data-label={t('mp.role')}>{r.role}</td><td data-label={t('mp.per')}>{t(`mp.per.${r.per}` as Key)}</td><td data-label={t('mp.rate')} dir="ltr">{r.rate}</td><td data-label={t('mp.from')}>{r.effectiveFrom}</td><td data-label={t('mp.to')}>{r.effectiveTo ?? '—'}</td></tr>)}</tbody></table></div>
       <form onSubmit={add} className="grid2">
         <label className="f">{t('mp.role')}<input name="role" required /></label>
         <label className="f">{t('mp.per')}<select name="per"><option value="hour">{t('mp.per.hour')}</option><option value="day">{t('mp.per.day')}</option><option value="month">{t('mp.per.month')}</option></select></label>
@@ -142,8 +142,8 @@ function Assignments({ books }: { books: CompanyBooks }) {
         <h2>{t('mp.assignments')}</h2>
         {list.data.length === 0 ? <p className="muted">{t('mp.noAssignments')}</p> : (
           <div className="wrap"><table className="stack" id="mp-assignments"><thead><tr><th>{t('mp.worker')}</th><th>{t('mp.customer')}</th><th>{t('mp.contract')}</th><th>{t('mp.role')}</th><th>{t('mp.from')}</th><th>{t('mp.to')}</th><th>{t('mp.billRate')}</th><th>{t('mp.status')}</th></tr></thead>
-            <tbody>{list.data.map((a) => (<tr key={a.id}><td>{a.workerName}{a.replacesId ? ' ↺' : ''}</td><td>{a.customerName}</td><td>{a.contractNumber}</td><td>{a.role}</td><td>{a.startDate}</td><td>{a.endDate ?? '—'}</td>
-              <td dir="ltr">{a.billRate} / {t(`mp.per.${a.billPer}` as Key)}</td><td>{t(`mp.ast.${a.status}` as Key)}{a.viaAjeer ? ` · Ajeer ${a.ajeerNo}` : ''}</td></tr>))}</tbody></table></div>)}
+            <tbody>{list.data.map((a) => (<tr key={a.id}><td data-label={t('mp.worker')}>{a.workerName}{a.replacesId ? ' ↺' : ''}</td><td data-label={t('mp.customer')}>{a.customerName}</td><td data-label={t('mp.contract')}>{a.contractNumber}</td><td data-label={t('mp.role')}>{a.role}</td><td data-label={t('mp.from')}>{a.startDate}</td><td data-label={t('mp.to')}>{a.endDate ?? '—'}</td>
+              <td data-label={t('mp.billRate')} dir="ltr">{a.billRate} / {t(`mp.per.${a.billPer}` as Key)}</td><td data-label={t('mp.status')}>{t(`mp.ast.${a.status}` as Key)}{a.viaAjeer ? ` · Ajeer ${a.ajeerNo}` : ''}</td></tr>))}</tbody></table></div>)}
       </div>
       <form className="card" onSubmit={add} id="mp-assignment-form">
         <h3>{t('mp.newAssignment')}</h3>
@@ -183,8 +183,8 @@ function Reminders({ books }: { books: CompanyBooks }) {
       <h2>{t('mp.reminders')}</h2>
       {a.data.length === 0 ? <p className="muted" id="mp-no-alerts">{t('mp.noReminders')}</p> : (
         <div className="wrap"><table className="stack" id="mp-alerts"><thead><tr><th>{t('mp.what')}</th><th>{t('mp.who')}</th><th>{t('mp.ends')}</th><th>{t('mp.due')}</th></tr></thead>
-          <tbody>{a.data.map((x, i) => (<tr key={i} className={x.tier === 'expired' ? 'bad' : ''}><td>{t(`mp.kind.${x.kind}` as Key)}</td><td>{x.subject}</td><td dir="ltr">{x.on}</td>
-            <td>{x.tier === 'expired' ? t('mp.expired') : t('mp.within', { n: x.tier })}</td></tr>))}</tbody></table></div>)}
+          <tbody>{a.data.map((x, i) => (<tr key={i} className={x.tier === 'expired' ? 'bad' : ''}><td data-label={t('mp.what')}>{t(`mp.kind.${x.kind}` as Key)}</td><td data-label={t('mp.who')}>{x.subject}</td><td data-label={t('mp.ends')} dir="ltr">{x.on}</td>
+            <td data-label={t('mp.due')}>{x.tier === 'expired' ? t('mp.expired') : t('mp.within', { n: x.tier })}</td></tr>))}</tbody></table></div>)}
       <p className="muted">{t('mp.exportNote')}</p>
     </div>
   );

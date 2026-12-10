@@ -2634,6 +2634,7 @@ describe('Manpower rental', () => {
       await p.locator('main .card').first().waitFor({ timeout: 15000 });
       const over = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(over, `${sub} scrolls sideways by ${over}px`).toBeLessThanOrEqual(1);
+      await screenshotTo(p, `manpower-${sub}-phone`);
     }
     await screenshotTo(p, 'manpower-rules-phone');
   });

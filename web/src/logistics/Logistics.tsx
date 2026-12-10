@@ -7,7 +7,10 @@ import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { fmt } from '../money.ts';
 
 interface Pick { customers: { id: string; name: string }[]; locations: { id: string; name: string }[]; drivers: { id: string; name: string }[];
-  vehicles: { id: string; plateNo: string; name: string | null }[]; costCentres: { id: string; name: string }[]; bases: string[] }
+  vehicles: { id: string; plateNo: string; name: string | null }[]; suppliers: { id: string; name: string }[]; bankAccounts: { id: string; code: string; name: string }[];
+  expenseAccounts: { id: string; code: string; name: string }[]; jobs: { id: string; number: string }[]; bases: string[]; costKinds: string[] }
+interface Cost { id: string; vehicleId: string; plateNo: string; kind: string; costDate: string; documentId: string; status: string; reference: string | null; payeeName: string | null;
+  netAmount?: string; vatAmount?: string; totalAmount?: string; jobId: string | null; jobNumber: string | null; odometerKm: string | null; litres: string | null; notes: string | null }
 interface Priced { base: string; waiting: string; extraStops: string; surcharge: string; total: string }
 interface Job { id: string; number: string; customerId: string; customerName: string; status: string; pickupLocationId: string | null; pickupName: string | null; pickupText: string | null;
   deliveryLocationId: string | null; deliveryName: string | null; deliveryText: string | null; pickupAt: string | null; deliveryDue: string | null; cargoDescription: string | null;
@@ -15,7 +18,7 @@ interface Job { id: string; number: string; customerId: string; customerName: st
   driverName: string | null; rateId: string | null; agreedAmount: string | null; transportDocNo: string | null; customerReference: string | null; notes: string | null;
   completedAt: string | null; price?: Priced | { missing: string } | null }
 interface Vehicle { id: string; plateNo: string; name: string | null; vehicleType: string; capacityKg: string | null; make: string | null; model: string | null; modelYear: number | null;
-  registrationExpiry: string | null; insuranceExpiry: string | null; inspectionExpiry: string | null; costCentreId: string | null; status: string; notes: string | null }
+  registrationExpiry: string | null; insuranceExpiry: string | null; inspectionExpiry: string | null; status: string; notes: string | null }
 interface Driver { id: string; name: string; phone: string | null; idNumber: string | null; licenceNo: string | null; licenceExpiry: string | null; status: string; notes: string | null }
 interface Place { id: string; name: string; nameAr: string | null; kind: string; city: string | null; address: string | null; status: string }
 interface Rate { id: string; customerId: string | null; customerName: string | null; name: string; basis: string; unitPrice: string | null; originId: string | null; destinationId: string | null;
@@ -40,6 +43,7 @@ export function Logistics({ books, sub }: { books: CompanyBooks; sub?: string })
   if (sub === 'lg-fleet') return <Fleet books={books} />;
   if (sub === 'lg-places') return <Places books={books} />;
   if (sub === 'lg-rates') return <Rates books={books} />;
+  if (sub === 'lg-costs') return <Costs books={books} />;
   return <Jobs books={books} />;
 }
 
@@ -165,7 +169,7 @@ function Fleet({ books }: { books: CompanyBooks }) {
     e.preventDefault();
     void run(() => api(`${base}/vehicles`, { body: { id: v !== 'new' && v ? v.id : undefined, plateNo: val(e, 'plateNo'), name: val(e, 'name') || null, vehicleType: val(e, 'vehicleType'), capacityKg: val(e, 'capacityKg') || null,
       make: val(e, 'make') || null, model: val(e, 'model') || null, modelYear: val(e, 'modelYear') || null, registrationExpiry: val(e, 'registrationExpiry') || null, insuranceExpiry: val(e, 'insuranceExpiry') || null,
-      inspectionExpiry: val(e, 'inspectionExpiry') || null, costCentreId: val(e, 'costCentreId') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setV(null); vehicles.reload(); alerts.reload(); });
+      inspectionExpiry: val(e, 'inspectionExpiry') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setV(null); vehicles.reload(); alerts.reload(); });
   };
   const saveD = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -200,9 +204,9 @@ function Fleet({ books }: { books: CompanyBooks }) {
             <label className="f">{t('lg.registration')}<input name="registrationExpiry" type="date" dir="ltr" defaultValue={cv?.registrationExpiry ?? ''} /></label>
             <label className="f">{t('lg.insurance')}<input name="insuranceExpiry" type="date" dir="ltr" defaultValue={cv?.insuranceExpiry ?? ''} /></label>
             <label className="f">{t('lg.inspection')}<input name="inspectionExpiry" type="date" dir="ltr" defaultValue={cv?.inspectionExpiry ?? ''} /></label>
-            <label className="f">{t('lg.costCentre')}<select name="costCentreId" defaultValue={cv?.costCentreId ?? ''}><option value="">—</option><Opts rows={pick.data.costCentres} /></select></label>
             <label className="f">{t('lg.status')}<select name="status" defaultValue={cv?.status ?? 'active'}>{['active', 'inactive', 'sold'].map((k) => <option key={k} value={k}>{t(`lg.vs.${k}` as Key)}</option>)}</select></label>
           </div>
+          <p className="muted small">{t('lg.vehicleCostCentre')}</p>
           <div className="actions"><button className="b p" id="lg-vehicle-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setV(null)}>{t('lg.close')}</button></div>
         </form>)}
       <div className="card" id="lg-drivers-card">
@@ -223,6 +227,72 @@ function Fleet({ books }: { books: CompanyBooks }) {
             <label className="f">{t('lg.status')}<select name="status" defaultValue={cd?.status ?? 'active'}>{['active', 'inactive'].map((k) => <option key={k} value={k}>{t(`lg.ds.${k}` as Key)}</option>)}</select></label>
           </div>
           <div className="actions"><button className="b p" id="lg-driver-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setD(null)}>{t('lg.close')}</button></div>
+        </form>)}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ vehicle costs
+const VAT_CODES = ['standard', 'zero', 'exempt', 'out_of_scope'] as const;
+function Costs({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const [vehicleId, setVehicleId] = useState(''), [open, setOpen] = useState(false), [kind, setKind] = useState('fuel');
+  const costs = useApi<Cost[]>(`${base}/vehicle-costs${vehicleId ? `?vehicleId=${vehicleId}` : ''}`), pick = useApi<Pick>(`${base}/pick`);
+  const { run, busy, note } = useAction();
+  // Recording posts an expense, so it needs the right to edit Expenses (the server checks this too; here it only hides the button).
+  const perms = books.access?.permissions;
+  const canRecord = !books.access || perms?.Expenses === 'edit';
+  for (const x of [costs, pick]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
+  if (!costs.data || !pick.data) return <Loading />;
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/vehicle-costs`, { body: { vehicleId: val(e, 'vehicleId'), kind: val(e, 'kind'), costDate: val(e, 'costDate'), amount: val(e, 'amount'), vatCode: val(e, 'vatCode'),
+      payee: val(e, 'payee') || null, supplierId: val(e, 'supplierId') || null, paidFromAccountId: val(e, 'paidFromAccountId') || null, accountId: val(e, 'accountId') || null, jobId: val(e, 'jobId') || null,
+      odometerKm: val(e, 'odometerKm') || null, litres: val(e, 'litres') || null, reference: val(e, 'reference') || null, notes: val(e, 'notes') || null } }),
+      t('lg.saved'), () => { setOpen(false); costs.reload(); });
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  return (
+    <>
+      {note}
+      <div className="card" id="lg-costs-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <h2 style={{ margin: 0 }}>{t('lg.costsTitle')}</h2>
+          <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <select aria-label={t('lg.costVehicle')} id="lg-cost-filter" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}><option value="">{t('lg.allVehicles')}</option>{pick.data.vehicles.map((v) => <option key={v.id} value={v.id}>{v.plateNo}</option>)}</select>
+            {canRecord && <button className="b p" id="lg-new-cost" onClick={() => setOpen(true)}>{t('lg.newCost')}</button>}
+          </span>
+        </div>
+        <p className="muted small">{t('lg.costHelp')}</p>
+        {!canRecord && <p className="muted small">{t('lg.costNeedExpenses')}</p>}
+        {costs.data.length === 0 ? <p className="muted">{t('lg.noCosts')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-costs"><thead><tr><th>{t('lg.costDate')}</th><th>{t('lg.costVehicle')}</th><th>{t('lg.costKind')}</th><th>{t('lg.costPayee')}</th><th>{t('lg.costJob')}</th>
+            {costs.data[0]?.totalAmount !== undefined && <th className="num">{t('lg.costTotal')}</th>}<th>{t('lg.costStatus')}</th></tr></thead>
+            <tbody>{costs.data.map((x) => (<tr key={x.id}><td data-label={t('lg.costDate')} dir="ltr">{x.costDate}</td><td data-label={t('lg.costVehicle')}>{x.plateNo}</td><td data-label={t('lg.costKind')}>{t(`lg.ck.${x.kind}` as Key)}</td>
+              <td data-label={t('lg.costPayee')}>{dash(x.payeeName)}</td><td data-label={t('lg.costJob')} dir="ltr">{dash(x.jobNumber)}</td>
+              {x.totalAmount !== undefined && <td className="num" data-label={t('lg.costTotal')}>{fmt(x.totalAmount)}</td>}
+              <td data-label={t('lg.costStatus')}>{t(x.status === 'void' ? 'lg.cs.void' : 'lg.cs.issued')}</td></tr>))}</tbody></table></div>)}
+      </div>
+      {open && canRecord && (
+        <form className="card" id="lg-cost-form" onSubmit={save}><h3>{t('lg.newCost')}</h3>
+          <div className="grid2">
+            <label className="f">{t('lg.costVehicle')}<select name="vehicleId" defaultValue={vehicleId} required><option value="" />{pick.data.vehicles.map((v) => <option key={v.id} value={v.id}>{v.plateNo}{v.name ? ` · ${v.name}` : ''}</option>)}</select></label>
+            <label className="f">{t('lg.costKind')}<select name="kind" value={kind} onChange={(e) => setKind(e.target.value)}>{pick.data.costKinds.map((k) => <option key={k} value={k}>{t(`lg.ck.${k}` as Key)}</option>)}</select></label>
+            <label className="f">{t('lg.costDate')}<input name="costDate" type="date" dir="ltr" defaultValue={today} required /></label>
+            <label className="f">{t('lg.costAmount')}<input name="amount" inputMode="decimal" dir="ltr" required /></label>
+            <label className="f">{t('lg.costVat')}<select name="vatCode" defaultValue={kind === 'allowance' ? 'out_of_scope' : 'standard'} key={kind}>{VAT_CODES.map((c) => <option key={c} value={c}>{t(`vat.${c}` as Key, { rate: 15 })}</option>)}</select></label>
+            <label className="f">{t('lg.costPaidFrom')}<select name="paidFromAccountId" required><option value="" />{pick.data.bankAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>
+            <label className="f">{t('lg.costPayee')}<input name="payee" /></label>
+            <label className="f">{t('lg.costSupplier')}<select name="supplierId" defaultValue=""><option value="">—</option><Opts rows={pick.data.suppliers} /></select></label>
+            {kind === 'other' && <label className="f">{t('lg.costAccount')}<select name="accountId" required><option value="" />{pick.data.expenseAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label>}
+            <label className="f">{t('lg.costJob')}<select name="jobId" defaultValue=""><option value="">—</option>{pick.data.jobs.map((j) => <option key={j.id} value={j.id}>{j.number}</option>)}</select></label>
+            {kind === 'fuel' && <label className="f">{t('lg.costLitres')}<input name="litres" inputMode="decimal" dir="ltr" /></label>}
+            <label className="f">{t('lg.costOdometer')}<input name="odometerKm" inputMode="decimal" dir="ltr" /></label>
+            <label className="f">{t('lg.costRef')}<input name="reference" dir="ltr" /></label>
+            <label className="f">{t('lg.costNotes')}<input name="notes" /></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-cost-save" disabled={busy}>{t('lg.costRecord')}</button><button type="button" className="b" onClick={() => setOpen(false)}>{t('lg.close')}</button></div>
         </form>)}
     </>
   );

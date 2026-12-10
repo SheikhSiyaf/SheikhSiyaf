@@ -41,9 +41,7 @@ describe('with only Logistics bought', () => {
     expect((await staff((db) => L.listLocations(db, f.a.id))).map((r) => r.name).sort()).toEqual(['Najd Steel yard', 'Riyadh depot']);
     expect((await staff((db) => L.listVehicles(db, f.a.id)))[0]).toMatchObject({ plateNo: 'ABC 1234', capacityKg: '12000.00', status: 'active' });
   });
-  it('a vehicle cannot name another company\'s cost centre, and bad input is refused', async () => {
-    const other = (await owner.query(`INSERT INTO cost_centres (company_id, kind, name) VALUES ($1, 'branch', 'Other branch') RETURNING id`, [f.b.id])).rows[0].id;
-    await expect(staff(async (db) => L.saveVehicle(db, f.a.id, await uidOf(db), { plateNo: 'XYZ 9', costCentreId: other }))).rejects.toThrow(/cost centre/);
+  it('bad vehicle input is refused (a vehicle\'s cost centre is made by the system, see logisticsVehicleCosts.test.ts)', async () => {
     await expect(staff(async (db) => L.saveVehicle(db, f.a.id, await uidOf(db), { plateNo: 'XYZ 9', capacityKg: '-5' }))).rejects.toThrow();
     await expect(staff(async (db) => L.saveVehicle(db, f.a.id, await uidOf(db), { plateNo: 'XYZ 9', vehicleType: 'spaceship' }))).rejects.toThrow(/Choose from the list/);
     await expect(staff(async (db) => L.saveVehicle(db, f.a.id, await uidOf(db), { plateNo: '   ' }))).rejects.toThrow(/plate number/);

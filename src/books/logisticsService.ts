@@ -1,11 +1,14 @@
 // Logistics, step L1 (db/migrations/0149): locations, drivers, vehicles, customer price lists and jobs, and the "Job completed" step.
-// Logistics stands alone: it reads only the always-on core (customers are contacts, vehicles may name a cost centre). It never reads
-// Human resources, CRM, Assets or Inventory, so a company that bought none of them still has all of this. Every function refuses a company
+// Step L2 (0150): each vehicle has a cost centre of its own, and a vehicle cost is entered once and posted as an ordinary expense on it.
+// Logistics stands alone: it reads only the always-on core (customers and suppliers are contacts, costs are the Expenses documents, vehicles have a
+// cost centre). It never reads Human resources, CRM, Assets or Inventory, so a company that bought none of them still has all of this. Every function refuses a company
 // that does not have the module (the server enforces it; the menu only hides it).
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import { fromMinor, toMinor } from '../money.js';
 import { BASES, jobAmount, isMissing, type Basis } from '../logistics/pricing.js';
+import { saveDraft, issueDocument } from './documentsService.js';
+import { VAT_CODES } from './documents.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -54,8 +57,11 @@ export async function pickLists(db: Db, companyId: string) {
   const locations = (await db.query(`SELECT id, name, name_ar AS "nameAr", city FROM logistics_locations WHERE company_id = $1 AND status = 'active' ORDER BY name`, [companyId])).rows;
   const drivers = (await db.query(`SELECT id, name, name_ar AS "nameAr" FROM logistics_drivers WHERE company_id = $1 AND status = 'active' ORDER BY name`, [companyId])).rows;
   const vehicles = (await db.query(`SELECT id, plate_no AS "plateNo", name, vehicle_type AS "vehicleType" FROM logistics_vehicles WHERE company_id = $1 AND status = 'active' ORDER BY plate_no`, [companyId])).rows;
-  const costCentres = (await db.query(`SELECT id, name FROM cost_centres WHERE company_id = $1 ORDER BY name`, [companyId])).rows;
-  return { customers, locations, drivers, vehicles, costCentres, bases: BASES };
+  const suppliers = (await db.query(`SELECT id, name, name_ar AS "nameAr" FROM contacts WHERE company_id = $1 AND is_supplier AND status = 'active' ORDER BY name`, [companyId])).rows;
+  const bankAccounts = (await db.query(`SELECT id, code, name, name_ar AS "nameAr" FROM accounts WHERE company_id = $1 AND is_bank ORDER BY code`, [companyId])).rows;
+  const expenseAccounts = (await db.query(`SELECT id, code, name, name_ar AS "nameAr" FROM accounts WHERE company_id = $1 AND type = 'expense' ORDER BY code`, [companyId])).rows;
+  const jobs = (await db.query(`SELECT id, number FROM logistics_jobs WHERE company_id = $1 AND status IN ('assigned','in_transit','delivered') ORDER BY number DESC LIMIT 200`, [companyId])).rows;
+  return { customers, locations, drivers, vehicles, suppliers, bankAccounts, expenseAccounts, jobs, bases: BASES, costKinds: COST_KINDS };
 }
 
 // ------------------------------------------------------------------ locations
@@ -95,7 +101,7 @@ export async function saveDriver(db: Db, companyId: string, userId: string, i: D
 
 // ------------------------------------------------------------------ vehicles
 export interface VehicleInput { plateNo?: string; name?: string | null; vehicleType?: string; capacityKg?: string | number | null; make?: string | null; model?: string | null;
-  modelYear?: number | string | null; registrationExpiry?: string | null; insuranceExpiry?: string | null; inspectionExpiry?: string | null; costCentreId?: string | null; status?: string; notes?: string | null }
+  modelYear?: number | string | null; registrationExpiry?: string | null; insuranceExpiry?: string | null; inspectionExpiry?: string | null; status?: string; notes?: string | null }
 const VEH_TYPES = ['truck', 'trailer', 'van', 'pickup', 'car', 'other'] as const;
 const VEH_COLS = `id, plate_no AS "plateNo", name, vehicle_type AS "vehicleType", capacity_kg::text AS "capacityKg", make, model, model_year AS "modelYear",
   registration_expiry::text AS "registrationExpiry", insurance_expiry::text AS "insuranceExpiry", inspection_expiry::text AS "inspectionExpiry", cost_centre_id AS "costCentreId", status, notes`;
@@ -108,18 +114,102 @@ export async function saveVehicle(db: Db, companyId: string, userId: string, i: 
   const year = i.modelYear === undefined || i.modelYear === null || i.modelYear === '' ? null : Number(i.modelYear);
   if (year !== null && (!Number.isInteger(year) || year < 1950 || year > 2100)) bad('Enter the model year.', 'err.lgNumber');
   const v = [need(i.plateNo, 'plate number', 30), txt(i.name, 100), pick(i.vehicleType, VEH_TYPES, 'truck'), num(i.capacityKg, 'capacity in kg', 2, 1e8), txt(i.make, 60), txt(i.model, 60), year,
-    optDate(i.registrationExpiry, 'registration expiry'), optDate(i.insuranceExpiry, 'insurance expiry'), optDate(i.inspectionExpiry, 'inspection expiry'), optId(i.costCentreId),
+    optDate(i.registrationExpiry, 'registration expiry'), optDate(i.insuranceExpiry, 'insurance expiry'), optDate(i.inspectionExpiry, 'inspection expiry'),
     pick(i.status, ['active', 'inactive', 'sold'] as const, 'active'), txt(i.notes, 1000)];
   try {
-    if (!id) return (await db.query(`INSERT INTO logistics_vehicles (company_id, plate_no, name, vehicle_type, capacity_kg, make, model, model_year, registration_expiry, insurance_expiry, inspection_expiry, cost_centre_id, status, notes, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, [companyId, ...v, userId])).rows[0].id;
-    const r = await db.query(`UPDATE logistics_vehicles SET plate_no = $3, name = $4, vehicle_type = $5, capacity_kg = $6, make = $7, model = $8, model_year = $9, registration_expiry = $10,
-      insurance_expiry = $11, inspection_expiry = $12, cost_centre_id = $13, status = $14, notes = $15 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
-    return r.rows[0]?.id ?? notFound();
+    let saved: string;
+    if (!id) saved = (await db.query(`INSERT INTO logistics_vehicles (company_id, plate_no, name, vehicle_type, capacity_kg, make, model, model_year, registration_expiry, insurance_expiry, inspection_expiry, status, notes, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, [companyId, ...v, userId])).rows[0].id;
+    else {
+      const r = await db.query(`UPDATE logistics_vehicles SET plate_no = $3, name = $4, vehicle_type = $5, capacity_kg = $6, make = $7, model = $8, model_year = $9, registration_expiry = $10,
+        insurance_expiry = $11, inspection_expiry = $12, status = $13, notes = $14 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
+      saved = r.rows[0]?.id ?? notFound();
+    }
+    await ensureVehicleCostCentre(db, companyId, saved);
+    return saved;
   } catch (e) {
-    if ((e as { code?: string })?.code === '23503') return bad('Choose a cost centre of this company.', 'err.lgChoose');
     return unique(e, 'err.lgPlateExists', 'A vehicle with this plate number already exists.');
   }
+}
+
+/** Every vehicle has a cost centre of its own (kind "vehicle"), named after it, so what the vehicle costs is one number in any report by cost centre.
+ *  A vehicle that already has one keeps it (renamed with the vehicle when it is one this step made); one without gets it the first time it is saved or costed. */
+async function ensureVehicleCostCentre(db: Db, companyId: string, vehicleId: string): Promise<string> {
+  const v = (await db.query(`SELECT plate_no AS plate, name, cost_centre_id AS cc FROM logistics_vehicles WHERE id = $1 AND company_id = $2`, [vehicleId, companyId])).rows[0] ?? notFound();
+  const label = (v.name ? `${v.plate} – ${v.name}` : v.plate) as string;
+  if (v.cc) {
+    await db.query(`UPDATE cost_centres SET name = $2, name_ar = $2 WHERE id = $1 AND company_id = $3 AND kind = 'vehicle'`, [v.cc, label, companyId]);
+    return v.cc as string;
+  }
+  const cc = (await db.query(`INSERT INTO cost_centres (company_id, kind, name, name_ar) VALUES ($1, 'vehicle', $2, $2) RETURNING id`, [companyId, label])).rows[0].id as string;
+  await db.query(`UPDATE logistics_vehicles SET cost_centre_id = $2 WHERE id = $1 AND company_id = $3`, [vehicleId, cc, companyId]);
+  return cc;
+}
+
+// ------------------------------------------------------------------ vehicle costs (step L2)
+/** What a cost is for. The first four post to the accounts Logistics adds (5310 to 5340); "other" posts to any expense account the person chooses. */
+export const COST_KINDS = ['fuel', 'maintenance', 'tolls', 'allowance', 'other'] as const;
+const COST_ACCOUNT: Record<string, string> = { fuel: '5310', maintenance: '5320', tolls: '5330', allowance: '5340' };
+const COST_LABEL: Record<string, [string, string]> = { fuel: ['Fuel', 'وقود'], maintenance: ['Maintenance and tyres', 'صيانة وإطارات'], tolls: ['Tolls and permits', 'رسوم الطرق والتصاريح'],
+  allowance: ['Driver trip allowance', 'بدل رحلة للسائق'], other: ['Vehicle cost', 'تكلفة مركبة'] };
+const realDate = (v: unknown, what: string): string => {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!DATE.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) return bad(`Enter the ${what}.`, 'err.date');
+  return s;
+};
+export interface CostInput { vehicleId?: string; kind?: string; costDate?: string; amount?: string | number; vatCode?: string; payee?: string | null; supplierId?: string | null;
+  paidFromAccountId?: string | null; accountId?: string | null; jobId?: string | null; odometerKm?: string | number | null; litres?: string | number | null; reference?: string | null; notes?: string | null }
+
+/** Records a vehicle cost: one expense (paid from a bank or cash account, with its VAT) on the vehicle's cost centre, and the cost row that ties it to the vehicle.
+ *  It is all one step: if the month is locked or anything is refused, no expense and no cost row is left behind. */
+export async function recordVehicleCost(db: Db, companyId: string, userId: string, i: CostInput): Promise<string> {
+  await requireModule(db, companyId);
+  if (!i.kind) bad('Choose the kind of cost.', 'err.lgChoose');
+  const kind = pick(i.kind, COST_KINDS, 'fuel');
+  const vehicleId = optId(i.vehicleId) ?? bad('Choose the vehicle.', 'err.lgChoose');
+  const v = (await db.query(`SELECT plate_no AS plate FROM logistics_vehicles WHERE id = $1 AND company_id = $2`, [vehicleId, companyId])).rows[0] ?? notFound();
+  const costDate = realDate(i.costDate, 'date');
+  const amount = money(i.amount, 'amount');
+  if (toMinor(amount) <= 0n) bad('Enter an amount greater than zero.', 'err.lgAmount');
+  if (toMinor(amount) > 10_000_000_000n) bad('Enter a smaller amount.', 'err.lgAmount');
+  const vatCode = pick(i.vatCode, VAT_CODES, kind === 'allowance' ? 'out_of_scope' : 'standard');
+  const litres = num(i.litres, 'litres', 2, 1e6), odometerKm = num(i.odometerKm, 'odometer reading', 1, 1e8);
+  const jobId = optId(i.jobId);
+  if (jobId && !(await db.query(`SELECT 1 FROM logistics_jobs WHERE id = $1 AND company_id = $2`, [jobId, companyId])).rows[0]) bad('Choose a job of this company.', 'err.lgChoose');
+  let accountId: string;
+  if (kind === 'other') {
+    const chosen = optId(i.accountId) ?? bad('Choose the expense account.', 'err.lgChoose');
+    const a = (await db.query(`SELECT type::text AS type FROM accounts WHERE id = $1 AND company_id = $2`, [chosen, companyId])).rows[0];
+    if (!a || a.type !== 'expense') bad('Choose an expense account of this company.', 'err.lgExpenseAccount');
+    accountId = chosen;
+  } else {
+    accountId = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = $2`, [companyId, COST_ACCOUNT[kind]])).rows[0]?.id ?? bad(`The account ${COST_ACCOUNT[kind]} is missing from the chart of accounts.`, 'err.lgNoAccount');
+  }
+  const supplierId = optId(i.supplierId);
+  const costCentreId = await ensureVehicleCostCentre(db, companyId, vehicleId);
+  const [en, ar] = COST_LABEL[kind]!;
+  const docId = await saveDraft(db, companyId, {
+    type: 'expense', contactId: supplierId, payee: txt(i.payee, 150), paidFromAccountId: optId(i.paidFromAccountId), issueDate: costDate, reference: txt(i.reference, 100), notes: txt(i.notes, 500),
+    lines: [{ description: `${en} – ${v.plate}`, descriptionAr: `${ar} – ${v.plate}`, quantity: '1', unitPrice: amount, accountId, costCentreId, vatCode }],
+  });
+  await issueDocument(db, docId);
+  return (await db.query(
+    `INSERT INTO logistics_vehicle_costs (company_id, vehicle_id, job_id, kind, cost_date, document_id, odometer_km, litres, notes, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [companyId, vehicleId, jobId, kind, costDate, docId, odometerKm, litres, txt(i.notes, 500), userId])).rows[0].id;
+}
+
+/** The costs, newest first, with the figures from their expense. A voided expense stays in the list, marked voided. Amount fields are named so a role with amounts hidden gets them empty. */
+export async function listVehicleCosts(db: Db, companyId: string, q: { vehicleId?: string; from?: string; to?: string } = {}) {
+  await requireModule(db, companyId);
+  return (await db.query(
+    `SELECT c.id, c.vehicle_id AS "vehicleId", v.plate_no AS "plateNo", c.kind, c.cost_date::text AS "costDate", c.document_id AS "documentId", d.status::text AS status, d.reference,
+            coalesce(s.name, d.payee) AS "payeeName", d.net_total::text AS "netAmount", d.vat_total::text AS "vatAmount", d.gross_total::text AS "totalAmount",
+            c.job_id AS "jobId", j.number AS "jobNumber", c.odometer_km::text AS "odometerKm", c.litres::text AS litres, c.notes
+     FROM logistics_vehicle_costs c JOIN logistics_vehicles v ON v.id = c.vehicle_id JOIN documents d ON d.id = c.document_id
+          LEFT JOIN contacts s ON s.id = d.contact_id LEFT JOIN logistics_jobs j ON j.id = c.job_id
+     WHERE c.company_id = $1 AND ($2::uuid IS NULL OR c.vehicle_id = $2) AND ($3::date IS NULL OR c.cost_date >= $3) AND ($4::date IS NULL OR c.cost_date <= $4)
+     ORDER BY c.cost_date DESC, c.created_at DESC LIMIT 500`,
+    [companyId, optId(q.vehicleId), optDate(q.from, 'from date'), optDate(q.to, 'to date')])).rows;
 }
 
 // ------------------------------------------------------------------ price lists

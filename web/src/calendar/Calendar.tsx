@@ -8,7 +8,7 @@ import { today } from '../router.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 
-export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'custom';
+export type DeadlineKind = 'vat_return' | 'social_insurance' | 'zakat' | 'cr_renewal' | 'document_expiry' | 'fleet_expiry' | 'custom';
 export interface CalItem {
   key: string; kind: DeadlineKind; due: string; periodStart?: string; periodEnd?: string; ref?: string; docKind?: string; label?: string; labelAr?: string | null;
   status: 'done' | 'overdue' | 'soon' | 'later';
@@ -39,9 +39,10 @@ export function useDeadlineText(country: string) {
       : d.kind === 'social_insurance' ? t('cal.k.si.SA')
       : d.kind === 'cr_renewal' ? t('cal.k.cr.SA')
       : d.kind === 'document_expiry' ? t('cal.k.doc', { kind: t(`hr.doc.${d.docKind ?? 'other'}` as Key) })
+      : d.kind === 'fleet_expiry' ? t('cal.k.fleet', { kind: t(`lg.al.${d.docKind ?? 'registration'}` as Key) })
       : t(`cal.k.${d.kind}` as Key);
     const quarter = d.periodStart && d.periodEnd && d.periodStart.slice(0, 7) !== d.periodEnd.slice(0, 7);
-    const detail = d.kind === 'document_expiry' ? d.label ?? ''
+    const detail = d.kind === 'document_expiry' || d.kind === 'fleet_expiry' ? d.label ?? ''
       : d.kind === 'zakat' ? t('cal.yearEnded', { date: dt.day(d.periodEnd!) })
       : d.periodEnd ? (quarter ? `${dt.short(d.periodStart!)} – ${dt.month(d.periodEnd)}` : dt.month(d.periodEnd)) : '';
     return { title, detail };
@@ -85,6 +86,7 @@ function Upcoming({ books }: { books: CompanyBooks }) {
     i.kind === 'vat_return' ? [t('cal.openVat'), () => go('Reports', 'vat-return')]
     : i.kind === 'social_insurance'  ? [t('cal.openPayroll'), () => go('HRM', 'payroll')]
     : i.kind === 'document_expiry' ? [t('cal.openDocs'), () => go('HRM', 'hr-documents')]
+    : i.kind === 'fleet_expiry' ? [t('cal.openFleet'), () => go('Logistics', 'lg-fleet')]
     : null;
   // Group the list by month of the due date.
   const groups = useMemo(() => {

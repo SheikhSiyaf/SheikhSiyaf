@@ -4069,11 +4069,45 @@ describe('Logistics', () => {
     await p.context().close();
   }, 180000);
 
+  it('a fuel cost is recorded from the screen, lands on the vehicle\'s own cost centre, and the vehicle\'s expiry shows in the calendar', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-costs`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-new-cost').click();
+    await p.locator('#lg-cost-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-cost-form [name=vehicleId]').selectOption({ index: 1 });
+    await p.locator('#lg-cost-form [name=kind]').selectOption('fuel');
+    await p.locator('#lg-cost-form [name=amount]').fill('200');
+    await p.locator('#lg-cost-form [name=paidFromAccountId]').selectOption({ index: 1 });
+    await p.locator('#lg-cost-form [name=payee]').fill('Station fuel');
+    await p.locator('#lg-cost-form [name=litres]').fill('90');
+    await p.locator('#lg-cost-save').click();
+    await expect.poll(async () => p.locator('#lg-costs').innerText().catch(() => ''), { timeout: 20000 }).toContain('ABC 1234');
+    expect(await p.locator('#lg-costs').innerText()).toContain('230.00');                         // 200.00 plus 15% VAT
+    await screenshotTo(p, 'logistics-costs');
+    // the vehicle got its own cost centre, and the fuel is on it
+    const cc = (await db.query(`SELECT cc.name, cc.kind::text AS kind FROM logistics_vehicles v JOIN cost_centres cc ON cc.id = v.cost_centre_id WHERE v.company_id = $1 AND v.plate_no = 'ABC 1234'`, [solo.company])).rows;
+    expect(cc.length).toBe(1);
+    expect(cc[0].kind).toBe('vehicle');
+    expect(cc[0].name).toContain('ABC 1234');
+    const posted = (await db.query(`SELECT a.code, l.debit::text AS d FROM journal_lines l JOIN accounts a ON a.id = l.account_id JOIN cost_centres c ON c.id = l.cost_centre_id
+      WHERE l.company_id = $1 AND c.kind = 'vehicle' AND l.debit > 0 ORDER BY a.code`, [solo.company])).rows;
+    expect(posted.some((r) => r.code === '5310' && r.d === '200.00')).toBe(true);
+    // the vehicle's registration date (10 days away) is on the calendar
+    await p.goto(`${BASE}/c/${solo.company}/Calendar/upcoming`, { waitUntil: 'networkidle' });
+    await expect.poll(async () => p.locator('main').innerText(), { timeout: 15000 }).toContain('ABC 1234');
+    // cost centres: the vehicle's one cannot be edited in Setup
+    await p.goto(`${BASE}/c/${solo.company}/Ledger/cost-centres-setup`, { waitUntil: 'networkidle' });
+    await p.locator('.card').first().waitFor({ timeout: 15000 });
+    expect(await p.locator('main').innerText()).toContain('made by Logistics');
+    await p.context().close();
+  }, 180000);
+
   it('the screens read right to left in Arabic and fit a phone', async () => {
     const { page: ph } = await newPage(390);
     await signIn(ph, solo.email);
     await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
-    for (const sub of ['lg-jobs', 'lg-fleet', 'lg-places', 'lg-rates']) {
+    for (const sub of ['lg-jobs', 'lg-fleet', 'lg-places', 'lg-rates', 'lg-costs']) {
       await ph.goto(`${BASE}/c/${solo.company}/Logistics/${sub}`, { waitUntil: 'networkidle' });
       await ph.locator('.card').first().waitFor({ timeout: 15000 });
       expect(await ph.evaluate(() => document.documentElement.dir), sub).toBe('rtl');

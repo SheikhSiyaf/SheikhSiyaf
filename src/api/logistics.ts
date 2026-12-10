@@ -1,4 +1,4 @@
-// Logistics, step L1: locations, drivers, vehicles, price lists and jobs, and the job's buttons (assign, start, complete, reopen, cancel).
+// Logistics, step L1: locations, drivers, vehicles, price lists and jobs, and the job's buttons (assign, start, complete, reopen, cancel). Step L2: vehicle costs.
 // Access: the Logistics module (permissions.ts); every function in the service also refuses a company without the module.
 import type { FastifyInstance } from 'fastify';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
@@ -22,6 +22,10 @@ export function registerLogisticsRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P }>('/api/companies/:id/logistics/vehicles', async (req) => as(req, (db) => L.listVehicles(db, co(req))));
   app.post<{ Params: P; Body: L.VehicleInput & { id?: string } }>('/api/companies/:id/logistics/vehicles', async (req) =>
     as(req, async (db) => ({ id: await L.saveVehicle(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+
+  app.get<{ Params: P; Querystring: { vehicleId?: string; from?: string; to?: string } }>('/api/companies/:id/logistics/vehicle-costs', async (req) => as(req, (db) => L.listVehicleCosts(db, co(req), req.query)));
+  app.post<{ Params: P; Body: L.CostInput }>('/api/companies/:id/logistics/vehicle-costs', async (req) =>
+    as(req, async (db) => ({ id: await L.recordVehicleCost(db, co(req), await L.uid(db), req.body ?? {}) })));
 
   app.get<{ Params: P; Querystring: { customerId?: string } }>('/api/companies/:id/logistics/rates', async (req) => as(req, (db) => L.listRates(db, co(req), { customerId: req.query.customerId })));
   app.post<{ Params: P; Body: L.RateInput & { id?: string } }>('/api/companies/:id/logistics/rates', async (req) =>

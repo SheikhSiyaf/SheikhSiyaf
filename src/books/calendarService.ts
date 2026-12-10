@@ -83,8 +83,15 @@ async function deadlines(db: Db, companyId: string, from: string, to: string): P
   const documents = co.modules.includes('HRM') ? (await db.query(
     `SELECT d.id, d.kind, c.name AS label, d.expiry_date::text AS expiry FROM employee_documents d JOIN contacts c ON c.id = d.contact_id
      WHERE d.company_id = $1 AND d.expiry_date BETWEEN $2 AND $3`, [companyId, from, to])).rows : [];
+  // The fleet's dates for a company with Logistics: registration, insurance and inspection of vehicles still in use, and drivers' licences.
+  const fleet = co.modules.includes('Logistics') ? (await db.query(
+    `SELECT v.id, 'registration' AS kind, v.plate_no AS label, v.registration_expiry::text AS expiry FROM logistics_vehicles v WHERE v.company_id = $1 AND v.status <> 'sold' AND v.registration_expiry BETWEEN $2 AND $3
+     UNION ALL SELECT v.id, 'insurance', v.plate_no, v.insurance_expiry::text FROM logistics_vehicles v WHERE v.company_id = $1 AND v.status <> 'sold' AND v.insurance_expiry BETWEEN $2 AND $3
+     UNION ALL SELECT v.id, 'inspection', v.plate_no, v.inspection_expiry::text FROM logistics_vehicles v WHERE v.company_id = $1 AND v.status <> 'sold' AND v.inspection_expiry BETWEEN $2 AND $3
+     UNION ALL SELECT d.id, 'licence', d.name, d.licence_expiry::text FROM logistics_drivers d WHERE d.company_id = $1 AND d.status = 'active' AND d.licence_expiry BETWEEN $2 AND $3`,
+    [companyId, from, to])).rows : [];
   const custom = (await listCustom(db, companyId)).map((c) => ({ id: c.id, title: c.title, firstDue: c.firstDue, repeat: c.repeat }));
-  return C.deadlinesBetween(co, s, from, to, { documents, custom });
+  return C.deadlinesBetween(co, s, from, to, { documents, custom, fleet });
 }
 
 /** Which deadlines this person's role may see: the statutory ones follow the modules the role has (GOSI and HR document expiries need HRM,

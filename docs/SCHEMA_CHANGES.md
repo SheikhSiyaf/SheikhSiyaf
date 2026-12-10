@@ -1259,3 +1259,9 @@ The printed and on-screen tax name (companies.tax_name from migration 0152) is r
 | Trigger `before_commission_delete`: an earned or paid commission cannot be deleted | It is part of the books. |
 
 Earning, paying and taking back (a customer payment voided before the person was paid) are ordinary journal entries (the last is a reversal). No existing table, posted entry, VAT or ZATCA logic changed.
+
+## 0155 Revoke add_commission_accounts from the app role (Deep Check)
+
+| Change | Why |
+|---|---|
+| `REVOKE ALL ON FUNCTION add_commission_accounts(uuid) FROM nusuh_app` | The function writes accounts into any company id and the application never calls it. Migration 0154 had granted it by mistake; the other `add_*_accounts` functions are not granted. No table, entry or report changed. |

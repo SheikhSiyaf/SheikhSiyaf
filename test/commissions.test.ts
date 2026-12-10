@@ -300,3 +300,10 @@ describe('The accounts', () => {
     expect((await owner.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code IN ('2260','5230')`, [f.a.id])).rows[0].n).toBe(2);
   });
 });
+
+describe('commission accounts function is not callable by the app role', () => {
+  it('add_commission_accounts cannot be executed by the application role (it writes into any company)', async () => {
+    const r = await owner.query(`SELECT has_function_privilege('nusuh_app', 'add_commission_accounts(uuid)', 'EXECUTE') AS can`);
+    expect(r.rows[0].can).toBe(false);
+  });
+});

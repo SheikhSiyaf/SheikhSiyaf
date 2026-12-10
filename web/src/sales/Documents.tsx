@@ -260,7 +260,10 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const setContact = (contactId: string) => {
     // A claim takes the employee's usual cost centre on lines that have none yet.
     const cc = isClaim ? contacts.data?.find((c) => c.id === contactId)?.defaultCostCentreId ?? '' : '';
+    // A customer or supplier with a default currency starts the document in it. It never changes the currency of a document that already has prices typed (they would be read in the new currency).
+    const dc = canFx && !isCreditDoc && !form.currency && form.lines.every((l) => !l.unitPrice.trim()) ? contacts.data?.find((c) => c.id === contactId)?.currency ?? '' : '';
     set({ contactId, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(form.issueDate, termsFor(contactId)) }),
+      ...(dc ? { currency: dc, fxRate: '', rateTouched: false } : {}),
       ...(cc ? { lines: form.lines.map((l) => (l.costCentreId ? l : { ...l, costCentreId: cc })) } : {}) });
   };
   const setIssueDate = (issueDate: string) => set({ issueDate, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(issueDate, termsFor(form.contactId)) }) });

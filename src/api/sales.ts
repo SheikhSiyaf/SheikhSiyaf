@@ -29,10 +29,10 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   };
 
   // ---------------------------------------------------------------- contacts
-  app.get<{ Params: P; Querystring: { role?: string; q?: string } }>('/api/companies/:id/contacts', async (req) =>
+  app.get<{ Params: P; Querystring: { role?: string; q?: string; country?: string } }>('/api/companies/:id/contacts', async (req) =>
     inCompany(req, req.params.id, async (db, c) => {
       const kind = (['supplier', 'employee', 'payee'] as const).find((r) => r === req.query.role) ?? 'customer';
-      const rows = await S.listContacts(db, c, kind, req.query.q ?? '');
+      const rows = await S.listContacts(db, c, kind, req.query.q ?? '', req.query.country);
       // What a person owes or is owed is a figure of the books: a role without that side (or without any books access) gets the names and no balance.
       const may = await contactFigures(db, c);
       return (kind === 'customer' ? may.customers : kind === 'employee' ? may.employees : may.suppliers) ? rows : rows.map((x) => ({ ...x, balanceDue: null, overdue: null }));

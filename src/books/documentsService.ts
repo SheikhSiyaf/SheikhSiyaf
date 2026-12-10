@@ -1,6 +1,8 @@
 // Sales and purchases: database operations. Every function runs inside withUser(), so row-level
 // security and the database rules (db/migrations/0005) apply on top of the checks made here.
 import { suggestArabicName } from './arabicName.js';
+import { isCountry } from './countries.js';
+import { isCurrency as isConvertible } from './fx.js';
 import { suggestArabicText } from './arabicText.js';
 import { randomUUID } from 'node:crypto';
 import { afterIssue } from './einvoiceService.js';
@@ -65,6 +67,8 @@ export interface ContactInput {
   isCustomer?: boolean; isSupplier?: boolean; isEmployee?: boolean; employeeNo?: string; jobTitle?: string; defaultCostCentreId?: string | null;
   name?: string; nameAr?: string; vatNumber?: string; crNumber?: string;
   email?: string; phone?: string; address?: string; city?: string; country?: string; paymentTermsDays?: string | number | null;
+  /** The currency new documents to this customer or supplier start in (one the software can convert). Empty: the company's own currency. */
+  currency?: string;
   /** Saudi national address (needed on standard e-invoices): 4-digit building number, district, 5-digit postal code. */
   buildingNumber?: string; district?: string; postalCode?: string;
   status?: 'active' | 'archived';
@@ -72,7 +76,7 @@ export interface ContactInput {
 const CONTACT_COLS = `c.id, c.is_customer AS "isCustomer", c.is_supplier AS "isSupplier", c.name, c.name_ar AS "nameAr",
   c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.email, c.phone, c.address, c.city, c.country,
   c.payment_terms_days AS "paymentTermsDays", c.status, c.is_employee AS "isEmployee", c.employee_no AS "employeeNo",
-  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode"`;
+  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode", c.currency`;
 
 function contactValues(c: ContactInput) {
   const t = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -84,34 +88,42 @@ function contactValues(c: ContactInput) {
   const terms = c.paymentTermsDays === null || c.paymentTermsDays === undefined || c.paymentTermsDays === '' ? null : Number(c.paymentTermsDays);
   if (terms !== null && (!Number.isInteger(terms) || terms < 0 || terms > 365)) bad('Payment terms are 0 to 365 days.', 'err.terms');
   const country = t(c.country)?.toUpperCase() ?? null;
+  if (country && !isCountry(country)) bad('Choose the country.', 'err.country');
+  const currency = t(c.currency)?.toUpperCase() ?? null;
+  if (currency && !isConvertible(currency)) bad('Choose a currency the software can convert.', 'err.contactCurrency');
   const building = t(c.buildingNumber), postal = t(c.postalCode);
   if (building && !/^\d{4}$/.test(building)) bad('The building number has 4 digits.', 'err.buildingNumber');
   if (postal && !/^\d{5}$/.test(postal)) bad('The postal code has 5 digits.', 'err.postalCode');
   return [Boolean(c.isCustomer), Boolean(c.isSupplier), t(c.name), t(c.nameAr) ?? (t(c.name) ? suggestArabicName(t(c.name)!) || null : null), t(c.vatNumber)?.replace(/\s/g, '') ?? null, t(c.crNumber),
     email, t(c.phone), t(c.address), t(c.city), country, terms, c.status === 'archived' ? 'archived' : 'active',
     Boolean(c.isEmployee), c.isEmployee ? t(c.employeeNo) : null, c.isEmployee ? t(c.jobTitle) : null, c.isEmployee ? c.defaultCostCentreId || null : null,
-    building, t(c.district), postal];
+    building, t(c.district), postal, currency];
 }
 
 export async function saveContact(db: Db, companyId: string, c: ContactInput, id?: string): Promise<string> {
   const v = contactValues(c);
+  // The company's own currency is the default already: only another currency is kept.
+  if (v[20] && v[20] === (await db.query('SELECT currency FROM companies WHERE id = $1', [companyId])).rows[0]?.currency) v[20] = null;
   if (id) {
     const { rowCount } = await db.query(
       `UPDATE contacts SET is_customer=$2, is_supplier=$3, name=$4, name_ar=$5, vat_number=$6, cr_number=$7, email=$8, phone=$9,
          address=$10, city=$11, country=$12, payment_terms_days=$13, status=$14, is_employee=$15, employee_no=$16, job_title=$17,
-         default_cost_centre_id=$18, building_number=$19, district=$20, postal_code=$21 WHERE id = $1 AND company_id = $22`, [id, ...v, companyId]);
+         default_cost_centre_id=$18, building_number=$19, district=$20, postal_code=$21, currency=$22 WHERE id = $1 AND company_id = $23`, [id, ...v, companyId]);
     if (!rowCount) notFound();
     return id;
   }
   const { rows } = await db.query(
     `INSERT INTO contacts (company_id, is_customer, is_supplier, name, name_ar, vat_number, cr_number, email, phone, address, city, country,
-       payment_terms_days, status, is_employee, employee_no, job_title, default_cost_centre_id, building_number, district, postal_code)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`, [companyId, ...v]);
+       payment_terms_days, status, is_employee, employee_no, job_title, default_cost_centre_id, building_number, district, postal_code, currency)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`, [companyId, ...v]);
   return rows[0].id;
 }
 
 /** role 'payee' = anyone money can be paid to: suppliers and employees. */
-export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '') {
+/** `country` (two letters) lists only the customers or suppliers in that country. */
+export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '', country?: string) {
+  const only = country ? country.trim().toUpperCase() : '';
+  if (only && !isCountry(only)) bad('Choose the country.', 'err.country');
   const flag = { customer: 'c.is_customer', supplier: 'c.is_supplier', employee: 'c.is_employee', payee: '(c.is_supplier OR c.is_employee)' }[role];
   const types = { customer: `('invoice')`, supplier: `('bill')`, employee: `('claim')`, payee: `('bill', 'claim')` }[role];
   const { rows } = await db.query(
@@ -124,7 +136,8 @@ export async function listContacts(db: Db, companyId: string, role: 'customer' |
      FROM contacts c
      WHERE c.company_id = $1 AND ${flag}
        AND ($2 = '' OR c.name ILIKE '%' || $2 || '%' OR coalesce(c.name_ar, '') ILIKE '%' || $2 || '%' OR coalesce(c.vat_number, '') LIKE $2 || '%')
-     ORDER BY c.status, c.name`, [companyId, q.trim()]);
+       AND ($3 = '' OR c.country = $3)
+     ORDER BY c.status, c.name`, [companyId, q.trim(), only]);
   return rows;
 }
 

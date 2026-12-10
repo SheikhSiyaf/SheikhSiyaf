@@ -1206,3 +1206,10 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New column `companies.tax_name` (text, default `VAT`, 1 to 30 characters) | A company outside Saudi Arabia calls its sales tax VAT, GST, sales tax or whatever its country uses; the name is a label on screens and documents, never a rate or a rule |
 | No ledger, VAT or report logic changes; no posted entry is edited | The plain tax summary reads the same issued-document figures as the Saudi VAT return worksheet. Every existing company stays `VAT`; a Saudi company is always `VAT` (checked in code) |
 
+## 0153 Multi-country, step M3: a default currency for a customer or supplier
+
+| Change | Why |
+|---|---|
+| New column `contacts.currency` (`char(3)`, optional, three capital letters) | A customer or supplier abroad can have a default currency; a new document to them starts in it. It only pre-fills the document: nothing is converted or posted by the column, and every existing contact stays empty |
+| No ledger, VAT or report logic changes; no posted entry is edited | The country of a contact is now checked against the real country list when it is saved (the column was already two letters); only a Saudi tax number is still format-checked, and the Excel import follows the same country list |
+

@@ -5,20 +5,16 @@ import { useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
+import { useCountryName, useCountryOptions } from '../countries.ts';
+import { CURRENCIES } from '../../../src/books/fx.ts';
 import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { today } from '../router.ts';
 import { StateBadge, moduleOfSide, useGo, type Contact, type DocRow, type PaymentRow, type Side } from './common.tsx';
 
-// Where a customer or supplier is based (they may be abroad). Saudi Arabia first, the rest by name. The UAE and Oman are not offered (the product is Saudi only).
-const CONTACT_COUNTRIES = ['BH', 'KW', 'QA', 'EG', 'JO', 'LB', 'IQ', 'YE', 'SD', 'MA', 'TN', 'DZ', 'TR', 'IR', 'IN', 'PK', 'BD', 'LK', 'NP', 'PH', 'ID', 'MY', 'SG', 'TH', 'VN', 'CN', 'JP', 'KR', 'AU', 'NZ', 'ZA', 'KE', 'ET', 'NG', 'GB', 'IE', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'CH', 'AT', 'SE', 'NO', 'DK', 'FI', 'PL', 'GR', 'CY', 'US', 'CA', 'MX', 'BR'];
-function countryOptions(lang: string, current: string): [string, string][] {
-  const names = new Intl.DisplayNames([lang], { type: 'region' });
-  const name = (c: string) => names.of(c) ?? c;
-  const rest = CONTACT_COUNTRIES.map((c): [string, string] => [c, name(c)]).sort((a, b) => a[1].localeCompare(b[1], lang));
-  const out: [string, string][] = [['SA', name('SA')], ...rest];
-  if (current && !out.some(([c]) => c === current)) out.push([current, name(current)]);   // an older record keeps the country it was saved with
-  return out;
+/** Where a customer or supplier is based (they may be abroad): every country, Saudi Arabia first. An older record keeps the country it was saved with. */
+function withCurrent(all: { code: string; name: string }[], current: string, nameOf: (c: string) => string): { code: string; name: string }[] {
+  return current && !all.some((c) => c.code === current) ? [...all, { code: current, name: nameOf(current) }] : all;
 }
 const pageOf = (side: Side) => (side === 'sales' ? 'customers' : 'suppliers');
 
@@ -27,12 +23,26 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
   const local = useLocalName();
   const go = useGo(books.company.id);
   const [q, setQ] = useState('');
-  const list = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${side === 'sales' ? 'customer' : 'supplier'}&q=${encodeURIComponent(q)}`);
+  const [country, setCountry] = useState('');
+  const countryName = useCountryName();
+  const role = side === 'sales' ? 'customer' : 'supplier';
+  const all = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}`);
+  // The country filter and column appear only when the people on this list are from more than one country.
+  const present = [...new Set((all.data ?? []).map((c) => c.country).filter((c): c is string => Boolean(c)))].sort((a, b) => countryName(a).localeCompare(countryName(b)));
+  const mixed = present.length > 1;
+  const filtered = useApi<Contact[]>(country ? `/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}&country=${country}` : null);
+  const list = country ? filtered : all;
   const m = moduleOfSide(side);
   return (
     <>
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('contact.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
+        {(mixed || country) && (
+          <select id="ct-filter-country" value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t('contact.filterCountry')}>
+            <option value="">{t('contact.allCountries')}</option>
+            {[...new Set([...present, ...(country ? [country] : [])])].map((x) => <option key={x} value={x}>{countryName(x)}</option>)}
+          </select>
+        )}
         {books.canPost && <button className="b" id="import-contacts" onClick={() => go(m, pageOf(side), 'import')}>{t('imp.fromExcel')}</button>}
         {books.canPost && <BannerAction><button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button></BannerAction>}
       </div>
@@ -43,7 +53,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
         ) : (
           <div className="wrap">
             <table className="stack">
-              <thead><tr><th>{t('col.name')}</th><th>{t('contact.vatNumber')}</th><th>{t('contact.phone')}</th><th className="num">{t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}</th></tr></thead>
+              <thead><tr><th>{t('col.name')}</th>{mixed && <th>{t('col.country')}</th>}<th>{t(books.company.country === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}</th><th>{t('contact.phone')}</th><th className="num">{t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}</th></tr></thead>
               <tbody>
                 {list.data.map((c) => (
                   <tr key={c.id} className={c.status !== 'active' ? 'mut' : ''}>
@@ -51,7 +61,8 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
                       <button className="link" onClick={() => go(m, pageOf(side), c.id)}>{local(c.name, c.nameAr)}</button>
                       {c.status !== 'active' && <> <span className="badge">{t('contact.archived')}</span></>}
                     </td>
-                    <td className="ltr small" data-label={t('contact.vatNumber')}>{c.vatNumber ?? '—'}</td>
+                    {mixed && <td className="small" data-label={t('col.country')}>{c.country ? countryName(c.country) : '—'}</td>}
+                    <td className="ltr small" data-label={t(books.company.country === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}>{c.vatNumber ?? '—'}</td>
                     <td className="ltr small" data-label={t('contact.phone')}>{c.phone ?? '—'}</td>
                     <td className="num ltr" data-label={t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}>
                       {c.balanceDue === null ? '–' : fmt(c.balanceDue ?? '0')} {toMinor(c.overdue ?? '0') > 0n && <span className="badge bad">{t('state.overdue')} {fmt(c.overdue)}</span>}
@@ -108,7 +119,10 @@ function OpeningBalance({ contactId, side, onAdded }: { contactId: string; side:
 }
 
 export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Side; id: string }) {
-  const { t, lang, has } = useI18n();
+  const { t, has } = useI18n();
+  const local = useLocalName();
+  const countries = useCountryOptions();
+  const countryName = useCountryName();
   const go = useGo(books.company.id);
   const isNew = id === 'new';
   const c = useApi<Contact>(isNew ? null : `/api/contacts/${id}`);
@@ -122,7 +136,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
   if (!isNew && c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!isNew && !c.data) return <Loading />;
   const base: Form = isNew
-    ? { isCustomer: side === 'sales', isSupplier: side === 'purchases', country: books.company.country, name: '', nameAr: '', vatNumber: '', crNumber: '', email: '', phone: '', address: '', city: '', paymentTermsDays: '', buildingNumber: '', district: '', postalCode: '' }
+    ? { isCustomer: side === 'sales', isSupplier: side === 'purchases', country: books.company.country, currency: '', name: '', nameAr: '', vatNumber: '', crNumber: '', email: '', phone: '', address: '', city: '', paymentTermsDays: '', buildingNumber: '', district: '', postalCode: '' }
     : Object.fromEntries(Object.entries(c.data!).map(([k, v]) => [k, typeof v === 'boolean' ? v : v === null || v === undefined ? '' : String(v)]));
   const form = f ?? base;
   const v = (k: string) => String(form[k] ?? '');
@@ -192,17 +206,24 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
           <div className="row">
             <label className="f">{t('col.country')}
               <select id="ct-country" value={v('country')} onChange={(e) => set('country', e.target.value)}>
-                {countryOptions(lang, v('country')).map(([x, name]) => <option key={x} value={x}>{name}</option>)}
+                {withCurrent(countries, v('country'), countryName).map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
                 <option value="">{t('contact.otherCountry')}</option>
               </select>
             </label>
-            <label className="f">{t('contact.vatNumber')}<input id="ct-vat" dir="ltr" value={v('vatNumber')} onChange={(e) => set('vatNumber', e.target.value)} placeholder={v('country') === 'SA' ? t('reg.vatHintSA') : ''} /></label>
+            <label className="f">{t(v('country') === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}<input id="ct-vat" dir="ltr" value={v('vatNumber')} onChange={(e) => set('vatNumber', e.target.value)} placeholder={v('country') === 'SA' ? t('reg.vatHintSA') : ''} /></label>
             <label className="f">{t('contact.crNumber')}<input id="ct-cr" dir="ltr" value={v('crNumber')} onChange={(e) => set('crNumber', e.target.value)} /></label>
           </div>
           <div className="row">
             <label className="f">{t('reg.email')}<input id="ct-email" type="email" dir="ltr" value={v('email')} onChange={(e) => set('email', e.target.value)} /></label>
             <label className="f">{t('contact.phone')}<input id="ct-phone" type="tel" dir="ltr" value={v('phone')} onChange={(e) => set('phone', e.target.value)} /></label>
             <label className="f">{t('reg.paymentTerms')}<input id="ct-terms" type="number" min={0} max={365} value={v('paymentTermsDays')} placeholder={String(books.company.paymentTermsDays ?? 30)} onChange={(e) => set('paymentTermsDays', e.target.value)} /></label>
+                      <label className="f">{t('contact.currency')}
+              <select id="ct-currency" value={v('currency')} onChange={(e) => set('currency', e.target.value)}>
+                <option value="">{t('contact.currencyCompany', { cur: books.company.currency })}</option>
+                {CURRENCIES.filter((x) => x.code !== books.company.currency).map((x) => <option key={x.code} value={x.code}>{x.code} · {local(x.en, x.ar)}</option>)}
+              </select>
+              <small className="mut">{t('contact.currencyHint')}</small>
+            </label>
           </div>
           <div className="row">
             <label className="f" style={{ flex: '2 1 260px' }}>{t('contact.address')}<input id="ct-address" value={v('address')} onChange={(e) => set('address', e.target.value)} /></label>

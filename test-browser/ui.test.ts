@@ -3418,13 +3418,13 @@ describe('Statement of account per customer and supplier', () => {
     expect(await page.locator('#st-customer').inputValue()).toBe(supp);
     expect(await page.locator('#st-pdf').getAttribute('href')).toContain(`contact=${supp}`);
   });
-  it('the customer country list is Saudi first, has other countries, and offers neither the UAE nor Oman', async () => {
+  it('the customer country list is Saudi first and offers every other country, the UAE and Oman included (the owner reversed the Saudi-only rule on 2026-12-10)', async () => {
     await page.goto(`${BASE}/c/${company}/Sales/customers/new`, { waitUntil: 'networkidle' });
     await page.locator('#ct-country').waitFor({ timeout: 15000 });
     const codes = await page.locator('#ct-country option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
     expect(codes[0]).toBe('SA');
     expect(codes).toContain('IN'); expect(codes).toContain('GB');
-    expect(codes).not.toContain('AE'); expect(codes).not.toContain('OM');
+    expect(codes).toContain('AE'); expect(codes).toContain('OM'); expect(codes.length).toBeGreaterThan(200);
   });
   it('in Arabic on a phone the statement page has no sideways scroll and the PDF link shows', async () => {
     await page.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
@@ -4067,6 +4067,8 @@ describe('Multi-country', () => {
     const was = (await db.query(`SELECT country, currency, tax_name FROM companies WHERE id = $1`, [solo.company])).rows[0];
     const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
     await db.query(`UPDATE client_roles SET permissions = permissions || '{"Reports":"view"}'::jsonb WHERE id = $1`, [role.id]);   // the standard Owner title has no Reports menu
+    const menu = (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [solo.company])).rows[0];
+    await db.query('DELETE FROM company_menu WHERE company_id = $1', [solo.company]);                                          // an earlier test leaves Reports hidden from this company's menu
     try {
       const { page: p } = await newPage(1280);
       await signIn(p, solo.email);
@@ -4101,6 +4103,68 @@ describe('Multi-country', () => {
     } finally {
       await db.query(`UPDATE companies SET country = $2, currency = $3, tax_name = $4 WHERE id = $1`, [solo.company, was.country, was.currency, was.tax_name]);   // leave the shared company as it was
       await db.query(`UPDATE client_roles SET permissions = $2::jsonb WHERE id = $1`, [role.id, JSON.stringify(role.permissions)]);
+      if (menu) await db.query(`INSERT INTO company_menu (company_id, hidden_modules) VALUES ($1, $2) ON CONFLICT (company_id) DO UPDATE SET hidden_modules = EXCLUDED.hidden_modules`, [solo.company, menu.h]);
     }
   }, 180000);
+
+  it('customers from any country, a generic tax label outside Saudi Arabia, a default currency that starts a new invoice, and a country filter, in English and in Arabic on a phone', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      JOIN companies c ON c.id = m.company_id WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND c.country = 'SA' ORDER BY c.created_at, u.created_at LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Sales":"edit"}'::jsonb WHERE id = $1`, [role.id]);
+    const tag = String(Date.now()).slice(-6);
+    const india = `Mumbai Traders ${tag}`, riyadh = `Riyadh Buyer ${tag}`;
+    try {
+      await db.query(`INSERT INTO contacts (company_id, is_customer, name, country) VALUES ($1, true, $2, 'SA')`, [solo.company, riyadh]);
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      await p.goto(`${BASE}/c/${solo.company}/Sales/customers/new`, { waitUntil: 'networkidle' });
+      await p.locator('#ct-name').waitFor({ timeout: 15000 });
+      expect(await p.locator('#ct-country option[value="AE"]').count()).toBe(1);        // the UAE and Oman were left out when the product was Saudi only
+      expect(await p.locator('#ct-country option[value="OM"]').count()).toBe(1);
+      expect(await p.locator('main').innerText()).toContain('VAT number');               // Saudi Arabia: the Saudi label
+      await p.locator('#ct-name').fill(india);
+      await p.locator('#ct-country').selectOption('IN');
+      expect(await p.locator('main').innerText()).toContain('Tax registration number');   // anywhere else: a generic label, no format rule
+      await p.locator('#ct-vat').fill('29ABCDE1234F1Z5');
+      await p.locator('#ct-currency').selectOption('USD');
+      await screenshotTo(p, 'contact-country-currency');
+      await p.locator('form button[type=submit]').click();
+      await p.waitForURL(/Sales\/customers\/[0-9a-f-]{36}/, { timeout: 15000 });
+      expect((await db.query(`SELECT country, vat_number, currency FROM contacts WHERE name = $1 AND company_id = $2`, [india, solo.company])).rows).toEqual([{ country: 'IN', vat_number: '29ABCDE1234F1Z5', currency: 'USD' }]);
+      // the list: a country filter appears once the customers are from more than one country
+      await p.goto(`${BASE}/c/${solo.company}/Sales/customers`, { waitUntil: 'networkidle' });
+      await p.locator('#ct-filter-country').waitFor({ timeout: 15000 });
+      expect(await p.locator('main').innerText()).toContain(riyadh);
+      await p.locator('#ct-filter-country').selectOption('IN');
+      await p.getByText(india).first().waitFor({ timeout: 15000 });
+      expect(await p.locator('main').innerText()).not.toContain(riyadh);
+      await screenshotTo(p, 'contacts-country-filter');
+      // a new invoice to that customer starts in the customer's currency
+      await p.goto(`${BASE}/c/${solo.company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+      await p.locator('#doc-contact').waitFor({ timeout: 15000 });
+      await p.locator('#doc-contact').selectOption({ label: india });
+      await p.waitForFunction(() => (document.querySelector('#doc-currency') as HTMLSelectElement | null)?.value === 'USD', null, { timeout: 15000 });
+      await p.context().close();
+      // Arabic on a phone
+      const { page: ph } = await newPage(390);
+      await signIn(ph, solo.email);
+      await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+      await ph.goto(`${BASE}/c/${solo.company}/Sales/customers/new`, { waitUntil: 'networkidle' });
+      await ph.locator('#ct-country').waitFor({ timeout: 15000 });
+      await ph.locator('#ct-country').selectOption('IN');
+      expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+      expect(await ph.locator('#ct-country option[value="IN"]').innerText()).toContain('الهند');
+      expect(await ph.locator('main').innerText()).toContain('رقم التسجيل الضريبي');
+      expect(await ph.locator('main').innerText()).toContain('العملة الافتراضية');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, 'contact-country-ar-phone');
+      await ph.context().close();
+    } finally {
+      await db.query(`DELETE FROM contacts WHERE company_id = $1 AND name IN ($2, $3)`, [solo.company, india, riyadh]);
+      await db.query(`UPDATE client_roles SET permissions = $2::jsonb WHERE id = $1`, [role.id, JSON.stringify(role.permissions)]);   // leave the shared company as it was
+    }
+  }, 240000);
 });

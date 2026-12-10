@@ -1,6 +1,7 @@
 // Bulk import rules, shared by the API, the web app and the demo: what each kind of import holds, the template,
 // reading the header row (English or Arabic, any order, extra columns ignored), and the checks a row must pass
 // on its own. Checks against the books (duplicates, account codes) are in importService.ts.
+import { isCountry } from './countries.js';
 
 export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets', 'history-invoices', 'history-bills', 'history-expenses', 'history-payments', 'history-journals', 'history-bank', 'reference-tb'] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
@@ -247,7 +248,7 @@ export function rowProblems(kind: ImportKind, v: Record<string, string>, country
     const c = (v.country || country).toUpperCase();
     const vat = (v.vatNumber ?? '').replace(/\s/g, '');
     if (vat && c === 'SA' && !/^3\d{13}3$/.test(vat)) out.push('imp.p.saVat');
-    if (v.country && !/^[A-Za-z]{2}$/.test(v.country)) out.push('imp.p.country');
+    if (v.country && !isCountry(v.country.toUpperCase())) out.push('imp.p.country');   // a real country (multi-country, M3), not any two letters
     if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) out.push('imp.p.email');
     if (v.buildingNumber && !/^\d{4}$/.test(v.buildingNumber)) out.push('imp.p.building');
     if (v.postalCode && !/^\d{5}$/.test(v.postalCode)) out.push('imp.p.postal');

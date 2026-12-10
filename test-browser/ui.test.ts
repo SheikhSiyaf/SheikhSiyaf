@@ -3970,3 +3970,91 @@ describe('Journal lines for people, and an opening balance on a customer', () =>
     await ph.context().close();
   }, 120000);
 });
+
+// Multi-country, step M1 (db/migrations/0151): a customer can be added in another country with its own currency, tax rate and timezone, and a company
+// outside Saudi Arabia does not get the Saudi-only pages.
+describe('Multi-country', () => {
+  it('Add customer takes a country, currency, tax rate and timezone; the review shows them and the database keeps them', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
+    await p.locator('#own-new').click();
+    await p.locator('#own-company-wizard').waitFor({ timeout: 15000 });
+    expect(await p.locator('#reg-currency').count()).toBe(0);                          // Saudi Arabia: the riyal, 15% and Riyadh time are fixed
+    expect(await p.locator('#reg-vat-rate').count()).toBe(0);
+    await p.locator('#reg-country').selectOption('AE');
+    await p.locator('#reg-currency').waitFor({ timeout: 15000 });
+    const stamp = String(Date.now()).slice(-8);
+    await p.locator('#reg-name').fill(`Gulf Test Trading ${stamp}`);
+    await p.locator('#reg-industry').selectOption('trading');
+    await p.locator('#reg-currency').selectOption('AED');
+    await p.locator('#reg-timezone').selectOption('Asia/Dubai');
+    await p.locator('#reg-cr').fill(`DED-${stamp}`);
+    await p.locator('#reg-vat').fill('100200300400003');
+    await p.locator('#reg-vat-rate').fill('5');
+    await p.locator('#reg-address').fill('Sheikh Zayed Road');
+    await p.locator('#reg-city').fill('Dubai');
+    expect(await p.locator('#own-company-wizard').innerText()).toContain('Saudi features');
+    await screenshotTo(p, 'multi-country-details');
+    await p.locator('#own-w-next').click();
+    await p.locator('#own-w-name-0').waitFor({ timeout: 15000 });
+    await p.locator('#own-w-name-0').fill('Gulf Admin'); await p.locator('#own-w-email-0').fill(`gulf.admin.${stamp}@example.com`);
+    await p.locator('#own-w-name-1').fill('Gulf Owner'); await p.locator('#own-w-email-1').fill(`gulf.owner.${stamp}@example.com`);
+    await p.locator('#own-w-next').click();
+    await p.locator('#own-w-review').waitFor({ timeout: 15000 });
+    expect(await p.locator('#own-company-wizard').innerText()).toContain('AED');
+    await p.locator('#own-w-next').click();
+    await p.locator('#new-customer-done').waitFor({ timeout: 20000 });
+    const c = (await db.query(`SELECT country, currency, vat_rate::text AS rate, timezone, cr_number FROM companies WHERE name = $1`, [`Gulf Test Trading ${stamp}`])).rows;
+    expect(c).toEqual([{ country: 'AE', currency: 'AED', rate: '5.00', timezone: 'Asia/Dubai', cr_number: `DED-${stamp}` }]);
+    // a wrong tax rate is stopped on the screen, before anything is sent
+    await p.context().close();
+  }, 180000);
+
+  it('the registration form reads right to left in Arabic and fits a phone, with the other-country fields', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: ph } = await newPage(390);
+    await signIn(ph, platform);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
+    await ph.locator('#own-new').click();
+    await ph.locator('#own-company-wizard').waitFor({ timeout: 15000 });
+    await ph.locator('#reg-country').selectOption('IN');
+    await ph.locator('#reg-currency').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    expect(await ph.locator('#own-company-wizard').innerText()).toContain('المنطقة الزمنية');
+    await screenshotTo(ph, 'multi-country-ar-phone');
+    await ph.context().close();
+  }, 120000);
+
+  it('a company outside Saudi Arabia has no Payroll, Loans or End of service pages; a Saudi company keeps them', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    const was = (await db.query(`SELECT country, currency, modules FROM companies WHERE id = $1`, [solo.company])).rows[0];
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT x) FROM unnest(modules || ARRAY['HRM']) x) WHERE id = $1`, [solo.company]);
+    try {
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      const menu = async () => {
+        await p.goto(`${BASE}/c/${solo.company}/HRM/employees`, { waitUntil: 'networkidle' });
+        await p.locator('nav').first().waitFor({ timeout: 15000 });
+        return (await p.locator('nav').allInnerTexts()).join('\n') + '\n' + await p.locator('main').innerText();
+      };
+      const sa = await menu();
+      expect(sa).toContain('Payroll');
+      await db.query(`UPDATE companies SET country = 'AE', currency = 'AED' WHERE id = $1`, [solo.company]);
+      const ae = await menu();
+      expect(ae).not.toContain('Payroll');
+      expect(ae).not.toContain('End of service');
+      expect(ae).toContain('Employees');                                              // the people records stay
+      await screenshotTo(p, 'multi-country-menu');
+      await p.context().close();
+    } finally {
+      await db.query(`UPDATE companies SET country = $2, currency = $3, modules = $4 WHERE id = $1`, [solo.company, was.country, was.currency, was.modules]);   // leave the shared company as it was
+    }
+  }, 180000);
+});

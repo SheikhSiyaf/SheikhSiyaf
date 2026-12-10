@@ -26,14 +26,14 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
  * in the company's local time, at the moment it is issued. What the stored draft holds is only the day it was last saved,
  * so screens and previews show today's date (and the due date moved the same way) instead of that old day.
  */
-function shownDates<T extends { type: string; status: string; issueDate: string; dueDate: string | null }>(r: T, country: string): T {
+function shownDates<T extends { type: string; status: string; issueDate: string; dueDate: string | null }>(r: T, country: string, timezone?: string | null): T {
   if (r.status !== 'draft' || !isZatcaType(r.type) || historicalDatesAllowed()) return r;
-  const day = localNow(country).date;
+  const day = localNow(country, new Date(), timezone).date;
   return r.issueDate === day ? r : { ...r, issueDate: day, dueDate: shiftDue(r.dueDate, r.issueDate, day) };
 }
 async function companyInfo(db: Db, companyId: string) {
   const { rows } = await db.query(
-    `SELECT id, currency, country, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
+    `SELECT id, currency, country, timezone, vat_rate::text AS "vatRate", invoice_prefix AS "invoicePrefix", payment_terms_days AS "paymentTermsDays"
      FROM companies WHERE id = $1`, [companyId]);
   return rows[0] ?? notFound();
 }
@@ -193,7 +193,7 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   if (!d.contactId && !isExpense) bad('Choose the customer or supplier.', 'err.contact');
   // A tax document's issue date is the system's, set when it is issued (src/books/dateRules.ts): what is typed is ignored, and the future is refused.
   const zatca = isZatcaType(type) && !historicalDatesAllowed();
-  const today = localNow(company.country).date;
+  const today = localNow(company.country, new Date(), company.timezone).date;
   if (zatca) {
     if (d.issueDate && DATE.test(d.issueDate) && d.issueDate > today) bad('The issue date is set by the system when the document is issued. It cannot be in the future.', 'err.futureDate');
     // The same days of credit are kept when the typed date moves to today.
@@ -354,7 +354,7 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
   const company = await companyInfo(db, d.company_id);
   // The system sets the issue date of a tax document at this moment (the time is stamped by the database); the due date keeps its days of credit.
   if (isZatcaType(d.type) && !d.is_opening && !historicalDatesAllowed()) {
-    const today = localNow(company.country).date;
+    const today = localNow(company.country, new Date(), company.timezone).date;
     if (d.issue_day !== today) {
       const dueNow = (await db.query('SELECT due_date::text AS due FROM documents WHERE id = $1', [id])).rows[0].due as string | null;
       const due = shiftDue(dueNow, d.issue_day, today);
@@ -468,8 +468,9 @@ export async function listDocuments(db: Db, companyId: string, type: DocType, f:
     [companyId, type, (f.q ?? '').trim(), f.contactId || null]);
   const t = today();
   // A company the person cannot see has no rows and no country: the list is simply empty (no 'not found').
-  const country = ((await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country as string | undefined) ?? 'SA';
-  return rows.map((r) => ({ ...shownDates(r, country), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
+  const co = (await db.query('SELECT country, timezone FROM companies WHERE id = $1', [companyId])).rows[0] as { country: string; timezone: string } | undefined;
+  const country = co?.country ?? 'SA';
+  return rows.map((r) => ({ ...shownDates(r, country, co?.timezone), state: stateOf(r, t) })).filter((r) => !f.status || f.status === 'all' || r.state === f.status
     || (f.status === 'unpaid' && ['unpaid', 'partly_paid', 'overdue'].includes(r.state)));
 }
 
@@ -505,7 +506,7 @@ export async function getDocument(db: Db, id: string) {
      FROM documents d WHERE (d.original_id = $1 OR d.id = $2) AND d.id <> $1 ORDER BY d.created_at`, [id, d.originalId]);
   const contact = d.contactId ? await getContact(db, d.contactId) : null;
   const seller = await db.query(
-    `SELECT c.name, c.name_ar AS "nameAr", c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.address, c.city, c.country, c.currency,
+    `SELECT c.name, c.name_ar AS "nameAr", c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.address, c.city, c.country, c.timezone, c.currency,
             c.phone, c.email, b.bank_name AS "bankName", b.iban, (SELECT o.number FROM documents o WHERE o.id = $2) AS "originalNumber"
      FROM companies c LEFT JOIN LATERAL (SELECT bank_name, iban FROM bank_accounts WHERE company_id = c.id AND kind = 'bank' AND status = 'active' AND iban IS NOT NULL
                                          ORDER BY created_at LIMIT 1) b ON true
@@ -516,10 +517,10 @@ export async function getDocument(db: Db, id: string) {
     FROM advance_deductions x JOIN documents a ON a.id = x.advance_id WHERE x.document_id = $1 ORDER BY a.issue_date, a.number`, [id])).rows;
   // The date rules (src/books/dateRules.ts): who sets the issue date, today in the company's time, and the late-issue reminder for a draft.
   const sellerRow = seller.rows[0];
-  const now = localNow(sellerRow?.country ?? 'SA');
+  const now = localNow(sellerRow?.country ?? 'SA', new Date(), sellerRow?.timezone);
   const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
-  return { ...shownDates(d, sellerRow?.country ?? 'SA'), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

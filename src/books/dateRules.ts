@@ -17,8 +17,13 @@ export const configureDateRules = (o: { allowHistorical: boolean }) => { histori
 /** True only for the seed, tests and imports: a typed issue date is then kept. */
 export const historicalDatesAllowed = (): boolean => historical;
 
-/** The company's local date and time (Saudi Arabia is UTC+3). */
-export function localNow(country: string, at: Date = new Date()): { date: string; time: string } {
+/** The company's local date and time: in its own timezone when it has one (Saudi companies: Riyadh, UTC+3). */
+export function localNow(country: string, at: Date = new Date(), timezone?: string | null): { date: string; time: string } {
+  if (timezone) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(at).map((x) => [x.type, x.value])) as Record<string, string>;
+    return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}:${p.second}` };
+  }
   const s = new Date(at.getTime() + (country === 'SA' ? 3 : 4) * 3600_000).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 19) };
 }

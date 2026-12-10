@@ -5,7 +5,8 @@ import { useState, type FormEvent } from 'react';
 import { api } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { Loading, errorText, type Invite } from '../ui.tsx';
-import { CompanyForm, toBody, useCompanyCheck, type Fields } from './AdminConsole.tsx';
+import { CompanyForm, sfx, toBody, useCompanyCheck, type Fields } from './AdminConsole.tsx';
+import { useCountryName } from '../countries.ts';
 import { holdInvites } from './pendingInvites.ts';
 
 const TITLES = ['Owner', 'Finance', 'Sales', 'Commercial', 'Client accountant', 'Client management'] as const;
@@ -13,13 +14,13 @@ type Title = (typeof TITLES)[number] | 'Administrator';   // 'Administrator' is 
 const ALL_TITLES: Title[] = ['Administrator', ...TITLES];
 interface Person { name: string; email: string; jobTitle: Title }
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const CURRENCY = { SA: 'SAR' } as const;
 
 export interface Created { id: string; name: string; companyId: string }
 
 export function NewCompanyCustomer({ onCancel, onCreated }: { onCancel: () => void; onCreated: (c: Created) => void }) {
   const { t, has } = useI18n();
   const check = useCompanyCheck();
+  const countryName = useCountryName();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [f, setF] = useState<Fields>({ country: 'SA', legalForm: 'LLC', vatStatus: 'registered', fyEnd: '12-31', invoicePrefix: 'INV-', paymentTermsDays: '30' });
   const [people, setPeople] = useState<Person[]>([{ name: '', email: '', jobTitle: 'Administrator' }, { name: '', email: '', jobTitle: 'Owner' }]);
@@ -63,7 +64,8 @@ export function NewCompanyCustomer({ onCancel, onCreated }: { onCancel: () => vo
   };
 
   const steps: [1 | 2 | 3, Key][] = [[1, 'own.w.step1'], [2, 'own.w.step2'], [3, 'own.w.step3']];
-  const country = (f.country ?? 'SA') as keyof typeof CURRENCY;
+  const country = f.country ?? 'SA';
+  const currency = country === 'SA' ? 'SAR' : f.currency;
   const endMonth = Number((f.fyEnd || '12-31').slice(0, 2));
   const startMonth = endMonth === 12 ? 1 : endMonth + 1;
 
@@ -111,10 +113,10 @@ export function NewCompanyCustomer({ onCancel, onCreated }: { onCancel: () => vo
             <div className="small mut" style={{ marginBottom: 8 }}>{t('own.w.hint3')}</div>
             <table className="stack"><tbody>
               <tr><th>{t('reg.name')}</th><td><b>{f.name}</b>{f.nameAr ? <> · <span dir="rtl">{f.nameAr}</span></> : null}</td></tr>
-              <tr><th>{t('reg.country')}</th><td>{t(`country.${country}` as Key)} · {CURRENCY[country]}</td></tr>
+              <tr><th>{t('reg.country')}</th><td>{countryName(country)} · {currency}</td></tr>
               <tr><th>{t('reg.legalForm')}</th><td>{t(`lf.${f.legalForm || 'LLC'}` as Key)}</td></tr>
-              <tr><th>{t(`reg.cr${country}` as Key)}</th><td className="ltr">{f.crNumber}</td></tr>
-              <tr><th>{t(`reg.vatNumber${country}` as Key)}</th><td className="ltr">{f.vatStatus === 'unregistered' ? t('reg.vatUnregistered') : f.vatNumber}</td></tr>
+              <tr><th>{t(`reg.cr${sfx(country)}` as Key)}</th><td className="ltr">{f.crNumber}</td></tr>
+              <tr><th>{t(`reg.vatNumber${sfx(country)}` as Key)}</th><td className="ltr">{f.vatStatus === 'unregistered' ? t('reg.vatUnregistered') : f.vatNumber}</td></tr>
               <tr><th>{t('reg.addressLine')}</th><td>{f.address}, {f.city}</td></tr>
               {(f.email || f.phone) && <tr><th>{t('own.w.contact')}</th><td className="ltr">{[f.email, f.phone].filter(Boolean).join(' · ')}</td></tr>}
               <tr><th>{t('reg.fyStart')}</th><td>1 {t(`month.${startMonth}` as Key)}</td></tr>

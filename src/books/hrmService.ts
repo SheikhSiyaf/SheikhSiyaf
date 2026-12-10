@@ -726,6 +726,8 @@ async function writeLines(db: Db, runId: string, companyId: string, periodEnd: s
 
 /** Prepares (or brings up to date) the draft payroll for a month. */
 export async function prepareRun(db: Db, companyId: string, periodEnd: string): Promise<string> {
+  // Payroll here is built on Saudi rules (GOSI, end of service, the labour-law leave tiers), so only a Saudi company runs it.
+  if ((await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country !== 'SA') bad('Payroll is for Saudi companies. This company\'s staff pay is entered by hand.', 'err.saudiOnly');
   checkMonth(periodEnd);
   if (periodEnd > monthEnd(today())) bad('Payroll cannot be prepared for a future month.', 'err.payrollFuture');
   const existing = (await db.query('SELECT id, status FROM payroll_runs WHERE company_id = $1 AND period_end = $2', [companyId, periodEnd])).rows[0];

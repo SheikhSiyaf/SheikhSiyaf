@@ -1188,3 +1188,13 @@ The company module list (`companies.modules`) may now include `Portal`, so the c
 | New tables `import_runs`, `import_run_items`, `import_run_undos` (RLS by company, audit, no update or delete) | Every import is written down (kind, file name, counts, who, when); what a customers, suppliers or items run created is kept so it can be taken back exactly; an undo is its own record with a reason |
 | New functions `record_import_run`, `undo_import_run` (SECURITY DEFINER, posting roles only) and `row_is_referenced` (not callable by the app directly) | Undo removes never-used customers and suppliers, archives never-used items (items are never deleted), and reverses an opening-balance import with `reverse_entry`. Anything used elsewhere, found from the database's own foreign keys, blocks the whole undo |
 | No posted entry is edited | An opening-balance undo is a reversal entry; other posted imports are refused |
+
+## 0151 Multi-country, step M1 (2026-12-10)
+
+| Change | Why |
+|---|---|
+| `companies_country_check` is now any two capital letters (was `country = 'SA'`) | The owner reversed the Saudi-only rule of 0110 on 2026-12-10: a company can be in any country. The country list the app offers is in `src/books/countries.ts` |
+| `currency_matches_country` is now: three capital letters, and a Saudi company must still be in SAR | A company outside Saudi Arabia keeps its books in its own currency, chosen once at registration |
+| New column `companies.timezone` (text, default `Asia/Riyadh`) | The date stamped on a tax document is the company's own local date; every existing company keeps Riyadh time |
+| Unchanged: `sa_cr_format`, `sa_vat_format`, `signup_requests_country_check`, `einvoices_scheme_check` | A Saudi company keeps the Saudi CR and VAT formats; self sign-up stays Saudi only; e-invoicing stays ZATCA only, so a company outside Saudi Arabia has no e-invoices |
+| No posted entry is edited; no ledger, VAT or ZATCA logic changes | Saudi-only pages (payroll, loans, end of service, Saudization, e-invoicing) are hidden and refused for other countries in code, the Saudi calendar deadlines are left out, and nothing is deleted |

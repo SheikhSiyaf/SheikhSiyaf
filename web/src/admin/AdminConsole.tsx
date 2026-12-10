@@ -9,6 +9,7 @@ import { api, setActingTenant, useApi, type Me, type RoleLimits } from '../api.t
 import { DOC_TYPES, HIDEABLE_DEADLINES } from '../../../src/books/roleLimits.ts';
 import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
+import { CURRENCY_CODES, TIMEZONES, useCountryName, useCountryOptions, useCurrencyName } from '../countries.ts';
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
 import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
@@ -17,7 +18,7 @@ import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
 import { RAISE_ISSUE } from '../support/raise.ts';
 import { roleDescription } from '../roleText.ts';
 
-type Country = 'SA';
+type Country = string;
 interface ClientRow {
   id: string; name: string; nameAr: string | null; country: Country; currency: string; crNumber: string;
   vatStatus: string; vatNumber: string | null; vatRate: string; city: string; status: string; clientUsers: number; staff: string[];
@@ -36,6 +37,8 @@ interface ClientDetail {
 const TABS = ['Clients', 'Staff', 'Roles', 'Activity', 'EInvoices', 'Billing', 'Settings'] as const;
 const LEGAL_FORMS = ['LLC', 'Sole establishment', 'Joint stock company', 'Partnership', 'Branch of foreign company', 'Other'] as const;
 const DERIVED = { SA: { currency: 'SAR', rate: 15 } } as const;
+/** The Saudi wording or the general wording of a registration label: only Saudi Arabia has its own formats. */
+export const sfx = (country: string) => (country === 'SA' ? 'SA' : 'Other');
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 /** Which customer this console belongs to: an accounting firm or a company that runs its own books, and whether
@@ -114,6 +117,7 @@ function OwnCompany() {
 function Clients() {
   const { t } = useI18n();
   const local = useLocalName();
+  const countryName = useCountryName();
   const list = useApi<ClientRow[]>('/api/admin/companies');
   const [q, setQ] = useState('');
   const tenantInfo = useTenant();
@@ -150,7 +154,7 @@ function Clients() {
                     {local(c.name, c.nameAr)} {c.status !== 'active' && <span className="badge bad">{t('admin.suspended')}</span>}
                     <div className="mut small">{c.city} · {c.currency} · {Number(c.vatRate)}%</div>
                   </td>
-                  <td data-label={t('col.country')}>{t(`country.${c.country}`)}</td>
+                  <td data-label={t('col.country')}>{countryName(c.country)}</td>
                   <td className="ltr" data-label={t('admin.crNo')}>{c.crNumber}</td>
                   <td className="ltr" data-label={t('col.vat')}>{c.vatStatus === 'unregistered' ? <span className="badge warn">{t('admin.unregistered')}</span> : c.vatNumber}</td>
                   <td className="num" data-label={t(own ? 'admin.usersTab' : 'admin.clientUsers')}>{c.clientUsers}</td>
@@ -181,12 +185,14 @@ export function useCompanyCheck() {
     const v = (k: string) => (f[k] ?? '').trim();
     const missing: string[] = [];
     const need = (k: string, label: Key) => { if (!v(k)) missing.push(t(label).replace(' *', '')); };
-    need('name', 'reg.name'); need('industry', 'reg.industry'); need('crNumber', `reg.cr${country}` as Key);
-    if (registered) need('vatNumber', `reg.vatNumber${country}` as Key);
+    need('name', 'reg.name'); need('industry', 'reg.industry'); need('crNumber', `reg.cr${sfx(country)}` as Key);
+    if (registered) need('vatNumber', `reg.vatNumber${sfx(country)}` as Key);
     need('address', 'reg.addressLine'); need('city', 'reg.city');
+    if (country !== 'SA') { need('currency', 'reg.currency'); need('timezone', 'reg.timezone'); if (registered) need('vatRate', 'reg.vatRate'); }
     if (missing.length) return t('v.required', { fields: missing.join(', ') });
     if (country === 'SA' && !/^\d{10}$/.test(v('crNumber'))) return t('v.saCr');
     if (registered && country === 'SA' && !/^3\d{13}3$/.test(v('vatNumber'))) return t('v.saVat');
+    if (country !== 'SA' && registered && !(/^\d{1,3}(\.\d{1,2})?$/.test(v('vatRate')) && Number(v('vatRate')) <= 100)) return t('v.vatRate');
     if (v('email') && !EMAIL.test(v('email'))) return t('v.email');
     return undefined;
   };
@@ -199,6 +205,7 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
   const on = (k: string) => (e: { target: { value: string } }) => set(k, e.target.value);
   const country = (v('country') || 'SA') as Country;
   const registered = v('vatStatus') !== 'unregistered';
+  const countries = useCountryOptions(), currencyName = useCurrencyName();
   const lastDay = (m: number) => new Date(Date.UTC(2023, m, 0)).getUTCDate();
   return (
     <>
@@ -213,8 +220,8 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
         </div>
         <div className="row">
           <label className="f">{t('reg.country')}
-            <select id="reg-country" value={country} onChange={on('country')} disabled={editing}>
-              {(['SA'] as const).map((c) => <option key={c} value={c}>{t(`country.${c}`)}</option>)}
+            <select id="reg-country" value={country} onChange={(e) => { set('country', e.target.value); if (e.target.value === 'SA') { set('currency', ''); set('vatRate', ''); set('timezone', ''); } }} disabled={editing}>
+              {countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
             </select>
           </label>
           <label className="f">{t('reg.legalForm')}
@@ -249,8 +256,26 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
             <span className="small mut">{t('reg.modulesHint')}</span>
           </fieldset>
         )}
+        {country !== 'SA' && (
+          <div className="row">
+            <label className="f">{t('reg.currency')}
+              <select id="reg-currency" value={v('currency')} onChange={on('currency')} disabled={editing}>
+                <option value="">{t('reg.chooseCurrency')}</option>
+                {CURRENCY_CODES.map((c) => <option key={c} value={c}>{c} · {currencyName(c)}</option>)}
+              </select>
+            </label>
+            <label className="f">{t('reg.timezone')}
+              <select id="reg-timezone" value={v('timezone')} onChange={on('timezone')}>
+                <option value="">{t('reg.chooseTimezone')}</option>
+                {TIMEZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
         <div className="mut small">
-          {t('reg.derived', { currency: DERIVED[country].currency, rate: registered ? DERIVED[country].rate : 0, einv: t(`einv.${country}`) })}
+          {country === 'SA'
+            ? t('reg.derived', { currency: DERIVED.SA.currency, rate: registered ? DERIVED.SA.rate : 0, einv: t('einv.SA') })
+            : t('reg.derivedOther')}
           {editing && <> · {t('admin.countryFixed')}</>}
         </div>
       </div>
@@ -258,7 +283,7 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
       <div className="card">
         <h2>{t('reg.tax')}</h2>
         <div className="row">
-          <label className="f">{t(`reg.cr${country}` as Key)}<input id="reg-cr" value={v('crNumber')} onChange={on('crNumber')} placeholder={t(`reg.crHint${country}` as Key)} dir="ltr" /></label>
+          <label className="f">{t(`reg.cr${sfx(country)}` as Key)}<input id="reg-cr" value={v('crNumber')} onChange={on('crNumber')} placeholder={t(`reg.crHint${sfx(country)}` as Key)} dir="ltr" /></label>
           <label className="f">{t('reg.crExpiry')}<input id="reg-cr-exp" type="date" value={v('crExpiry')} onChange={on('crExpiry')} /></label>
         </div>
         <div className="row">
@@ -268,9 +293,14 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
               <option value="unregistered">{t('reg.vatUnregistered')}</option>
             </select>
           </label>
-          <label className="f">{t(`reg.vatNumber${country}` as Key)}
-            <input id="reg-vat" value={registered ? v('vatNumber') : ''} onChange={on('vatNumber')} disabled={!registered} placeholder={t(`reg.vatHint${country}` as Key)} dir="ltr" />
+          <label className="f">{t(`reg.vatNumber${sfx(country)}` as Key)}
+            <input id="reg-vat" value={registered ? v('vatNumber') : ''} onChange={on('vatNumber')} disabled={!registered} placeholder={t(`reg.vatHint${sfx(country)}` as Key)} dir="ltr" />
           </label>
+          {country !== 'SA' && (
+            <label className="f">{t('reg.vatRate')}
+              <input id="reg-vat-rate" inputMode="decimal" value={registered ? v('vatRate') : ''} onChange={on('vatRate')} disabled={!registered} placeholder="5" dir="ltr" />
+            </label>
+          )}
           <label className="f">{t('reg.vatDate')}<input id="reg-vat-date" type="date" value={v('vatRegistrationDate')} onChange={on('vatRegistrationDate')} disabled={!registered} /></label>
         </div>
       </div>

@@ -72,7 +72,7 @@ export function HrOverview({ books }: { books: CompanyBooks }) {
     <>
       {d.withoutDetails > 0 && <div className="notice warn">{t('hr.missingDetails', { n: d.withoutDetails })} <button className="link" onClick={() => go('HRM', 'employees')}>{t('sub.employees')}</button></div>}
       <div className="grid">
-        <Tile label={t('hr.headcount')} value={d.headcount} sub={t('hr.nationalsShare', { pct: share, country: t(`hr.nationals.${books.company.country}` as Key) })} />
+        <Tile label={t('hr.headcount')} value={d.headcount} sub={books.company.country === 'SA' ? t('hr.nationalsShare', { pct: share, country: t('hr.nationals.SA') }) : undefined} />
         <Tile label={t('hr.monthlyWages')} value={<span className="ltr">{fmt(d.monthlyWages)}</span>} sub={books.company.currency} />
         <Tile label={t('hr.onLeaveToday')} value={d.onLeave} sub={d.pendingLeave ? <button className="link" onClick={() => go('HRM', 'leave')}>{t('hr.pendingLeave', { n: d.pendingLeave })}</button> : t('hr.noPending')} />
         <Tile label={t('hr.lastPayroll')} value={d.lastRun ? monthName(d.lastRun.periodEnd) : '—'}
@@ -301,7 +301,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
         </div>
       ) : (
         <div className="card">
-          <div className="mut small" style={{ marginBottom: 8 }}>{t('hr.balanceHint', { country: books.company.country === 'SA' ? t('hr.lawSA') : t('hr.lawAE') })}</div>
+          {books.company.country === 'SA' && <div className="mut small" style={{ marginBottom: 8 }}>{t('hr.balanceHint', { country: t('hr.lawSA') })}</div>}
           {bal.error && <ErrorNote error={bal.error} onRetry={bal.reload} />}
           {!bal.data ? <Loading /> : (
             <div className="wrap"><table className="stack">

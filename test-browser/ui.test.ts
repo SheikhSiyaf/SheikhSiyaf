@@ -3970,3 +3970,22 @@ describe('Journal lines for people, and an opening balance on a customer', () =>
     await ph.context().close();
   }, 120000);
 });
+
+describe('Notification bell: the icon sits in the middle of its round button', () => {
+  it('on a phone and a desktop, in English and Arabic, the bell icon is centred across and no more than 2px off up and down', async () => {
+    for (const [w, lang] of [[1200, 'en'], [390, 'en'], [390, 'ar']] as const) {
+      const { page: q } = await newPage(w);
+      await signIn(q, accountant);
+      await q.evaluate((l: string) => localStorage.setItem('nb.lang', l), lang);
+      await q.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      const m = await q.evaluate(() => {
+        const bt = document.querySelector('.bell-btn')!; const r = bt.getBoundingClientRect(); const s = bt.querySelector('svg')!.getBoundingClientRect();
+        return { w: r.width, h: r.height, dx: (s.left + s.width / 2) - (r.left + r.width / 2), dy: (s.top + s.height / 2) - (r.top + r.height / 2), radius: getComputedStyle(bt).borderRadius };
+      });
+      expect(Math.abs(m.dx)).toBeLessThan(0.6);
+      expect(Math.abs(m.dy)).toBeLessThan(2);
+      expect(Math.round(m.w)).toBe(Math.round(m.h));
+      expect(m.radius).toBe('50%');
+    }
+  }, 90000);
+});

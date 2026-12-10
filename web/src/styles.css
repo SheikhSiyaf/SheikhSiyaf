@@ -1790,3 +1790,7 @@ body { min-height: 100vh; }
 .set-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .set-two > .card { margin: 0; }
 @media (max-width: 900px) { .set-two { grid-template-columns: 1fr; } }
+
+/* Round icon buttons (bell): the pill padding of button.b pushed the 18px icon 9px off centre. */
+button.b.bell-btn { box-sizing: border-box; width: 44px; height: 44px; min-width: 44px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; }
+button.b.bell-btn svg { display: block; transform: translateY(-1.1px); }

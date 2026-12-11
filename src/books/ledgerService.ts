@@ -7,6 +7,7 @@
 import type { Db } from '../db/session.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError } from '../api/errors.js';
+import { reverseEntry } from '../ledger/ledger.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
@@ -150,4 +151,20 @@ export async function saveProject(db: Db, companyId: string, p: ProjectInput, id
     `INSERT INTO cost_centres (company_id, kind, name, name_ar, contact_id, budget, start_date, end_date, status, description)
      VALUES ($1, 'project', $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`, [companyId, ...v]);
   return rows[0].id;
+}
+
+/**
+ * Reverse an entry from the Journal screen. Only entries someone typed by hand can be undone this way. An entry made by
+ * an invoice, bill, payment, payroll run, commission and so on belongs to that document: reversing just the entry leaves
+ * the document "issued" while the ledger no longer agrees with it (receivables go below zero). Those are undone from their
+ * own screen: a credit note for an invoice or bill, "void" for a payment.
+ */
+export async function reverseFromJournal(db: Db, entryId: string, date: string): Promise<string> {
+  const { rows } = await db.query<{ source_type: string | null }>('SELECT source_type FROM journal_entries WHERE id = $1', [entryId]);
+  if (!rows[0]) notFound();
+  const kind = rows[0]!.source_type;
+  if (kind && kind !== 'manual') {
+    throw new HttpError(409, 'This entry was made by a document or payment, so it cannot be reversed from the Journal. Undo it from its own screen: a credit note for an invoice or bill, or void the payment.', 'err.reverseSystemEntry');
+  }
+  return reverseEntry(db, entryId, date);
 }

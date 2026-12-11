@@ -13,7 +13,8 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 const brotli = promisify(brotliCompress), gzip = promisify(gzipCb);
 const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
-import { checkEntry, postEntry, reverseEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
+import { reverseFromJournal } from '../books/ledgerService.js';
+import { checkEntry, postEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
 import { SESSION_COOKIE, readCookie, verifySession } from '../auth/session.js';
 import { SYSTEM_ACCOUNTS } from '../books/chartTemplate.js';
 import { HttpError, toHttpError } from './errors.js';
@@ -267,7 +268,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.post<{ Params: { id: string }; Body: { date?: string } }>('/api/entries/:id/reverse', async (req) => {
     const id = uuidParam(req.params.id);
     const date = dateParam(req.body?.date, today());
-    return { id: await as(req, (db) => reverseEntry(db, id, date)) };
+    return { id: await as(req, (db) => reverseFromJournal(db, id, date)) };
   });
 
   app.post<{ Params: { id: string; start: string }; Body: { locked?: boolean } }>(

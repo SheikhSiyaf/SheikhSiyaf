@@ -4125,6 +4125,46 @@ describe('Journal lines for people, and an opening balance on a customer', () =>
   }, 120000);
 });
 
+describe('Journal: an entry made by a document cannot be reversed from the Journal', () => {
+  it('an invoice-made entry shows "Made by a document" and no Reverse button; a hand-typed entry still has Reverse; the API refuses with the right message', async () => {
+    const stamp = Date.now();
+    const cash = bank;
+    const eqId = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '1000'`, [company])).rows[0].id as string;
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code <> '1000' AND type = 'income' LIMIT 1`, [company])).rows[0].id as string;
+    const mk = async (memo: string, source: string | null): Promise<string> => {
+      const c = await db.connect();
+      try {
+        await c.query('BEGIN');
+        const id = (await c.query(`INSERT INTO journal_entries (company_id, entry_date, memo, source_type, created_by) VALUES ($1, CURRENT_DATE, $2, $3, (SELECT id FROM users LIMIT 1)) RETURNING id`, [company, memo, source])).rows[0].id as string;
+        await c.query(`INSERT INTO journal_lines (entry_id, account_id, debit, credit) VALUES ($1, $2, 37.25, 0), ($1, $3, 0, 37.25)`, [id, cash, other]);
+        await c.query('COMMIT');
+        return id;
+      } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+    };
+    void eqId;
+    const sys = await mk(`Guard invoice entry ${stamp}`, 'invoice');
+    await mk(`Guard typed entry ${stamp}`, null);
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    await q.goto(`${BASE}/c/${company}/Journal/entries`, { waitUntil: 'networkidle' });
+    const card = (memo: string) => q.locator(`.card:has(> .entry-head > b:text-is("${memo}"))`).first();
+    await card(`Guard invoice entry ${stamp}`).waitFor({ timeout: 15000 });
+    expect(await card(`Guard invoice entry ${stamp}`).innerText()).toContain('Made by a document');
+    expect(await card(`Guard invoice entry ${stamp}`).getByRole('button', { name: 'Reverse', exact: true }).count()).toBe(0);
+    expect(await card(`Guard typed entry ${stamp}`).getByRole('button', { name: 'Reverse', exact: true }).count()).toBe(1);
+    // the API refuses it too, in the user's own words, and nothing was posted
+    const res = await q.evaluate(async (id: string) => {
+      const r = await fetch(`/api/entries/${id}/reverse`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}), credentials: 'include' });
+      return { status: r.status, body: await r.text() };
+    }, sys);
+    expect(res.status).toBe(409);
+    expect(res.body).toContain('cannot be reversed from the Journal');
+    expect((await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE reverses_entry_id = $1`, [sys])).rows[0].n).toBe(0);
+    await screenshotTo(q, 'journal-reverse-guard');
+    await q.context().close();
+  }, 120000);
+});
+
 describe('Notification bell: the icon sits in the middle of its round button', () => {
   it('on a phone and a desktop, in English and Arabic, the bell icon is centred across and no more than 2px off up and down', async () => {
     for (const [w, lang] of [[1200, 'en'], [390, 'en'], [390, 'ar']] as const) {

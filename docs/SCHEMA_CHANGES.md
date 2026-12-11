@@ -1283,3 +1283,12 @@ Earning, paying and taking back (a customer payment voided before the person was
 | New table `logistics_job_bills` (company, job, document), one issued purchase bill to at most one job, with row-level security, audit and a trigger `logistics_job_bill_check` (an issued bill of the same company). Select, insert and delete only | The outside carrier, crane or broker a company pays for a job: the bill stays an ordinary purchase bill; this only says which job it belongs to. Linking is a tag, so it can be undone. |
 
 No new account (freight revenue 4130 and subcontracted freight 5350 came with 0149). Nothing here posts to the ledger by itself.
+
+## 0158 The built-in B2C (walk-in) customer
+| Change | Why / what the database now refuses |
+|---|---|
+| `contacts.is_walk_in boolean NOT NULL DEFAULT false` | Marks the one built-in retail customer of a company: a person with no VAT number, so the invoice is a simplified (B2C) one, issued with VAT |
+| Constraint `contacts_walk_in_shape` | A walk-in contact is a customer only (not a supplier or employee) and can never carry a VAT number: a number would make its invoice a standard (B2B) one that needs the buyer's national address |
+| Unique index `contacts_one_walk_in` on (`company_id`) where `is_walk_in` | One walk-in customer per company; asking again returns the same one |
+
+No new table, no new account. The audit trigger and row-level security of `contacts` already cover the column.

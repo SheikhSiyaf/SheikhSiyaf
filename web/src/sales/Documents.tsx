@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
-import { today } from '../router.ts';
+import { today, todayIn } from '../router.ts';
 import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { moduleForType, pageForType } from '../books/nav.ts';
@@ -173,6 +173,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const existing = useApi<DocDetail>(id ? `/api/documents/${id}` : null);
   const cfg = useApi<{ systemIssueDate?: boolean }>('/api/config');
   const taxDoc = type === 'invoice' || type === 'credit_note' || type === 'debit_note';
+  const arabicNeeded = taxDoc && books.company.country === 'SA';           // ZATCA: the visible text of a Saudi tax document must be in Arabic
+  const companyDay = todayIn(books.company.timezone);                       // today on the company's own clock: what the system will stamp
   const systemDate = taxDoc && cfg.data?.systemIssueDate === true;      // the issue date of a tax document is set by the system when it is issued (src/books/dateRules.ts)
   const contacts = useApi<(Contact & { defaultCostCentreId?: string | null })[]>(`/api/companies/${books.company.id}/contacts?role=${side === 'sales' ? 'customer' : isClaim ? 'employee' : 'supplier'}`);
   // Approvals (bills and credit notes): the rules, and this draft's request if it was sent.
@@ -216,7 +218,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
       lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
     } : {
-      contactId, issueDate: today(), supplyDate: today(), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(today(), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
+      contactId, issueDate: todayIn(books.company.timezone), supplyDate: todayIn(books.company.timezone), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(todayIn(books.company.timezone), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
       dueTouched: false, reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
       currency: '', fxRate: '', rateTouched: false,
     });
@@ -245,7 +247,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const discountOk = !isExpense && !isClaim && !docCur;   // an expense is what was paid; another currency has no discounts yet (0125)
   const rateOk = (() => { try { return docCur ? rateToTidy(form!.fxRate) : null; } catch { return null; } })();
   const suggested = useApi<{ rate: { rate: string; rateDate: string; source: string } | null }>(
-    docCur ? `/api/companies/${books.company.id}/fx/rate?currency=${docCur}&date=${form?.issueDate ?? today()}` : null);
+    docCur ? `/api/companies/${books.company.id}/fx/rate?currency=${docCur}&date=${form?.issueDate ?? todayIn(books.company.timezone)}` : null);
   const converted = useMemo(() => (rateOk
     ? documentTotals(priced.filter((x) => x !== null).map((l) => convertLine(l, rateOk, books.company.vatRate)))
     : null), [priced, rateOk, books.company.vatRate]);
@@ -278,7 +280,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   } else if (!form.contactId) problems.push(t(side === 'sales' ? 'doc.pickCustomer' : isClaim ? 'claim.pickEmployee' : 'doc.pickSupplier'));
   if (!form.issueDate) problems.push(t('err.date'));
   if (systemDate && form.supplyFrom && form.supplyTo && form.supplyFrom > form.supplyTo) problems.push(t('err.supplyPeriod'));
-  const lateSupply = systemDate ? lateDays(form.supplyTo || form.supplyFrom || form.supplyDate, today()) : 0;
+  const lateSupply = systemDate ? lateDays(form.supplyTo || form.supplyFrom || form.supplyDate, companyDay) : 0;
   if (form.dueDate && form.issueDate && form.dueDate < form.issueDate) problems.push(t('err.dueDate'));
   if (docCur && !rateOk) problems.push(t('err.fxRate'));
   if (form.lines.length === 0) problems.push(t('err.noLines'));
@@ -294,7 +296,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   if (willPost && form.issueDate && isLocked(books, form.issueDate)) problems.push(t('journal.dateLocked', { date: lockedUpTo(books) ?? '' }));
 
   const body = () => ({
-    type, contactId: form.contactId || null, issueDate: systemDate ? today() : form.issueDate,
+    type, contactId: form.contactId || null, issueDate: systemDate ? companyDay : form.issueDate,
     ...(systemDate ? { supplyDate: form.supplyDate || null, supplyFrom: form.supplyFrom || null, supplyTo: form.supplyTo || null } : {}), dueDate: form.dueDate || null, reference: form.reference, notes: form.notes,
     discountPct: parseDiscount(form.docDiscount).pct ?? null, discountAmount: parseDiscount(form.docDiscount).amount ?? null,
     ...(isExpense ? { payee: form.contactId ? null : form.payee, paidFromAccountId: form.paidFrom } : {}),
@@ -370,8 +372,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           )}
           {systemDate ? (
             <>
-              <label className="f">{t('doc.date')}<input id="doc-date" type="text" readOnly value={t('dr.setWhenIssued')} aria-describedby="doc-date-hint" /><small id="doc-date-hint" className="mut">{t('dr.issueHint')}</small></label>
-              <label className="f">{t('dr.supplyDate')}<input id="doc-supply-date" type="date" max={today()} value={form.supplyDate} onChange={(e) => set({ supplyDate: e.target.value, ...(e.target.value ? { supplyFrom: '', supplyTo: '' } : {}) })} /></label>
+              <label className="f">{t('doc.date')}<input id="doc-date" type="text" readOnly value={companyDay} dir="ltr" /></label>
+              <label className="f">{t('dr.supplyDate')}<input id="doc-supply-date" type="date" max={companyDay} value={form.supplyDate} onChange={(e) => set({ supplyDate: e.target.value, ...(e.target.value ? { supplyFrom: '', supplyTo: '' } : {}) })} /></label>
               <label className="f">{t('dr.supplyFrom')}<input id="doc-supply-from" type="date" value={form.supplyFrom} onChange={(e) => set({ supplyFrom: e.target.value, supplyDate: '' })} /></label>
               <label className="f">{t('dr.supplyTo')}<input id="doc-supply-to" type="date" min={form.supplyFrom || undefined} value={form.supplyTo} onChange={(e) => set({ supplyTo: e.target.value, supplyDate: '' })} /></label>
               {lateSupply > 0 && <div className="notice warn" id="doc-late-note" style={{ gridColumn: '1 / -1' }}>{t('dr.late', { days: lateSupply })}</div>}
@@ -417,6 +419,19 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
             {t(side === 'sales' ? 'doc.addCustomer' : isClaim ? 'claim.addEmployee' : 'doc.addSupplier')}
           </button>
         )}
+        {!isCreditDoc && side === 'sales' && !isClaim && (
+          <>
+            <button type="button" id="doc-walk-in" className="link small" disabled={busy} onClick={async () => {
+              setError(undefined);
+              try {
+                const r = await api<{ id: string }>(`/api/companies/${books.company.id}/contacts/walk-in`, { body: {} });
+                contacts.reload();
+                setContact(r.id);
+              } catch (e) { setError(errorText(t, has, e)); }
+            }}>{t('doc.walkIn')}</button>
+            <span className="mut small">{t('doc.walkInHint')}</span>
+          </>
+        )}
       </div>
 
       <div className="card">
@@ -429,7 +444,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                 return (
                   <tr key={i}>
                     <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, descriptionAr: followArabicText(l.description, e.target.value, l.descriptionAr) })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
-                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t('doc.descriptionAr')} aria-label={t('doc.descriptionAr')} />
+                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} aria-label={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} />
                       <ArabicTextHint english={l.description} arabic={l.descriptionAr} /></td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
                       <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>
@@ -570,7 +585,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           go(m, x.type === 'invoice' ? 'credit-notes' : 'supplier-credits', r.id);
         })}>{t(x.type === 'invoice' ? 'doc.createCredit' : 'doc.createSupplierCredit')}</button>}
         {books.canPost && isExpense && x.status === 'issued' && !confirmVoid && (
-          <button className="b" disabled={busy || (isLocked(books, x.issueDate) && isLocked(books, today()))} title={isLocked(books, x.issueDate) && isLocked(books, today()) ? t('journal.reverseLocked') : undefined}
+          <button className="b" disabled={busy || (isLocked(books, x.issueDate) && isLocked(books, todayIn(books.company.timezone)))} title={isLocked(books, x.issueDate) && isLocked(books, today()) ? t('journal.reverseLocked') : undefined}
             onClick={() => setConfirmVoid(true)}>{t('exp.void')}</button>
         )}
         {books.canPost && isClaim && x.status === 'submitted' && !rejecting && (

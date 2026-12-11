@@ -44,6 +44,14 @@ export function usePath(): string {
   return path;
 }
 
+/** Today's date on a company's own clock (its timezone), as YYYY-MM-DD. The browser's own date when the company has none or the name is not readable. */
+export function todayIn(timezone?: string | null): string {
+  if (timezone) {
+    try { return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); } catch { /* fall through */ }
+  }
+  return today();
+}
+
 export function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

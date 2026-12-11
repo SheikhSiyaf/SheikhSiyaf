@@ -78,7 +78,7 @@ export interface Period { startDate: string; endDate: string; lockedAt: string |
   /** A standing sign-off on this month: it stays locked until the sign-off is withdrawn (db/migrations/0039). */
   signedOff?: { by: string; at: string; month: string } | null }
 export interface CompanyBooks {
-  company: { id: string; name: string; nameAr: string | null; city?: string; country: string; currency: string; vatRate: string; taxName?: string; vatStatus: string; invoicePrefix?: string; paymentTermsDays?: number; industry?: string; modules?: string[]; vatNumber?: string | null };
+  company: { id: string; name: string; nameAr: string | null; city?: string; country: string; currency: string; vatRate: string; taxName?: string; timezone?: string; vatStatus: string; invoicePrefix?: string; paymentTermsDays?: number; industry?: string; modules?: string[]; vatNumber?: string | null };
   role: Role; canPost: boolean; canLock: boolean;
   /** The person's client role, when they have one: access per module. Null = full access for their role. */
   access?: { name: string; nameAr?: string | null; permissions: Record<string, string>; canApprove: boolean; canReview?: boolean; canSignOff?: boolean; posMode?: boolean; limits?: RoleLimits } | null;

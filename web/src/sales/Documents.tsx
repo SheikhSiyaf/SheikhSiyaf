@@ -287,7 +287,6 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   form.lines.forEach((l, i) => {
     const n = i + 1;
     if (!l.description.trim()) problems.push(t('doc.lineNeedsDescription', { n }));
-    else if (arabicNeeded && !l.descriptionAr.trim()) problems.push(t('doc.lineNeedsArabic', { n }));
     if (!priced[i]) problems.push(t('doc.lineNeedsNumbers', { n }));
     if (!l.accountId) problems.push(t('doc.lineNeedsAccount', { n }));
     const acct = books.accounts.find((a) => a.id === l.accountId);
@@ -373,7 +372,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           )}
           {systemDate ? (
             <>
-              <label className="f">{t('doc.date')}<input id="doc-date" type="text" readOnly value={companyDay} dir="ltr" aria-describedby="doc-date-hint" /><small id="doc-date-hint" className="mut">{t('dr.issueHint')}</small></label>
+              <label className="f">{t('doc.date')}<input id="doc-date" type="text" readOnly value={companyDay} dir="ltr" /></label>
               <label className="f">{t('dr.supplyDate')}<input id="doc-supply-date" type="date" max={companyDay} value={form.supplyDate} onChange={(e) => set({ supplyDate: e.target.value, ...(e.target.value ? { supplyFrom: '', supplyTo: '' } : {}) })} /></label>
               <label className="f">{t('dr.supplyFrom')}<input id="doc-supply-from" type="date" value={form.supplyFrom} onChange={(e) => set({ supplyFrom: e.target.value, supplyDate: '' })} /></label>
               <label className="f">{t('dr.supplyTo')}<input id="doc-supply-to" type="date" min={form.supplyFrom || undefined} value={form.supplyTo} onChange={(e) => set({ supplyTo: e.target.value, supplyDate: '' })} /></label>
@@ -445,7 +444,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                 return (
                   <tr key={i}>
                     <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, descriptionAr: followArabicText(l.description, e.target.value, l.descriptionAr) })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
-                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} aria-label={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} required={arabicNeeded} aria-required={arabicNeeded} style={tried && arabicNeeded && !l.descriptionAr.trim() ? { borderColor: 'var(--bad)' } : undefined} />
+                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} aria-label={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} />
                       <ArabicTextHint english={l.description} arabic={l.descriptionAr} /></td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
                       <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>

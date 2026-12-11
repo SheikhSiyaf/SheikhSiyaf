@@ -2988,7 +2988,7 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
       const today = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);   // the demo companies are on Riyadh time
       expect(await page.locator('#doc-date').inputValue()).toBe(today);
       expect(await page.locator('body').innerText()).not.toContain('Set when you issue it');
-      expect(await page.locator('[aria-label="Arabic description (required)"]').count()).toBeGreaterThan(0);
+      expect(await page.locator('[aria-label="Arabic description (filled in automatically)"]').count()).toBeGreaterThan(0);
       expect(await page.locator('[aria-label="Arabic description (optional)"]').count()).toBe(0);
       // the built-in B2C customer: picked in one click, no VAT number, the same one the second time
       await page.locator('#doc-walk-in').click();
@@ -3000,6 +3000,18 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
       await page.waitForTimeout(800);
       expect(await page.locator('#doc-contact').inputValue()).toBe(first);
       expect(Number((await db.query('SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_walk_in', [company])).rows[0].n)).toBe(1);
+      expect(await page.locator('body').innerText()).not.toContain('The system stamps');   // the explanation under the date is gone
+      // The Arabic comes by itself: a known phrase is translated as it is typed, nothing is typed or blocked, and what is saved carries Arabic.
+      await fillLine(page, 'Delivery charge', '1', '10.00');
+      await page.waitForTimeout(300);
+      expect(await page.locator('input.dl-ar').first().inputValue()).toMatch(/[\u0600-\u06FF]/);
+      await page.getByRole('button', { name: /^Save/i }).first().click();
+      let ar: string | undefined;
+      for (let i = 0; i < 40 && !ar; i++) {
+        await page.waitForTimeout(500);
+        ar = (await db.query(`SELECT l.description_ar FROM document_lines l JOIN documents d ON d.id = l.document_id WHERE d.company_id = $1 AND l.description = 'Delivery charge' AND d.contact_id = $2 ORDER BY d.created_at DESC LIMIT 1`, [company, first])).rows[0]?.description_ar;
+      }
+      expect(ar).toMatch(/[\u0600-\u06FF]/);
       await screenshotTo(page, 'zatca-fixes-invoice-form');
     } finally {
       await db.query('UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND m.company_id = $1 AND u.email = $2', [company, accountant, role]);

@@ -151,19 +151,28 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
       const part = runRowLimit(kind);
       const head = file.rows.slice(0, h + 1);
       const wanted = part === null || !p ? null : p.rows.filter((r) => r.status === 'new').map((r) => file.rows[r.line - 1]!).filter(Boolean);
-      const parts = part === null || !wanted ? 1 : Math.max(1, Math.ceil(wanted.length / part));
-      for (let i = 0; i < parts; i++) {
-        if (parts > 1) setProgress({ done: i * part!, total: wanted!.length });
-        const rows = wanted ? [...head, ...wanted.slice(i * part!, (i + 1) * part!)] : file.rows;
-        const o = body(rows);
-        if (parts > 1 && file.name) o.fileName = `${file.name} (${i + 1}/${parts})`;
-        try {
-          const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: o });
-          imported += r.imported; skipped += r.skipped;
-        } catch (e) {
-          // A part with nothing left to add (another tab or an earlier try already added it) is not a failure.
-          if (parts > 1 && e instanceof ApiError && e.key === 'err.importNothing') { skipped += rows.length - head.length; continue; }
-          throw e;
+      if (part === null || !wanted) {
+        const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: body(file.rows) });
+        imported += r.imported; skipped += r.skipped;
+      } else {
+        // A part the server says was too slow (nothing from it was saved) is tried again at half the size, down to 10 rows: the screen finds the size
+        // the real database can take by itself.
+        let size = part, at = 0, k = 0;
+        const manyParts = wanted.length > part;
+        while (at < wanted.length) {
+          if (manyParts) setProgress({ done: at, total: wanted.length });
+          const slice = wanted.slice(at, at + size);
+          const o = body([...head, ...slice]);
+          if (manyParts && file.name) o.fileName = `${file.name} (part ${k + 1})`;
+          try {
+            const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: o });
+            imported += r.imported; skipped += r.skipped; at += slice.length; k++;
+          } catch (e) {
+            if (e instanceof ApiError && e.key === 'err.importTooSlow' && size > 10) { size = Math.max(10, Math.floor(size / 2)); continue; }
+            // A part with nothing left to add (another tab or an earlier try already added it) is not a failure.
+            if (manyParts && e instanceof ApiError && e.key === 'err.importNothing') { skipped += slice.length; at += slice.length; k++; continue; }
+            throw e;
+          }
         }
       }
       setDone({ imported, skipped }); setP(undefined); setFile(undefined); setStep('check');

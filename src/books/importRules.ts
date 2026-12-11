@@ -7,8 +7,11 @@ export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'ope
 
 /** Kinds that are added one row at a time (each row is several database steps) and so can be sent in parts: a part is a whole request of its own. The others (opening balances, journals, a bank statement, the reference trial balance) are posted whole and go in one request. */
 const PER_ROW_LIMIT: Partial<Record<(typeof IMPORT_KINDS)[number], number>> = {
-  customers: 500, suppliers: 500, items: 500, accounts: 300, assets: 200, 'open-invoices': 200, 'open-bills': 200,
-  'history-invoices': 150, 'history-bills': 150, 'history-expenses': 150, 'history-payments': 150,
+  // One database step per row (measured): 300 rows is about 300 steps, a few seconds even on a slow remote database.
+  customers: 300, suppliers: 300, items: 300,
+  // Several steps per row (a past invoice measured at 11): kept small so a part stays far inside the time the host waits for an answer, even on a slow database.
+  accounts: 100, assets: 50, 'open-invoices': 50, 'open-bills': 50,
+  'history-invoices': 50, 'history-bills': 50, 'history-expenses': 50, 'history-payments': 50,
 };
 /** The most data rows one run request does for this kind, or null where the kind must go in one request. Shared by the server (it refuses more) and the screen (it sends a big file in parts). */
 export function runRowLimit(kind: (typeof IMPORT_KINDS)[number]): number | null { return PER_ROW_LIMIT[kind] ?? null; }

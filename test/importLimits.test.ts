@@ -8,7 +8,7 @@ import { runRowLimit, IMPORT_KINDS } from '../src/books/importRules.js';
 
 let f: Fixture;
 beforeAll(async () => { f = await seed(); });
-afterAll(() => { Imp.setRunBudget(40_000); });
+afterAll(() => { Imp.setRunBudget(Imp.RUN_BUDGET_MS); });
 
 const people = (n: number, tag: string) => [['Name'], ...Array.from({ length: n }, (_, i) => [`${tag} ${i}`])];
 const count = async (tag: string) => Number((await owner.query(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name LIKE $2`, [f.a.id, `${tag}%`])).rows[0].n);
@@ -48,7 +48,7 @@ describe('Time budget', () => {
   it('a run that goes over its time is stopped and keeps nothing', async () => {
     Imp.setRunBudget(-1);
     try { await expect(run('customers', people(5, 'Slow'))).rejects.toMatchObject({ status: 400, key: 'err.importTooSlow' }); }
-    finally { Imp.setRunBudget(40_000); }
+    finally { Imp.setRunBudget(Imp.RUN_BUDGET_MS); }
     expect(await count('Slow ')).toBe(0);
     expect(Number((await owner.query(`SELECT count(*)::int AS n FROM import_runs WHERE company_id = $1 AND file_name IS NULL AND imported = 5`, [f.a.id])).rows[0].n)).toBe(0);
   });

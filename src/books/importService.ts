@@ -17,7 +17,8 @@ import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
 /** A request must finish well inside the time the host's front door waits (a request that runs for minutes ends in a 502 page, and the person cannot tell whether it was saved). If a run is still adding rows after this long, it stops and nothing from it is kept. */
-let runBudgetMs = 40_000;
+export const RUN_BUDGET_MS = 25_000;
+let runBudgetMs = RUN_BUDGET_MS;
 export const setRunBudget = (ms: number) => { runBudgetMs = ms; };
 const overBudget = (since: number) => Date.now() - since > runBudgetMs;
 const tooSlow = (): never => bad('This took too long, so nothing from this part was saved. Import the file again: rows already added are skipped, and a big file goes in smaller parts.', 'err.importTooSlow');

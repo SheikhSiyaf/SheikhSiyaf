@@ -3756,7 +3756,7 @@ describe('Client self-service data import', () => {
     await page.context().clearCookies();
     await signIn(page, accountant);
     const tag = `Bulk ${Date.now()}`;
-    const N = 1200;                                           // suppliers go in parts of 500: three requests
+    const N = 1200;                                           // suppliers go in parts of 300: four requests
     let csv = 'Name *,City\n';
     for (let i = 0; i < N; i++) csv += `${tag} ${i},Riyadh\n`;
     await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
@@ -3772,12 +3772,12 @@ describe('Client self-service data import', () => {
     expect(await page.locator('#imp-progress').innerText()).toMatch(/of 1,?200 rows/);
     await page.locator('#imp-done').waitFor({ timeout: 60000 });
     await page.unroute('**/import/suppliers/run');
-    expect(sizes.length).toBe(3);
-    expect(Math.max(...sizes)).toBeLessThanOrEqual(501);       // the header plus at most 500 rows: never the whole file in one request
+    expect(sizes.length).toBe(4);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(301);       // the header plus at most 300 rows: never the whole file in one request
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag}%`])).toBe(N);
-    const runs = (await db.query(`SELECT file_name, imported FROM import_runs WHERE company_id = $1 AND file_name LIKE 'bulk-suppliers.csv (%' ORDER BY created_at`, [company])).rows;
-    expect(runs.map((r) => r.file_name)).toEqual(['bulk-suppliers.csv (1/3)', 'bulk-suppliers.csv (2/3)', 'bulk-suppliers.csv (3/3)']);
-    expect(runs.map((r) => r.imported)).toEqual([500, 500, 200]);
+    const runs = (await db.query(`SELECT file_name, imported FROM import_runs WHERE company_id = $1 AND file_name LIKE 'bulk-suppliers.csv (part %' ORDER BY created_at`, [company])).rows;
+    expect(runs.map((r) => r.file_name)).toEqual(['bulk-suppliers.csv (part 1)', 'bulk-suppliers.csv (part 2)', 'bulk-suppliers.csv (part 3)', 'bulk-suppliers.csv (part 4)']);
+    expect(runs.map((r) => r.imported)).toEqual([300, 300, 300, 300]);
     // The same file again: nothing new, the import button is off.
     await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
     await upload('bulk-suppliers.csv', csv);
@@ -3800,15 +3800,33 @@ describe('Client self-service data import', () => {
     await page.unroute('**/import/suppliers/run');
     const msg = await page.locator('.notice.bad[role="alert"]').first().innerText();
     expect(msg).toContain('did not answer');
-    expect(msg).toContain('500 rows were added');
-    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag2}%`])).toBe(500);
+    expect(msg).toContain('300 rows were added');
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag2}%`])).toBe(300);
     await screenshotTo(page, 'import-gateway-message');
-    // Importing the same file again finishes the job: the 500 already there are skipped.
+    // Importing the same file again finishes the job: the 300 already there are skipped.
     await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
     await upload('gate-suppliers.csv', csv2);
     await page.locator('#imp-run').click();
     await page.locator('#imp-done').waitFor({ timeout: 30000 });
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag2}%`])).toBe(700);
+    // A slow database: the server stops a part that took too long (and keeps nothing from it). The screen tries it again at half the size, by itself.
+    const tag3 = `Slow ${Date.now()}`;
+    let csv3 = 'Name *,City\n';
+    for (let i = 0; i < 400; i++) csv3 += `${tag3} ${i},Dammam\n`;
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    await upload('slow-suppliers.csv', csv3);
+    const seen: number[] = [];
+    await page.route('**/import/suppliers/run', async (route) => {
+      const n = (route.request().postDataJSON() as { rows: unknown[] }).rows.length;
+      seen.push(n);
+      if (n > 200) await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'This took too long.', key: 'err.importTooSlow' }) });
+      else await route.continue();
+    });
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 60000 });
+    await page.unroute('**/import/suppliers/run');
+    expect(seen.slice(0, 3)).toEqual([301, 151, 151]);          // 300 refused as too slow, then halves of 150
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag3}%`])).toBe(400);
   });
 });
 

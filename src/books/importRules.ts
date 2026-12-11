@@ -4,6 +4,14 @@
 import { isCountry } from './countries.js';
 
 export const IMPORT_KINDS = ['customers', 'suppliers', 'items', 'accounts', 'opening', 'open-invoices', 'open-bills', 'assets', 'history-invoices', 'history-bills', 'history-expenses', 'history-payments', 'history-journals', 'history-bank', 'reference-tb'] as const;
+
+/** Kinds that are added one row at a time (each row is several database steps) and so can be sent in parts: a part is a whole request of its own. The others (opening balances, journals, a bank statement, the reference trial balance) are posted whole and go in one request. */
+const PER_ROW_LIMIT: Partial<Record<(typeof IMPORT_KINDS)[number], number>> = {
+  customers: 500, suppliers: 500, items: 500, accounts: 300, assets: 200, 'open-invoices': 200, 'open-bills': 200,
+  'history-invoices': 150, 'history-bills': 150, 'history-expenses': 150, 'history-payments': 150,
+};
+/** The most data rows one run request does for this kind, or null where the kind must go in one request. Shared by the server (it refuses more) and the screen (it sends a big file in parts). */
+export function runRowLimit(kind: (typeof IMPORT_KINDS)[number]): number | null { return PER_ROW_LIMIT[kind] ?? null; }
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 export interface Column { key: string; en: string; ar: string; required?: boolean; example: string; aliases?: string[] }
 

@@ -3752,6 +3752,64 @@ describe('Client self-service data import', () => {
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = $2`, [company, wrong])).toBe(0);
     expect((await db.query(`SELECT u.reason FROM import_run_undos u JOIN import_runs r ON r.id = u.run_id WHERE r.company_id = $1 AND r.file_name = 'wrong-suppliers.csv'`, [company])).rows).toEqual([{ reason: 'Wrong file' }]);
   });
+  it('a big file goes to the server in parts, with a progress count, and a part that fails to answer says what is certain', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const tag = `Bulk ${Date.now()}`;
+    const N = 1200;                                           // suppliers go in parts of 500: three requests
+    let csv = 'Name *,City\n';
+    for (let i = 0; i < N; i++) csv += `${tag} ${i},Riyadh\n`;
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    await upload('bulk-suppliers.csv', csv);
+    const sizes: number[] = [];
+    await page.route('**/import/suppliers/run', async (route) => {
+      sizes.push((route.request().postDataJSON() as { rows: unknown[] }).rows.length);
+      await new Promise((r) => setTimeout(r, 700));         // slow enough for the progress line to be seen
+      await route.continue();
+    });
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-progress').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-progress').innerText()).toMatch(/of 1,?200 rows/);
+    await page.locator('#imp-done').waitFor({ timeout: 60000 });
+    await page.unroute('**/import/suppliers/run');
+    expect(sizes.length).toBe(3);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(501);       // the header plus at most 500 rows: never the whole file in one request
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag}%`])).toBe(N);
+    const runs = (await db.query(`SELECT file_name, imported FROM import_runs WHERE company_id = $1 AND file_name LIKE 'bulk-suppliers.csv (%' ORDER BY created_at`, [company])).rows;
+    expect(runs.map((r) => r.file_name)).toEqual(['bulk-suppliers.csv (1/3)', 'bulk-suppliers.csv (2/3)', 'bulk-suppliers.csv (3/3)']);
+    expect(runs.map((r) => r.imported)).toEqual([500, 500, 200]);
+    // The same file again: nothing new, the import button is off.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    await upload('bulk-suppliers.csv', csv);
+    await page.locator('#imp-run').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-run').isDisabled()).toBe(true);
+    // The server not answering (a 502 page) on the second part: the screen says what was certainly added and how to go on safely.
+    const tag2 = `Gate ${Date.now()}`;
+    let csv2 = 'Name *,City\n';
+    for (let i = 0; i < 700; i++) csv2 += `${tag2} ${i},Jeddah\n`;
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    await upload('gate-suppliers.csv', csv2);
+    let calls = 0;
+    await page.route('**/import/suppliers/run', async (route) => {
+      calls++;
+      if (calls === 2) await route.fulfill({ status: 502, contentType: 'text/html', body: '<h1>502 Bad Gateway</h1>' });
+      else await route.continue();
+    });
+    await page.locator('#imp-run').click();
+    await page.locator('.notice.bad[role="alert"]').first().waitFor({ timeout: 30000 });
+    await page.unroute('**/import/suppliers/run');
+    const msg = await page.locator('.notice.bad[role="alert"]').first().innerText();
+    expect(msg).toContain('did not answer');
+    expect(msg).toContain('500 rows were added');
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag2}%`])).toBe(500);
+    await screenshotTo(page, 'import-gateway-message');
+    // Importing the same file again finishes the job: the 500 already there are skipped.
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/suppliers`, { waitUntil: 'networkidle' });
+    await upload('gate-suppliers.csv', csv2);
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 30000 });
+    expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag2}%`])).toBe(700);
+  });
 });
 
 describe('Role limits: an Operations person sees no figures, and plans on their own calendar', () => {

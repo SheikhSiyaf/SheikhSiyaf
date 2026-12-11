@@ -12,10 +12,15 @@ import { saveItem } from './inventoryService.js';
 import { saveAccount } from './setupService.js';
 import { saveAsset } from './assetsService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
-import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, paymentDirection, rowProblems, type ImportKind } from './importRules.js';
+import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, paymentDirection, rowProblems, runRowLimit, type ImportKind } from './importRules.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
+/** A request must finish well inside the time the host's front door waits (a request that runs for minutes ends in a 502 page, and the person cannot tell whether it was saved). If a run is still adding rows after this long, it stops and nothing from it is kept. */
+let runBudgetMs = 40_000;
+export const setRunBudget = (ms: number) => { runBudgetMs = ms; };
+const overBudget = (since: number) => Date.now() - since > runBudgetMs;
+const tooSlow = (): never => bad('This took too long, so nothing from this part was saved. Import the file again: rows already added are skipped, and a big file goes in smaller parts.', 'err.importTooSlow');
 export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string }
 export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
 
@@ -232,6 +237,10 @@ export async function run(db: Db, companyId: string, kind: ImportKind, rows: unk
 }
 
 async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknown, o: Options, created: Created) {
+  const started = Date.now();
+  const part = runRowLimit(kind);
+  // A page from before this change sends the whole file in one request: say so plainly instead of running for minutes.
+  if (part !== null && Array.isArray(rows) && rows.length > part + 20) bad(`Send up to ${part} rows at a time. Reload the page and import again: it sends a big file in parts for you.`, 'err.importRunTooMany', [String(part)]);
   // One import of a kind at a time per company: the same file sent twice at once (a double click, two tabs) must not add everything twice.
   // The lock lasts to the end of this request's transaction, so the second one waits, then sees what the first added and adds nothing.
   await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`import:${companyId}:${kind}`]);
@@ -267,6 +276,7 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
     for (const r of p.rows.filter((x) => x.status === 'new')) byNumber.set(r.values.number!.trim(), [...(byNumber.get(r.values.number!.trim()) ?? []), r]);
     if (!byNumber.size) bad('There is nothing new to import.', 'err.importNothing');
     for (const [number, rs] of byNumber) {
+      if (overBudget(started)) tooSlow();
       const date = rs[0]!.values.date!.trim();
       if (rs.some((x) => x.values.date!.trim() !== date)) bad(`Journal ${number} has more than one date.`, 'err.historyJournalDate');
       await postEntry(db, { companyId, entryDate: date, memo: `${number} · ${rs.find((x) => x.values.description)?.values.description ?? 'Imported from previous system'}`, sourceType: 'manual',
@@ -296,6 +306,7 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
   if (!todo.length) bad('There is nothing new to import.', 'err.importNothing');
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
   for (const r of todo) {
+    if (overBudget(started)) tooSlow();
     const v = r.values;
     if (kind === 'customers' || kind === 'suppliers') {
       created.table = 'contacts';

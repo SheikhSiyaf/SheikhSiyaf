@@ -3,6 +3,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { app as appPool, owner, seed, type Fixture } from './helpers.js';
+import { runRowLimit } from '../src/books/importRules.js';
 import { buildServer } from '../src/api/server.js';
 import { hashPassword } from '../src/auth/password.js';
 
@@ -113,14 +114,25 @@ describe('the same file sent twice at once', () => {
 });
 
 describe('the largest allowed file', () => {
-  it('5,000 customers import correctly, in a reasonable time, and a second go adds nothing', async () => {
+  it('5,000 customers import correctly in parts, in a reasonable time, and a second go adds nothing; all of them in one request is refused', async () => {
     const c = await signIn('clientA');
     const rows = names('Big', 5000);
+    // One request with the whole file is what ended in a 502 page on a slow database: the server now refuses it and says why.
+    const whole = await call(c, f.a.id, 'customers', 'run', { rows });
+    expect(whole.statusCode).toBe(400);
+    expect(whole.json().key).toBe('err.importRunTooMany');
+    expect(await n(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name LIKE 'Big %'`, [f.a.id])).toBe(0);
+    // The screen sends it in parts of the limit; each part is a short request of its own.
+    const head = rows.slice(0, 1), data = rows.slice(1), part = runRowLimit('customers')!;
+    let imported = 0;
     const t0 = Date.now();
-    const first = await call(c, f.a.id, 'customers', 'run', { rows });
+    for (let i = 0; i < data.length; i += part) {
+      const r = await call(c, f.a.id, 'customers', 'run', { rows: [...head, ...data.slice(i, i + part)] });
+      expect(r.statusCode, r.body.slice(0, 200)).toBe(200);
+      imported += r.json().imported;
+    }
     const secs = (Date.now() - t0) / 1000;
-    expect(first.statusCode, first.body.slice(0, 200)).toBe(200);
-    expect(first.json()).toMatchObject({ imported: 5000, skipped: 0 });
+    expect(imported).toBe(5000);
     expect(secs, `took ${secs}s`).toBeLessThan(90);
     expect(await n(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name LIKE 'Big %'`, [f.a.id])).toBe(5000);
     const again = await call(c, f.a.id, 'customers', 'preview', { rows });

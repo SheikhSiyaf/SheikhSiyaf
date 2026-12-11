@@ -3,12 +3,12 @@
 // 3 match its columns to ours, 4 fix only the rows with a problem (one at a time, in place), 5 review the totals and import, then the books
 // check themselves and name anything that needs a look. The file is read here in the browser; only the rows are sent. No AI is involved.
 import { useEffect, useMemo, useState } from 'react';
-import { api, useApi, type CompanyBooks } from '../api.ts';
+import { api, useApi, ApiError, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { ConfirmBar, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
-import { COLUMNS, IMPORT_KINDS, csvSafe, mapRows, template, type DateNote, type DateOrder, type ImportKind } from '../../../src/books/importRules.ts';
+import { COLUMNS, IMPORT_KINDS, csvSafe, mapRows, runRowLimit, template, type DateNote, type DateOrder, type ImportKind } from '../../../src/books/importRules.ts';
 import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { readDocx } from '../../../src/bank/docx.ts';
@@ -68,6 +68,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
   const [done, setDone] = useState<{ imported: number; skipped: number }>();
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [health, setHealth] = useState<Health>();
   const info = useApi<{ extractEnabled: boolean }>(books.company.id ? '/api/setup' : null);
   const canRead = Boolean(info.data?.extractEnabled);
@@ -142,12 +143,37 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   };
   const run = async () => {
     if (!file || !kind) return;
-    setBusy(true); setErr(undefined);
+    setBusy(true); setErr(undefined); setProgress(undefined);
+    let imported = 0, skipped = 0;
     try {
-      const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: body(file.rows) });
-      setDone(r); setP(undefined); setFile(undefined); setStep('check');
+      // Kinds added row by row go to the server in parts of a few hundred rows, each its own short request: one request for a whole big file runs for
+      // minutes, and the host's front door answers 502 for that. Only the rows that will be added are sent, so a part is never empty.
+      const part = runRowLimit(kind);
+      const head = file.rows.slice(0, h + 1);
+      const wanted = part === null || !p ? null : p.rows.filter((r) => r.status === 'new').map((r) => file.rows[r.line - 1]!).filter(Boolean);
+      const parts = part === null || !wanted ? 1 : Math.max(1, Math.ceil(wanted.length / part));
+      for (let i = 0; i < parts; i++) {
+        if (parts > 1) setProgress({ done: i * part!, total: wanted!.length });
+        const rows = wanted ? [...head, ...wanted.slice(i * part!, (i + 1) * part!)] : file.rows;
+        const o = body(rows);
+        if (parts > 1 && file.name) o.fileName = `${file.name} (${i + 1}/${parts})`;
+        try {
+          const r = await api<{ imported: number; skipped: number }>(`/api/companies/${books.company.id}/import/${kind}/run`, { body: o });
+          imported += r.imported; skipped += r.skipped;
+        } catch (e) {
+          // A part with nothing left to add (another tab or an earlier try already added it) is not a failure.
+          if (parts > 1 && e instanceof ApiError && e.key === 'err.importNothing') { skipped += rows.length - head.length; continue; }
+          throw e;
+        }
+      }
+      setDone({ imported, skipped }); setP(undefined); setFile(undefined); setStep('check');
       try { setHealth(await api<Health>(`/api/companies/${books.company.id}/import/${kind}/health`, { body: {} })); } catch { setHealth(undefined); }
-    } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+    } catch (e) {
+      // The server did not answer (a 502 or a dropped connection): the part in flight may or may not have been saved. Say what is certain and how to carry on safely.
+      const unanswered = e instanceof ApiError && (e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504);
+      const first = unanswered ? t('err.importGateway') : errorText(t, has, e);
+      setErr(imported > 0 ? `${first} ${t('imp.partialDone', { n: imported })}` : first);
+    } finally { setBusy(false); setProgress(undefined); }
   };
   const reset = (k: ImportKind | null) => { setKind(k); setFile(undefined); setP(undefined); setErr(undefined); setDone(undefined); setHealth(undefined); setStep('pick'); };
   const cols = kind ? COLUMNS[kind] : [];
@@ -255,6 +281,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
             <button className="b p" id="imp-run" disabled={busy || !canImport} onClick={() => void run()}>
               {kind === 'opening' ? t('imp.postOpening') : t('imp.run', { n: p.counts.new })}</button>
             <span className="small mut">{kind === 'opening' ? t('imp.runHintOpening') : t('imp.runHint')}</span>
+            {progress && <span className="small" id="imp-progress" role="status" aria-live="polite">{t('imp.progress', { done: progress.done, total: progress.total })}</span>}
           </div>
         </>}
       </div>}

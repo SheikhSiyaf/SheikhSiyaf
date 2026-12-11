@@ -3,7 +3,7 @@
 Upload this file to a Claude Project as project knowledge. It brings the advisor up to date. The developer
 (Claude Code, working in the repository) keeps it current: the "Where things stand" section changes after each feature.
 
-Last updated: 2026-12-11 (ZATCA invoice fixes: today's date on the form, Arabic required on Saudi tax invoices, built-in B2C customer; earlier: the readiness fixes, migration phases A-C and the owner console changes)
+Last updated: 2026-12-11 (ZATCA invoice fixes: today's date on the form, Arabic filled in by itself on Saudi tax invoices, built-in B2C customer; earlier: the readiness fixes, migration phases A-C and the owner console changes)
 
 ---
 

@@ -106,7 +106,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
     `SELECT d.id, d.company_id, d.type, d.status, d.number, d.issue_date::text AS issue_date, d.due_date::text AS due_date, d.issued_at, d.notes,
             d.supply_date::text AS supply_date, d.supply_from::text AS supply_from, d.supply_to::text AS supply_to, d.net_total::text AS net, d.vat_total::text AS vat, d.gross_total::text AS gross, o.number AS orig_number, o.issue_date::text AS orig_date, d.is_advance,
             d.currency AS doc_currency, d.fx_net_total::text AS fx_net, d.fx_vat_total::text AS fx_vat, d.fx_gross_total::text AS fx_gross,
-            c.name, c.name_ar, c.vat_number, c.cr_number, c.address, c.city, c.country, c.email, c.building_number, c.district, c.postal_code,
+            c.name, c.name_ar, c.is_walk_in, c.vat_number, c.cr_number, c.address, c.city, c.country, c.email, c.building_number, c.district, c.postal_code,
             EXISTS (SELECT 1 FROM payment_allocations a WHERE a.document_id = d.id) AS paid
      FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN documents o ON o.id = d.original_id WHERE d.id = $1`, [documentId])).rows[0] ?? notFound();
   const co = await company(db, d.company_id);
@@ -122,7 +122,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
     .map((p) => ({ number: p.number, issueDate: p.date, issueTime: localParts(new Date(p.issued_at), co.country).time, net: p.net, vat: p.vat, vatCode: p.vat_code as VatCode, vatRate: p.rate }));
   const seller: EParty = { name: co.name, nameAr: co.nameAr, vatNumber: co.vatNumber, crNumber: co.crNumber, street: s.street ?? co.address, building: s.buildingNumber,
     district: s.district, city: co.city, postalCode: s.postalCode, country: co.country, email: co.email };
-  const walkIn = !d.vat_number && /walk-?in/i.test(d.name ?? '');
+  const walkIn = !d.vat_number && (d.is_walk_in === true || /walk-?in/i.test(d.name ?? ''));
   const buyer: EParty | null = !d.name || walkIn ? null : { name: d.name, nameAr: d.name_ar, vatNumber: d.vat_number, crNumber: d.cr_number, street: d.address, building: d.building_number,
     district: d.district, city: d.city, postalCode: d.postal_code, country: d.country ?? co.country, email: d.email };
   const data: EInvoiceData = {

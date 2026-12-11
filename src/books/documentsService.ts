@@ -121,6 +121,28 @@ export async function saveContact(db: Db, companyId: string, c: ContactInput, id
 }
 
 /** role 'payee' = anyone money can be paid to: suppliers and employees. */
+/** The company's built-in B2C customer (a person with no VAT number: a simplified invoice, issued WITH VAT, no customer details needed).
+ *  Found again if it exists (and made active if it was archived), made on the first request. Never a second one: the database allows only one. */
+export async function walkInCustomer(db: Db, companyId: string): Promise<string> {
+  const find = async () => (await db.query('SELECT id, status FROM contacts WHERE company_id = $1 AND is_walk_in', [companyId])).rows[0] as { id: string; status: string } | undefined;
+  let row = await find();
+  if (!row) {
+    try {
+      await db.query('SAVEPOINT walk_in');
+      const id = await saveContact(db, companyId, { isCustomer: true, name: 'Walk-in customer', nameAr: 'عميل نقدي' });
+      await db.query('UPDATE contacts SET is_walk_in = true WHERE id = $1', [id]);
+      await db.query('RELEASE SAVEPOINT walk_in');
+      return id;
+    } catch (e) {
+      await db.query('ROLLBACK TO SAVEPOINT walk_in');          // two people asked at once: the other one made it, so use that one
+      row = await find();
+      if (!row) throw e;
+    }
+  }
+  if (row.status !== 'active') await db.query(`UPDATE contacts SET status = 'active' WHERE id = $1`, [row.id]);
+  return row.id;
+}
+
 /** `country` (two letters) lists only the customers or suppliers in that country. */
 export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '', country?: string) {
   const only = country ? country.trim().toUpperCase() : '';
@@ -307,6 +329,19 @@ async function storedLines(db: Db, docId: string): Promise<PricedLine[]> {
   });
 }
 
+/** Gives every line of a tax document that has no Arabic its offline suggestion (the English text itself when the suggestion is empty, e.g. a code or a number), before it is issued. */
+async function fillArabic(db: Db, docId: string, lines: PricedLine[]): Promise<PricedLine[]> {
+  if (lines.every((l) => (l.descriptionAr ?? '').trim())) return lines;
+  const out: PricedLine[] = [];
+  for (const [i, l] of lines.entries()) {
+    if ((l.descriptionAr ?? '').trim()) { out.push(l); continue; }
+    const ar = (suggestArabicText(l.description) || l.description).trim().slice(0, 500);
+    await db.query('UPDATE document_lines SET description_ar = $3 WHERE document_id = $1 AND line_no = $2', [docId, i + 1, ar]);
+    out.push({ ...l, descriptionAr: ar });
+  }
+  return out;
+}
+
 /**
  * Brings a draft's VAT up to ZATCA's rounding rule before it is issued (0059).
  *
@@ -363,9 +398,12 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
   let lines = await storedLines(db, id);
   if (!lines.length) bad('Add at least one line.', 'err.noLines');
   lines = await fixVatRounding(db, id, lines);
+  const company0 = await companyInfo(db, d.company_id);
+  // Arabic is not optional on a Saudi tax document (ZATCA: the visible text must be in Arabic): a line with none gets the offline suggestion now, what a person typed is never touched.
+  if (isZatcaType(d.type) && company0.country === 'SA' && !d.is_opening) lines = await fillArabic(db, id, lines);
   if (d.type === 'expense' && !d.paid_from_account_id) bad('Choose the bank or cash account the expense was paid from.', 'err.bankAccount');
   if (d.type === 'expense' && !d.contact_id && !String(d.payee ?? '').trim()) bad('Enter who was paid (a supplier or a payee name).', 'err.payee');
-  const company = await companyInfo(db, d.company_id);
+  const company = company0;
   // The system sets the issue date of a tax document at this moment (the time is stamped by the database); the due date keeps its days of credit.
   if (isZatcaType(d.type) && !d.is_opening && !historicalDatesAllowed()) {
     const today = localNow(company.country, new Date(), company.timezone).date;

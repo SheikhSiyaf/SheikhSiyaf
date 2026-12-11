@@ -39,6 +39,9 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
     }));
   app.post<{ Params: P; Body: S.ContactInput }>('/api/companies/:id/contacts', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await S.saveContact(db, c, req.body ?? {}) })));
+  // The built-in B2C customer: a consumer with no VAT number or address. One per company, made the first time it is asked for.
+  app.post<{ Params: P }>('/api/companies/:id/contacts/walk-in', async (req) =>
+    inCompany(req, req.params.id, async (db, c) => ({ id: await S.walkInCustomer(db, c) })));
   app.get<{ Params: P }>('/api/contacts/:id', async (req) => as(req, (db) => S.getContact(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: S.ContactInput }>('/api/contacts/:id', async (req) => as(req, async (db) => {
     const c = await S.getContact(db, uuidParam(req.params.id));

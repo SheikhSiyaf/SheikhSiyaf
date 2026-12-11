@@ -140,7 +140,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const id = uuidParam(req.params.id);
     const role = await companyRole(db, id);
     const { rows } = await db.query(
-      `SELECT id, name, name_ar AS "nameAr", country, currency, vat_rate AS "vatRate", tax_name AS "taxName", vat_status AS "vatStatus",
+      `SELECT id, name, name_ar AS "nameAr", country, currency, vat_rate AS "vatRate", tax_name AS "taxName", timezone, vat_status AS "vatStatus",
               vat_number AS "vatNumber", cr_number AS "crNumber", city, invoice_prefix AS "invoicePrefix",
               payment_terms_days AS "paymentTermsDays", industry, modules
        FROM companies WHERE id = $1`, [id]);

@@ -1886,6 +1886,7 @@ const routes: [string, RegExp, Handler][] = [
     return sdb.contacts.filter((c) => c.companyId === id && (r === 'payee' ? c.isSupplier || c.isEmployee : c[role]) && (!only || c.country === only) && (!needle || [c.name, c.nameAr, c.vatNumber].join(' ').toLowerCase().includes(needle)))
       .sort((a, b) => a.status.localeCompare(b.status) || a.name.localeCompare(b.name)).map(contactRow);
   }],
+  ['POST', /^\/api\/companies\/([\w-]+)\/contacts\/walk-in$/, (m) => { const co = inCo(m[1]!); return { id: sdb.contacts.find((c) => c.companyId === co && c.isCustomer && c.name === 'Walk-in customer')?.id ?? saveContactM(co, { isCustomer: true, name: 'Walk-in customer', nameAr: 'عميل نقدي', paymentTermsDays: 0 }) }; }],
   ['POST', /^\/api\/companies\/([\w-]+)\/contacts$/, (m, b) => ({ id: saveContactM(inCo(m[1]!), b ?? {}) })],
   ['GET', /^\/api\/contacts\/([\w-]+)$/, (m) => { const c = sdb.contacts.find((x) => x.id === m[1] && roleOf(session, x.companyId)) ?? fail(404, 'Not found.', 'err.notFound'); return { ...contactRow(c) }; }],
   ['POST', /^\/api\/contacts\/([\w-]+)$/, (m, b) => { const c = sdb.contacts.find((x) => x.id === m[1] && roleOf(session, x.companyId)) ?? fail(404, 'Not found.', 'err.notFound'); return { id: saveContactM(c.companyId, b ?? {}, c.id) }; }],

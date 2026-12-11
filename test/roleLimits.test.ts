@@ -91,6 +91,20 @@ describe('Allowed document types (Commercial prepares quotations, cannot issue i
     // the search box does not return invoices either
     expect((await get(c, `/api/companies/${f.a.id}/search?q=INV`)).json().documents.filter((d: { type: string }) => d.type === 'invoice')).toEqual([]);
   });
+  it('the built-in B2C customer needs the same right as adding a customer', async () => {
+    const a = await signIn('admin');
+    const url = `/api/companies/${f.a.id}/contacts/walk-in`;
+    const buyer = await makeRole(a, { name: 'Buyer only', permissions: { Purchases: 'edit' } });
+    expect((await giveRole(a, buyer)).statusCode).toBe(200);
+    expect((await post(await signIn('clientA'), url, {})).statusCode).toBe(403);
+    const seller = await makeRole(a, { name: 'Seller', permissions: { Sales: 'edit' } });
+    expect((await giveRole(a, seller)).statusCode).toBe(200);
+    const c = await signIn('clientA');
+    const one = await post(c, url, {});
+    expect(one.statusCode).toBe(200);
+    expect((await post(c, url, {})).json().id).toBe(one.json().id);          // the same person every time
+    expect((await post(await signIn('viewerA'), url, {})).statusCode).toBe(403);
+  });
   it('a role with no document limit still works as before', async () => {
     const a = await signIn('admin');
     const role = await makeRole(a, { name: 'All sales', permissions: { Sales: 'edit' } });

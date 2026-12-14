@@ -33,6 +33,8 @@ const contact: Column[] = [
   { key: 'country', en: 'Country', ar: 'الدولة', example: 'SA' },
   { key: 'paymentTermsDays', en: 'Payment terms (days)', ar: 'مدة السداد (أيام)', example: '30', aliases: ['terms', 'payment terms', 'credit days'] },
 ];
+/** Optional on everything that posts an income or expense line: the name of a cost centre. Left empty, the run's choice (or Head office) is used. */
+const costCentreCol: Column = { key: 'costCentre', en: 'Cost centre', ar: 'مركز التكلفة', example: 'Head office', aliases: ['cost center', 'branch', 'cost centre name', 'مركز التكلفة', 'الفرع'] };
 export const COLUMNS: Record<ImportKind, Column[]> = {
   customers: contact,
   suppliers: contact.map((c) => (c.key === 'name' ? { ...c, example: 'Najd Wholesale' } : c.key === 'nameAr' ? { ...c, example: 'نجد للجملة' } : c)),
@@ -56,6 +58,7 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
     { key: 'name', en: 'Account name (for reference)', ar: 'اسم الحساب (للمرجع)', example: 'Cash in bank', aliases: ['account name', 'name', 'اسم الحساب'] },
     { key: 'debit', en: 'Debit', ar: 'مدين', example: '50000.00', aliases: ['dr'] },
     { key: 'credit', en: 'Credit', ar: 'دائن', example: '0.00', aliases: ['cr'] },
+    costCentreCol,
   ],
   // The unpaid invoices and bills a client arrives with, each kept as its own open document (0056).
   'open-invoices': openDoc('customer'),
@@ -73,6 +76,7 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
       aliases: ['accumulated depreciation', 'accumulated', 'depreciation to date', 'مجمع الإهلاك'] },
     { key: 'serialNo', en: 'Serial number', ar: 'الرقم التسلسلي', example: 'VAN-001', aliases: ['serial'] },
     { key: 'location', en: 'Location', ar: 'الموقع', example: 'Riyadh' },
+    costCentreCol,
   ],
   // Two years of past documents from the old books (0120): each keeps its own number and date and is never sent to e-invoicing.
   'history-invoices': historyDocs('customer'),
@@ -85,6 +89,7 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
     { key: 'vat', en: 'VAT', ar: 'ضريبة القيمة المضافة', example: '150.00', aliases: ['vat amount', 'tax', 'الضريبة'] },
     { key: 'accountCode', en: 'Expense account code', ar: 'رمز حساب المصروف', required: true, example: '5400', aliases: ['account', 'account code', 'code', 'الحساب'] },
     { key: 'paidFromCode', en: 'Paid from (bank or cash account code)', ar: 'المدفوع من (رمز حساب البنك أو الصندوق)', required: true, example: '1010', aliases: ['paid from', 'bank', 'bank account', 'bank code'] },
+    costCentreCol,
   ],
   // General journals of the past (payroll, depreciation, accruals, anything not an invoice, bill or payment): one row per journal line, lines grouped by journal number.
   'history-journals': [
@@ -94,6 +99,7 @@ export const COLUMNS: Record<ImportKind, Column[]> = {
     { key: 'debit', en: 'Debit', ar: 'مدين', example: '12000.00', aliases: ['dr'] },
     { key: 'credit', en: 'Credit', ar: 'دائن', example: '0.00', aliases: ['cr'] },
     { key: 'description', en: 'Description', ar: 'البيان', example: 'September payroll', aliases: ['memo', 'narration', 'details', 'البيان'] },
+    costCentreCol,
   ],
   // Bank statement lines of the past, kept for reference: nothing is posted, and they start as already reconciled.
   'history-bank': [
@@ -138,6 +144,11 @@ function historyDocs(who: 'customer' | 'supplier'): Column[] {
       aliases: ['account', 'account code', 'code', 'الحساب'] },
     { key: 'originalNumber', en: sales ? 'Original invoice number (credit notes)' : 'Original bill number (credits)', ar: 'رقم المستند الأصلي (للإشعارات)', example: '',
       aliases: ['original', 'original number', 'against', 'original invoice number', 'original bill number', 'original invoice', 'original bill'] },
+    costCentreCol,
+    // Optional: a document the old books had already settled arrives with its payment, so no second file is needed. Leave both empty if it was still unpaid.
+    { key: 'paidDate', en: 'Paid on (leave empty if unpaid)', ar: 'تاريخ السداد (اتركه فارغاً إن لم يُسدَّد)', example: '2025-07-02', aliases: ['paid date', 'payment date', 'date paid', 'paid on', 'تاريخ السداد'] },
+    { key: 'paidFromCode', en: sales ? 'Paid into (bank or cash account code)' : 'Paid from (bank or cash account code)', ar: sales ? 'سُدّدت إلى (رمز حساب البنك أو الصندوق)' : 'سُدّدت من (رمز حساب البنك أو الصندوق)', example: '1010',
+      aliases: ['paid into', 'paid from', 'bank', 'bank account', 'payment account', 'cash account'] },
   ];
 }
 function openDoc(who: 'customer' | 'supplier'): Column[] {

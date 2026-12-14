@@ -64,9 +64,9 @@ describe('Opening balances', () => {
       { code: '3000', debit: '0.00', credit: '60000.00' }, { code: '5000', debit: '0.00', credit: '10000.00' }]);
     expect((await as(f.staff, (db) => Imp.preview(db, f.a.id, 'opening', tb, { date: '2026-01-01' }))).opening!.warnings).toContain('imp.w.again');
   });
-  it('unknown accounts, accounts that need a cost centre, and locked months are stopped before anything is posted', async () => {
+  it('unknown accounts and locked months are stopped before anything is posted (an account that needs a cost centre takes Head office, see importCostCentre.test.ts)', async () => {
     const p = await as(f.staff, (db) => Imp.preview(db, f.a.id, 'opening', [['Account code', 'Debit', 'Credit'], ['9999', '1', ''], ['5100', '', '1']], { date: '2026-01-01' }));
-    expect(p.rows.map((r) => r.problems)).toEqual([['imp.p.noAccount'], ['imp.p.costCentre']]);
+    expect(p.rows.map((r) => r.problems)).toEqual([['imp.p.noAccount'], []]);
     await owner.query(`INSERT INTO periods (company_id, start_date, end_date, locked_at) VALUES ($1, '2025-12-01', '2025-12-31', now())`, [f.a.id]);
     const q = await as(f.staff, (db) => Imp.preview(db, f.a.id, 'opening', [['Account code', 'Debit', 'Credit'], ['1000', '1', ''], ['3000', '', '1']], { date: '2025-12-31' }));
     expect(q.opening!.problems).toEqual(['imp.p.locked']);

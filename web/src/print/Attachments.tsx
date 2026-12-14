@@ -5,7 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { errorText } from '../ui.tsx';
 import { zatcaQrPayload, zatcaTimestamp } from '../../../src/einvoice/zatcaQr.ts';
-import { printPdf } from './Print.tsx';
+import { downloadServerPdf, isPhone, printPdf } from './Print.tsx';
 import { NotePdf, PurchasePdf, SalePdf, fileUrl, type Attachment, type NotePrint, type PurchaseDoc, type SaleDoc } from './Pdf.tsx';
 
 export const MAX = 10 * 1024 * 1024;
@@ -73,6 +73,9 @@ export function AttachmentsCard({ owner, id, canAdd, canRemove, hint }: { owner:
 
 /** Opens the PDF of a sales or purchase document. Saudi invoices and credit notes carry the ZATCA QR code. */
 export async function printDocument(books: CompanyBooks, id: string) {
+  // On a phone the print window cannot save a PDF: download the PDF the server makes (it carries the same QR code). A draft or a kind of
+  // document the server has no PDF for falls through to the print window below.
+  if (isPhone() && await downloadServerPdf(`/api/documents/${id}/pdf`, 'document.pdf')) return;
   const d = await api<SaleDoc & PurchaseDoc & { issuedAt: string | null; contactName: string }>(`/api/documents/${id}`);
   const name = `${d.number ?? 'Draft'} ${d.contact?.name ?? d.payee ?? ''}`.trim();
   if (['invoice', 'credit_note', 'quotation'].includes(d.type)) {

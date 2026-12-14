@@ -42,7 +42,7 @@ export interface Loc {
   isVisible(): Promise<boolean>;
 }
 interface Browser {
-  newContext(o: { viewport: { width: number; height: number }; deviceScaleFactor?: number }): Promise<{ newPage(): Promise<Page> }>;
+  newContext(o: { viewport: { width: number; height: number }; deviceScaleFactor?: number; userAgent?: string; isMobile?: boolean; hasTouch?: boolean }): Promise<{ newPage(): Promise<Page> }>;
   close(): Promise<void>;
 }
 interface Chromium { launch(o?: { executablePath?: string }): Promise<Browser> }
@@ -88,10 +88,12 @@ export async function closeBrowser(): Promise<void> {
 }
 
 /** A page, with every console error and page error collected so a check can insist there were none. */
-export async function newPage(width = 1280): Promise<{ page: Page; errors: string[] }> {
+/** An iPhone's own user agent, touch and small screen, for the checks that a phone browser behaves differently (it has no print window to save a PDF from). */
+const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+export async function newPage(width = 1280, phone = false): Promise<{ page: Page; errors: string[] }> {
   const b = await openBrowser();
   // deviceScaleFactor is left alone on a phone width: a screenshot nobody looks at does not need to be sharp.
-  const ctx = await b.newContext({ viewport: { width, height: 1000 }, ...(width > 500 ? { deviceScaleFactor: 2 } : {}) });
+  const ctx = await b.newContext({ viewport: { width, height: 1000 }, ...(width > 500 ? { deviceScaleFactor: 2 } : {}), ...(phone ? { userAgent: PHONE_UA, isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   // Google is never contacted: its script is replaced by a stand-in that signs a token for whoever the check names (test-browser/googleDouble.ts).
   await page.route('https://accounts.google.com/gsi/client', (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE_GOOGLE_SCRIPT }));

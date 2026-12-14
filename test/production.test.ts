@@ -164,11 +164,13 @@ describe('completing an order', () => {
     expect(e).toMatchObject({ source_type: 'production', source_id: second, d: '2026-11-13' });
     expect(Number(await books()) - Number(books0)).toBeCloseTo(-5.76, 2);   // Inventory in the books fell by the loss, as did the stock value
   });
-  it('the actual quantities can differ from the plan, and the finished units then cost what was really used', async () => {
+  it('the actual quantities can differ from the plan: the stock really used leaves the warehouse, but material beyond the formula is expensed as abnormal waste, not added to the finished goods (IAS 2.16)', async () => {
     const id = await order('10');
     const o = await as(f.staff, (db) => P.getOrder(db, id));
     const r = await complete(id, { date: '2026-11-14', goodQty: '10', scrapQty: '0', lines: [{ id: line(o, flour).id, actualQty: '7' }] });
-    expect(r).toMatchObject({ materialValue: '30.80', finishedValue: '30.80', unitCost: '3.08' });   // 7 kg flour = 14.00, 4.2 kg sugar = 16.80
+    // 7 kg flour = 14.00 and 4.2 kg sugar = 16.80 left stock; the formula allows 6 kg flour (12.00), so 2.00 is expensed and the units carry 28.80
+    expect(r).toMatchObject({ materialValue: '30.80', excessValue: '2.00', lossValue: '2.00', finishedValue: '28.80', unitCost: '2.88' });
+    expect(await addsUp()).toEqual([]);
     expect(await stock(flour)).toEqual({ q: '51.000', v: '102.00' });
     expect((await as(f.staff, (db) => P.getOrder(db, id))).lines.find((l: { itemId: string }) => l.itemId === flour).actualQty).toBe('7.000');
   });

@@ -5028,6 +5028,41 @@ describe('Production (formulas and production orders)', () => {
     await screenshotTo(page, 'production-completed');
   });
 
+  it('wages are added to the order as a conversion cost: the finished goods carry them, moved out of the wages expense, and the screen shows the split', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const wages = (await post(`/api/companies/${company}/accounts`, { code: '5291', name: 'Zz Production wages', type: 'expense', parentId: null })).json.id!;
+    const rec = await post(`/api/companies/${company}/entries`, { entryDate: day, memo: 'Wages for the test', lines: [{ accountId: wages, debit: '500.00' }, { accountId: bank, credit: '500.00' }] });
+    expect(rec.status, JSON.stringify(rec.json)).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-new-order').click();
+    await page.locator('#pr-order-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-order-form [name=bomId]').selectOption({ index: 1 });
+    await page.locator('#pr-order-form [name=plannedQty]').fill('10');
+    await page.locator('#pr-add-cost').click();
+    await page.locator('.pr-cost-account').selectOption(wages);
+    await page.locator('.pr-cost-desc').fill('Mixing crew');
+    await page.locator('.pr-cost-amount').fill('40');
+    await page.locator('#pr-order-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM production_order_costs WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await page.locator('#pr-orders tbody tr', { hasText: 'Draft' }).first().getByRole('button', { name: /^Open$/ }).click();
+    await page.locator('#pr-costs-table').waitFor({ timeout: 15000 });
+    await page.locator('#pr-complete').click();
+    await page.locator('#pr-complete-box').waitFor({ timeout: 15000 });
+    await page.locator('#pr-good').fill('10');
+    await page.locator('#pr-complete-go').click();
+    await page.locator('#pr-result').waitFor({ timeout: 20000 });
+    const result = await page.locator('#pr-result').innerText();
+    expect(result).toContain('Conversion costs added to the goods');
+    expect(result).toContain('40.00');                                                        // wages moved into stock
+    expect(result).toContain('68.80');                                                        // 28.80 of materials + 40.00 of wages
+    const o = (await db.query(`SELECT conversion_value::text AS c, finished_value::text AS f, loss_value::text AS l, journal_entry_id AS e FROM production_orders WHERE company_id = $1 AND conversion_value IS NOT NULL ORDER BY completed_at DESC LIMIT 1`, [company])).rows[0];
+    expect(o).toMatchObject({ c: '40.00', f: '68.80', l: '0.00' });
+    const lines = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [o.e])).rows;
+    expect(lines).toEqual([{ code: '1300', d: '40.00', c: '0.00' }, { code: '5291', d: '0.00', c: '40.00' }]);
+    expect(await page.locator('#pr-costs-table').innerText()).toContain('Mixing crew');
+    await screenshotTo(page, 'production-conversion');
+  });
+
   it('the page reads in Arabic and fits a phone without sideways scrolling', async () => {
     const { page: p } = await newPage(390, true);
     await signIn(p, accountant);

@@ -9,8 +9,7 @@ import { HttpError } from '../api/errors.js';
 import { fromMinor, toMinor } from '../money.js';
 import { postEntry } from '../ledger/ledger.js';
 import { nextNumber } from './documentsService.js';
-import { issueCost, quantityToMilli } from './inventory.js';
-import { requiredQty, finishedCost, unitCost } from '../production/rules.js';
+import { requiredQty, unitCost, COST_KINDS, FIXED_KINDS, type CostKind } from '../production/rules.js';
 
 const bad = (message: string, key: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -52,19 +51,23 @@ async function itemIn(db: Db, companyId: string, itemId: string): Promise<void> 
   if (!isId(itemId) || !(await db.query(`SELECT 1 FROM items WHERE id = $1 AND company_id = $2`, [itemId, companyId])).rows[0]) notFound();
 }
 
+/** Accounts whose cost is never moved into stock (IAS 2.16: selling costs, and the stock accounts themselves): cost of sales, stock adjustments, commission, production wastage. */
+const EXCLUDED_ACCOUNTS = ['5000', '5070', '5230', '5360'];
+
 // ------------------------------------------------------------------ lists for the forms
 export async function pickLists(db: Db, companyId: string) {
   await requireModule(db, companyId);
   const items = (await db.query(`SELECT id, sku, name, name_ar AS "nameAr", unit FROM items WHERE company_id = $1 AND status = 'active' ORDER BY name`, [companyId])).rows;
   const warehouses = (await db.query(`SELECT id, name, name_ar AS "nameAr", is_default AS "isDefault" FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, name`, [companyId])).rows;
   const costCentres = (await db.query(`SELECT id, name, name_ar AS "nameAr", kind FROM cost_centres WHERE company_id = $1 ORDER BY name`, [companyId])).rows;
-  return { items, warehouses, costCentres };
+  const expenseAccounts = (await db.query(`SELECT id, code, name, name_ar AS "nameAr" FROM accounts WHERE company_id = $1 AND type = 'expense' AND code NOT IN (${EXCLUDED_ACCOUNTS.map((c) => `'${c}'`).join(',')}) ORDER BY code`, [companyId])).rows;
+  return { items, warehouses, costCentres, expenseAccounts };
 }
 
 // ------------------------------------------------------------------ formulas
 export interface BomLineInput { itemId?: string; quantity?: string | number; wastagePct?: string | number | null }
-export interface BomInput { name?: string; itemId?: string; batchQty?: string | number; notes?: string | null; status?: string; lines?: BomLineInput[] }
-const BOM_COLS = `b.id, b.name, b.item_id AS "itemId", b.batch_qty::text AS "batchQty", b.notes, b.status`;
+export interface BomInput { name?: string; itemId?: string; batchQty?: string | number; normalScrapPct?: string | number | null; notes?: string | null; status?: string; lines?: BomLineInput[] }
+const BOM_COLS = `b.id, b.name, b.item_id AS "itemId", b.batch_qty::text AS "batchQty", b.normal_scrap_pct::text AS "normalScrapPct", b.notes, b.status`;
 
 export async function listBoms(db: Db, companyId: string) {
   if (!(await moduleOn(db, companyId))) return [];
@@ -90,6 +93,8 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
   if (!i.itemId) bad('Choose the item this formula makes.', 'err.bomItem');
   const batch = qty(i.batchQty, 'err.bomBatch', 'Enter how many units one batch makes (more than 0, up to 3 decimals).');
   const status = i.status === 'archived' ? 'archived' : 'active';
+  const scrapPct = String(i.normalScrapPct ?? '0').replace(/,/g, '').trim() || '0';
+  if (!/^\d+(\.\d{1,2})?$/.test(scrapPct) || Number(scrapPct) > 100) bad('The normal scrap rate is a percentage from 0 to 100.', 'err.bomScrapPct');
   const lines = Array.isArray(i.lines) ? i.lines : [];
   if (lines.length === 0) bad('Add at least one material.', 'err.bomNoLines');
   const seen = new Set<string>();
@@ -111,12 +116,12 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
   try {
     if (!id) {
       bomId = (await db.query(
-        `INSERT INTO boms (company_id, name, item_id, batch_qty, notes, status, created_by) VALUES ($1,$2,$3,$4,$5,$6, app_user_id()) RETURNING id`,
-        [companyId, name, i.itemId, batch, txt(i.notes, 1000), status])).rows[0].id;
+        `INSERT INTO boms (company_id, name, item_id, batch_qty, normal_scrap_pct, notes, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7, app_user_id()) RETURNING id`,
+        [companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status])).rows[0].id;
     } else {
       if (!isId(id)) notFound();
-      const r = await db.query(`UPDATE boms SET name = $3, item_id = $4, batch_qty = $5, notes = $6, status = $7 WHERE id = $1 AND company_id = $2 RETURNING id`,
-        [id, companyId, name, i.itemId, batch, txt(i.notes, 1000), status]);
+      const r = await db.query(`UPDATE boms SET name = $3, item_id = $4, batch_qty = $5, normal_scrap_pct = $6, notes = $7, status = $8 WHERE id = $1 AND company_id = $2 RETURNING id`,
+        [id, companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status]);
       bomId = r.rows[0]?.id ?? notFound();
       await db.query(`DELETE FROM bom_lines WHERE bom_id = $1`, [bomId]);   // the materials are replaced; orders already made keep their own copy
     }
@@ -130,8 +135,9 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
 }
 
 // ------------------------------------------------------------------ production orders
-export interface OrderInput { bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
-export interface CompleteInput { date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
+export interface CostInput { kind?: string; description?: string | null; accountId?: string; amount?: string | number; normalCapacity?: string | number | null }
+export interface OrderInput { costs?: CostInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
+export interface CompleteInput { costs?: CostInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
 
 async function defaultWarehouse(db: Db, companyId: string): Promise<string> {
   const r = (await db.query(`SELECT id FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, created_at LIMIT 1`, [companyId])).rows[0];
@@ -141,10 +147,33 @@ async function warehouseIn(db: Db, companyId: string, id: string): Promise<void>
   if (!isId(id) || !(await db.query(`SELECT 1 FROM warehouses WHERE id = $1 AND company_id = $2`, [id, companyId])).rows[0]) notFound();
 }
 
+/** The conversion costs of an order: labour and variable overhead are what the run used; a fixed overhead or depreciation line gives the period's pool and the normal capacity of the plant. */
+async function cleanCosts(db: Db, companyId: string, costs: CostInput[] | undefined) {
+  const out: { kind: CostKind; description: string | null; accountId: string; amount: string; normalCapacity: string | null }[] = [];
+  for (const c of costs ?? []) {
+    const kind = (COST_KINDS as readonly string[]).includes(String(c.kind)) ? (c.kind as CostKind) : bad('Choose what kind of cost this is.', 'err.costKind');
+    const raw = String(c.amount ?? '').replace(/,/g, '').trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(raw) || Number(raw) === 0) bad('Enter each cost as an amount more than 0.', 'err.costAmount');
+    let cap: string | null = null;
+    if ((FIXED_KINDS as readonly string[]).includes(kind)) cap = qty(c.normalCapacity, 'err.costCapacity', 'A fixed overhead or depreciation needs the normal capacity of the plant, in units for the same period (more than 0).');
+    if (!isId(c.accountId)) bad('Choose the expense account the cost is recorded in.', 'err.costAccount');
+    const a = (await db.query(`SELECT code, type FROM accounts WHERE id = $1 AND company_id = $2`, [c.accountId, companyId])).rows[0] ?? notFound();
+    if (a.type !== 'expense' || EXCLUDED_ACCOUNTS.includes(a.code)) bad('Only a production cost can be moved into the cost of stock: not selling, administration or storage costs.', 'err.costAccount');
+    out.push({ kind, description: txt(c.description, 200), accountId: c.accountId as string, amount: raw, normalCapacity: cap });
+  }
+  return out;
+}
+async function writeCosts(db: Db, companyId: string, orderId: string, costs: Awaited<ReturnType<typeof cleanCosts>>) {
+  await db.query(`DELETE FROM production_order_costs WHERE order_id = $1`, [orderId]);
+  for (const [n, c] of costs.entries())
+    await db.query(`INSERT INTO production_order_costs (company_id, order_id, line_no, kind, description, account_id, pool_amount, normal_capacity) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [companyId, orderId, n + 1, c.kind, c.description, c.accountId, c.amount, c.normalCapacity]);
+}
+
 export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: string): Promise<string> {
   await requireModule(db, companyId);
   if (!isId(i.bomId)) notFound();
-  const bom = (await db.query(`SELECT id, item_id, batch_qty::text AS batch, status FROM boms WHERE id = $1 AND company_id = $2`, [i.bomId, companyId])).rows[0] ?? notFound();
+  const bom = (await db.query(`SELECT id, item_id, batch_qty::text AS batch, normal_scrap_pct::text AS scrap, status FROM boms WHERE id = $1 AND company_id = $2`, [i.bomId, companyId])).rows[0] ?? notFound();
   if (bom.status !== 'active') bad('This formula is archived. Choose another, or make it active again.', 'err.orderBomArchived');
   const planned = qty(i.plannedQty, 'err.orderQty', 'Enter how many units to make (more than 0, up to 3 decimals).');
   const date = i.orderDate && DATE.test(String(i.orderDate)) ? String(i.orderDate) : bad('Enter the date of the order.', 'err.orderDate');
@@ -154,20 +183,22 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
   if (out !== wh) await warehouseIn(db, companyId, out);
   const cc = optId(i.costCentreId);
   if (cc && !(await db.query(`SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2`, [cc, companyId])).rows[0]) notFound();
+  const costs = i.costs === undefined ? undefined : await cleanCosts(db, companyId, i.costs);
 
   let orderId: string;
   if (!id) {
     const number = await nextNumber(db, companyId, 'production', 'PRD-');
     orderId = (await db.query(
-      `INSERT INTO production_orders (company_id, number, bom_id, item_id, planned_qty, order_date, warehouse_id, output_warehouse_id, cost_centre_id, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, app_user_id()) RETURNING id`, [companyId, number, bom.id, bom.item_id, planned, date, wh, out, cc, txt(i.notes, 1000)])).rows[0].id;
+      `INSERT INTO production_orders (company_id, number, bom_id, item_id, planned_qty, batch_qty, normal_scrap_pct, order_date, warehouse_id, output_warehouse_id, cost_centre_id, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, app_user_id()) RETURNING id`, [companyId, number, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000)])).rows[0].id;
   } else {
     if (!isId(id)) notFound();
     const cur = (await db.query(`SELECT status FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
     if (cur.status !== 'draft') bad('Only a draft order can be changed.', 'err.orderNotDraft');
     await db.query(
-      `UPDATE production_orders SET bom_id = $3, item_id = $4, planned_qty = $5, order_date = $6, warehouse_id = $7, output_warehouse_id = $8, cost_centre_id = $9, notes = $10 WHERE id = $1 AND company_id = $2`,
-      [id, companyId, bom.id, bom.item_id, planned, date, wh, out, cc, txt(i.notes, 1000)]);
+      `UPDATE production_orders SET bom_id = $3, item_id = $4, planned_qty = $5, batch_qty = $6, normal_scrap_pct = $7, order_date = $8, warehouse_id = $9, output_warehouse_id = $10, cost_centre_id = $11, notes = $12
+        WHERE id = $1 AND company_id = $2`,
+      [id, companyId, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000)]);
     await db.query(`DELETE FROM production_order_lines WHERE order_id = $1`, [id]);
     orderId = id;
   }
@@ -175,15 +206,17 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
   const bl = (await db.query(`SELECT item_id, quantity::text AS q, wastage_pct::text AS w FROM bom_lines WHERE bom_id = $1 ORDER BY line_no`, [bom.id])).rows;
   for (const [n, l] of bl.entries()) {
     const need = requiredQty(l.q, l.w, planned, bom.batch);
-    await db.query(`INSERT INTO production_order_lines (company_id, order_id, line_no, item_id, planned_qty, actual_qty) VALUES ($1,$2,$3,$4,$5,$5)`, [companyId, orderId, n + 1, l.item_id, need]);
+    await db.query(`INSERT INTO production_order_lines (company_id, order_id, line_no, item_id, planned_qty, actual_qty, std_qty, wastage_pct) VALUES ($1,$2,$3,$4,$5,$5,$6,$7)`, [companyId, orderId, n + 1, l.item_id, need, l.q, l.w]);
   }
+  if (costs) await writeCosts(db, companyId, orderId, costs);
   return orderId;
 }
 
 const ORDER_COLS = `o.id, o.number, o.bom_id AS "bomId", b.name AS "bomName", o.item_id AS "itemId", i.name AS "itemName", i.sku AS "itemSku", i.unit,
   o.planned_qty::text AS "plannedQty", o.order_date::text AS "orderDate", o.warehouse_id AS "warehouseId", o.output_warehouse_id AS "outputWarehouseId", o.cost_centre_id AS "costCentreId",
   o.status, o.notes, o.completed_date::text AS "completedDate", o.good_qty::text AS "goodQty", o.scrap_qty::text AS "scrapQty",
-  o.material_value::text AS "materialValue", o.finished_value::text AS "finishedValue", o.loss_value::text AS "lossValue", o.journal_entry_id AS "journalEntryId"`;
+  o.material_value::text AS "materialValue", o.finished_value::text AS "finishedValue", o.loss_value::text AS "lossValue", o.conversion_value::text AS "conversionValue",
+  o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId"`;
 
 export async function listOrders(db: Db, companyId: string, q?: string) {
   if (!(await moduleOn(db, companyId))) return [];
@@ -206,8 +239,11 @@ export async function getOrder(db: Db, id: string, companyId?: string) {
        FROM production_order_lines l JOIN items i ON i.id = l.item_id
        LEFT JOIN item_stock s ON s.item_id = l.item_id AND s.warehouse_id = $2
       WHERE l.order_id = $1 ORDER BY l.line_no`, [id, o.warehouseId])).rows;
+  const costs = (await db.query(
+    `SELECT k.id, k.kind, k.description, k.account_id AS "accountId", a.code AS "accountCode", a.name AS "accountName", k.pool_amount::text AS "poolAmount", k.normal_capacity::text AS "normalCapacity", k.amount::text AS amount
+       FROM production_order_costs k JOIN accounts a ON a.id = k.account_id WHERE k.order_id = $1 ORDER BY k.line_no`, [id])).rows;
   const open = o.status === 'draft';
-  return { ...o, lines, anyShort: open && lines.some((l) => l.short) };
+  return { ...o, lines, costs, anyShort: open && lines.some((l) => l.short) };
 }
 
 export async function cancelOrder(db: Db, id: string): Promise<void> {
@@ -217,11 +253,12 @@ export async function cancelOrder(db: Db, id: string): Promise<void> {
   await db.query(`UPDATE production_orders SET status = 'cancelled' WHERE id = $1`, [id]);
 }
 
-/** Complete production: materials out at the warehouse average, finished goods in at that cost, the scrapped share written off. All or nothing. */
+/** Complete production: materials out at the warehouse average, finished goods in at that cost plus the conversion costs, abnormal waste written off. All or nothing.
+ *  The figures come from the database function production_figures(), which the completion trigger also uses to check what was posted. */
 export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   const companyId = await companyOfRow(db, 'production_orders', id);
   const o = (await db.query(
-    `SELECT id, number, status, warehouse_id AS wh, cost_centre_id AS cc FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
+    `SELECT id, number, status, cost_centre_id AS cc FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
   if (o.status !== 'draft') bad('Only a draft order can be completed.', 'err.orderNotDraft');
   const date = c.date && DATE.test(String(c.date)) ? String(c.date) : bad('Enter the date the production was completed.', 'err.orderDate');
   const good = qty(c.goodQty ?? '0', 'err.prodOutput', 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', true);
@@ -230,40 +267,50 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   if ((await db.query(`SELECT 1 FROM periods WHERE company_id = $1 AND $2::date BETWEEN start_date AND end_date AND locked_at IS NOT NULL LIMIT 1`, [companyId, date])).rows[0])
     bad('This period is locked. Choose a date in an open period.', 'err.periodLocked');
 
-  // the quantities really used, where they differ from the plan
+  // the quantities really used and the conversion costs of the run, where they are given now
   const lineRows = (await db.query(`SELECT id FROM production_order_lines WHERE order_id = $1`, [id])).rows.map((r) => r.id as string);
   for (const l of c.lines ?? []) {
     if (!isId(l.id) || !lineRows.includes(l.id)) notFound();
     const actual = qty(l.actualQty ?? '0', 'err.prodLineQty', 'Enter the quantity used as a number (up to 3 decimals).', true);
     await db.query(`UPDATE production_order_lines SET actual_qty = $2 WHERE id = $1`, [l.id, actual]);
   }
+  if (c.costs !== undefined) await writeCosts(db, companyId, id, await cleanCosts(db, companyId, c.costs));
+  if (lineRows.length === 0) bad('A production order needs at least one material.', 'err.bomNoLines');
 
-  // the same arithmetic as the database trigger: each material leaves at the warehouse's own average cost
-  let material = 0n;
-  const lines = (await db.query(
-    `SELECT l.item_id, l.actual_qty::text AS q, i.name, i.sku FROM production_order_lines l JOIN items i ON i.id = l.item_id WHERE l.order_id = $1 ORDER BY l.line_no`, [id])).rows;
-  if (lines.length === 0) bad('A production order needs at least one material.', 'err.bomNoLines');
-  // lock the materials in the order the database trigger takes them, so two runs at once wait for each other instead of both passing the check below
-  for (const l of lines) await db.query(`SELECT id FROM items WHERE id = $1 FOR UPDATE`, [l.item_id]);
-  for (const l of lines) {
-    const need = quantityToMilli(l.q);
-    if (need === 0n) continue;
-    const s = (await db.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM item_stock WHERE item_id = $1 AND warehouse_id = $2`, [l.item_id, o.wh])).rows[0];
-    const have = s ? quantityToMilli(s.q) : 0n;
-    if (have < need) throw new HttpError(400, `Not enough stock of ${l.name} (${l.sku}) in this warehouse: ${s ? s.q : '0.000'} there, ${l.q} needed.`, 'err.prodNotEnough');
-    material += issueCost(have, toMinor(s.v), need);
+  // what the run costs: one function, shared with the database trigger that checks the posting
+  let f: Figures;
+  try {
+    f = (await db.query(`SELECT production_figures(o, $2::numeric, $3::numeric) AS f FROM production_orders o WHERE o.id = $1`, [id, good, scrap])).rows[0].f as Figures;
+  } catch (e) {
+    const msg = String((e as { message?: string })?.message ?? '');
+    if (/Not enough stock/i.test(msg)) throw new HttpError(400, msg, 'err.prodNotEnough');
+    throw e;
   }
-  const m = fromMinor(material);
-  const { finished, loss } = finishedCost(m, good, scrap);
+
+  // a cost can be moved into stock only if it has been recorded as an expense in that account (nothing is counted twice)
+  const took = new Map<string, bigint>();
+  for (const k of f.costs) took.set(k.account_id, (took.get(k.account_id) ?? 0n) + toMinor(k.absorbed));
+  for (const [accountId, amount] of took) {
+    const bal = (await db.query(
+      `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS b, (SELECT name FROM accounts WHERE id = $1) AS name FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+        WHERE l.account_id = $1 AND e.entry_date <= $2`, [accountId, date])).rows[0];
+    if (toMinor(bal.b) < amount) bad(`The cost of ${bal.name} to move into stock (${fromMinor(amount)}) is more than has been recorded as an expense in that account up to this date (${bal.b}). Record the cost first, or take on less.`, 'err.prodCostExceeds');
+  }
 
   let entryId: string | null = null;
-  if (loss !== '0.00') {
-    const waste = await accountByCode(db, companyId, '5360');
+  const conversion = toMinor(f.conversion), loss = toMinor(f.loss);
+  if (conversion > 0n || loss > 0n) {
     const inv = await accountByCode(db, companyId, '1300');
-    entryId = await postEntry(db, {
-      companyId, entryDate: date, memo: `${o.number} · production loss`, sourceType: 'production', sourceId: id,
-      lines: [{ accountId: waste, costCentreId: o.cc ?? null, debit: loss }, { accountId: inv, credit: loss }],
-    });
+    const lines: { accountId: string; costCentreId?: string | null; debit?: string; credit?: string }[] = [];
+    if (conversion > 0n) {
+      lines.push({ accountId: inv, debit: f.conversion });
+      for (const [accountId, amount] of took) lines.push({ accountId, costCentreId: o.cc ?? null, credit: fromMinor(amount) });
+    }
+    if (loss > 0n) {
+      const waste = await accountByCode(db, companyId, '5360');
+      lines.push({ accountId: waste, costCentreId: o.cc ?? null, debit: f.loss }, { accountId: inv, credit: f.loss });
+    }
+    entryId = await postEntry(db, { companyId, entryDate: date, memo: `${o.number} · production`, sourceType: 'production', sourceId: id, lines });
   }
   try {
     await db.query(`UPDATE production_orders SET status = 'completed', completed_date = $2, good_qty = $3, scrap_qty = $4, journal_entry_id = $5 WHERE id = $1`, [id, date, good, scrap, entryId]);
@@ -271,9 +318,18 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
     const msg = String((e as { message?: string })?.message ?? '');
     if (/Not enough stock/i.test(msg)) throw new HttpError(400, msg, 'err.prodNotEnough');
     if (/period is locked/i.test(msg)) throw new HttpError(400, msg, 'err.periodLocked');
+    if (/more than has been recorded as an expense/i.test(msg)) throw new HttpError(400, msg, 'err.prodCostExceeds');
     throw e;
   }
-  return { materialValue: m, finishedValue: finished, lossValue: loss, unitCost: unitCost(finished, good), journalEntryId: entryId };
+  return {
+    materialValue: f.material, conversionValue: f.conversion, excessValue: f.excess, abnormalScrapValue: f.abnormal_scrap, lossValue: f.loss, finishedValue: f.finished,
+    unitCost: unitCost(f.finished, good), journalEntryId: entryId,
+  };
+}
+
+interface Figures {
+  material: string; excess: string; conversion: string; abnormal_scrap: string; loss: string; finished: string;
+  lines: { id: string; item_id: string; qty: string; value: string; excess: string }[]; costs: { id: string; account_id: string; absorbed: string }[];
 }
 
 /** The company a formula or an order belongs to (the person must be able to see it and the company must have the module). */

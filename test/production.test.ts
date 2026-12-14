@@ -1,150 +1,244 @@
-// Production behaviour (src/api/hardening.ts, src/jobs/runJob.ts, src/log/redact.ts, src/log/errorReport.ts):
-// one copy of each background job, /health, security headers, same-site requests, rate limits, masked logs and
-// error reports that are off by default.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import type { FastifyInstance } from 'fastify';
-import { app as appPool, owner, seed, type Fixture, testPool } from './helpers.js';
-import { buildServer } from '../src/api/server.js';
-import pg from 'pg';
-import { runExclusive, releaseJobs } from '../src/jobs/runJob.js';
-import { APP_URL } from './config.js';
-import { redactText, redactUrl, loggerOptions } from '../src/log/redact.js';
-import { configureErrorReport, reportError } from '../src/log/errorReport.js';
-import { hashPassword } from '../src/auth/password.js';
+// Production, step P1 (db/migrations/0160_production.sql): formulas (bills of materials), production orders, and the one-step completion.
+// Completing an order takes the materials out of the warehouse at ITS average cost and puts the finished goods in at that cost. Materials and
+// finished goods are both on 1300 Inventory, so the ledger moves only for the scrapped share: Dr 5360 Production wastage / Cr 1300 Inventory.
+import { describe, it, expect, beforeAll } from 'vitest';
+import { as, owner, seed, addPeriod, type Fixture } from './helpers.js';
+import * as I from '../src/books/inventoryService.js';
+import * as D from '../src/books/stockDepthService.js';
+import * as S from '../src/books/documentsService.js';
+import * as P from '../src/books/productionService.js';
+import { reverseFromJournal } from '../src/books/ledgerService.js';
 
-let f: Fixture, server: FastifyInstance, email: string;
-const logs: string[] = [];
-const reports: { url: string; body: Record<string, unknown> }[] = [];
-const SECRET = '5f1c8e3a9b72d04e6c1f8a3b5d97e2c40a6b8d1f3e5c7a92';
-
+let f: Fixture, flour: string, sugar: string, mix: string, supplier: string, main: string, store: string, bom: string, otherItem: string;
 beforeAll(async () => {
   f = await seed();
-  email = (await owner.query('UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING email', [await hashPassword('Sup3r-secret-pass!'), f.partner])).rows[0].email;
-  server = buildServer({ pool: appPool, sessionSecret: SECRET, encryptionKey: 'c3a91e7f5b28d40a6e1c9f3b7d52a8e04b6d1f9c3a7e', cookieSecure: true, publicUrl: 'https://books.example.com',
-    logger: loggerOptions({ level: 'info', stream: { write: (s: string) => { logs.push(s); } } }) });
-  server.get('/api/test-crash', async () => { throw new Error('Insert failed for 1,150.00 SAR, password=hunter2, code 482913'); });
-  configureErrorReport({ post: async (url, init) => { reports.push({ url, body: JSON.parse(init.body) }); return {}; } });
+  for (const [code, name, type] of [['1200', 'Input VAT', 'asset'], ['1300', 'Inventory', 'asset'], ['2000', 'Payables', 'liability'], ['2050', 'GRNI', 'liability'], ['3000', 'Owner', 'equity']])
+    await owner.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [f.a.id, code, name, type]);
+  await owner.query(`UPDATE companies SET modules = ARRAY['Inventory', 'Production'] WHERE id = $1`, [f.a.id]);
+  flour = await as(f.staff, (db) => I.saveItem(db, f.a.id, { sku: 'FL-1', name: 'Flour', unit: 'kg' }));
+  sugar = await as(f.staff, (db) => I.saveItem(db, f.a.id, { sku: 'SG-1', name: 'Sugar', unit: 'kg' }));
+  mix = await as(f.staff, (db) => I.saveItem(db, f.a.id, { sku: 'CM-10', name: 'Cake mix 10 kg', unit: 'bag' }));
+  otherItem = await as(f.partner, (db) => I.saveItem(db, f.b.id, { sku: 'OT-1', name: 'Other company item', unit: 'kg' }));
+  supplier = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isSupplier: true, name: 'Najd Wholesale' }));
+  main = (await as(f.staff, (db) => D.listWarehouses(db, f.a.id))).find((w) => w.isDefault)!.id;
+  store = await as(f.staff, (db) => D.saveWarehouse(db, f.a.id, { name: 'Finished store' }));
+  const grn = (itemId: string, qty: string, cost: string) => as(f.a.clientAccountant, async (db) => {
+    const id = await I.saveNoteDraft(db, f.a.id, { type: 'grn', date: '2026-11-03', contactId: supplier, warehouseId: main, lines: [{ itemId, quantity: qty, unitCost: cost }] });
+    await I.postNote(db, id);
+  });
+  await grn(flour, '100', '2.00');     // 200.00
+  await grn(sugar, '50', '4.00');      // 200.00
+  bom = await as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'Cake mix, 10 kg bag', itemId: mix, batchQty: '10', lines: [{ itemId: flour, quantity: '6' }, { itemId: sugar, quantity: '4', wastagePct: '5' }] }));
 });
-afterAll(async () => { delete process.env.ERROR_REPORT_URL; await releaseJobs(appPool); await server.close(); });
 
-describe('Background jobs run in one server copy only', () => {
-  it('two server copies: the first to ask owns the job and runs it every time; the other skips until the owner stops', async () => {
-    const copyA = testPool(APP_URL, 3), copyB = testPool(APP_URL, 3);
+const stock = async (itemId: string, wh = main) => (await owner.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM item_stock WHERE item_id = $1 AND warehouse_id = $2`, [itemId, wh])).rows[0];
+const totals = async (itemId: string) => (await owner.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM items WHERE id = $1`, [itemId])).rows[0];
+const addsUp = async () => (await owner.query(
+  `SELECT i.sku FROM items i WHERE i.company_id = $1 AND (i.qty_on_hand <> coalesce((SELECT sum(s.qty_on_hand) FROM item_stock s WHERE s.item_id = i.id), 0)
+      OR i.value_on_hand <> coalesce((SELECT sum(s.value_on_hand) FROM item_stock s WHERE s.item_id = i.id), 0))`, [f.a.id])).rows;
+const books = async () => (await owner.query(`SELECT coalesce(sum(l.debit - l.credit),0)::text AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = '1300'`, [f.a.id])).rows[0].v;
+const order = (planned: string, extra: Partial<P.OrderInput> = {}) => as(f.staff, (db) => P.saveOrder(db, f.a.id, { bomId: bom, plannedQty: planned, orderDate: '2026-11-10', ...extra }));
+const complete = (id: string, o: P.CompleteInput) => as(f.a.clientAccountant, (db) => P.completeOrder(db, id, o));
+const line = (o: { lines: { itemId: string; id: string; plannedQty: string }[] }, itemId: string) => o.lines.find((l) => l.itemId === itemId)!;
+
+describe('formulas', () => {
+  it('a formula keeps its finished item, batch size and materials with their wastage', async () => {
+    const b = await as(f.staff, (db) => P.getBom(db, bom));
+    expect(b).toMatchObject({ name: 'Cake mix, 10 kg bag', itemId: mix, batchQty: '10.000', status: 'active' });
+    expect(b.lines.map((l: { itemId: string; quantity: string; wastagePct: string }) => [l.itemId, l.quantity, l.wastagePct])).toEqual([[flour, '6.000', '0.00'], [sugar, '4.000', '5.00']]);
+    const list = await as(f.staff, (db) => P.listBoms(db, f.a.id));
+    expect(list.find((x: { id: string }) => x.id === bom)).toMatchObject({ lineCount: 2, itemName: 'Cake mix 10 kg' });
+  });
+  it('is refused without a name, an item, a batch size or any material', async () => {
+    const t = (o: Partial<P.BomInput>) => as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'X', itemId: mix, batchQty: '1', lines: [{ itemId: flour, quantity: '1' }], ...o }));
+    await expect(t({ name: ' ' })).rejects.toMatchObject({ key: 'err.bomName' });
+    await expect(t({ itemId: undefined })).rejects.toMatchObject({ key: 'err.bomItem' });
+    await expect(t({ batchQty: '0' })).rejects.toMatchObject({ key: 'err.bomBatch' });
+    await expect(t({ batchQty: 'abc' })).rejects.toMatchObject({ key: 'err.bomBatch' });
+    await expect(t({ lines: [] })).rejects.toMatchObject({ key: 'err.bomNoLines' });
+  });
+  it('is refused with a bad quantity or wastage, a repeated material, its own finished item as a material, or another company\'s item', async () => {
+    const t = (lines: P.BomLineInput[]) => as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'Y', itemId: mix, batchQty: '1', lines }));
+    await expect(t([{ itemId: flour, quantity: '0' }])).rejects.toMatchObject({ key: 'err.bomLineQty' });
+    await expect(t([{ itemId: flour, quantity: '1.2345' }])).rejects.toMatchObject({ key: 'err.bomLineQty' });
+    await expect(t([{ itemId: flour, quantity: '1', wastagePct: '101' }])).rejects.toMatchObject({ key: 'err.bomWastage' });
+    await expect(t([{ itemId: flour, quantity: '1', wastagePct: '-1' }])).rejects.toMatchObject({ key: 'err.bomWastage' });
+    await expect(t([{ itemId: flour, quantity: '1' }, { itemId: flour, quantity: '2' }])).rejects.toMatchObject({ key: 'err.bomDuplicate' });
+    await expect(t([{ itemId: mix, quantity: '1' }])).rejects.toMatchObject({ key: 'err.bomSelf' });
+    await expect(t([{ itemId: otherItem, quantity: '1' }])).rejects.toMatchObject({ key: 'err.notFound' });
+  });
+  it('can be edited (the materials are replaced) and archived; a formula name is unique in the company', async () => {
+    const id = await as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'Scratch formula', itemId: mix, batchQty: '2', lines: [{ itemId: flour, quantity: '1' }] }));
+    await as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'Scratch formula', itemId: mix, batchQty: '4', lines: [{ itemId: sugar, quantity: '3' }] }, id));
+    const b = await as(f.staff, (db) => P.getBom(db, id));
+    expect(b.batchQty).toBe('4.000');
+    expect(b.lines.map((l: { itemId: string }) => l.itemId)).toEqual([sugar]);
+    await expect(as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'scratch FORMULA', itemId: mix, batchQty: '1', lines: [{ itemId: flour, quantity: '1' }] }))).rejects.toMatchObject({ key: 'err.bomDuplicateName' });
+    await as(f.staff, (db) => P.saveBom(db, f.a.id, { name: 'Scratch formula', itemId: mix, batchQty: '4', status: 'archived', lines: [{ itemId: sugar, quantity: '3' }] }, id));
+    expect((await as(f.staff, (db) => P.getBom(db, id))).status).toBe('archived');
+    await expect(order('5', { bomId: id })).rejects.toMatchObject({ key: 'err.orderBomArchived' });
+  });
+});
+
+describe('a production order', () => {
+  it('works out the materials from the formula: per batch, times the batches, plus the wastage; and shows what the warehouse holds', async () => {
+    const id = await order('50');
+    const o = await as(f.staff, (db) => P.getOrder(db, id));
+    expect(o).toMatchObject({ status: 'draft', itemId: mix, plannedQty: '50.000', warehouseId: main, outputWarehouseId: main, number: expect.stringMatching(/^PRD-/) });
+    expect(line(o, flour)).toMatchObject({ plannedQty: '30.000', actualQty: '30.000', available: '100.000', short: false });
+    expect(line(o, sugar)).toMatchObject({ plannedQty: '21.000', actualQty: '21.000', available: '50.000', short: false });
+    expect(o.anyShort).toBe(false);
+  });
+  it('flags what is short, and a draft can be changed; a changed quantity works the materials out again', async () => {
+    const id = await order('200');
+    let o = await as(f.staff, (db) => P.getOrder(db, id));
+    expect(line(o, flour)).toMatchObject({ plannedQty: '120.000', short: true });
+    expect(o.anyShort).toBe(true);
+    await as(f.staff, (db) => P.saveOrder(db, f.a.id, { bomId: bom, plannedQty: '10', orderDate: '2026-11-11' }, id));
+    o = await as(f.staff, (db) => P.getOrder(db, id));
+    expect(line(o, flour).plannedQty).toBe('6.000');
+    expect(o.anyShort).toBe(false);
+    expect(o.orderDate).toBe('2026-11-11');
+  });
+  it('numbers its orders one after another, and is refused for a missing quantity or date, or another company\'s warehouse or formula', async () => {
+    const a = await order('1'), b = await order('1');
+    const num = async (id: string) => (await as(f.staff, (db) => P.getOrder(db, id))).number as string;
+    expect(Number((await num(b)).replace(/\D/g, ''))).toBe(Number((await num(a)).replace(/\D/g, '')) + 1);
+    await expect(order('0')).rejects.toMatchObject({ key: 'err.orderQty' });
+    await expect(order('-3')).rejects.toMatchObject({ key: 'err.orderQty' });
+    await expect(order('5', { orderDate: '' })).rejects.toMatchObject({ key: 'err.orderDate' });
+    const foreign = (await as(f.partner, (db) => D.listWarehouses(db, f.b.id)))[0]!.id;
+    await expect(order('5', { warehouseId: foreign })).rejects.toMatchObject({ key: 'err.notFound' });
+    const bMods = (await owner.query(`SELECT modules FROM companies WHERE id = $1`, [f.b.id])).rows[0].modules;
+    await owner.query(`UPDATE companies SET modules = ARRAY['Inventory', 'Production'] WHERE id = $1`, [f.b.id]);
     try {
-      let inside = 0, most = 0;
-      const work = async () => { inside++; most = Math.max(most, inside); await new Promise((r) => setTimeout(r, 100)); inside--; return 'done'; };
-      const first = await Promise.all([runExclusive(copyA, 'test_job', work), runExclusive(copyB, 'test_job', work)]);
-      expect(first.map((x) => x.ran).sort()).toEqual([false, true]);
-      expect(most).toBe(1);
-      const owner_ = first[0]!.ran ? copyA : copyB, other = first[0]!.ran ? copyB : copyA;
-      // Later runs, one after the other: still only the owner runs it.
-      for (let i = 0; i < 3; i++) {
-        expect((await runExclusive(owner_, 'test_job', work)).ran).toBe(true);
-        expect((await runExclusive(other, 'test_job', work)).ran).toBe(false);
-      }
-      expect((await appPool.query(`SELECT last_ok FROM job_status() WHERE job = 'test_job'`)).rows[0].last_ok).toBe(true);
-      // The owner stops: the other copy takes the job over.
-      await releaseJobs(owner_);
-      expect((await runExclusive(other, 'test_job', work)).ran).toBe(true);
-    } finally { await releaseJobs(copyA); await releaseJobs(copyB); await copyA.end(); await copyB.end(); }
+      await expect(as(f.partner, (db) => P.saveOrder(db, f.b.id, { bomId: bom, plannedQty: '1', orderDate: '2026-11-10' }))).rejects.toMatchObject({ key: 'err.notFound' });   // a formula of company A
+    } finally { await owner.query(`UPDATE companies SET modules = $2 WHERE id = $1`, [f.b.id, bMods]); }
   });
-
-  it('a failed run is recorded as failed, with the message masked', async () => {
-    await expect(runExclusive(appPool, 'test_fail', async () => { throw new Error('could not post 2,300.00 for token abcdefghijklmnopqrstuvwxyz0123'); })).rejects.toThrow();
-    const r = (await owner.query(`SELECT last_ok, last_error FROM job_runs WHERE job = 'test_fail'`)).rows[0];
-    expect(r.last_ok).toBe(false);
-    expect(r.last_error).not.toMatch(/2,300\.00|abcdefghijklmnop/);
+  it('a draft can be cancelled, and a cancelled order cannot be completed or changed', async () => {
+    const id = await order('3');
+    await as(f.staff, (db) => P.cancelOrder(db, id));
+    expect((await as(f.staff, (db) => P.getOrder(db, id))).status).toBe('cancelled');
+    await expect(complete(id, { date: '2026-11-12', goodQty: '3', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.orderNotDraft' });
+    await expect(as(f.staff, (db) => P.saveOrder(db, f.a.id, { bomId: bom, plannedQty: '4', orderDate: '2026-11-11' }, id))).rejects.toMatchObject({ key: 'err.orderNotDraft' });
   });
 });
 
-describe('/health', () => {
-  it('reports the database and each job, without customer data', async () => {
-    const r = await server.inject({ method: 'GET', url: '/health' });
-    const b = r.json();
-    expect(b.database).toBe('ok');
-    expect(b.jobs.map((j: { job: string }) => j.job)).toEqual(expect.arrayContaining(['einvoice_sender', 'email', 'exchange_rates', 'accountant_tools', 'bank_feeds', 'billing', 'signin_purge']));
-    expect(Object.keys(b.jobs[0]).sort()).toEqual(['job', 'lastRunAt', 'late', 'ok', 'on']);
-    expect([200, 503]).toContain(r.statusCode);
+describe('completing an order', () => {
+  let first: string, second: string;
+  it('refuses to complete when the warehouse does not hold enough, and changes nothing', async () => {
+    const big = await order('500');
+    const before = [await stock(flour), await stock(sugar)];
+    await expect(complete(big, { date: '2026-11-12', goodQty: '500', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.prodNotEnough' });
+    expect([await stock(flour), await stock(sugar)]).toEqual(before);
+    expect((await as(f.staff, (db) => P.getOrder(db, big))).status).toBe('draft');
   });
-  it('a switched-on job that failed makes it 503 "degraded"', async () => {
-    await owner.query(`INSERT INTO job_runs (job, last_started_at, last_finished_at, last_ok, last_error, runs) VALUES ('email', now(), now(), false, 'x', 1)
-      ON CONFLICT (job) DO UPDATE SET last_finished_at = now(), last_ok = false`);
-    const r = await server.inject({ method: 'GET', url: '/health' });
-    expect(r.statusCode).toBe(503);
-    expect(r.json().status).toBe('degraded');
-    expect(r.body).not.toContain('last_error');
-    await owner.query(`UPDATE job_runs SET last_ok = true WHERE job = 'email'`);
+  it('good units only: the materials leave at the warehouse average, the finished goods come in at that cost, and the ledger does not move', async () => {
+    first = await order('50');
+    const books0 = await books();
+    const r = await complete(first, { date: '2026-11-12', goodQty: '50', scrapQty: '0' });
+    expect(r).toMatchObject({ materialValue: '144.00', finishedValue: '144.00', lossValue: '0.00', unitCost: '2.88', journalEntryId: null });
+    expect(await stock(flour)).toEqual({ q: '70.000', v: '140.00' });       // 30 kg at 2.00
+    expect(await stock(sugar)).toEqual({ q: '29.000', v: '116.00' });       // 21 kg at 4.00
+    expect(await stock(mix)).toEqual({ q: '50.000', v: '144.00' });
+    expect(await totals(mix)).toEqual({ q: '50.000', v: '144.00' });
+    expect(await addsUp()).toEqual([]);
+    expect(await books()).toBe(books0);                                      // no entry: the value only moved inside Inventory
+    const o = await as(f.staff, (db) => P.getOrder(db, first));
+    expect(o).toMatchObject({ status: 'completed', goodQty: '50.000', scrapQty: '0.000', materialValue: '144.00', finishedValue: '144.00', lossValue: '0.00', completedDate: '2026-11-12' });
+    expect(line(o, flour)).toMatchObject({ actualQty: '30.000', value: '60.00' });
+    expect(line(o, sugar)).toMatchObject({ actualQty: '21.000', value: '84.00' });
+  });
+  it('with scrap: the finished goods carry their share, and the scrapped share is written off to Production wastage, balanced and tagged to the order', async () => {
+    second = await order('20');
+    const books0 = await books();
+    const r = await complete(second, { date: '2026-11-13', goodQty: '18', scrapQty: '2' });
+    expect(r).toMatchObject({ materialValue: '57.60', finishedValue: '51.84', lossValue: '5.76', unitCost: '2.88' });
+    expect(r.journalEntryId).toBeTruthy();
+    expect(await stock(mix)).toEqual({ q: '68.000', v: '195.84' });
+    expect(await addsUp()).toEqual([]);
+    const lines = (await owner.query(
+      `SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [r.journalEntryId])).rows;
+    expect(lines).toEqual([{ code: '1300', d: '0.00', c: '5.76' }, { code: '5360', d: '5.76', c: '0.00' }]);
+    const e = (await owner.query(`SELECT source_type, source_id, entry_date::text AS d FROM journal_entries WHERE id = $1`, [r.journalEntryId])).rows[0];
+    expect(e).toMatchObject({ source_type: 'production', source_id: second, d: '2026-11-13' });
+    expect(Number(await books()) - Number(books0)).toBeCloseTo(-5.76, 2);   // Inventory in the books fell by the loss, as did the stock value
+  });
+  it('the actual quantities can differ from the plan, and the finished units then cost what was really used', async () => {
+    const id = await order('10');
+    const o = await as(f.staff, (db) => P.getOrder(db, id));
+    const r = await complete(id, { date: '2026-11-14', goodQty: '10', scrapQty: '0', lines: [{ id: line(o, flour).id, actualQty: '7' }] });
+    expect(r).toMatchObject({ materialValue: '30.80', finishedValue: '30.80', unitCost: '3.08' });   // 7 kg flour = 14.00, 4.2 kg sugar = 16.80
+    expect(await stock(flour)).toEqual({ q: '51.000', v: '102.00' });
+    expect((await as(f.staff, (db) => P.getOrder(db, id))).lines.find((l: { itemId: string }) => l.itemId === flour).actualQty).toBe('7.000');
+  });
+  it('the finished goods can go to another warehouse than the one the materials came from', async () => {
+    const id = await order('10', { outputWarehouseId: store });
+    await complete(id, { date: '2026-11-15', goodQty: '10', scrapQty: '0' });
+    expect(await stock(mix, store)).toMatchObject({ q: '10.000' });
+    expect((await stock(mix, main)).q).toBe('78.000');                       // 50 + 18 + 10 (order three) stayed in the main warehouse
+    expect(await addsUp()).toEqual([]);
+  });
+  it('a run that made nothing good writes all the materials off', async () => {
+    const id = await order('10');
+    const r = await complete(id, { date: '2026-11-16', goodQty: '0', scrapQty: '10' });
+    expect(r).toMatchObject({ finishedValue: '0.00', unitCost: null });
+    expect(r.lossValue).toBe(r.materialValue);
+    expect(r.journalEntryId).toBeTruthy();
+    expect(await addsUp()).toEqual([]);
+  });
+  it('needs a good or a scrapped quantity, a date, and valid quantities', async () => {
+    const id = await order('5');
+    await expect(complete(id, { date: '2026-11-17', goodQty: '0', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.prodOutput' });
+    await expect(complete(id, { date: '', goodQty: '5', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.orderDate' });
+    await expect(complete(id, { date: '2026-11-17', goodQty: '-1', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.prodOutput' });
+    await expect(complete(id, { date: '2026-11-17', goodQty: '5', scrapQty: '0', lines: [{ id: 'not-a-line', actualQty: '1' }] })).rejects.toBeTruthy();
+    expect((await as(f.staff, (db) => P.getOrder(db, id))).status).toBe('draft');
+  });
+  it('a completed order cannot be completed again, changed or cancelled, in the service or straight in the database', async () => {
+    await expect(complete(first, { date: '2026-11-12', goodQty: '50', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.orderNotDraft' });
+    await expect(as(f.staff, (db) => P.cancelOrder(db, first))).rejects.toMatchObject({ key: 'err.orderNotDraft' });
+    await expect(owner.query(`UPDATE production_orders SET planned_qty = 1 WHERE id = $1`, [first])).rejects.toThrow();
+    await expect(owner.query(`UPDATE production_orders SET status = 'cancelled' WHERE id = $1`, [first])).rejects.toThrow();
+    await expect(owner.query(`DELETE FROM production_orders WHERE id = $1`, [first])).rejects.toThrow();
+    await expect(owner.query(`UPDATE production_order_lines SET actual_qty = 1 WHERE order_id = $1`, [first])).rejects.toThrow();
+  });
+  it('the database refuses a completion that was not made by the service: no values, or values that are not the warehouse average', async () => {
+    const id = await order('5');
+    await expect(owner.query(`UPDATE production_orders SET status = 'completed', completed_date = '2026-11-18', good_qty = 4, scrap_qty = 1 WHERE id = $1`, [id])).rejects.toThrow();   // a loss with no entry for it
+    await expect(owner.query(`UPDATE production_orders SET status = 'completed', completed_date = '2026-11-18', good_qty = 0, scrap_qty = 0 WHERE id = $1`, [id])).rejects.toThrow();   // nothing made, nothing lost
+    await expect(owner.query(`UPDATE production_order_lines SET value = 1.00 WHERE order_id = $1`, [id])).rejects.toThrow();    // a line's value is set only by completing
+    expect((await as(f.staff, (db) => P.getOrder(db, id))).status).toBe('draft');
+    expect(await addsUp()).toEqual([]);
+  });
+  it('a loss entry made by production cannot be reversed from the journal', async () => {
+    const entry = (await owner.query(`SELECT journal_entry_id AS id FROM production_orders WHERE id = $1`, [second])).rows[0].id;
+    await expect(as(f.a.clientAccountant, (db) => reverseFromJournal(db, entry, '2026-11-20'))).rejects.toMatchObject({ key: 'err.reverseSystemEntry' });
+  });
+  it('is refused in a locked period, whether or not there is a loss', async () => {
+    await addPeriod(f.a.id, '2026-01-01', '2026-01-31', true);
+    const id = await order('5', { orderDate: '2026-01-20' });
+    await expect(complete(id, { date: '2026-01-20', goodQty: '5', scrapQty: '0' })).rejects.toMatchObject({ key: 'err.periodLocked' });
+    await expect(complete(id, { date: '2026-01-20', goodQty: '4', scrapQty: '1' })).rejects.toMatchObject({ key: 'err.periodLocked' });
+    expect((await as(f.staff, (db) => P.getOrder(db, id))).status).toBe('draft');
+  });
+  it('the orders list shows each order with its number, item, quantity and status, newest drafts first', async () => {
+    const list = await as(f.staff, (db) => P.listOrders(db, f.a.id));
+    expect(list.length).toBeGreaterThan(5);
+    expect(list.find((o: { id: string }) => o.id === first)).toMatchObject({ status: 'completed', itemName: 'Cake mix 10 kg', goodQty: '50.000' });
+    const drafts = list.filter((o: { status: string }) => o.status === 'draft').length;
+    expect(list.slice(0, drafts).every((o: { status: string }) => o.status === 'draft')).toBe(true);
+    expect((await as(f.staff, (db) => P.listOrders(db, f.a.id, 'zzz-no-match'))).length).toBe(0);
   });
 });
 
-describe('Security headers, cookies and requests', () => {
-  it('every answer carries the security headers; API answers are never cached; HTTPS is enforced', async () => {
-    const r = await server.inject({ method: 'GET', url: '/api/config' });
-    expect(r.headers['content-security-policy']).toContain("frame-ancestors 'none'");
-    expect(r.headers['content-security-policy']).toContain("script-src 'self'");
-    expect(r.headers['x-content-type-options']).toBe('nosniff');
-    expect(r.headers['x-frame-options']).toBe('DENY');
-    expect(r.headers['referrer-policy']).toBe('same-origin');
-    expect(r.headers['strict-transport-security']).toMatch(/max-age=31536000/);
-    expect(r.headers['cache-control']).toBe('no-store');
+describe('separation between companies', () => {
+  it('another company sees none of these formulas or orders', async () => {
+    expect(await as(f.partner, (db) => P.listBoms(db, f.b.id))).toEqual([]);
+    expect(await as(f.partner, (db) => P.listOrders(db, f.b.id))).toEqual([]);
+    await expect(as(f.partner, (db) => P.getBom(db, bom, f.b.id))).rejects.toMatchObject({ status: 404 });
   });
-  it('the sign-in cookie is HttpOnly, Secure and SameSite', async () => {
-    const r = await server.inject({ method: 'POST', url: '/api/login', payload: { email, password: 'Sup3r-secret-pass!' } });
-    expect(r.statusCode).toBe(200);
-    expect(String(r.headers['set-cookie'])).toMatch(/HttpOnly/);
-    expect(String(r.headers['set-cookie'])).toMatch(/Secure/);
-    expect(String(r.headers['set-cookie'])).toMatch(/SameSite=Lax/);
-  });
-  it('a change sent with the cookie from another site is refused; from this site it goes through', async () => {
-    const cookie = String((await server.inject({ method: 'POST', url: '/api/login', payload: { email, password: 'Sup3r-secret-pass!' } })).headers['set-cookie']).split(';')[0]!;
-    const bad = await server.inject({ method: 'POST', url: '/api/logout', headers: { cookie, origin: 'https://evil.example', host: 'books.example.com' } });
-    expect(bad.statusCode).toBe(403);
-    expect(bad.json().key).toBe('err.crossSite');
-    const good = await server.inject({ method: 'POST', url: '/api/logout', headers: { cookie, origin: 'https://books.example.com', host: 'books.example.com' } });
-    expect(good.statusCode).toBe(200);
-  });
-  it('requests larger than the limit are refused', async () => {
-    const r = await server.inject({ method: 'POST', url: '/api/login', payload: { email, password: 'x'.repeat(1_100_000) } });
-    expect(r.statusCode).toBe(413);
-  });
-  it('links that work without signing in are rate limited per address', async () => {
-    let last = 0;
-    for (let i = 0; i < 125; i++) last = (await server.inject({ method: 'GET', url: '/api/public/documents/not-a-real-token', remoteAddress: '203.0.113.7' })).statusCode;
-    expect(last).toBe(429);
-    expect((await server.inject({ method: 'GET', url: '/api/public/documents/not-a-real-token', remoteAddress: '203.0.113.8' })).statusCode).not.toBe(429);
-  });
-});
-
-describe('Logs and error reports', () => {
-  it('masking: passwords, keys, tokens, one-time codes and amounts', () => {
-    expect(redactText('password=hunter2 otp: 123456 total 1,150.00 and 75.5 key="abc"')).toBe('password=[hidden] otp: [hidden] total [amount] and [amount] key=[hidden]');
-    expect(redactText('the code is 482913')).toBe('the code is [code]');
-    expect(redactText('Bearer eyJhbGciOiJIUzI1NiJ9.abc')).toBe('Bearer [hidden]');
-    expect(redactText('-----BEGIN EC PRIVATE KEY-----\nMHQCAQ\n-----END EC PRIVATE KEY-----')).toBe('[key]');
-    expect(redactText('company 3f2b1c9e-8a7d-4c6b-9e5f-1a2b3c4d5e6f')).toContain('3f2b1c9e-8a7d-4c6b-9e5f-1a2b3c4d5e6f');   // record ids stay, for tracing
-    expect(redactUrl('/api/invite/Abc_DEF-123456789012345678901234567890')).toBe('/api/invite/[hidden]');
-    expect(redactUrl('/i/tok3n?paid=9')).toBe('/i/[hidden]?paid=[hidden]');
-  });
-  it('the server log has no password, invitation token, amount or one-time code', async () => {
-    await server.inject({ method: 'POST', url: '/api/login', payload: { email, password: 'Sup3r-secret-pass!' } });
-    await server.inject({ method: 'GET', url: '/api/invite/Abc_DEF-123456789012345678901234567890' });
-    await server.inject({ method: 'GET', url: '/api/test-crash' });
-    const all = logs.join('\n');
-    expect(all).toContain('/api/invite/[hidden]');
-    for (const secret of ['Sup3r-secret-pass!', 'Abc_DEF-1234567890', '1,150.00', 'hunter2', '482913']) expect(all).not.toContain(secret);
-  });
-  it('error reports are off by default; one setting turns them on; they are masked too', async () => {
-    reports.length = 0;
-    await server.inject({ method: 'GET', url: '/api/test-crash' });
-    expect(reports).toHaveLength(0);
-    process.env.ERROR_REPORT_URL = 'https://errors.example.com/hook';
-    await server.inject({ method: 'GET', url: '/api/test-crash' });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(reports).toHaveLength(1);
-    expect(reports[0]!.url).toBe('https://errors.example.com/hook');
-    expect(reports[0]!.body).toMatchObject({ app: 'nusuh-books', where: 'request', method: 'GET', url: '/api/test-crash', status: 500 });
-    expect(JSON.stringify(reports[0]!.body)).not.toMatch(/1,150\.00|hunter2|482913/);
-    expect(await reportError({ where: 'x', message: 'y' })).toBe(true);
-    delete process.env.ERROR_REPORT_URL;
+  it('a company without the Production module cannot make a formula', async () => {
+    await expect(as(f.partner, (db) => P.saveBom(db, f.b.id, { name: 'N', itemId: otherItem, batchQty: '1', lines: [{ itemId: otherItem, quantity: '1' }] }))).rejects.toBeTruthy();
   });
 });

@@ -127,7 +127,7 @@ const RULES: Rule[] = [
   ['POST', new RegExp(`^/api/companies/${UUID}/counter/sale$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/counter/(receive|orders)$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Purchases'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/(items|stock-notes|stock-value)(/.*)?$`), c(['Inventory', 'Restaurant'])],
-  ['*', new RegExp(`^/api/companies/${UUID}/(items-priced|warehouses|stock-by-warehouse|stock-transfers|stock-counts|price-lists)(/.*)?$`), c(['Inventory'])],
+  ['*', new RegExp(`^/api/companies/${UUID}/(items-priced|warehouses|warehouse-occupancy|stock-by-warehouse|stock-transfers|stock-counts|price-lists)(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/warehouses/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'warehouses', m[1]!, ['Inventory'])],
   ['*', new RegExp(`^/api/stock-transfers/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'stock_transfers', m[1]!, ['Inventory'])],
   ['*', new RegExp(`^/api/stock-counts/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'stock_counts', m[1]!, ['Inventory'])],

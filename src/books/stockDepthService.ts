@@ -20,16 +20,63 @@ function countedToMilli(s: string, line: number): bigint {
 }
 
 // ------------------------------------------------------------------ warehouses
-export interface WarehouseInput { name?: string; nameAr?: string | null; isDefault?: boolean; status?: 'active' | 'archived' }
+export interface WarehouseInput { name?: string; nameAr?: string | null; isDefault?: boolean; status?: 'active' | 'archived'; areaSqm?: string | null; usableAreaSqm?: string | null }
+
+/** An area in square metres typed by a person: undefined keeps what is saved, empty or null clears it, otherwise at most 2 decimals. Returns hundredths too, for comparing. */
+function parseArea(v: unknown): undefined | null | { text: string; hundredths: bigint } {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  const t = String(v).replace(/,/g, '').trim();
+  if (t === '') return null;
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(t)) return bad('Enter the area in square metres as a number with at most 2 decimals.', 'err.whArea');
+  const [w, f = ''] = t.split('.');
+  return { text: `${w}.${f.padEnd(2, '0')}`, hundredths: BigInt(w!) * 100n + BigInt(f.padEnd(2, '0')) };
+}
 
 export async function listWarehouses(db: Db, companyId: string) {
   await db.query('SELECT default_warehouse($1)', [companyId]);
   const { rows } = await db.query(
     `SELECT w.id, w.name, w.name_ar AS "nameAr", w.is_default AS "isDefault", w.status,
        (SELECT count(*) FROM item_stock s WHERE s.warehouse_id = w.id AND s.qty_on_hand > 0)::int AS "itemCount",
-       (SELECT coalesce(sum(s.value_on_hand), 0)::numeric(18,2)::text FROM item_stock s WHERE s.warehouse_id = w.id) AS "value"
-     FROM warehouses w WHERE w.company_id = $1 ORDER BY (w.status = 'archived'), w.is_default DESC, w.name`, [companyId]);
+       (SELECT coalesce(sum(s.value_on_hand), 0)::numeric(18,2)::text FROM item_stock s WHERE s.warehouse_id = w.id) AS "value",
+       w.area_sqm::text AS "areaSqm", w.usable_area_sqm::text AS "usableAreaSqm",
+       o.occupied::text AS "occupiedSqm", o.measured AS "measuredItems", o.unmeasured AS "unmeasuredItems", o.mvalue::text AS "measuredValue",
+       CASE WHEN coalesce(w.usable_area_sqm, w.area_sqm) IS NULL THEN NULL ELSE (coalesce(w.usable_area_sqm, w.area_sqm) - o.occupied)::text END AS "freeSqm",
+       CASE WHEN coalesce(w.usable_area_sqm, w.area_sqm) > 0 THEN round(o.occupied / coalesce(w.usable_area_sqm, w.area_sqm) * 100, 1)::text END AS "fullPercent",
+       CASE WHEN o.occupied > 0 THEN round(o.mvalue / o.occupied, 2)::text END AS "costPerSqm"
+     FROM warehouses w
+     CROSS JOIN LATERAL (
+       SELECT coalesce(sum(round(s.qty_on_hand * i.sqm_per_unit, 2)) FILTER (WHERE i.sqm_per_unit IS NOT NULL), 0.00) AS occupied,
+              coalesce(sum(s.value_on_hand) FILTER (WHERE i.sqm_per_unit IS NOT NULL), 0.00) AS mvalue,
+              (count(*) FILTER (WHERE i.sqm_per_unit IS NOT NULL))::int AS measured,
+              (count(*) FILTER (WHERE i.sqm_per_unit IS NULL))::int AS unmeasured
+       FROM item_stock s JOIN items i ON i.id = s.item_id WHERE s.warehouse_id = w.id AND s.qty_on_hand > 0) o
+     WHERE w.company_id = $1 ORDER BY (w.status = 'archived'), w.is_default DESC, w.name`, [companyId]);
   return rows;
+}
+
+/** Where the space goes: each item held, its quantity, the floor it takes, its value and the value per square metre. One warehouse, or all of them. */
+export async function warehouseOccupancy(db: Db, companyId: string, warehouseId?: string) {
+  if (warehouseId) {
+    const ok = (await db.query('SELECT 1 FROM warehouses WHERE id = $1 AND company_id = $2', [warehouseId, companyId])).rows[0];
+    if (!ok) notFound();
+  }
+  const warehouses = (await listWarehouses(db, companyId)).filter((w) => !warehouseId || w.id === warehouseId);
+  const { rows: items } = await db.query(
+    `SELECT s.item_id AS "itemId", i.sku, i.name, i.name_ar AS "nameAr", i.unit, s.warehouse_id AS "warehouseId", w.name AS "warehouse", w.name_ar AS "warehouseAr",
+            s.qty_on_hand::text AS qty, i.sqm_per_unit::text AS "sqmPerUnit", (i.sqm_per_unit IS NOT NULL) AS measured,
+            round(s.qty_on_hand * i.sqm_per_unit, 2)::text AS "occupiedSqm", s.value_on_hand::text AS value,
+            CASE WHEN round(s.qty_on_hand * i.sqm_per_unit, 2) > 0 THEN round(s.value_on_hand / round(s.qty_on_hand * i.sqm_per_unit, 2), 2)::text END AS "valuePerSqm"
+     FROM item_stock s JOIN items i ON i.id = s.item_id JOIN warehouses w ON w.id = s.warehouse_id
+     WHERE s.company_id = $1 AND s.qty_on_hand > 0 AND ($2::uuid IS NULL OR s.warehouse_id = $2)
+     ORDER BY w.is_default DESC, w.name, round(s.qty_on_hand * i.sqm_per_unit, 2) DESC NULLS LAST, i.name`, [companyId, warehouseId ?? null]);
+  const totalHundredths = items.reduce((a, r) => a + (r.occupiedSqm ? BigInt(String(r.occupiedSqm).replace('.', '')) : 0n), 0n);
+  const abs = totalHundredths < 0n ? -totalHundredths : totalHundredths;
+  return {
+    warehouses, items,
+    totalOccupiedSqm: `${abs / 100n}.${String(abs % 100n).padStart(2, '0')}`,
+    unmeasuredItems: items.filter((r) => !r.measured).length,
+  };
 }
 
 export async function saveWarehouse(db: Db, companyId: string, w: WarehouseInput, id?: string): Promise<string> {
@@ -38,20 +85,30 @@ export async function saveWarehouse(db: Db, companyId: string, w: WarehouseInput
   const dup = await db.query('SELECT 1 FROM warehouses WHERE company_id = $1 AND lower(name) = lower($2) AND id IS DISTINCT FROM $3', [companyId, name, id ?? null]);
   if (dup.rows[0]) bad('A warehouse with this name already exists.', 'err.whDuplicate');
   const nameAr = String(w.nameAr ?? '').trim() || null;
+  const area = parseArea(w.areaSqm), usable = parseArea(w.usableAreaSqm);
+  const checkAreas = (total: { hundredths: bigint } | null, use: { hundredths: bigint } | null) => {
+    if (use && (!total || use.hundredths > total.hundredths)) bad('The usable area cannot be larger than the total area, and needs a total area.', 'err.whUsableArea');
+  };
   if (!id) {
+    checkAreas(area ?? null, usable ?? null);
     await db.query('SELECT default_warehouse($1)', [companyId]);
-    const r = await db.query('INSERT INTO warehouses (company_id, name, name_ar, is_default) VALUES ($1, $2, $3, false) RETURNING id', [companyId, name, nameAr]);
+    const r = await db.query('INSERT INTO warehouses (company_id, name, name_ar, is_default, area_sqm, usable_area_sqm) VALUES ($1, $2, $3, false, $4, $5) RETURNING id',
+      [companyId, name, nameAr, area?.text ?? null, usable?.text ?? null]);
     id = r.rows[0].id as string;
     if (w.isDefault) await makeDefault(db, companyId, id);
     return id;
   }
-  const cur = (await db.query('SELECT is_default AS "isDefault", status FROM warehouses WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId])).rows[0] ?? notFound();
+  const cur = (await db.query('SELECT is_default AS "isDefault", status, area_sqm::text AS "areaSqm", usable_area_sqm::text AS "usableAreaSqm" FROM warehouses WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId])).rows[0] ?? notFound();
+  const keep = (t: string | null) => (t === null ? null : parseArea(t) as { text: string; hundredths: bigint });
+  const newArea = area === undefined ? keep(cur.areaSqm) : area, newUsable = usable === undefined ? keep(cur.usableAreaSqm) : usable;
+  checkAreas(newArea, newUsable);
   if (w.status === 'archived' && cur.status !== 'archived' && cur.isDefault) bad('Make another warehouse the default before archiving this one.', 'err.whDefaultArchive');
   if (w.status === 'archived' && cur.status !== 'archived') {
     const held = (await db.query('SELECT 1 FROM item_stock WHERE warehouse_id = $1 AND qty_on_hand > 0 LIMIT 1', [id])).rows[0];
     if (held) bad('This warehouse still holds stock. Move it to another warehouse first.', 'err.whHasStock');
   }
-  await db.query('UPDATE warehouses SET name = $2, name_ar = $3, status = $4 WHERE id = $1', [id, name, nameAr, w.status === 'archived' ? 'archived' : 'active']);
+  await db.query('UPDATE warehouses SET name = $2, name_ar = $3, status = $4, area_sqm = $5, usable_area_sqm = $6 WHERE id = $1',
+    [id, name, nameAr, w.status === 'archived' ? 'archived' : 'active', newArea?.text ?? null, newUsable?.text ?? null]);
   if (w.isDefault && !cur.isDefault && w.status !== 'archived') await makeDefault(db, companyId, id);
   return id;
 }

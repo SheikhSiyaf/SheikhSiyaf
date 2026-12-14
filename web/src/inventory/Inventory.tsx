@@ -18,7 +18,7 @@ import { useWarehouses } from './StockDepth.tsx';
 const DEMO = import.meta.env.VITE_DEMO === '1';
 
 export interface Item {
-  id: string; sku: string; barcode: string; name: string; nameAr: string | null; unit: string; salePrice: string | null; reorderLevel: string | null;
+  id: string; sku: string; barcode: string; name: string; nameAr: string | null; unit: string; salePrice: string | null; reorderLevel: string | null; sqmPerUnit?: string | null;
   qtyOnHand: string; valueOnHand: string; averageCost: string; low: boolean; status: string;
 }
 type NoteType = 'grn' | 'gdn';
@@ -101,7 +101,7 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
   const printLabels = usePrintLabels(books);
   if (!f && (isNew || item.data)) {
     const x = item.data;
-    setF({ barcode: x?.barcode ?? '', sku: x?.sku ?? '', name: x?.name ?? '', nameAr: x?.nameAr ?? '', unit: x?.unit ?? 'pcs', salePrice: x?.salePrice ?? '', reorderLevel: x?.reorderLevel ? qty(x.reorderLevel) : '', status: x?.status ?? 'active' });
+    setF({ barcode: x?.barcode ?? '', sku: x?.sku ?? '', name: x?.name ?? '', nameAr: x?.nameAr ?? '', unit: x?.unit ?? 'pcs', salePrice: x?.salePrice ?? '', reorderLevel: x?.reorderLevel ? qty(x.reorderLevel) : '', sqmPerUnit: x?.sqmPerUnit ? x.sqmPerUnit.replace(/0+$/, '').replace(/\.$/, '') : '', status: x?.status ?? 'active' });
   }
   if (item.error) return <ErrorNote error={item.error} onRetry={item.reload} />;
   if (!f) return <Loading />;
@@ -109,14 +109,14 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
   const priceOk = !f.salePrice!.trim() || isAmount(f.salePrice!);
   const code = cleanBarcode(f.barcode);
   const codeOk = !code || validBarcode(code);
-  const canSave = books.canPost && f.sku!.trim() !== '' && f.name!.trim() !== '' && priceOk && codeOk && (!f.reorderLevel!.trim() || milli(f.reorderLevel!) !== null);
+  const canSave = books.canPost && f.sku!.trim() !== '' && f.name!.trim() !== '' && priceOk && codeOk && (!f.sqmPerUnit!.trim() || /^\d{1,8}([.,]\d{1,4})?$/.test(f.sqmPerUnit!.trim())) && (!f.reorderLevel!.trim() || milli(f.reorderLevel!) !== null);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
     setBusy(true); setMsg({});
     try {
       const r = await api<{ id: string }>(isNew ? `/api/companies/${books.company.id}/items` : `/api/items/${id}`,
-        { body: { ...f, barcode: code, salePrice: f.salePrice!.trim() ? normalise(f.salePrice!) : null, reorderLevel: f.reorderLevel!.trim() || null } });
+        { body: { ...f, barcode: code, salePrice: f.salePrice!.trim() ? normalise(f.salePrice!) : null, reorderLevel: f.reorderLevel!.trim() || null, sqmPerUnit: f.sqmPerUnit!.trim().replace(',', '.') || null } });
       if (isNew) { go(mod, itemsOf(mod), r.id); return; }
       setMsg({ ok: t('admin.saved') }); item.reload();
     } catch (err) { setMsg({ bad: errorText(t, has, err) }); } finally { setBusy(false); }
@@ -156,6 +156,8 @@ export function ItemPage({ books, id, mod = 'Inventory' }: { books: CompanyBooks
             <label className="f">{w('inv.salePrice')} ({books.company.currency})<input inputMode="decimal" className="num ltr amount" value={f.salePrice} onChange={(e) => set('salePrice', e.target.value)} />
               {!priceOk && <span className="small bad">{t('err.amountFormat')}</span>}</label>
             <label className="f">{w('inv.reorder')}<input inputMode="decimal" className="num ltr amount" value={f.reorderLevel} onChange={(e) => set('reorderLevel', e.target.value)} /></label>
+            {!DEMO && <label className="f">{t('inv.sqmPerUnit')}<input id="it-sqm" inputMode="decimal" className="num ltr amount" value={f.sqmPerUnit} onChange={(e) => set('sqmPerUnit', e.target.value)} />
+              <span className="mut small">{t('inv.sqmPerUnitHint')}</span></label>}
           </div>
           <div className="row">
             <label className="f">{t('wh.barcode')}<input id="it-barcode" dir="ltr" className="ltr" value={f.barcode} placeholder={t('wh.barcodeAuto')} onChange={(e) => set('barcode', e.target.value)} />

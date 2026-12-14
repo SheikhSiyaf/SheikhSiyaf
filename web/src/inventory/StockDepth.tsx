@@ -11,7 +11,15 @@ import { isLocked } from '../books/Workspace.tsx';
 import { qty, type Item } from './Inventory.tsx';
 import { quantityToMilli } from '../../../src/books/inventory.ts';
 
-export interface Warehouse { id: string; name: string; nameAr: string | null; isDefault: boolean; status: 'active' | 'archived'; itemCount: number; value: string }
+export interface Warehouse {
+  id: string; name: string; nameAr: string | null; isDefault: boolean; status: 'active' | 'archived'; itemCount: number; value: string;
+  areaSqm?: string | null; usableAreaSqm?: string | null; occupiedSqm?: string; freeSqm?: string | null; fullPercent?: string | null; costPerSqm?: string | null;
+  measuredItems?: number; unmeasuredItems?: number;
+}
+interface OccupancyRow { itemId: string; sku: string; name: string; nameAr: string | null; unit: string; qty: string; sqmPerUnit: string | null; measured: boolean; occupiedSqm: string | null; value: string; valuePerSqm: string | null }
+interface Occupancy { items: OccupancyRow[]; totalOccupiedSqm: string; unmeasuredItems: number }
+/** 1.2000 -> 1.2; 90.00 stays 90.00 when asked for 2 decimals. */
+const trimSqm = (v: string | null | undefined) => (v == null ? '' : v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v);
 interface StockRow { itemId: string; sku: string; name: string; nameAr: string | null; unit: string; warehouseId: string; warehouse: string; qty: string }
 
 /** The warehouses of a company (the demo has one only, so it never asks). */
@@ -39,14 +47,16 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
   const local = useLocalName();
   const list = useWarehouses(books);
   const { busy, run, note } = useDo();
-  const [form, setForm] = useState<{ id?: string; name: string; nameAr: string }>();
+  const [form, setForm] = useState<{ id?: string; name: string; nameAr: string; areaSqm: string; usableAreaSqm: string }>();
+  const [space, setSpace] = useState<string>();
+  const occupancy = useApi<Occupancy>(space ? `/api/companies/${books.company.id}/warehouse-occupancy?warehouseId=${space}` : null);
   const save = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form) return;
     void run(async () => {
       const current = list.data?.find((w) => w.id === form.id);
-      await api(form.id ? `/api/warehouses/${form.id}` : `/api/companies/${books.company.id}/warehouses`, { body: { name: form.name, nameAr: form.nameAr || null, status: current?.status ?? 'active' } });
-      setForm(undefined); list.reload();
+      await api(form.id ? `/api/warehouses/${form.id}` : `/api/companies/${books.company.id}/warehouses`, { body: { name: form.name, nameAr: form.nameAr || null, status: current?.status ?? 'active', areaSqm: form.areaSqm.trim() || null, usableAreaSqm: form.usableAreaSqm.trim() || null } });
+      setForm(undefined); list.reload(); occupancy.reload();
     });
   };
   const patch = (w: Warehouse, body: Record<string, unknown>) => void run(async () => { await api(`/api/warehouses/${w.id}`, { body: { name: w.name, nameAr: w.nameAr, status: w.status, ...body } }); list.reload(); });
@@ -56,7 +66,7 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
       {note}
       <div className="top" style={{ marginBottom: 10 }}>
         <span className="spacer" />
-        {books.canPost && !form && <BannerAction><button id="wh-new" className="b p" onClick={() => setForm({ name: '', nameAr: '' })}>{t('sd.whNew')}</button></BannerAction>}
+        {books.canPost && !form && <BannerAction><button id="wh-new" className="b p" onClick={() => setForm({ name: '', nameAr: '', areaSqm: '', usableAreaSqm: '' })}>{t('sd.whNew')}</button></BannerAction>}
       </div>
       {form && (
         <form className="card" onSubmit={save}>
@@ -65,6 +75,11 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
             <label className="f">{t('sd.whName')}<input id="wh-name" value={form.name} required onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <label className="f">{t('sd.whNameAr')}<input id="wh-name-ar" dir="rtl" value={form.nameAr} onChange={(e) => setForm({ ...form, nameAr: e.target.value })} /></label>
           </div>
+          <div className="row">
+            <label className="f">{t('sd.whArea')}<input id="wh-area" inputMode="decimal" className="num ltr amount" value={form.areaSqm} onChange={(e) => setForm({ ...form, areaSqm: e.target.value })} /></label>
+            <label className="f">{t('sd.whUsable')}<input id="wh-usable" inputMode="decimal" className="num ltr amount" value={form.usableAreaSqm} onChange={(e) => setForm({ ...form, usableAreaSqm: e.target.value })} />
+              <span className="mut small">{t('sd.whUsableHint')}</span></label>
+          </div>
           <div className="actions"><button className="b p" id="wh-save" disabled={busy || !form.name.trim()}>{t('save')}</button><button type="button" className="b" onClick={() => setForm(undefined)}>{t('cancel')}</button></div>
         </form>
       )}
@@ -72,15 +87,19 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? <Loading /> : (
           <div className="wrap"><table className="stack">
-            <thead><tr><th>{t('sd.whName')}</th><th className="num">{t('sd.whItems')}</th><th className="num">{t('sd.whValue')}</th><th>{t('journal.status')}</th><th /></tr></thead>
+            <thead><tr><th>{t('sd.whName')}</th><th className="num">{t('sd.whItems')}</th><th className="num">{t('sd.whValue')}</th><th className="num">{t('sd.whArea')}</th><th>{t('sd.whSpaceUsed')}</th><th>{t('journal.status')}</th><th /></tr></thead>
             <tbody>{list.data.map((w) => (
               <tr key={w.id} className={w.status === 'archived' ? 'mut' : ''}>
                 <td>{local(w.name, w.nameAr)} {w.isDefault && <span className="badge good">{t('sd.whDefault')}</span>}</td>
                 <td className="num ltr" data-label={t('sd.whItems')}>{w.itemCount}</td>
                 <td className="num ltr" data-label={t('sd.whValue')}>{fmt(w.value)}</td>
+                <td className="num ltr" data-label={t('sd.whArea')}>{w.areaSqm ? fmt(w.areaSqm) : '–'}</td>
+                <td data-label={t('sd.whSpaceUsed')}>{w.fullPercent != null
+                  ? <span className="ltr"><b className={Number(w.fullPercent) > 100 ? 'bad' : ''}>{w.fullPercent}%</b> · {fmt(w.occupiedSqm)} / {fmt(w.usableAreaSqm ?? w.areaSqm)} {t('unit.m2')}</span>
+                  : <span className="mut small ltr">{w.occupiedSqm && Number(w.occupiedSqm) > 0 ? `${fmt(w.occupiedSqm)} ${t('unit.m2')}` : '–'}</span>}</td>
                 <td data-label={t('journal.status')}>{t(w.status === 'active' ? 'sd.whActive' : 'sd.whArchived')}</td>
-                <td className="actions">{books.canPost && <>
-                  <button className="b small" disabled={busy} onClick={() => setForm({ id: w.id, name: w.name, nameAr: w.nameAr ?? '' })}>{t('staff.edit')}</button>
+                <td className="actions"><button className="b small wh-space" disabled={w.itemCount === 0} onClick={() => setSpace(space === w.id ? undefined : w.id)}>{t(space === w.id ? 'sd.whHideSpace' : 'sd.whSpace')}</button>{books.canPost && <>
+                  <button className="b small" disabled={busy} onClick={() => setForm({ id: w.id, name: w.name, nameAr: w.nameAr ?? '', areaSqm: w.areaSqm ?? '', usableAreaSqm: w.usableAreaSqm ?? '' })}>{t('staff.edit')}</button>
                   {!w.isDefault && w.status === 'active' && <button className="b small" disabled={busy} onClick={() => patch(w, { isDefault: true })}>{t('sd.whMakeDefault')}</button>}
                   {!w.isDefault && w.status === 'active' && <button className="b small" disabled={busy || w.itemCount > 0} title={w.itemCount > 0 ? t('sd.whHasStock') : undefined} onClick={() => patch(w, { status: 'archived' })}>{t('sd.whArchive')}</button>}
                   {w.status === 'archived' && <button className="b small" disabled={busy} onClick={() => patch(w, { status: 'active' })}>{t('sd.whRestore')}</button>}
@@ -90,6 +109,32 @@ export function Warehouses({ books }: { books: CompanyBooks }) {
           </table></div>
         )}
       </div>
+      {space && (
+        <div className="card" id="wh-space-card">
+          <h2>{t('sd.whSpaceTitle')}</h2>
+          {occupancy.error && <ErrorNote error={occupancy.error} onRetry={occupancy.reload} />}
+          {!occupancy.data ? <Loading /> : (
+            <>
+              <p className="mut small">{t('sd.whSpaceHint')}</p>
+              {occupancy.data.unmeasuredItems > 0 && <p className="note" id="wh-unmeasured">{t('sd.whUnmeasured', { n: occupancy.data.unmeasuredItems })}</p>}
+              <div className="wrap"><table className="stack">
+                <thead><tr><th>{t('inv.item')}</th><th className="num">{t('inv.qty')}</th><th className="num">{t('sd.whSqmPerUnit')}</th><th className="num">{t('sd.whOccupied')}</th><th className="num">{t('sd.whValue')}</th><th className="num">{t('sd.whValuePerSqm')}</th></tr></thead>
+                <tbody>{occupancy.data.items.map((r) => (
+                  <tr key={r.itemId}>
+                    <td>{local(r.name, r.nameAr)} <span className="mut small ltr">{r.sku}</span></td>
+                    <td className="num ltr" data-label={t('inv.qty')}>{qty(r.qty)} {r.unit}</td>
+                    <td className="num ltr" data-label={t('sd.whSqmPerUnit')}>{r.measured ? trimSqm(r.sqmPerUnit) : <span className="badge warn">{t('sd.whNoSpace')}</span>}</td>
+                    <td className="num ltr" data-label={t('sd.whOccupied')}>{r.occupiedSqm ? fmt(r.occupiedSqm) : '–'}</td>
+                    <td className="num ltr" data-label={t('sd.whValue')}>{fmt(r.value)}</td>
+                    <td className="num ltr" data-label={t('sd.whValuePerSqm')}>{r.valuePerSqm ? fmt(r.valuePerSqm) : '–'}</td>
+                  </tr>
+                ))}</tbody>
+                <tfoot><tr><th>{t('sd.whTotalOccupied')}</th><th /><th /><th className="num ltr">{fmt(occupancy.data.totalOccupiedSqm)}</th><th /><th /></tr></tfoot>
+              </table></div>
+            </>
+          )}
+        </div>
+      )}
     </>
   );
 }

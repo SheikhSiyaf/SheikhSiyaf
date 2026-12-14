@@ -1292,3 +1292,11 @@ No new account (freight revenue 4130 and subcontracted freight 5350 came with 01
 | Unique index `contacts_one_walk_in` on (`company_id`) where `is_walk_in` | One walk-in customer per company; asking again returns the same one |
 
 No new table, no new account. The audit trigger and row-level security of `contacts` already cover the column.
+
+## 0159 Warehouse space (square metres)
+| Change | Why / what the database now refuses |
+|---|---|
+| `warehouses.area_sqm numeric(12,2)` and `usable_area_sqm numeric(12,2)`, both optional | A warehouse's total and usable floor area. Constraints refuse a negative area, and a usable area larger than the total or given without a total |
+| `items.sqm_per_unit numeric(12,4)`, optional | The floor space one unit of the item takes (for example per pallet). Constraint refuses a negative value |
+
+No new table and no new account. Occupied space, free space and the percentage full are worked out from `item_stock` when asked and are never stored, so they cannot disagree with the stock. Nothing here posts to the ledger.

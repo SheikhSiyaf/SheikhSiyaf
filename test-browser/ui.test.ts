@@ -3162,6 +3162,86 @@ describe('Inventory depth (warehouses, transfers, stock counts, price lists)', (
 });
 
 // Employee self-service (db/migrations/0113): the employee's private link page without any sign-in, claims and leave sent from it, and staff dealing with them.
+describe('Warehouse space (square metres)', () => {
+  const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+    const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+  }, [url, body] as const);
+  let item: string;
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+  });
+
+  it('the item form takes the floor space per unit, and the warehouse form takes its area; the screen then shows the space used', async () => {
+    await page.goto(`${BASE}/c/${company}/Inventory/items/new`, { waitUntil: 'networkidle' });
+    await page.locator('#it-sqm').waitFor({ timeout: 15000 });
+    const stamp = Date.now();
+    item = (await post(`/api/companies/${company}/items`, { sku: `SQ-${stamp}`, name: `Space item ${stamp}`, unit: 'pallet', salePrice: '90.00', sqmPerUnit: '1.2' })).json.id!;
+    expect(item).toBeTruthy();
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id;
+    expect(other, 'the company has account 2050').toBeTruthy();
+    const q = await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-03', otherAccountId: other, lines: [{ itemId: item, quantity: '10', unitCost: '40.00' }] });
+    expect(q.status, JSON.stringify(q.json)).toBe(200);
+
+    await page.goto(`${BASE}/c/${company}/Inventory/items/${item}`, { waitUntil: 'networkidle' });
+    await page.locator('#it-sqm').waitFor({ timeout: 15000 });
+    expect(await page.locator('#it-sqm').inputValue()).toBe('1.2');                    // saved and shown without trailing zeros
+    await page.locator('#it-sqm').fill('1.25');
+    await page.locator('form button[type="submit"]').first().click();
+    await page.waitForTimeout(1200);
+    expect((await db.query(`SELECT sqm_per_unit::text AS s FROM items WHERE id = $1`, [item])).rows[0].s).toBe('1.2500');
+
+    await page.goto(`${BASE}/c/${company}/Inventory/warehouses`, { waitUntil: 'networkidle' });
+    await page.locator('#wh-new').waitFor({ timeout: 15000 });
+    const defaultRow = page.locator('tbody tr', { hasText: 'Default' }).first();
+    await defaultRow.getByRole('button', { name: /^Edit$/ }).click();
+    await page.locator('#wh-area').fill('100');
+    await page.locator('#wh-usable').fill('80');
+    await page.locator('#wh-save').click();
+    await page.waitForTimeout(1500);
+    const wh = (await db.query(`SELECT area_sqm::text AS a, usable_area_sqm::text AS u FROM warehouses WHERE company_id = $1 AND is_default`, [company])).rows[0];
+    expect(wh).toEqual({ a: '100.00', u: '80.00' });
+    const text = await page.locator('table').first().innerText();
+    expect(text).toContain('Space used');
+    expect(text).toMatch(/%/);                                                           // a percentage is shown for a warehouse with an area
+    await page.locator('tbody tr', { hasText: 'Default' }).first().locator('.wh-space').click();
+    await page.locator('#wh-space-card table').waitFor({ timeout: 15000 });
+    const card = await page.locator('#wh-space-card').innerText();
+    expect(card).toContain(`Space item ${stamp}`);
+    expect(card).toContain('12.50');                                                     // 10 x 1.25
+    await page.screenshot({ path: 'test-browser/output/warehouse-space.png', fullPage: true });
+  });
+
+  it('a usable area larger than the total is refused with a clear message', async () => {
+    await page.goto(`${BASE}/c/${company}/Inventory/warehouses`, { waitUntil: 'networkidle' });
+    await page.locator('tbody tr', { hasText: 'Default' }).first().getByRole('button', { name: /^Edit$/ }).click();
+    await page.locator('#wh-usable').fill('150');
+    await page.locator('#wh-save').click();
+    await page.waitForTimeout(1200);
+    expect(await page.locator('body').innerText()).toContain('usable area cannot be larger');
+    expect((await db.query(`SELECT usable_area_sqm::text AS u FROM warehouses WHERE company_id = $1 AND is_default`, [company])).rows[0].u).toBe('80.00');
+  });
+
+  it('the page reads in Arabic and fits a phone without sideways scrolling', async () => {
+    const { page: p } = await newPage(390, true);
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Inventory/warehouses`, { waitUntil: 'networkidle' });
+    await p.locator('#wh-new').waitFor({ timeout: 15000 });
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.reload({ waitUntil: 'networkidle' });
+    await p.locator('#wh-new').waitFor({ timeout: 15000 });
+    expect(await p.locator('td[data-label="المساحة المشغولة"]').count()).toBeGreaterThan(0);          // the stacked phone table labels each cell in Arabic
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/warehouse-space-phone-ar.png', fullPage: true });
+    await p.context().close();
+  });
+});
+
 describe('Employee claim form and annual leave by private link', () => {
   let emp: string, url: string;
   const iso = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);

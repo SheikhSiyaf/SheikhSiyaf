@@ -30,6 +30,8 @@ export function registerStockDepthRoutes(app: FastifyInstance, { as }: Ctx) {
     inCompany(req, req.params.id, async (db, c) => ({ id: await D.saveWarehouse(db, c, req.body ?? {}) })));
   app.post<{ Params: P; Body: D.WarehouseInput }>('/api/warehouses/:id', async (req) =>
     as(req, async (db) => ({ id: await D.saveWarehouse(db, await companyOf(db, 'warehouses', req.params.id), req.body ?? {}, req.params.id) })));
+  app.get<{ Params: P; Querystring: { warehouseId?: string } }>('/api/companies/:id/warehouse-occupancy', async (req) =>
+    inCompany(req, req.params.id, (db, c) => D.warehouseOccupancy(db, c, req.query.warehouseId ? uuidParam(req.query.warehouseId) : undefined)));
   app.get<{ Params: P; Querystring: { warehouseId?: string } }>('/api/companies/:id/stock-by-warehouse', async (req) =>
     inCompany(req, req.params.id, (db, c) => D.stockByWarehouse(db, c, req.query.warehouseId ? uuidParam(req.query.warehouseId) : undefined)));
 

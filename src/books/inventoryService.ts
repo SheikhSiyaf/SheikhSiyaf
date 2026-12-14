@@ -21,7 +21,7 @@ async function accountByCode(db: Db, companyId: string, code: string): Promise<s
 
 // ------------------------------------------------------------------ items
 const ITEM_COLS = `i.id, i.company_id AS "companyId", i.sku, i.barcode, i.name, i.name_ar AS "nameAr", i.unit, i.sale_price::text AS "salePrice",
-  i.reorder_level::text AS "reorderLevel", i.qty_on_hand::text AS "qtyOnHand", i.value_on_hand::text AS "valueOnHand", i.status`;
+  i.reorder_level::text AS "reorderLevel", i.sqm_per_unit::text AS "sqmPerUnit", i.qty_on_hand::text AS "qtyOnHand", i.value_on_hand::text AS "valueOnHand", i.status`;
 const withAverage = <T extends { qtyOnHand: string; valueOnHand: string; reorderLevel: string | null }>(r: T) => {
   const q = toMilli(r.qtyOnHand);
   return { ...r, averageCost: fromMinor(averageCost(q, toMinor(r.valueOnHand))), low: r.reorderLevel !== null && q <= toMilli(r.reorderLevel) };
@@ -63,13 +63,19 @@ export async function getItem(db: Db, id: string) {
   return { ...withAverage(item), movements, warehouses };
 }
 
-export interface ItemInput { sku?: string; barcode?: string | null; name?: string; nameAr?: string; unit?: string; salePrice?: string | null; reorderLevel?: string | null; status?: 'active' | 'archived' }
+export interface ItemInput { sku?: string; barcode?: string | null; name?: string; nameAr?: string; unit?: string; salePrice?: string | null; reorderLevel?: string | null; sqmPerUnit?: string | null; status?: 'active' | 'archived' }
 
 export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: string): Promise<string> {
   const sku = String(i.sku ?? '').trim(), name = String(i.name ?? '').trim();
   if (!sku) bad('Enter the item code.', 'err.itemSku');
   if (!name) bad('Enter the item name.', 'err.itemName');
-  let price: string | null = null, reorder: string | null = null;
+  let price: string | null = null, reorder: string | null = null, sqm: string | null | undefined = id ? undefined : null;   // left out when editing keeps the saved space
+  if (i.sqmPerUnit !== undefined) {
+    const t = String(i.sqmPerUnit ?? '').replace(/,/g, '').trim();
+    if (t === '') sqm = null;
+    else if (!/^\d{1,8}(\.\d{1,4})?$/.test(t)) bad('Enter the space one unit takes in square metres, with at most 4 decimals.', 'err.itemSqm');
+    else sqm = t;
+  }
   try {
     if (i.salePrice !== undefined && i.salePrice !== null && String(i.salePrice).trim() !== '') price = fromMinor(toMinor(String(i.salePrice).replace(/,/g, '').trim()));
     if (i.reorderLevel !== undefined && i.reorderLevel !== null && String(i.reorderLevel).trim() !== '') reorder = milliToString(toMilli(String(i.reorderLevel).trim()));
@@ -80,14 +86,14 @@ export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: str
   const v = [sku, name, i.nameAr?.trim() || suggestArabicName(name) || null, i.unit?.trim() || 'pcs', price, reorder, i.status === 'archived' ? 'archived' : 'active'];
   if (id) {
     const { rowCount } = await db.query(
-      `UPDATE items SET sku=$2, name=$3, name_ar=$4, unit=$5, sale_price=$6, reorder_level=$7, status=$8${barcode === undefined ? '' : ', barcode=$9'} WHERE id = $1`,
-      barcode === undefined ? [id, ...v] : [id, ...v, barcode]);
+      `UPDATE items SET sku=$2, name=$3, name_ar=$4, unit=$5, sale_price=$6, reorder_level=$7, status=$8${barcode === undefined ? '' : ', barcode=$9'}${sqm === undefined ? '' : `, sqm_per_unit=$${barcode === undefined ? 9 : 10}`} WHERE id = $1`,
+      [id, ...v, ...(barcode === undefined ? [] : [barcode]), ...(sqm === undefined ? [] : [sqm])]);
     if (!rowCount) notFound();
     return id;
   }
   return (await db.query(
-    `INSERT INTO items (company_id, sku, name, name_ar, unit, sale_price, reorder_level, status, barcode, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, app_user_id()) RETURNING id`,
-    [companyId, ...v, barcode ?? ''])).rows[0].id;
+    `INSERT INTO items (company_id, sku, name, name_ar, unit, sale_price, reorder_level, status, barcode, sqm_per_unit, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, app_user_id()) RETURNING id`,
+    [companyId, ...v, barcode ?? '', sqm ?? null])).rows[0].id;
 }
 
 // ------------------------------------------------------------------ goods notes

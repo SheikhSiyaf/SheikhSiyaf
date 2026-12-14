@@ -24,8 +24,11 @@ export const DEFAULT_MODULES: Record<Industry, OptionalModule[]> = {
 
 export const isIndustry = (v: unknown): v is Industry => INDUSTRIES.includes(v as Industry);
 /** Keeps only known modules, in menu order. */
-export const cleanModules = (v: unknown): OptionalModule[] =>
-  OPTIONAL_MODULES.filter((m) => Array.isArray(v) && v.includes(m));
+export const cleanModules = (v: unknown): OptionalModule[] => {
+  const has = (m: string) => Array.isArray(v) && v.includes(m);
+  // Production works on stock, so choosing it brings Inventory with it (the database refuses Production without Inventory).
+  return OPTIONAL_MODULES.filter((m) => has(m) || (m === 'Inventory' && has('Production')));
+};
 
 /** Modules a client role sets access for (none, view or edit). Home is always shown. */
 export const ROLE_MODULES = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'Restaurant', 'Assets', 'Rentals', 'Rooms', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics', 'Production', 'Journal', 'Ledger', 'Ownership', 'OwnerReports', 'Reports'] as const;

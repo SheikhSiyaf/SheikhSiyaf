@@ -9,7 +9,7 @@ import { ErrorNote, errorText } from '../ui.tsx';
 import type { TrialInfo } from './TrialScreens.tsx';
 import { TransferGate } from './TransferPanel.tsx';
 
-export const OPTIONAL = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics'] as const;
+export const OPTIONAL = ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM', 'Manpower', 'Logistics', 'Production'] as const;
 
 interface Order {
   id: string; modules: string[]; cleanup: boolean; currency: string; lines: { key: string; quantity: number; amount: number }[];
@@ -35,7 +35,12 @@ export function BuyPanel({ trial }: { trial: TrialInfo }) {
   const o = order.data?.order ?? null;
   const picked = pick ?? (o ? o.modules : trial.intent?.modules ?? trial.modules ?? []);   // the website's selection comes first, then what the trial has on
   const wantsCleanup = cleanup ?? (o ? o.cleanup : trial.intent?.cleanup ?? false);
-  const toggle = (m: string) => { setError(undefined); setPick(picked.includes(m) ? picked.filter((x) => x !== m) : [...picked, m]); };
+  // Production works on stock: choosing it also chooses Inventory, and Inventory stays while Production is chosen
+  const toggle = (m: string) => {
+    setError(undefined);
+    if (picked.includes(m)) { if (m === 'Inventory' && picked.includes('Production')) return; setPick(picked.filter((x) => x !== m)); }
+    else setPick(m === 'Production' && !picked.includes('Inventory') ? [...picked, 'Inventory', m] : [...picked, m]);
+  };
   const once = price('implementation') + (wantsCleanup ? price('cleanup') : 0) + price('perModule') * picked.length;   // each extra module is paid once
   const yearly = price('annualCore');                                                                                 // the maintenance fee is what repeats each year
 

@@ -4931,3 +4931,115 @@ describe('PDF button on a phone', () => {
     expect((await seen(pc)).downloads.length).toBe(0);
   }, 120000);
 });
+
+describe('Production (formulas and production orders)', () => {
+  const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+    const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+  }, [url, body] as const);
+  const stamp = Date.now();
+  let flour: string, sugar: string, mix: string;
+  const stockOf = async (id: string) => (await db.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM items WHERE id = $1`, [id])).rows[0];
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Production') WHERE id = $1 AND NOT ('Production' = ANY (modules))`, [company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    flour = (await post(`/api/companies/${company}/items`, { sku: `PF-${stamp}`, name: `Prod flour ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    sugar = (await post(`/api/companies/${company}/items`, { sku: `PS-${stamp}`, name: `Prod sugar ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    mix = (await post(`/api/companies/${company}/items`, { sku: `PM-${stamp}`, name: `Prod cake mix ${stamp}`, unit: 'bag', salePrice: '30' })).json.id!;
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id;
+    expect(other, 'the company has account 2050').toBeTruthy();
+    for (const [item, qty, cost] of [[flour, '100', '2.00'], [sugar, '50', '4.00']] as const) {
+      const q = await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-03', otherAccountId: other, lines: [{ itemId: item, quantity: qty, unitCost: cost }] });
+      expect(q.status, JSON.stringify(q.json)).toBe(200);
+    }
+  });
+
+  it('a company with Production has its menu and the wastage account; one formula is written from its screen', async () => {
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND code = '5360'`, [company])).rows[0].n).toBe(1);
+    await page.goto(`${BASE}/c/${company}/Production/pr-formulas`, { waitUntil: 'networkidle' });
+    expect(await page.locator('nav.side').innerText()).toContain('Production');
+    await page.locator('#pr-new-formula').click();
+    await page.locator('#pr-formula-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-formula-form [name=name]').fill(`Cake mix formula ${stamp}`);
+    await page.locator('#pr-formula-form [name=itemId]').selectOption(mix);
+    await page.locator('#pr-formula-form [name=batchQty]').fill('10');
+    await page.locator('.pr-line-item').first().selectOption(flour);
+    await page.locator('.pr-line-qty').first().fill('6');
+    await page.locator('#pr-add-line').click();
+    await page.locator('.pr-line-item').nth(1).selectOption(sugar);
+    await page.locator('.pr-line-qty').nth(1).fill('4');
+    await page.locator('.pr-line-waste').nth(1).fill('5');
+    await page.locator('#pr-formula-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM boms WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    const lines = (await db.query(`SELECT l.quantity::text AS q, l.wastage_pct::text AS w FROM bom_lines l JOIN boms b ON b.id = l.bom_id WHERE b.company_id = $1 ORDER BY l.line_no`, [company])).rows;
+    expect(lines).toEqual([{ q: '6.000', w: '0.00' }, { q: '4.000', w: '5.00' }]);
+    await expect.poll(async () => page.locator('#pr-formulas').innerText().catch(() => ''), { timeout: 15000 }).toContain(`Cake mix formula ${stamp}`);
+  });
+
+  it('an order that asks for more than the warehouse holds shows what is short; a smaller one is completed with scrap, and the stock and the books follow', async () => {
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    // too big: 200 units need 120 kg of flour but 100 kg is held
+    await page.locator('#pr-new-order').click();
+    await page.locator('#pr-order-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-order-form [name=bomId]').selectOption({ index: 1 });
+    await page.locator('#pr-order-form [name=plannedQty]').fill('200');
+    await page.locator('#pr-order-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM production_orders WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await page.locator('#pr-orders tbody tr').first().getByRole('button', { name: /^Open$/ }).click();
+    await page.locator('#pr-short-note').waitFor({ timeout: 15000 });
+    expect(await page.locator('#pr-materials').innerText()).toContain('not enough');
+    await page.locator('#pr-cancel').click();
+    await expect.poll(async () => (await db.query(`SELECT status FROM production_orders WHERE company_id = $1`, [company])).rows[0].status, { timeout: 15000 }).toBe('cancelled');
+
+    // a good one: 20 units, 18 good and 2 scrapped
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-new-order').click();
+    await page.locator('#pr-order-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-order-form [name=bomId]').selectOption({ index: 1 });
+    await page.locator('#pr-order-form [name=plannedQty]').fill('20');
+    await page.locator('#pr-order-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM production_orders WHERE company_id = $1 AND status = 'draft'`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await page.locator('#pr-orders tbody tr', { hasText: 'Draft' }).first().getByRole('button', { name: /^Open$/ }).click();
+    await page.locator('#pr-materials').waitFor({ timeout: 15000 });
+    expect(await page.locator('#pr-materials').innerText()).toContain('12.000');            // 6 kg per 10 units x 20 units
+    await screenshotTo(page, 'production-order');
+    const books0 = (await db.query(`SELECT coalesce(sum(l.debit - l.credit),0)::text AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = '1300'`, [company])).rows[0].v;
+    await page.locator('#pr-complete').click();
+    await page.locator('#pr-complete-box').waitFor({ timeout: 15000 });
+    await page.locator('#pr-good').fill('18');
+    await page.locator('#pr-scrap').fill('2');
+    await page.locator('#pr-complete-go').click();
+    await page.locator('#pr-result').waitFor({ timeout: 20000 });
+    const result = await page.locator('#pr-result').innerText();
+    expect(result).toContain('57.60');                                                        // materials: 12 kg flour (24.00) + 8.4 kg sugar (33.60)
+    expect(result).toContain('51.84');
+    expect(result).toContain('5.76');
+    expect(await stockOf(mix)).toEqual({ q: '18.000', v: '51.84' });
+    expect(await stockOf(flour)).toEqual({ q: '88.000', v: '176.00' });
+    const books1 = (await db.query(`SELECT coalesce(sum(l.debit - l.credit),0)::text AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = '1300'`, [company])).rows[0].v;
+    expect(Number(books1) - Number(books0)).toBeCloseTo(-5.76, 2);
+    const e = (await db.query(`SELECT e.source_type FROM journal_entries e JOIN production_orders o ON o.journal_entry_id = e.id WHERE o.company_id = $1`, [company])).rows[0];
+    expect(e).toEqual({ source_type: 'production' });
+    await screenshotTo(page, 'production-completed');
+  });
+
+  it('the page reads in Arabic and fits a phone without sideways scrolling', async () => {
+    const { page: p } = await newPage(390, true);
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await p.locator('#pr-new-order').waitFor({ timeout: 15000 });
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.reload({ waitUntil: 'networkidle' });
+    await p.locator('#pr-new-order').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pr-new-order').innerText()).toBe('أمر إنتاج جديد');
+    expect(await p.locator('td[data-label="الحالة"]').count()).toBeGreaterThan(0);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/production-phone-ar.png', fullPage: true });
+  });
+});

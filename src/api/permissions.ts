@@ -253,6 +253,10 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/logistics-jobs/${UUID}/bills(/.*)?$`), async (db, m) => { const n = await companyOf(db, 'logistics_jobs', m[1]!, ['Logistics']); return n && { ...n, also: ['Purchases'] }; }],
   ['*', new RegExp(`^/api/companies/${UUID}/logistics(/.*)?$`), c(['Logistics'])],
   ['*', new RegExp(`^/api/logistics-jobs/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'logistics_jobs', m[1]!, ['Logistics'])],
+  // production (needs Inventory to be switched on for the company, but a role asks only for Production: stock is read by the service, not by the menu)
+  ['*', new RegExp(`^/api/companies/${UUID}/production(/.*)?$`), c(['Production'])],
+  ['*', new RegExp(`^/api/boms/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'boms', m[1]!, ['Production'])],
+  ['*', new RegExp(`^/api/production-orders/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'production_orders', m[1]!, ['Production'])],
   ['*', new RegExp(`^/api/manpower-charge-types/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'manpower_charge_types', m[1]!, ['Manpower'])],
   // rentals (billing makes a sales invoice, so it needs Sales too)
   ['POST', new RegExp(`^/api/rental-contracts/${UUID}/bill$`), async (db, m) => { const n = await companyOf(db, 'rental_contracts', m[1]!, ['Rentals']); return n && { ...n, also: ['Sales'] }; }],

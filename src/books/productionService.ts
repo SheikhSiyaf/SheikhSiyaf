@@ -52,6 +52,15 @@ async function itemIn(db: Db, companyId: string, itemId: string): Promise<void> 
   if (!isId(itemId) || !(await db.query(`SELECT 1 FROM items WHERE id = $1 AND company_id = $2`, [itemId, companyId])).rows[0]) notFound();
 }
 
+// ------------------------------------------------------------------ lists for the forms
+export async function pickLists(db: Db, companyId: string) {
+  await requireModule(db, companyId);
+  const items = (await db.query(`SELECT id, sku, name, name_ar AS "nameAr", unit FROM items WHERE company_id = $1 AND status = 'active' ORDER BY name`, [companyId])).rows;
+  const warehouses = (await db.query(`SELECT id, name, name_ar AS "nameAr", is_default AS "isDefault" FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, name`, [companyId])).rows;
+  const costCentres = (await db.query(`SELECT id, code, name FROM cost_centres WHERE company_id = $1 AND status = 'active' ORDER BY code`, [companyId])).rows;
+  return { items, warehouses, costCentres };
+}
+
 // ------------------------------------------------------------------ formulas
 export interface BomLineInput { itemId?: string; quantity?: string | number; wastagePct?: string | number | null }
 export interface BomInput { name?: string; itemId?: string; batchQty?: string | number; notes?: string | null; status?: string; lines?: BomLineInput[] }
@@ -266,3 +275,7 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   }
   return { materialValue: m, finishedValue: finished, lossValue: loss, unitCost: unitCost(finished, good), journalEntryId: entryId };
 }
+
+/** The company a formula or an order belongs to (the person must be able to see it and the company must have the module). */
+export const companyOfBom = (db: Db, id: string): Promise<string> => companyOfRow(db, 'boms', id);
+export const companyOfOrder = (db: Db, id: string): Promise<string> => companyOfRow(db, 'production_orders', id);

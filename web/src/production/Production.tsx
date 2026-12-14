@@ -7,7 +7,7 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { fmt } from '../money.ts';
 
-interface Pick { items: { id: string; sku: string; name: string; nameAr: string | null; unit: string | null }[]; warehouses: { id: string; name: string; isDefault: boolean }[]; costCentres: { id: string; code: string; name: string }[] }
+interface Pick { items: { id: string; sku: string; name: string; nameAr: string | null; unit: string | null }[]; warehouses: { id: string; name: string; isDefault: boolean }[]; costCentres: { id: string; name: string }[] }
 interface BomRow { id: string; name: string; itemId: string; itemName: string; unit: string | null; batchQty: string; status: string; lineCount: number }
 interface BomLine { itemId: string; quantity: string; wastagePct: string; itemName?: string; unit?: string | null }
 interface Bom { id: string; name: string; itemId: string; batchQty: string; notes: string | null; status: string; lines: BomLine[] }
@@ -43,7 +43,7 @@ function Orders({ books }: { books: CompanyBooks }) {
   const list = useApi<OrderRow[]>(`${base}/orders?q=${encodeURIComponent(q)}`);
   const pick = useApi<Pick>(`${base}/pick`);
   const boms = useApi<BomRow[]>(`${base}/boms`);
-  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  for (const x of [list, pick, boms]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
   if (!list.data || !pick.data || !boms.data) return <Loading />;
   return (
     <>
@@ -105,18 +105,18 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
           <label className="f">{t('pr.materialsFrom')}<select name="warehouseId" defaultValue={o?.warehouseId ?? defaultWh}>{pick.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
           <label className="f">{t('pr.goodsTo')}<select name="outputWarehouseId" defaultValue={o?.outputWarehouseId ?? defaultWh}>{pick.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
           <label className="f">{t('pr.costCentre')}<select name="costCentreId" defaultValue={o?.costCentreId ?? ''}><option value="">—</option>
-            {pick.costCentres.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</select></label>
+            {pick.costCentres.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className="f">{t('pr.notes')}<input name="notes" defaultValue={o?.notes ?? ''} /></label>
         </div>
       </fieldset>
       {o && (
         <div className="wrap"><table className="stack" id="pr-materials"><thead><tr><th>{t('pr.material')}</th><th>{t('pr.needed')}</th>
-          <th>{completing ? t('pr.used') : t('pr.available')}</th>{o.status === 'completed' && <th>{t('pr.cost')}</th>}</tr></thead>
+          <th>{completing || o.status !== 'draft' ? t('pr.used') : t('pr.available')}</th>{o.status === 'completed' && <th>{t('pr.cost')}</th>}</tr></thead>
           <tbody>{o.lines.map((l) => (
             <tr key={l.id} className={o.status === 'draft' && l.short ? 'bad' : undefined} data-short={o.status === 'draft' && l.short ? 'yes' : undefined}>
               <td data-label={t('pr.material')}>{l.itemName}</td>
               <td data-label={t('pr.needed')} dir="ltr">{l.plannedQty} {l.unit ?? ''}</td>
-              <td data-label={completing ? t('pr.used') : t('pr.available')} dir="ltr">{completing
+              <td data-label={completing || o.status !== 'draft' ? t('pr.used') : t('pr.available')} dir="ltr">{completing
                 ? <input aria-label={l.itemName} className="pr-actual" inputMode="decimal" dir="ltr" value={actual[l.id] ?? l.actualQty} onChange={(e) => setActual({ ...actual, [l.id]: e.target.value })} />
                 : o.status === 'draft' ? <>{l.available} {l.short && <b>· {t('pr.short')}</b>}</> : `${l.actualQty} ${l.unit ?? ''}`}</td>
               {o.status === 'completed' && <td data-label={t('pr.cost')} dir="ltr">{dash(l.value) === '—' ? '—' : fmt(l.value)}</td>}
@@ -153,7 +153,7 @@ function Formulas({ books }: { books: CompanyBooks }) {
   const list = useApi<BomRow[]>(`${base}/boms`);
   const pick = useApi<Pick>(`${base}/pick`);
   const [open, setOpen] = useState<string | null>(null);
-  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  for (const x of [list, pick]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
   if (!list.data || !pick.data) return <Loading />;
   return (
     <>

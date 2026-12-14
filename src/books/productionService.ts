@@ -57,7 +57,7 @@ export async function pickLists(db: Db, companyId: string) {
   await requireModule(db, companyId);
   const items = (await db.query(`SELECT id, sku, name, name_ar AS "nameAr", unit FROM items WHERE company_id = $1 AND status = 'active' ORDER BY name`, [companyId])).rows;
   const warehouses = (await db.query(`SELECT id, name, name_ar AS "nameAr", is_default AS "isDefault" FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, name`, [companyId])).rows;
-  const costCentres = (await db.query(`SELECT id, code, name FROM cost_centres WHERE company_id = $1 AND status = 'active' ORDER BY code`, [companyId])).rows;
+  const costCentres = (await db.query(`SELECT id, name, name_ar AS "nameAr", kind FROM cost_centres WHERE company_id = $1 ORDER BY name`, [companyId])).rows;
   return { items, warehouses, costCentres };
 }
 

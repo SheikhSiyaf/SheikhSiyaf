@@ -242,3 +242,14 @@ describe('separation between companies', () => {
     await expect(as(f.partner, (db) => P.saveBom(db, f.b.id, { name: 'N', itemId: otherItem, batchQty: '1', lines: [{ itemId: otherItem, quantity: '1' }] }))).rejects.toBeTruthy();
   });
 });
+
+describe('the lists for the forms', () => {
+  it('offer the active items, the active warehouses and the cost centres of this company only', async () => {
+    const p = await as(f.staff, (db) => P.pickLists(db, f.a.id));
+    expect(p.items.map((i: { id: string }) => i.id)).toEqual(expect.arrayContaining([flour, sugar, mix]));
+    expect(p.items.some((i: { id: string }) => i.id === otherItem)).toBe(false);
+    expect(p.warehouses.map((w: { id: string }) => w.id)).toEqual(expect.arrayContaining([main, store]));
+    expect(Array.isArray(p.costCentres)).toBe(true);
+    await expect(as(f.partner, (db) => P.pickLists(db, f.b.id))).rejects.toMatchObject({ key: 'err.prodOff' });
+  });
+});

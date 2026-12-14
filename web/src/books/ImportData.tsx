@@ -64,6 +64,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [date, setDate] = useState(`${new Date().getFullYear()}-01-01`);
   const [toEquity, setToEquity] = useState(false);
   const [dateOrder, setDateOrder] = useState<DateOrder>('dmy');
+  const [ccChoice, setCcChoice] = useState('');
   const [p, setP] = useState<Preview>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -72,10 +73,16 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
   const [health, setHealth] = useState<Health>();
   const info = useApi<{ extractEnabled: boolean }>(books.company.id ? '/api/setup' : null);
   const canRead = Boolean(info.data?.extractEnabled);
+  // Everything an import posts to income or expense goes to a cost centre: Head office unless another is chosen here (only asked when there is a choice).
+  const ccList = useApi<{ id: string; name: string; nameAr: string | null; status?: string }[]>(books.company.id ? `/api/companies/${books.company.id}/cost-centres` : null);
+  const ccActive = (ccList.data ?? []).filter((c) => !c.status || c.status === 'active');
+  const ccDefault = (ccActive.find((c) => c.name.toLowerCase() === 'head office') ?? ccActive[0])?.id ?? '';
+  const askCc = ccActive.length > 1 && !!kind && ['history-invoices', 'history-bills', 'history-expenses', 'history-journals', 'opening', 'assets'].includes(kind);
+  const ccId = askCc ? (ccActive.some((c) => c.id === ccChoice) ? ccChoice : ccDefault) : '';
   const [consent, setConsent] = useState(false);
   const mapped = useMemo(() => (file && kind ? mapRows(kind, file.rows) : null), [file, kind]);
   const h = mapped && mapped.header >= 0 ? mapped.header : 0;
-  const body = (rows: string[][], o: { date?: string; eq?: boolean; order?: DateOrder } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity, dateOrder: o.order ?? dateOrder, fileName: file?.name });
+  const body = (rows: string[][], o: { date?: string; eq?: boolean; order?: DateOrder } = {}) => ({ rows, date: o.date ?? date, balanceToEquity: o.eq ?? toEquity, dateOrder: o.order ?? dateOrder, fileName: file?.name, ...(ccId ? { costCentreId: ccId } : {}) });
   const check = async (rows: string[][], k = kind!, o: { date?: string; eq?: boolean; order?: DateOrder } = {}): Promise<Preview | undefined> => {
     setBusy(true); setErr(undefined); setDone(undefined);
     try { const r = await api<Preview>(`/api/companies/${books.company.id}/import/${k}/preview`, { body: body(rows, o) }); setP(r); return r; }
@@ -272,6 +279,12 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
             {kind !== 'opening' && <span className="badge">{t('imp.c.exists', { n: p.counts.exists })}</span>}
             <span className={`badge ${p.counts.error ? 'bad' : ''}`}>{t('imp.c.error', { n: p.counts.error })}</span>
           </div>
+          {askCc && <div className="notice" id="imp-cc">
+            <label>{t('imp.costCentre')} <select id="imp-cc-select" value={ccId} disabled={busy} onChange={(e) => setCcChoice(e.target.value)}>
+              {ccActive.map((c) => <option key={c.id} value={c.id}>{lang === 'ar' && c.nameAr ? c.nameAr : c.name}</option>)}
+            </select></label>
+            <div className="small mut">{t('imp.costCentreHint')}</div>
+          </div>}
           {p.dates && <div className="notice" id="imp-dates">{t('imp.w.datesRead', { order: t(p.dates.order === 'dmy' ? 'imp.w.dayFirst' : 'imp.w.monthFirst') })}
             {p.dates.ambiguous && <> <label className="small">{t('imp.w.dateSwitch')} <select id="imp-date-order" value={dateOrder} disabled={busy} onChange={(e) => { const o = e.target.value as DateOrder; setDateOrder(o); if (file) void check(file.rows, kind, { order: o }); }}>
               <option value="dmy">{t('imp.w.dayFirst')}</option><option value="mdy">{t('imp.w.monthFirst')}</option></select></label></>}

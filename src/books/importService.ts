@@ -22,8 +22,32 @@ let runBudgetMs = RUN_BUDGET_MS;
 export const setRunBudget = (ms: number) => { runBudgetMs = ms; };
 const overBudget = (since: number) => Date.now() - since > runBudgetMs;
 const tooSlow = (): never => bad('This took too long, so nothing from this part was saved. Import the file again: rows already added are skipped, and a big file goes in smaller parts.', 'err.importTooSlow');
-export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string }
+export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string; costCentreId?: unknown }
 export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
+
+// ------------------------------------------------------------------ cost centres
+/** A company's cost centres by name (English and Arabic, lower case) and by id, and the Head office to fall back on. */
+interface Ccs { byName: Map<string, string>; ids: Set<string>; head: string | null }
+async function costCentres(db: Db, companyId: string): Promise<Ccs> {
+  const rows = (await db.query(
+    `SELECT id, lower(name) AS n, lower(name_ar) AS na FROM cost_centres WHERE company_id = $1
+     ORDER BY (lower(name) = 'head office') DESC, (kind = 'branch' AND parent_id IS NULL) DESC, name, id`, [companyId])).rows;
+  const byName = new Map<string, string>();
+  for (const r of rows) { if (!byName.has(r.n)) byName.set(r.n, r.id); if (r.na && !byName.has(r.na)) byName.set(r.na, r.id); }
+  return { byName, ids: new Set(rows.map((r) => r.id as string)), head: rows[0]?.id ?? null };
+}
+/** The cost centre chosen for the whole run, if any: it must be this company's own. */
+function runCostCentre(ccs: Ccs, o: Options): string | null {
+  const id = typeof o.costCentreId === 'string' ? o.costCentreId.trim() : '';
+  if (!id) return null;
+  if (!ccs.ids.has(id)) bad('Choose one of this company\'s cost centres.', 'err.importCostCentre');
+  return id;
+}
+/** One row's cost centre: the one it names, else the one chosen for the run, else Head office. */
+function rowCostCentre(ccs: Ccs, runCc: string | null, name: string | undefined): string | null {
+  const n = (name ?? '').trim().toLowerCase();
+  return (n ? ccs.byName.get(n) : undefined) ?? runCc ?? ccs.head;
+}
 
 export function kindOf(v: unknown): ImportKind {
   return IMPORT_KINDS.find((k) => k === v) ?? bad('Choose what to import.', 'err.format');
@@ -43,6 +67,8 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     `SELECT code, id, name, cost_centre_required AS ccr FROM accounts WHERE company_id = $1`, [companyId])).rows.map((r) => [r.code as string, r])) : new Map();
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
   const hist = isHistory(kind) ? await historyContext(db, companyId, kind) : null;
+  const ccs = await costCentres(db, companyId);
+  const runCc = runCostCentre(ccs, o);
   const groups = new Map<string, { dr: bigint; cr: bigint; n: number }>();
   if (kind === 'history-journals') for (const r of m.records) {
     const g = groups.get((r.values.number ?? '').trim().toLowerCase()) ?? { dr: 0n, cr: 0n, n: 0 };
@@ -54,10 +80,12 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     const key = keyOf(kind, r.values);
     if (key && seen.has(key)) problems.push('imp.p.repeated');
     if (key) seen.add(key);
+    if (r.values.costCentre?.trim() && !ccs.byName.has(r.values.costCentre.trim().toLowerCase())) problems.push('imp.p.costCentreUnknown');
     if (kind === 'opening' && r.values.code) {
       const a = accounts.get(r.values.code);
       if (!a) problems.push('imp.p.noAccount');
-      else if (a.ccr) problems.push('imp.p.costCentre');
+      // An account that needs a cost centre takes the row's, the run's, or Head office: only a company with no cost centre at all cannot.
+      else if (a.ccr && !rowCostCentre(ccs, runCc, r.values.costCentre)) problems.push('imp.p.costCentre');
     }
     if (kind === 'assets' && r.values.accountCode && /^[1-9]\d{3}$/.test(r.values.accountCode)) {
       const t = assetAccounts.get(r.values.accountCode);
@@ -148,7 +176,7 @@ async function contactsByName(db: Db, companyId: string, kind: 'open-invoices' |
 // ------------------------------------------------------------------ past documents and payments (0120)
 interface HistoryContext {
   open: boolean; goLiveDate: string | null;
-  accounts: Map<string, { id: string; type: string }>;
+  accounts: Map<string, { id: string; type: string; ccr: boolean }>;
   customers: Map<string, string>; suppliers: Map<string, string>;
   /** Issued invoices and bills by lower-case number: who they belong to and what is still due. */
   docs: Map<string, { id: string; type: string; contactId: string; due: bigint }>;
@@ -157,7 +185,7 @@ interface HistoryContext {
 }
 async function historyContext(db: Db, companyId: string, kind: ImportKind): Promise<HistoryContext> {
   const g = (await db.query(`SELECT status, go_live_date::text AS d FROM go_live WHERE company_id = $1`, [companyId])).rows[0];
-  const accounts = new Map((await db.query('SELECT code, id, type FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.code as string, { id: r.id as string, type: r.type as string }]));
+  const accounts = new Map((await db.query('SELECT code, id, type, cost_centre_required AS ccr FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.code as string, { id: r.id as string, type: r.type as string, ccr: !!r.ccr }]));
   const people = async (col: string) => new Map((await db.query(`SELECT id, lower(name) AS n FROM contacts WHERE company_id = $1 AND status = 'active' AND ${col}`, [companyId])).rows.map((r) => [r.n as string, r.id as string]));
   const docs = new Map<string, { id: string; type: string; contactId: string; due: bigint }>();
   if (kind === 'history-payments') {
@@ -206,6 +234,15 @@ function historyProblems(h: HistoryContext, kind: ImportKind, v: Record<string, 
       const o = h.docs.get(`${sales ? 'invoice' : 'bill'}:${(v.originalNumber ?? '').trim().toLowerCase()}`);
       if ((v.originalNumber ?? '').trim() && (!o || (contactId && o.contactId !== contactId))) out.push('imp.p.noOriginal');
     } else if (num) h.docs.set(`${sales ? 'invoice' : 'bill'}:${num}`, { id: '', type: sales ? 'invoice' : 'bill', contactId: contactId ?? '', due: 0n });
+    // Already paid in the old books: a date and the bank or cash account it went through, together, and never on a credit note.
+    const paidDate = (v.paidDate ?? '').trim(), paidFrom = (v.paidFromCode ?? '').trim();
+    if (paidDate || paidFrom) {
+      if (t === 'credit_note' || t === 'supplier_credit') out.push('imp.p.paidCredit');
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(paidDate) || paidDate < (v.issueDate ?? '').trim()) out.push('imp.p.paidDate');
+      else if (h.goLiveDate && paidDate >= h.goLiveDate) out.push('imp.p.afterGoLive');
+      if (paidDate && !paidFrom) out.push('imp.p.paidAccount');
+      else if (paidFrom) acct(paidFrom, (x) => x === 'asset');
+    }
   }
   if (kind === 'history-payments') {
     const received = paymentDirection(v.type ?? '') === 'received';
@@ -247,16 +284,23 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
   await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`import:${companyId}:${kind}`]);
   const p = await preview(db, companyId, kind, rows, o);
   if (p.missing.length) bad('Some required columns are missing.', 'err.importColumns', p.missing);
+  const ccs = await costCentres(db, companyId);
+  const runCc = runCostCentre(ccs, o);
   if (kind === 'opening') {
     if (p.counts.error) bad('Fix the rows with problems first; opening balances are imported all together.', 'err.importRows');
     if (p.opening!.problems.length) bad('The opening balances cannot be posted yet.', 'err.importOpening', p.opening!.problems);
-    const acct = new Map((await db.query('SELECT code, id FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.code as string, r.id as string]));
-    const lines = p.rows.map((r) => ({ accountId: acct.get(r.values.code!)!, debit: fromMinor(amount(r.values.debit ?? '') ?? 0n), credit: fromMinor(amount(r.values.credit ?? '') ?? 0n) }))
+    const acct = new Map((await db.query('SELECT code, id, cost_centre_required AS ccr FROM accounts WHERE company_id = $1', [companyId])).rows.map((r) => [r.code as string, { id: r.id as string, ccr: !!r.ccr }]));
+    // An account that needs a cost centre carries the row's, the run's, or Head office; the others stay untagged.
+    const lines: { accountId: string; debit?: string; credit?: string; costCentreId?: string }[] = p.rows
+      .map((r) => ({ a: acct.get(r.values.code!)!, debit: fromMinor(amount(r.values.debit ?? '') ?? 0n), credit: fromMinor(amount(r.values.credit ?? '') ?? 0n), cc: r.values.costCentre }))
       .filter((l) => l.debit !== '0.00' || l.credit !== '0.00')
-      .map((l) => (l.debit !== '0.00' ? { accountId: l.accountId, debit: l.debit } : { accountId: l.accountId, credit: l.credit }));
+      .map((l) => {
+        const costCentreId = l.a.ccr ? rowCostCentre(ccs, runCc, l.cc) ?? undefined : undefined;
+        return l.debit !== '0.00' ? { accountId: l.a.id, debit: l.debit, costCentreId } : { accountId: l.a.id, credit: l.credit, costCentreId };
+      });
     const diff = amount(p.opening!.difference)!;
     if (diff !== 0n) {
-      const eq = acct.get(SYSTEM_ACCOUNTS.openingEquity) ?? bad('This client has no owner\'s equity account (3000) for the difference.', 'err.chart');
+      const eq = acct.get(SYSTEM_ACCOUNTS.openingEquity)?.id ?? bad('This client has no owner\'s equity account (3000) for the difference.', 'err.chart');
       lines.push(diff > 0n ? { accountId: eq, credit: fromMinor(diff) } : { accountId: eq, debit: fromMinor(-diff) });
     }
     const entryId = await postEntry(db, { companyId, entryDate: p.opening!.date!, memo: 'Opening balances (imported)', lines });
@@ -281,8 +325,12 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
       const date = rs[0]!.values.date!.trim();
       if (rs.some((x) => x.values.date!.trim() !== date)) bad(`Journal ${number} has more than one date.`, 'err.historyJournalDate');
       await postEntry(db, { companyId, entryDate: date, memo: `${number} · ${rs.find((x) => x.values.description)?.values.description ?? 'Imported from previous system'}`, sourceType: 'manual',
-        lines: rs.map((x) => ({ accountId: h.accounts.get(x.values.code!)!.id, debit: fromMinor(amount(x.values.debit ?? '') ?? 0n), credit: fromMinor(amount(x.values.credit ?? '') ?? 0n) }))
-          .map((l) => (l.debit !== '0.00' ? { accountId: l.accountId, debit: l.debit } : { accountId: l.accountId, credit: l.credit })) });
+        // Income and expense lines (and any account that needs one) carry a cost centre: the row's, the run's, or Head office.
+        lines: rs.map((x) => {
+          const a = h.accounts.get(x.values.code!)!;
+          const costCentreId = a.ccr || a.type === 'income' || a.type === 'expense' ? rowCostCentre(ccs, runCc, x.values.costCentre) ?? undefined : undefined;
+          return { accountId: a.id, costCentreId, debit: fromMinor(amount(x.values.debit ?? '') ?? 0n), credit: fromMinor(amount(x.values.credit ?? '') ?? 0n) };
+        }).map((l) => (l.debit !== '0.00' ? { accountId: l.accountId, costCentreId: l.costCentreId, debit: l.debit } : { accountId: l.accountId, costCentreId: l.costCentreId, credit: l.credit })) });
     }
     return { imported: byNumber.size, skipped: p.counts.exists, entryId: null };
   }
@@ -323,9 +371,16 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
       const t = historyType(kind, v.docType ?? '')!;
       const a = hist!.accounts;
       const contactId = kind === 'history-expenses' ? undefined : (kind === 'history-invoices' ? hist!.customers : hist!.suppliers).get(v.contact!.trim().toLowerCase())!;
-      await addHistoryDocument(db, companyId, { type: t, contactId, payee: v.payee, number: v.number!.trim(), issueDate: v.issueDate!.trim(),
+      const docId = await addHistoryDocument(db, companyId, { type: t, contactId, payee: v.payee, number: v.number!.trim(), issueDate: v.issueDate!.trim(),
         dueDate: v.dueDate?.trim() || undefined, net: fromMinor(amount(v.net!)!), vat: fromMinor(amount(v.vat ?? '') ?? 0n), accountId: a.get(v.accountCode!)!.id,
-        paidFromAccountId: kind === 'history-expenses' ? a.get(v.paidFromCode!)!.id : undefined, originalNumber: v.originalNumber?.trim() });
+        paidFromAccountId: kind === 'history-expenses' ? a.get(v.paidFromCode!)!.id : undefined, originalNumber: v.originalNumber?.trim(),
+        costCentreId: rowCostCentre(ccs, runCc, v.costCentre) });
+      // Already settled in the old books: record the payment now, in full, on the date and through the account the row names.
+      if (kind !== 'history-expenses' && v.paidDate?.trim() && (t === 'invoice' || t === 'bill')) {
+        const gross = fromMinor(amount(v.net!)! + (amount(v.vat ?? '') ?? 0n));
+        await recordPayment(db, companyId, { direction: t === 'invoice' ? 'received' : 'made', contactId: contactId!, date: v.paidDate.trim(), amount: gross,
+          accountId: a.get(v.paidFromCode!)!.id, method: 'bank_transfer', reference: `Imported · paid · ${v.number!.trim()}`, allocations: [{ documentId: docId, amount: gross }] });
+      }
     } else if (kind === 'history-payments') {
       const received = paymentDirection(v.type!) === 'received';
       const contactId = (received ? hist!.customers : hist!.suppliers).get(v.contact!.trim().toLowerCase())!;
@@ -341,6 +396,7 @@ async function runRows(db: Db, companyId: string, kind: ImportKind, rows: unknow
       // The old purchase date and ONE accumulated figure: depreciation after go-live carries on from where it stands (depreciation_due in 0012).
       const acct = (await db.query('SELECT id FROM accounts WHERE company_id = $1 AND code = $2', [companyId, v.accountCode])).rows[0] ?? bad('That account is not in the chart.', 'err.chart');
       await saveAsset(db, companyId, { name: v.name, nameAr: v.nameAr, assetAccountId: acct.id, purchaseDate: v.purchaseDate!.trim(), cost: fromMinor(amount(v.cost!)!),
+        costCentreId: rowCostCentre(ccs, runCc, v.costCentre),
         residualValue: fromMinor(amount(v.residualValue ?? '') ?? 0n), usefulLifeMonths: Number(v.usefulLifeMonths), openingDepreciation: fromMinor(amount(v.accumulated!)!),
         serialNo: v.serialNo, location: v.location, reference: 'Imported at migration' });
     } else if (kind === 'items') {

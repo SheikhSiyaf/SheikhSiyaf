@@ -841,6 +841,8 @@ export async function addContactOpeningBalance(db: Db, companyId: string, contac
 
 // ------------------------------------------------------------------ past documents from the old books (0120)
 export interface HistoryDocInput {
+  /** The cost centre the income or expense line is tagged with (an import's choice, or Head office). */
+  costCentreId?: string | null;
   type: 'invoice' | 'credit_note' | 'bill' | 'supplier_credit' | 'expense';
   /** The customer or supplier; an expense may have only a payee. */
   contactId?: string;
@@ -908,10 +910,10 @@ export async function addHistoryDocument(db: Db, companyId: string, o: HistoryDo
   const id = rows[0].id as string;
   const description = `Imported from previous system · ${number}`;
   await db.query(
-    `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, vat_code, vat_rate, net_amount, vat_amount)
-     VALUES ($1, 1, $2, '1', $3, $4, $5, $6, $3, $7)`,
-    [id, description, fromMinor(net), o.accountId, code, vat > 0n ? company.vatRate : '0', fromMinor(vat)]);
-  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, vatCode: code, vatRate: vat > 0n ? company.vatRate : '0', net, vat, gross: net, lineDiscount: 0n, docDiscount: 0n };
+    `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate, net_amount, vat_amount)
+     VALUES ($1, 1, $2, '1', $3, $4, $8, $5, $6, $3, $7)`,
+    [id, description, fromMinor(net), o.accountId, code, vat > 0n ? company.vatRate : '0', fromMinor(vat), o.costCentreId || null]);
+  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, costCentreId: o.costCentreId || undefined, vatCode: code, vatRate: vat > 0n ? company.vatRate : '0', net, vat, gross: net, lineDiscount: 0n, docDiscount: 0n };
   const who = o.contactId ? (await getContact(db, o.contactId)).name : String(o.payee ?? '').trim();
   const entryId = await postEntry(db, {
     companyId, entryDate: o.issueDate, memo: `${number} · ${who}`, sourceType: type, sourceId: id,

@@ -3867,6 +3867,43 @@ describe('Client self-service data import', () => {
     expect(seen.slice(0, 3)).toEqual([301, 151, 151]);          // 300 refused as too slow, then halves of 150
     expect(await count(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND is_supplier AND name LIKE $2`, [company, `${tag3}%`])).toBe(400);
   });
+  it('past invoices: the cost centre is asked for when there is a choice, a row can name its own, and a Paid on date brings the payment with it', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const stamp = Date.now();
+    const jed = `Jeddah ${stamp}`;
+    const jedId = (await db.query(`INSERT INTO cost_centres (company_id, kind, name) VALUES ($1, 'branch', $2) RETURNING id`, [company, jed])).rows[0].id as string;
+    const headId = (await db.query(`SELECT id FROM cost_centres WHERE company_id = $1 AND lower(name) = 'head office'`, [company])).rows[0].id as string;
+    const cu = `CC Customer ${stamp}`;
+    await db.query(`INSERT INTO contacts (company_id, name, is_customer) VALUES ($1, $2, true)`, [company, cu]);
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/history-invoices`, { waitUntil: 'networkidle' });
+    const a = `CCA-${stamp}`, b = `CCB-${stamp}`, c = `CCC-${stamp}`;
+    await upload('past.csv', `Customer *,Invoice number *,Issue date *,Amount before VAT *,VAT,Revenue account code *,Cost centre,Paid on (leave empty if unpaid),Paid into (bank or cash account code)\n`
+      + `${cu},${a},2025-06-01,1000.00,150.00,4000,,2025-06-20,1000\n`        // follows the choice made on screen, and arrives paid
+      + `${cu},${b},2025-06-02,500.00,75.00,4000,Head office,,\n`               // names its own cost centre, still unpaid
+      + `${cu},${c},2025-06-03,100.00,15.00,4000,,,\n`);                        // follows the choice, unpaid
+    await page.locator('#imp-cc-select').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-cc-select').inputValue()).toBe(headId);          // Head office is the default
+    await page.locator('#imp-cc-select').selectOption(jedId);
+    await screenshotTo(page, 'import-cost-centre');
+    await page.locator('#imp-run').click();
+    await page.locator('#imp-done').waitFor({ timeout: 20000 });
+    const tag = async (n: string) => (await db.query(
+      `SELECT l.cost_centre_id AS cc FROM documents d JOIN journal_lines l ON l.entry_id = d.journal_entry_id JOIN accounts x ON x.id = l.account_id
+       WHERE d.company_id = $1 AND d.number = $2 AND x.code = '4000'`, [company, n])).rows[0].cc as string;
+    expect(await tag(a)).toBe(jedId);
+    expect(await tag(b)).toBe(headId);
+    expect(await tag(c)).toBe(jedId);
+    const due = async (n: string) => (await db.query(`SELECT document_amount_due(id)::text AS d FROM documents WHERE company_id = $1 AND number = $2`, [company, n])).rows[0].d as string;
+    expect(await due(a)).toBe('0.00');
+    expect(await due(b)).toBe('575.00');
+    expect(await due(c)).toBe('115.00');
+    // a Paid on date with no bank or cash account is a problem for that row, in plain words
+    await page.goto(`${BASE}/c/${company}/Ledger/import-data/history-invoices`, { waitUntil: 'networkidle' });
+    await upload('bad-paid.csv', `Customer *,Invoice number *,Issue date *,Amount before VAT *,VAT,Revenue account code *,Paid on (leave empty if unpaid)\n${cu},CCD-${stamp},2025-06-04,100.00,15.00,4000,2025-06-10\n`);
+    await page.locator('#imp-fix').waitFor({ timeout: 10000 });
+    expect(await page.locator('#imp-fix').innerText()).toContain('bank or cash account');
+  }, 120000);
 });
 
 describe('Role limits: an Operations person sees no figures, and plans on their own calendar', () => {

@@ -127,6 +127,7 @@ export function revalue(balances: FxBalance[], rates: Record<string, bigint | un
 export const CURRENCIES: { code: string; en: string; ar: string }[] = [
   { code: 'USD', en: 'US dollar', ar: 'دولار أمريكي' }, { code: 'EUR', en: 'Euro', ar: 'يورو' }, { code: 'GBP', en: 'Pound sterling', ar: 'جنيه إسترليني' },
   { code: 'SAR', en: 'Saudi riyal', ar: 'ريال سعودي' },
+  { code: 'AED', en: 'UAE dirham', ar: 'درهم إماراتي' }, { code: 'OMR', en: 'Omani rial', ar: 'ريال عماني' },
   { code: 'KWD', en: 'Kuwaiti dinar', ar: 'دينار كويتي' }, { code: 'BHD', en: 'Bahraini dinar', ar: 'دينار بحريني' }, { code: 'QAR', en: 'Qatari riyal', ar: 'ريال قطري' },
   { code: 'EGP', en: 'Egyptian pound', ar: 'جنيه مصري' }, { code: 'JOD', en: 'Jordanian dinar', ar: 'دينار أردني' }, { code: 'INR', en: 'Indian rupee', ar: 'روبية هندية' },
   { code: 'PKR', en: 'Pakistani rupee', ar: 'روبية باكستانية' }, { code: 'PHP', en: 'Philippine peso', ar: 'بيزو فلبيني' }, { code: 'BDT', en: 'Bangladeshi taka', ar: 'تاكا بنغلاديشية' },

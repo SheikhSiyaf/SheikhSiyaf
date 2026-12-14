@@ -45,7 +45,10 @@ describe('the default currency of a customer or supplier', () => {
     expect((await get(usd)).currency).toBe('USD');
   });
   it('a currency the software cannot convert is refused', async () => {
-    for (const bad of ['DIRHAM', 'US', 'ZZZ', '1', 'AED']) await refused(save(f.a.id, { currency: bad }), 'err.contactCurrency');
+    for (const bad of ['DIRHAM', 'US', 'ZZZ', '1', 'THB']) await refused(save(f.a.id, { currency: bad }), 'err.contactCurrency');
+  });
+  it('the dirham and the Omani rial are offered since multi-country step M5', async () => {
+    for (const ok of ['AED', 'OMR']) expect((await get(await save(f.a.id, { name: `Gulf ${ok}`, currency: ok }))).currency).toBe(ok);
   });
   it('can be changed or cleared on an existing contact', async () => {
     const id = await save(f.a.id, { name: 'Changing', currency: 'EUR' });

@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
+import { companyToday } from './dateRules.js';
 import {
   BUILT_IN, BUILT_IN_KEYS, buildChecklist, cleanItem, newKey, periodKey, previousMonth, progress, setupList,
   type Facts, type Item, type Override, type Role, type Tick,
@@ -30,6 +31,7 @@ async function readFacts(db: Db, companyId: string, today: string, monthEnd: str
         EXISTS (SELECT 1 FROM review_signoffs WHERE company_id = $1 AND period_end = $2::date AND withdrawn_at IS NULL) AS "signedOff"
        FROM companies co WHERE co.id = $1`, [companyId, monthEnd])).rows[0];
   void today;
+  if (!r) throw notFound();                                  // a company this person cannot see: not found, never a crash
   const p = (await db.query('SELECT members, twofa FROM checklist_people($1)', [companyId])).rows[0];
   return { ...r, modules: r.modules ?? [], members: p?.members ?? 0, twofa: p?.twofa ?? false };
 }
@@ -45,7 +47,8 @@ export interface Checklist {
 
 /** This person's checklist for this company. `at` is only for tests (the clock). */
 export async function checklistFor(db: Db, companyId: string, at?: Date): Promise<Checklist> {
-  const clock = (await db.query(`SELECT ((coalesce($1::timestamptz, now())) AT TIME ZONE 'Asia/Riyadh')::date::text AS today, app_user_id() AS uid, app_is_admin() AS admin`, [at ?? null])).rows[0];
+  const who = (await db.query('SELECT app_user_id() AS uid, app_is_admin() AS admin')).rows[0];
+  const clock = { ...who, today: await companyToday(db, companyId, at) };   // the company's own clock (Saudi companies: Riyadh)
   const prev = previousMonth(clock.today);
   const [facts, role, over, ticks, hid] = await Promise.all([
     readFacts(db, companyId, clock.today, prev.end),

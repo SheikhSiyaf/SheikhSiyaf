@@ -4,6 +4,7 @@
 // Row-level security keeps companies and people apart; the checks here decide which widgets a role may see.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
+import { companyToday } from './dateRules.js';
 import { fromMinor, toMinor } from '../money.js';
 import { fyStart, periodsFor, profitAndLoss, vatReturn } from './reportsService.js';
 import { aged } from './documentsService.js';
@@ -20,8 +21,9 @@ async function role(db: Db, companyId: string): Promise<Role | null> {
   const r = (await db.query('SELECT permissions, app_client_limits($1) AS limits FROM app_client_role($1)', [companyId])).rows[0];
   return r ? { permissions: r.permissions ?? {}, limits: r.limits ?? {} } : null;
 }
-async function clock(db: Db, at?: Date) {
-  return (await db.query(`SELECT ((coalesce($1::timestamptz, now())) AT TIME ZONE 'Asia/Riyadh')::date::text AS today, app_user_id() AS uid, app_is_admin() AS admin`, [at ?? null])).rows[0] as { today: string; uid: string; admin: boolean };
+async function clock(db: Db, companyId: string, at?: Date) {
+  const who = (await db.query('SELECT app_user_id() AS uid, app_is_admin() AS admin')).rows[0];
+  return { ...who, today: await companyToday(db, companyId, at) } as { today: string; uid: string; admin: boolean };
 }
 const modulesOf = async (db: Db, companyId: string): Promise<string[]> => (await db.query('SELECT modules FROM companies WHERE id = $1', [companyId])).rows[0]?.modules ?? [];
 
@@ -44,7 +46,7 @@ export interface MyDashboard { layout: LayoutDoc; source: 'user' | 'role' | 'com
 
 /** The layout this person sees. Widgets they can no longer see are dropped silently. */
 export async function myDashboard(db: Db, companyId: string, at?: Date): Promise<MyDashboard> {
-  const c = await clock(db, at);
+  const c = await clock(db, companyId, at);
   const visible = await visibleFor(db, companyId);
   const roleId = (await db.query('SELECT dashboard_my_role($1) AS id', [companyId])).rows[0].id as string | null;
   const [mine, byRole, company] = await Promise.all([
@@ -216,7 +218,7 @@ async function figures(db: Db, companyId: string, def: WidgetDef, range: Range):
 /** The figures for the widgets a screen asks for. A widget the person may not see comes back as "forbidden" with no figures (the screen drops it);
  *  a bad period or type is refused. */
 export async function widgetData(db: Db, companyId: string, body: { period?: unknown; widgets?: unknown }, at?: Date): Promise<{ results: WidgetResult[]; today: string }> {
-  const cl = await clock(db, at);
+  const cl = await clock(db, companyId, at);
   const shared = cleanLayout({ period: body.period ?? { kind: 'this_month' }, widgets: [] });
   if (!shared.ok) throw bad();
   if (!Array.isArray(body.widgets) || body.widgets.length > 24) throw bad();

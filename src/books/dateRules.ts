@@ -20,12 +20,20 @@ export const historicalDatesAllowed = (): boolean => historical;
 /** The company's local date and time: in its own timezone when it has one (Saudi companies: Riyadh, UTC+3). */
 export function localNow(country: string, at: Date = new Date(), timezone?: string | null): { date: string; time: string } {
   if (timezone) {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      .formatToParts(at).map((x) => [x.type, x.value])) as Record<string, string>;
-    return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}:${p.second}` };
+    try {
+      const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        .formatToParts(at).map((x) => [x.type, x.value])) as Record<string, string>;
+      return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}:${p.second}` };
+    } catch { /* a zone name this server cannot read: fall through to the country default, never a crash */ }
   }
   const s = new Date(at.getTime() + (country === 'SA' ? 3 : 4) * 3600_000).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 19) };
+}
+
+/** Today's date on the company's own clock (the one the registration validated), or Riyadh's when this person cannot see the company. `at` is only for tests. */
+export async function companyToday(db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> }, companyId: string, at?: Date): Promise<string> {
+  const co = (await db.query('SELECT country, timezone FROM companies WHERE id = $1', [companyId])).rows[0];
+  return localNow(String(co?.country ?? 'SA'), at ?? new Date(), (co?.timezone as string | undefined) ?? 'Asia/Riyadh').date;
 }
 const addDays = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const monthEnd = (d: string) => { const x = new Date(`${d.slice(0, 7)}-01T00:00:00Z`); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return x.toISOString().slice(0, 10); };

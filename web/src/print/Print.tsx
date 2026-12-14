@@ -55,6 +55,24 @@ export async function download(bytes: Uint8Array, fileName: string, type: string
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/**
+ * A phone or tablet browser. Its print window cannot reliably "Save as PDF": iPhone Safari offers no PDF save there, and the browsers inside
+ * WhatsApp, Instagram and Google's app often open nothing at all. A document the server can make as a PDF is downloaded instead.
+ */
+export function isPhone(): boolean {
+  const ua = navigator.userAgent;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);   // an iPad says it is a Mac
+}
+
+/** Downloads a PDF the server made. False when the server has none for it (a draft, a kind with no server PDF), so the caller can use the print window. */
+export async function downloadServerPdf(url: string, fallbackName: string): Promise<boolean> {
+  const res = await fetch(url, { credentials: 'same-origin' }).catch(() => null);
+  if (!res || !res.ok || !(res.headers.get('content-type') ?? '').includes('application/pdf')) return false;
+  const name = /filename="?([^";]+)"?/i.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  await download(new Uint8Array(await res.arrayBuffer()), name, 'application/pdf');
+  return true;
+}
+
 /** Reads the tables inside an element: header cells, then body and footer rows, as text. */
 function readTables(root: HTMLElement): { header: string[]; rows: Cell[][] } {
   const tables = [...root.querySelectorAll('table')].filter((t) => !t.closest('.no-export'));

@@ -4878,3 +4878,56 @@ describe('Commissions on invoices: set on a draft, earned when the invoice is is
     await ph.context().close();
   }, 180000);
 });
+
+// A phone has no print window to "Save as PDF" from (iPhone Safari, the browsers inside WhatsApp and Instagram, many Android browsers): the PDF button on a
+// document must download the real PDF the server makes. A computer keeps the print window.
+describe('PDF button on a phone', () => {
+  const watch = (p: Page) => p.evaluate(() => {
+    const w = window as unknown as { __dl: { name: string; head: string; size: number }[]; __printed: number };
+    w.__dl = []; w.__printed = 0;
+    window.print = () => { w.__printed += 1; };
+    // the page's own file bytes, kept by address: reading a blob address with fetch is blocked by the site's security policy, which a real download is not
+    const blobs = new Map<string, Blob>();
+    const make = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (o: Blob | MediaSource) => { const u = make(o); if (o instanceof Blob) blobs.set(u, o); return u; };
+    const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      if (this.download) {
+        const name = this.download;
+        void blobs.get(this.href)?.arrayBuffer().then((b) => { w.__dl.push({ name, head: String.fromCharCode(...new Uint8Array(b).slice(0, 5)), size: b.byteLength }); });
+      }
+      return orig.call(this);
+    };
+  });
+  const seen = (p: Page) => p.evaluate(() => { const w = window as unknown as { __dl: unknown[]; __printed: number }; return { downloads: w.__dl, printed: w.__printed }; }) as Promise<{ downloads: { name: string; head: string; size: number }[]; printed: number }>;
+  it('a phone downloads the invoice as a PDF file and opens no print window; a computer still opens the print window', async () => {
+    const solo = (await db.query(`SELECT u.email, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    const inv = (await db.query(`SELECT id, number FROM documents WHERE company_id = $1 AND type = 'invoice' AND status <> 'draft' AND number IS NOT NULL ORDER BY created_at LIMIT 1`, [solo.company])).rows[0];
+    expect(inv).toBeTruthy();
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, solo.email);
+    await ph.goto(`${BASE}/c/${solo.company}/Sales/invoices/${inv.id}`, { waitUntil: 'networkidle' });
+    await ph.locator('#doc-pdf').waitFor({ timeout: 15000 });
+    await watch(ph);
+    await ph.locator('#doc-pdf').click();
+    await expect.poll(async () => (await seen(ph)).downloads.length, { timeout: 20000 }).toBe(1);
+    const r = await seen(ph);
+    expect(r.downloads[0]!.head).toBe('%PDF-');
+    expect(r.downloads[0]!.size).toBeGreaterThan(5000);
+    expect(r.downloads[0]!.name).toMatch(/\.pdf$/i);
+    expect(r.downloads[0]!.name).toContain(inv.number);
+    expect(r.printed).toBe(0);
+    await screenshotTo(ph, 'pdf-phone');
+    await ph.context?.().close?.();
+    // a computer: the print window, as before, and no file
+    const { page: pc } = await newPage(1280);
+    await signIn(pc, solo.email);
+    await pc.goto(`${BASE}/c/${solo.company}/Sales/invoices/${inv.id}`, { waitUntil: 'networkidle' });
+    await pc.locator('#doc-pdf').waitFor({ timeout: 15000 });
+    await watch(pc);
+    await pc.locator('#doc-pdf').click();
+    await expect.poll(async () => (await seen(pc)).printed, { timeout: 20000 }).toBe(1);
+    expect((await seen(pc)).downloads.length).toBe(0);
+  }, 120000);
+});

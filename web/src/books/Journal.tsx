@@ -244,6 +244,8 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
       onReversed();
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
+  // An entry an invoice, bill, payment or payroll run made belongs to that document: undo it from its own screen.
+  const madeByDocument = !!entry.sourceType && entry.sourceType !== 'manual';
   return (
     <div className="card" style={{ background: 'transparent' }}>
       <div className="entry-head">
@@ -252,7 +254,8 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
         {entry.reversedById && <span className="badge warn">{t('journal.reversed')}</span>}
         {entry.reversesEntryId && <span className="badge">{t('journal.reversalOf')}</span>}
         <span className="spacer" />
-        {books.canPost && !entry.reversedById && !entry.reversesEntryId && !confirming && (
+        {madeByDocument && !entry.reversedById && !entry.reversesEntryId && <span className="mut small" title={t('journal.reverseSystemHint')}>{t('journal.reverseSystem')}</span>}
+        {books.canPost && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && (
           <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirming(true)}>{t('journal.reverse')}</button>
         )}
       </div>

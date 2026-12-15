@@ -1328,3 +1328,15 @@ The only tables that point at the new ones are each other; the new tables point 
 
 The new table points only at companies, users, orders, accounts and journal entries, so Production is still independent of every module except Inventory. Net-realisable-value write-downs, work in progress, by-products and the IAS 2 disclosure splits are not built.
 
+## 0162 Production, step P3: scrap and by-products kept in stock (IAS 2.14)
+
+| Change | Why |
+|---|---|
+| Table `production_order_outputs` (item, warehouse, quantity, the accountant's estimate of the value per unit, default 0; `value` = what completion recorded) | Waste that is not thrown away is stock: offcuts, reusable scrap, husks and other by-products. It is kept as an ordinary item in a warehouse, so it can be sold, used as a material in another formula, or written off with the stock tools that already exist. Row-level security, audit and grants as the other production tables |
+| Trigger `before_production_output_change` | Only a draft order's kept stock can change; the item and warehouse must belong to the company; the item the order makes cannot be kept as its own scrap; `value` can be set only by the completion |
+| `production_orders.recovered_value` | The value kept in stock by the run, set only by completing it. `loss_value` now means what was written off to 5360 after it |
+| Function `production_figures()` rewritten | It adds the kept stock: the estimate first reduces the loss (abnormal scrap and excess material), the rest reduces the cost of the good units, and it can never be more than the cost of the run (no profit on production; a run that made nothing good can keep value only up to its own loss). Costs of the run = good units + kept stock + written off, a test checks it |
+| Completion trigger rewritten | Puts the kept items into their warehouses (item totals and the warehouse sub-ledger together, as for the finished goods) and records the value. The journal entry is unchanged in shape: Dr 1300 for conversion costs, Cr each expense account; Dr 5360 / Cr 1300 for what is still written off. The stock records and the 1300 balance still agree |
+
+The new table points only at companies, orders, items and warehouses, so Production stays independent of every module except Inventory.
+

@@ -39,7 +39,7 @@ describe('abnormal waste', () => {
 describe('runFigures', () => {
   const lines = [{ value: '24.00', actualQty: '12', allowedQty: '12' }, { value: '33.60', actualQty: '8.4', allowedQty: '8.4' }];
   it('materials only, no scrap: everything goes to the good units (the P1 result)', () => {
-    expect(runFigures({ lines, costs: [], goodQty: '20', scrapQty: '0', normalScrapPct: '0' })).toEqual({ material: '57.60', excess: '0.00', conversion: '0.00', abnormalScrap: '0.00', loss: '0.00', finished: '57.60' });
+    expect(runFigures({ lines, costs: [], goodQty: '20', scrapQty: '0', normalScrapPct: '0' })).toMatchObject({ material: '57.60', excess: '0.00', conversion: '0.00', abnormalScrap: '0.00', loss: '0.00', finished: '57.60' });
   });
   it('all scrap abnormal (the P1 result): the scrapped share of the cost is the loss', () => {
     expect(runFigures({ lines, costs: [], goodQty: '18', scrapQty: '2', normalScrapPct: '0' })).toMatchObject({ loss: '5.76', abnormalScrap: '5.76', finished: '51.84' });
@@ -49,7 +49,7 @@ describe('runFigures', () => {
   });
   it('conversion cost is added to the good units, and the abnormal scrap carries its share of it too', () => {
     const r = runFigures({ lines, costs: [{ absorbed: '42.40' }], goodQty: '18', scrapQty: '2', normalScrapPct: '0' });
-    expect(r).toEqual({ material: '57.60', excess: '0.00', conversion: '42.40', abnormalScrap: '10.00', loss: '10.00', finished: '90.00' });   // 100.00 of cost over 20 units started: 2 scrapped = 10.00
+    expect(r).toMatchObject({ material: '57.60', excess: '0.00', conversion: '42.40', abnormalScrap: '10.00', loss: '10.00', finished: '90.00' });   // 100.00 of cost over 20 units started: 2 scrapped = 10.00
   });
   it('materials used beyond the allowance are expensed, and what is left is shared between the units as usual', () => {
     const r = runFigures({ lines: [{ value: '70.00', actualQty: '35', allowedQty: '30' }], costs: [], goodQty: '10', scrapQty: '0', normalScrapPct: '0' });

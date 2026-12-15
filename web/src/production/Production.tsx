@@ -16,7 +16,8 @@ interface OrderRow { id: string; number: string; bomName: string; itemName: stri
 interface OLine { id: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; actualQty: string; value: string | null; available: string; short: boolean }
 interface Order { id: string; number: string; bomId: string; bomName: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; warehouseId: string; outputWarehouseId: string;
   costCentreId: string | null; status: string; notes: string | null; completedDate: string | null; goodQty: string | null; scrapQty: string | null; materialValue: string | null; finishedValue: string | null;
-  lossValue: string | null; conversionValue: string | null; excessValue: string | null; abnormalScrapValue: string | null; normalScrapPct: string; anyShort: boolean; lines: OLine[]; costs: OCost[] }
+  lossValue: string | null; recoveredValue: string | null; conversionValue: string | null; excessValue: string | null; abnormalScrapValue: string | null; normalScrapPct: string; anyShort: boolean; lines: OLine[]; costs: OCost[]; outputs: OOut[] }
+interface OOut { id?: string; itemId: string; itemName?: string; unit?: string | null; warehouseId: string; warehouseName?: string; quantity: string; unitValue: string | null; value?: string | null }
 interface OCost { kind: string; description: string | null; accountId: string; accountCode?: string; accountName?: string; poolAmount: string; normalCapacity: string | null; amount: string | null }
 const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation'] as const;
 const FIXED = ['fixed_overhead', 'depreciation'];
@@ -78,6 +79,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
   const [completing, setCompleting] = useState(false);
   const [actual, setActual] = useState<Record<string, string>>({});
   const [costRows, setCostRows] = useState<OCost[] | null>(null);
+  const [outRows, setOutRows] = useState<OOut[] | null>(null);
   if (one.error) return <ErrorNote error={one.error} onRetry={one.reload} />;
   if (!one.data) return <Loading />;
   const o = isNew ? null : one.data;
@@ -87,18 +89,22 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
   const costs = costRows ?? o?.costs ?? [];
   const setCost = (i: number, patch: Partial<OCost>) => setCostRows(costs.map((c, n) => (n === i ? { ...c, ...patch } : c)));
   const costBody = () => costs.map((c) => ({ kind: c.kind, description: c.description || null, accountId: c.accountId, amount: c.poolAmount, normalCapacity: FIXED.includes(c.kind) ? c.normalCapacity : null }));
+  const outs = outRows ?? o?.outputs ?? [];
+  const valuesHidden = (o?.outputs ?? []).some((x) => x.unitValue === null);   // a role that cannot see amounts: lines keep the estimate they have
+  const setOut = (i: number, patch: Partial<OOut>) => setOutRows(outs.map((c, n) => (n === i ? { ...c, ...patch } : c)));
+  const outBody = () => outs.map((r) => ({ id: r.id, itemId: r.itemId, quantity: r.quantity, unitValue: r.unitValue ?? '', warehouseId: r.warehouseId || null }));
   const defaultWh = pick.warehouses.find((w) => w.isDefault)?.id ?? pick.warehouses[0]?.id ?? '';
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const body = { bomId: val(e, 'bomId'), plannedQty: val(e, 'plannedQty'), orderDate: val(e, 'orderDate'), warehouseId: val(e, 'warehouseId') || null,
-      outputWarehouseId: val(e, 'outputWarehouseId') || null, costCentreId: val(e, 'costCentreId') || null, notes: val(e, 'notes') || null, ...(costsHidden ? {} : { costs: costBody() }) };
-    void run(() => api(isNew ? `${base}/orders` : `/api/production-orders/${id}`, { body }), t('pr.saved'), () => { onChange(); if (isNew) onClose(); else { setCostRows(null); one.reload(); } });
+      outputWarehouseId: val(e, 'outputWarehouseId') || null, costCentreId: val(e, 'costCentreId') || null, notes: val(e, 'notes') || null, ...(costsHidden ? {} : { costs: costBody() }), outputs: outBody() };
+    void run(() => api(isNew ? `${base}/orders` : `/api/production-orders/${id}`, { body }), t('pr.saved'), () => { onChange(); if (isNew) onClose(); else { setCostRows(null); setOutRows(null); one.reload(); } });
   };
   const complete = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const lines = o!.lines.filter((l) => actual[l.id] !== undefined && actual[l.id] !== l.actualQty).map((l) => ({ id: l.id, actualQty: actual[l.id] }));
-    void run(() => api(`/api/production-orders/${id}/complete`, { body: { date: val(e, 'date'), goodQty: val(e, 'goodQty') || '0', scrapQty: val(e, 'scrapQty') || '0', lines, ...(costsHidden ? {} : { costs: costBody() }) } }),
-      t('pr.completedOk'), () => { setCompleting(false); setCostRows(null); onChange(); one.reload(); });
+    void run(() => api(`/api/production-orders/${id}/complete`, { body: { date: val(e, 'date'), goodQty: val(e, 'goodQty') || '0', scrapQty: val(e, 'scrapQty') || '0', lines, ...(costsHidden ? {} : { costs: costBody() }), outputs: outBody() } }),
+      t('pr.completedOk'), () => { setCompleting(false); setCostRows(null); setOutRows(null); onChange(); one.reload(); });
   };
   const cancel = () => void run(() => api(`/api/production-orders/${id}/cancel`, { body: {} }), t('pr.cancelledOk'), () => { onChange(); one.reload(); });
   return (
@@ -156,6 +162,29 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
                 </tr>))}</tbody></table></div>)}
           {draft && <button type="button" className="b" id="pr-add-cost" disabled={busy} onClick={() => setCostRows([...costs, { kind: 'labour', description: '', accountId: '', poolAmount: '', normalCapacity: '', amount: null }])}>{t('pr.addCost')}</button>}
         </div>)}
+      {(draft || (o?.outputs.length ?? 0) > 0) && (
+        <div id="pr-outputs">
+          <h4>{t('pr.outputsTitle')}</h4>
+          {draft && <p className="muted">{t('pr.outputsHint')}</p>}
+          {outs.length > 0 && (
+            <div className="wrap"><table className="stack" id="pr-outputs-table"><thead><tr><th>{t('pr.outputItem')}</th><th>{t('pr.outputQty')}</th>{!valuesHidden && <th>{t('pr.outputUnitValue')}</th>}<th>{t('pr.outputWarehouse')}</th>{o?.status === 'completed' && !valuesHidden && <th>{t('pr.outputValue')}</th>}{draft && <th />}</tr></thead>
+              <tbody>{outs.map((r, i) => draft ? (
+                <tr key={r.id ?? i}>
+                  <td data-label={t('pr.outputItem')}><select aria-label={t('pr.outputItem')} className="pr-out-item" value={r.itemId} disabled={busy} onChange={(e) => setOut(i, { itemId: e.target.value })} required><option value="">—</option>
+                    {pick.items.map((it) => <option key={it.id} value={it.id}>{it.name} ({it.sku})</option>)}</select></td>
+                  <td data-label={t('pr.outputQty')}><input aria-label={t('pr.outputQty')} className="pr-out-qty" inputMode="decimal" dir="ltr" value={r.quantity} disabled={busy} onChange={(e) => setOut(i, { quantity: e.target.value })} required /></td>
+                  {!valuesHidden && <td data-label={t('pr.outputUnitValue')}><input aria-label={t('pr.outputUnitValue')} className="pr-out-value" inputMode="decimal" dir="ltr" value={r.unitValue ?? ''} disabled={busy} onChange={(e) => setOut(i, { unitValue: e.target.value })} /></td>}
+                  <td data-label={t('pr.outputWarehouse')}><select aria-label={t('pr.outputWarehouse')} className="pr-out-warehouse" value={r.warehouseId} disabled={busy} onChange={(e) => setOut(i, { warehouseId: e.target.value })}>
+                    {pick.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></td>
+                  <td><button type="button" className="b small" disabled={busy} onClick={() => setOutRows(outs.filter((_, n) => n !== i))}>{t('pr.removeOutput')}</button></td>
+                </tr>) : (
+                <tr key={r.id ?? i}>
+                  <td data-label={t('pr.outputItem')}>{r.itemName}</td><td data-label={t('pr.outputQty')} dir="ltr">{r.quantity} {r.unit ?? ''}</td>
+                  {!valuesHidden && <td data-label={t('pr.outputUnitValue')} dir="ltr">{r.unitValue === null ? '—' : fmt(r.unitValue)}</td>}
+                  <td data-label={t('pr.outputWarehouse')}>{r.warehouseName}</td>{o?.status === 'completed' && !valuesHidden && <td data-label={t('pr.outputValue')} dir="ltr">{r.value ? fmt(r.value) : '—'}</td>}
+                </tr>))}</tbody></table></div>)}
+          {draft && <button type="button" className="b" id="pr-add-output" disabled={busy} onClick={() => setOutRows([...outs, { itemId: '', quantity: '', unitValue: '', warehouseId: o?.outputWarehouseId ?? defaultWh }])}>{t('pr.addOutput')}</button>}
+        </div>)}
       {o?.status === 'completed' && (
         <table className="stack" id="pr-result"><tbody>
           <tr><td>{t('pr.good')}</td><td dir="ltr">{o.goodQty} {o.unit ?? ''}</td></tr><tr><td>{t('pr.scrap')}</td><td dir="ltr">{o.scrapQty} {o.unit ?? ''}</td></tr>
@@ -163,6 +192,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
           <tr><td>{t('pr.conversionValue')}</td><td dir="ltr">{o.conversionValue === null ? '—' : fmt(o.conversionValue)}</td></tr>
           <tr><td>{t('pr.excessValue')}</td><td dir="ltr">{o.excessValue === null ? '—' : fmt(o.excessValue)}</td></tr>
           <tr><td>{t('pr.abnormalValue')}</td><td dir="ltr">{o.abnormalScrapValue === null ? '—' : fmt(o.abnormalScrapValue)}</td></tr>
+          <tr><td>{t('pr.recoveredValue')}</td><td dir="ltr">{o.recoveredValue === null ? '—' : fmt(o.recoveredValue)}</td></tr>
           <tr><td>{t('pr.finishedValue')}</td><td dir="ltr">{o.finishedValue === null ? '—' : fmt(o.finishedValue)}</td></tr>
           <tr><td>{t('pr.lossValue')}</td><td dir="ltr">{o.lossValue === null ? '—' : fmt(o.lossValue)}</td></tr></tbody></table>)}
       {completing && (

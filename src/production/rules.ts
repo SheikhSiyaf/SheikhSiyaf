@@ -73,9 +73,11 @@ export function abnormalScrapQty(goodQty: string, scrapQty: string, normalScrapP
   return milliToString(s > allowance ? s - allowance : 0n);
 }
 
-export interface Figures { material: string; excess: string; conversion: string; abnormalScrap: string; loss: string; finished: string }
-/** All the figures of a completed run. `lines` are the materials as issued (value at the warehouse average, quantity used, quantity allowed for the units started). */
-export function runFigures(i: { lines: { value: string; actualQty: string; allowedQty: string }[]; costs: { absorbed: string }[]; goodQty: string; scrapQty: string; normalScrapPct: string }): Figures {
+export interface Figures { material: string; excess: string; conversion: string; abnormalScrap: string; lossGross: string; recovered: string; recoveredToLoss: string; recoveredToGood: string; loss: string; finished: string }
+/** All the figures of a completed run. `lines` are the materials as issued (value at the warehouse average, quantity used, quantity allowed for the units started).
+ *  `recovered` is the estimated value of scrap and by-products kept in stock (IAS 2.14): it first reduces the loss written off, then the cost of the good units, and can never exceed the cost of the run.
+ *  `loss` is what is written off to production wastage after that. */
+export function runFigures(i: { lines: { value: string; actualQty: string; allowedQty: string }[]; costs: { absorbed: string }[]; goodQty: string; scrapQty: string; normalScrapPct: string; recovered?: string }): Figures {
   const g = scaled(i.goodQty, 3), s = scaled(i.scrapQty, 3);
   if (g + s === 0n) throw new Error('Enter the good quantity or the scrapped quantity.');
   const m = i.lines.reduce((t, l) => t + toMinor(l.value), 0n);
@@ -83,6 +85,15 @@ export function runFigures(i: { lines: { value: string; actualQty: string; allow
   const c = i.costs.reduce((t, k) => t + toMinor(k.absorbed), 0n);
   const abn = scaled(abnormalScrapQty(i.goodQty, i.scrapQty, i.normalScrapPct), 3);
   const abnormalScrap = divRoundHalfUp((m - e + c) * abn, g + s);
-  const loss = e + abnormalScrap;
-  return { material: fromMinor(m), excess: fromMinor(e), conversion: fromMinor(c), abnormalScrap: fromMinor(abnormalScrap), loss: fromMinor(loss), finished: fromMinor(m + c - loss) };
+  const lossGross = e + abnormalScrap;
+  const v = toMinor(i.recovered ?? '0');
+  if (v < 0n) throw new Error('The value of what is kept cannot be negative.');
+  const toLoss = v < lossGross ? v : lossGross;
+  const toGood = v - toLoss;
+  const finished = m + c - lossGross - toGood;
+  if (finished < 0n || (g === 0n && toGood > 0n)) throw new Error('The value of what is kept is more than the cost of the run.');
+  return {
+    material: fromMinor(m), excess: fromMinor(e), conversion: fromMinor(c), abnormalScrap: fromMinor(abnormalScrap), lossGross: fromMinor(lossGross),
+    recovered: fromMinor(v), recoveredToLoss: fromMinor(toLoss), recoveredToGood: fromMinor(toGood), loss: fromMinor(lossGross - toLoss), finished: fromMinor(finished),
+  };
 }

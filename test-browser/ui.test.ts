@@ -5143,6 +5143,38 @@ describe('Production (formulas and production orders)', () => {
     await screenshotTo(page, 'production-conversion');
   });
 
+  it('scrap kept in stock is entered on the order: the estimate reduces the loss first, then the cost of the good units, and the items are in the warehouse afterwards', async () => {
+    const offcuts = (await post(`/api/companies/${company}/items`, { sku: `PO-${stamp}`, name: `Prod offcuts ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-new-order').click();
+    await page.locator('#pr-order-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-order-form [name=bomId]').selectOption({ index: 1 });
+    await page.locator('#pr-order-form [name=plannedQty]').fill('20');
+    await page.locator('#pr-add-output').click();
+    await page.locator('.pr-out-item').selectOption(offcuts);
+    await page.locator('.pr-out-qty').fill('5');
+    await page.locator('.pr-out-value').fill('1.20');
+    await page.locator('#pr-order-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM production_order_outputs WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await page.locator('#pr-orders tbody tr', { hasText: 'Draft' }).first().getByRole('button', { name: /^Open$/ }).click();
+    await page.locator('#pr-outputs-table').waitFor({ timeout: 15000 });
+    await page.locator('#pr-complete').click();
+    await page.locator('#pr-complete-box').waitFor({ timeout: 15000 });
+    await page.locator('#pr-good').fill('18');
+    await page.locator('#pr-scrap').fill('2');
+    await page.locator('#pr-complete-go').click();
+    await page.locator('#pr-result').waitFor({ timeout: 20000 });
+    const result = await page.locator('#pr-result').innerText();
+    expect(result).toContain('Kept in stock (scrap and by-products)');
+    expect(result).toContain('6.00');
+    expect(result).toContain('51.60');                                                        // 57.60 of materials, less the 5.76 loss and the 0.24 of the estimate left over
+    const o = (await db.query(`SELECT recovered_value::text AS r, loss_value::text AS l, finished_value::text AS f FROM production_orders WHERE company_id = $1 AND recovered_value IS NOT NULL ORDER BY completed_at DESC LIMIT 1`, [company])).rows[0];
+    expect(o).toEqual({ r: '6.00', l: '0.00', f: '51.60' });
+    expect(await stockOf(offcuts)).toEqual({ q: '5.000', v: '6.00' });
+    expect(await page.locator('#pr-outputs-table').innerText()).toContain(`Prod offcuts ${stamp}`);
+    await screenshotTo(page, 'production-kept');
+  });
+
   it('the page reads in Arabic and fits a phone without sideways scrolling', async () => {
     const { page: p } = await newPage(390, true);
     await signIn(p, accountant);
@@ -5154,6 +5186,12 @@ describe('Production (formulas and production orders)', () => {
     await p.locator('#pr-new-order').waitFor({ timeout: 15000 });
     expect(await p.locator('#pr-new-order').innerText()).toBe('أمر إنتاج جديد');
     expect(await p.locator('td[data-label="الحالة"]').count()).toBeGreaterThan(0);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    // the newest order has kept scrap and a wages line: its sections read in Arabic and still fit the phone
+    await p.locator('#pr-orders tbody tr').first().locator('button').first().click();
+    await p.locator('#pr-outputs').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pr-outputs h4').innerText()).toBe('الهالك والمنتجات الثانوية المحتفَظ بها في المخزون');
+    expect(await p.locator('#pr-outputs-table td[data-label="الصنف المحتفَظ به"]').count()).toBeGreaterThan(0);
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/production-phone-ar.png', fullPage: true });
   });

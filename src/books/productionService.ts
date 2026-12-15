@@ -136,8 +136,9 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
 
 // ------------------------------------------------------------------ production orders
 export interface CostInput { kind?: string; description?: string | null; accountId?: string; amount?: string | number; normalCapacity?: string | number | null }
-export interface OrderInput { costs?: CostInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
-export interface CompleteInput { costs?: CostInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
+export interface OutputInput { id?: string; itemId?: string; quantity?: string | number; unitValue?: string | number | null; warehouseId?: string | null }
+export interface OrderInput { costs?: CostInput[]; outputs?: OutputInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
+export interface CompleteInput { costs?: CostInput[]; outputs?: OutputInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
 
 async function defaultWarehouse(db: Db, companyId: string): Promise<string> {
   const r = (await db.query(`SELECT id FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, created_at LIMIT 1`, [companyId])).rows[0];
@@ -168,6 +169,28 @@ async function writeCosts(db: Db, companyId: string, orderId: string, costs: Awa
   for (const [n, c] of costs.entries())
     await db.query(`INSERT INTO production_order_costs (company_id, order_id, line_no, kind, description, account_id, pool_amount, normal_capacity) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [companyId, orderId, n + 1, c.kind, c.description, c.accountId, c.amount, c.normalCapacity]);
+}
+
+/** Scrap and by-products kept in stock. A line with an id and no value keeps the value already estimated (a role that cannot see amounts must not wipe it). */
+async function saveOutputs(db: Db, companyId: string, orderId: string, orderItemId: string, defaultWh: string, raw: OutputInput[]) {
+  const before = new Map((await db.query(`SELECT id, unit_value::text AS v FROM production_order_outputs WHERE order_id = $1`, [orderId])).rows.map((r) => [r.id as string, r.v as string]));
+  const clean: { itemId: string; warehouseId: string; quantity: string; unitValue: string }[] = [];
+  for (const o of raw) {
+    if (!isId(o.itemId)) bad('Choose the item that is kept.', 'err.outputItem');
+    if (o.itemId === orderItemId) bad('The item the order makes cannot also be kept as scrap or a by-product.', 'err.outputSelf');
+    if (!(await db.query(`SELECT 1 FROM items WHERE id = $1 AND company_id = $2`, [o.itemId, companyId])).rows[0]) notFound();
+    const quantity = qty(o.quantity, 'err.outputQty', 'Enter the quantity kept (more than 0, up to 3 decimals).');
+    let unitValue = String(o.unitValue ?? '').replace(/,/g, '').trim();
+    if (unitValue === '') unitValue = (o.id && before.get(o.id)) || '0';
+    if (!/^\d+(\.\d{1,2})?$/.test(unitValue)) bad('Enter the estimated value per unit as an amount, or leave it blank for 0.', 'err.outputValue');
+    const warehouseId = optId(o.warehouseId) ?? defaultWh;
+    await warehouseIn(db, companyId, warehouseId);
+    clean.push({ itemId: o.itemId as string, warehouseId, quantity, unitValue });
+  }
+  await db.query(`DELETE FROM production_order_outputs WHERE order_id = $1`, [orderId]);
+  for (const [n, c] of clean.entries())
+    await db.query(`INSERT INTO production_order_outputs (company_id, order_id, line_no, item_id, warehouse_id, quantity, unit_value) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [companyId, orderId, n + 1, c.itemId, c.warehouseId, c.quantity, c.unitValue]);
 }
 
 export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: string): Promise<string> {
@@ -209,6 +232,7 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
     await db.query(`INSERT INTO production_order_lines (company_id, order_id, line_no, item_id, planned_qty, actual_qty, std_qty, wastage_pct) VALUES ($1,$2,$3,$4,$5,$5,$6,$7)`, [companyId, orderId, n + 1, l.item_id, need, l.q, l.w]);
   }
   if (costs) await writeCosts(db, companyId, orderId, costs);
+  if (i.outputs !== undefined) await saveOutputs(db, companyId, orderId, bom.item_id, out, i.outputs);
   return orderId;
 }
 
@@ -216,7 +240,7 @@ const ORDER_COLS = `o.id, o.number, o.bom_id AS "bomId", b.name AS "bomName", o.
   o.planned_qty::text AS "plannedQty", o.order_date::text AS "orderDate", o.warehouse_id AS "warehouseId", o.output_warehouse_id AS "outputWarehouseId", o.cost_centre_id AS "costCentreId",
   o.status, o.notes, o.completed_date::text AS "completedDate", o.good_qty::text AS "goodQty", o.scrap_qty::text AS "scrapQty",
   o.material_value::text AS "materialValue", o.finished_value::text AS "finishedValue", o.loss_value::text AS "lossValue", o.conversion_value::text AS "conversionValue",
-  o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId"`;
+  o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.recovered_value::text AS "recoveredValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId"`;
 
 export async function listOrders(db: Db, companyId: string, q?: string) {
   if (!(await moduleOn(db, companyId))) return [];
@@ -242,8 +266,11 @@ export async function getOrder(db: Db, id: string, companyId?: string) {
   const costs = (await db.query(
     `SELECT k.id, k.kind, k.description, k.account_id AS "accountId", a.code AS "accountCode", a.name AS "accountName", k.pool_amount::text AS "poolAmount", k.normal_capacity::text AS "normalCapacity", k.amount::text AS amount
        FROM production_order_costs k JOIN accounts a ON a.id = k.account_id WHERE k.order_id = $1 ORDER BY k.line_no`, [id])).rows;
+  const outputs = (await db.query(
+    `SELECT r.id, r.item_id AS "itemId", i.name AS "itemName", i.sku AS "itemSku", i.unit, r.warehouse_id AS "warehouseId", w.name AS "warehouseName", r.quantity::text AS quantity, r.unit_value::text AS "unitValue", r.value::text AS value
+       FROM production_order_outputs r JOIN items i ON i.id = r.item_id JOIN warehouses w ON w.id = r.warehouse_id WHERE r.order_id = $1 ORDER BY r.line_no`, [id])).rows;
   const open = o.status === 'draft';
-  return { ...o, lines, costs, anyShort: open && lines.some((l) => l.short) };
+  return { ...o, lines, costs, outputs, anyShort: open && lines.some((l) => l.short) };
 }
 
 export async function cancelOrder(db: Db, id: string): Promise<void> {
@@ -258,7 +285,7 @@ export async function cancelOrder(db: Db, id: string): Promise<void> {
 export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   const companyId = await companyOfRow(db, 'production_orders', id);
   const o = (await db.query(
-    `SELECT id, number, status, cost_centre_id AS cc FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
+    `SELECT id, number, status, item_id AS "itemId", output_warehouse_id AS "outWh", cost_centre_id AS cc FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
   if (o.status !== 'draft') bad('Only a draft order can be completed.', 'err.orderNotDraft');
   const date = c.date && DATE.test(String(c.date)) ? String(c.date) : bad('Enter the date the production was completed.', 'err.orderDate');
   const good = qty(c.goodQty ?? '0', 'err.prodOutput', 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', true);
@@ -275,6 +302,7 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
     await db.query(`UPDATE production_order_lines SET actual_qty = $2 WHERE id = $1`, [l.id, actual]);
   }
   if (c.costs !== undefined) await writeCosts(db, companyId, id, await cleanCosts(db, companyId, c.costs));
+  if (c.outputs !== undefined) await saveOutputs(db, companyId, id, o.itemId, o.outWh, c.outputs);
   if (lineRows.length === 0) bad('A production order needs at least one material.', 'err.bomNoLines');
 
   // what the run costs: one function, shared with the database trigger that checks the posting
@@ -284,6 +312,7 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   } catch (e) {
     const msg = String((e as { message?: string })?.message ?? '');
     if (/Not enough stock/i.test(msg)) throw new HttpError(400, msg, 'err.prodNotEnough');
+    if (/more than the cost of the run/i.test(msg)) throw new HttpError(400, msg, 'err.prodRecoveryHigh');
     throw e;
   }
 
@@ -322,14 +351,14 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
     throw e;
   }
   return {
-    materialValue: f.material, conversionValue: f.conversion, excessValue: f.excess, abnormalScrapValue: f.abnormal_scrap, lossValue: f.loss, finishedValue: f.finished,
+    materialValue: f.material, conversionValue: f.conversion, excessValue: f.excess, abnormalScrapValue: f.abnormal_scrap, lossValue: f.loss, recoveredValue: f.recovered, finishedValue: f.finished,
     unitCost: unitCost(f.finished, good), journalEntryId: entryId,
   };
 }
 
 interface Figures {
-  material: string; excess: string; conversion: string; abnormal_scrap: string; loss: string; finished: string;
-  lines: { id: string; item_id: string; qty: string; value: string; excess: string }[]; costs: { id: string; account_id: string; absorbed: string }[];
+  material: string; excess: string; conversion: string; abnormal_scrap: string; loss_gross: string; recovered: string; recovered_to_loss: string; recovered_to_good: string; loss: string; finished: string;
+  lines: { id: string; item_id: string; qty: string; value: string; excess: string }[]; costs: { id: string; account_id: string; absorbed: string }[]; outputs: { id: string; item_id: string; warehouse_id: string; qty: string; value: string }[];
 }
 
 /** The company a formula or an order belongs to (the person must be able to see it and the company must have the module). */

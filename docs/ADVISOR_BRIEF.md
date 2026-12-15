@@ -3,6 +3,7 @@
 Upload this file to a Claude Project as project knowledge. It brings the advisor up to date. The developer
 (Claude Code, working in the repository) keeps it current: the "Where things stand" section changes after each feature.
 
+Last updated: 2026-12-15 (owner e-invoicing board: every Saudi company's ZATCA connection in one place, and connecting for a customer with their permission; earlier: Production P3 and bank charges)
 Last updated: 2026-12-15 (Production P3: scrap and by-products kept in stock; earlier: warehouse space in square metres: area, space per item, occupancy; earlier: ZATCA invoice fixes, import fixes, phone PDF)
 Last updated: 2026-12-15 (bank charges on a payment: the bank's fee is booked as an expense in the same entry; earlier: warehouse space in square metres: area, space per item, occupancy; earlier: ZATCA invoice fixes, import fixes, phone PDF)
 Last updated: 2026-12-11 (ZATCA invoice fixes: today's date on the form, Arabic filled in by itself on Saudi tax invoices, built-in B2C customer; earlier: the readiness fixes, migration phases A-C and the owner console changes)
@@ -197,6 +198,8 @@ codebase for all customers; per-customer settings, never copies. Code is in GitH
 - **Product direction (owner, 2026-11-22).** (1) Add ownership: owners/partners/shareholders, shares and percentages, capital contributions, drawings, dividends and partner profit split, for sole proprietor, partnership and LLC. (2) Sell direct to businesses, like Zoho Books: one company runs its own finances; firm features are hidden, not deleted. Order: Phase A ownership, then Phase B single-company front door. Nothing built yet.
 
 ## 7. Where things stand and what is next
+
+**Owner e-invoicing board (2026-12-15, branch `claude/owner-zatca-board`, migration 0166, not deployed).** Owner > E-invoicing lists every Saudi company's ZATCA connection: status, certificate days left, accepted, rejected and waiting counts, last error. No invoice numbers, customers or amounts. A company switches on "Let Nusuh Books connect you to ZATCA" (1 hour to 7 days, off at any time) under Sales > E-invoicing; only then can the owner enter the customer's one-time code and run the ZATCA checks for it, as a narrow automatic job that can write only that company's e-invoicing connection. Every step is listed in the customer's own log. Tested against the stand-in ZATCA only; whether ZATCA lets a representative generate the code is not confirmed.
 
 **Bank charges on a payment (2026-12-15, branch `claude/bank-charges`, migration 0163, not deployed).** A payment made or received has an optional Bank charges amount. It is booked as an expense in the same entry as the payment: paid out, the bank gives up the payment plus the fee; received, the bank gets the receipt less the fee. The bill or invoice is settled by the full payment. The fee goes to the company's "Bank charges" account (5440, added to new and existing charts) or any expense account the person chooses, can carry a cost centre, has no VAT (a fee with recoverable VAT goes through an expense bill), and is undone with the payment when it is voided. Shown on the payment page, hidden from roles that may not see amounts.
 

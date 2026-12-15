@@ -6,6 +6,7 @@ import { HttpError } from './errors.js';
 import { uuidParam, type Ctx } from './context.js';
 import * as E from '../books/einvoiceService.js';
 import { monitor } from '../books/einvoiceMonitor.js';
+import * as OE from '../books/ownerEinvoiceService.js';
 
 type Id = { id: string };
 async function member(db: Db, companyId: string) {
@@ -21,6 +22,10 @@ export function registerEInvoiceRoutes(app: FastifyInstance, { as }: Ctx) {
   // What issuing an invoice will do (nothing / go to a test environment / be reported to ZATCA for real): the issue screen warns and asks accordingly.
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing/mode', async (req) => inCompany(req, req.params.id, (db, c) => E.zatcaMode(db, c)));
   // The ZATCA monitor: read-only, what is recorded about this company's e-invoicing. It never calls ZATCA.
+  // Letting Nusuh Books connect this company to ZATCA (db/migrations/0166): switched on here for up to 7 days, off at any time; every step is logged.
+  app.get<{ Params: Id }>('/api/companies/:id/einvoicing/support', async (req) => inCompany(req, req.params.id, (db, c) => OE.supportStatus(db, c)));
+  app.post<{ Params: Id; Body: { hours?: unknown } }>('/api/companies/:id/einvoicing/support', async (req) => inCompany(req, req.params.id, (db, c) => OE.grantSupport(db, c, req.body?.hours)));
+  app.post<{ Params: Id }>('/api/companies/:id/einvoicing/support/stop', async (req) => inCompany(req, req.params.id, (db, c) => OE.revokeSupport(db, c)));
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing/monitor', async (req) => inCompany(req, req.params.id, (db, c) => monitor(db, c)));
   app.post<{ Params: Id; Body: Partial<E.Settings> }>('/api/companies/:id/einvoicing/settings', async (req) => inCompany(req, req.params.id, async (db, c) => { await E.saveSettings(db, c, req.body ?? {}); return { ok: true }; }));
   app.post<{ Params: Id; Body: E.OnboardInput }>('/api/companies/:id/einvoicing/devices', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await E.onboard(db, c, req.body ?? {}) })));

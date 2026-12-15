@@ -1350,3 +1350,16 @@ The new table points only at companies, orders, items and warehouses, so Product
 | Account "Bank charges" (5440) | Added to the standard chart for new companies, and by this migration to companies that already have a chart, on the first free code from 5440 to 5499. Skipped for a company that already has an account of that name or has no expense account. No entry is posted. |
 
 The fee is booked in the same entry as the payment: paid out, Dr payables (the payment), Dr bank charges (the fee), Cr bank (payment plus fee); received, Dr bank (receipt less fee), Dr bank charges, Cr receivables (receipt). The invoice or bill is settled by the full payment, and the fee can carry a cost centre. A payment is never edited, so the fee can only be set when the payment is made, and voiding the payment reverses the whole entry including the fee. Row-level security and the audit trigger on `payments` are unchanged and cover the new columns. Reversible: drop the two columns and delete the accounts that have no lines.
+
+## 0166 Owner e-invoicing board and the customer's permission to connect
+
+| Change | Detail |
+|---|---|
+| Table `einvoice_support_grants` | A company's own switch that lets Nusuh Books connect it to ZATCA. One row per grant: `granted_by`, `granted_at`, `expires_at` (checks: later than `granted_at`, at most 7 days), `revoked_at` and `revoked_by` (set together, once). Posting roles of that company insert and revoke; members read. A trigger forces who and when, allows switching off once only, and refuses delete, extension and re-enabling. Audited. |
+| Function `einvoice_support_active(company)` | True while a grant is neither revoked nor expired. |
+| Table `einvoice_assist_log` | Insert-only list of what the owner did under a grant (`connect` or `finish`, the environment, ok or failed, a short detail). Written only by the new automatic-sender job `einvoice_assist`, readable by the company's members, never changed or deleted. |
+| Job `einvoice_assist` | `app_system_company()` accepts it only for a company with an active grant; `before_system_write()` lets it write only `einvoice_devices` and `einvoice_settings`. Every other table keeps its existing refusal. |
+| Function `owner_einvoicing_board()` | Owner only. One row per active Saudi company: connection status, certificate days left, accepted and rejected counts for 30 days, how many wait and for how long, the last error, and the end of any grant. No invoice numbers, customers or amounts. |
+
+No row-level security was weakened. The grant never opens the books: the assist job sees the one company, and can write only its e-invoicing connection.
+

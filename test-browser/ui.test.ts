@@ -5243,3 +5243,88 @@ describe('Bank charges on a payment', () => {
     await p.screenshot({ path: 'test-browser/output/bank-charge-phone-ar.png', fullPage: true });
   });
 });
+
+describe('Owner ZATCA board and consent to connect', () => {
+  it('the owner sees every Saudi company\'s connection, and Connect stays off until the customer allows it', async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage();
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
+    await p.locator('#oz-board').waitFor({ timeout: 15000 });
+    await p.locator('#oz-table tbody tr').first().waitFor({ timeout: 15000 });
+    const rows = await p.locator('#oz-table tbody tr').count();
+    expect(rows).toBeGreaterThan(0);
+    // every company is shown, none can be connected for yet
+    expect(await p.locator('#oz-table tbody button:not([disabled])').count()).toBe(0);
+    await p.locator('#oz-ask').waitFor();
+    const text = await p.locator('#oz-board').innerText();
+    expect(text).not.toMatch(/@/);                                     // no e-mail address of any customer
+    expect(text).not.toMatch(/\bINV-\d/);                              // no invoice numbers
+    await p.locator('#oz-problems').check();
+    expect(await p.locator('#oz-table tbody tr, #oz-none').count()).toBeGreaterThanOrEqual(0);
+    await p.locator('#oz-problems').uncheck();
+    await screenshotTo(p, 'owner-zatca-board');
+  });
+
+  it('the customer switches the permission on, the owner can then connect, and what is done is listed for the customer', async () => {
+    await db.query(`DELETE FROM einvoice_assist_log WHERE company_id = $1`, [company]).catch(() => undefined);
+    await page.goto(`${BASE}/c/${company}/Sales/e-invoicing`, { waitUntil: 'networkidle' });
+    await page.locator('#einv-support').waitFor({ timeout: 15000 });
+    expect(await page.locator('#sup-on').count()).toBe(0);
+    await page.locator('#sup-hours').selectOption('1');
+    await page.locator('#sup-start').click();
+    await page.locator('#sup-on').waitFor({ timeout: 15000 });
+    await screenshotTo(page, 'einvoicing-support-on');
+    const grant = (await db.query(`SELECT expires_at - granted_at AS span FROM einvoice_support_grants WHERE company_id = $1 AND revoked_at IS NULL ORDER BY granted_at DESC LIMIT 1`, [company])).rows[0];
+    expect(grant, 'a grant row was written').toBeTruthy();
+    // the owner's board now offers Connect for that company only
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: o } = await newPage();
+    await signIn(o, platform);
+    await o.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
+    await o.locator('#oz-table tbody tr').first().waitFor({ timeout: 15000 });
+    expect(await o.locator('#oz-table tbody button:not([disabled])').count()).toBe(1);
+    await o.locator('#oz-table tbody button:not([disabled])').click();
+    await o.locator('#oz-connect').waitFor({ timeout: 10000 });
+    expect(await o.locator('#oz-env').inputValue()).toBe('simulation');      // never production by default
+    // The request is answered here, so nothing leaves the test for ZATCA.
+    await o.route('**/api/owner/einvoicing/*/connect', (r) => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'The code was not accepted', key: 'err.zatcaOtp' }) }));
+    await o.locator('#oz-otp').fill('123456');
+    await o.locator('#oz-connect-go').click();
+    await o.locator('#oz-bad').waitFor({ timeout: 10000 });
+    await screenshotTo(o, 'owner-zatca-connect');
+    // the customer switches it off again and the owner's Connect closes
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('#sup-stop').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM einvoice_support_grants WHERE company_id = $1 AND revoked_at IS NULL`, [company])).rows[0].n, { timeout: 15000 }).toBe(0);
+    await o.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
+    await o.locator('#oz-table tbody tr').first().waitFor({ timeout: 15000 });
+    expect(await o.locator('#oz-table tbody button:not([disabled])').count()).toBe(0);
+  });
+
+  it('the permission card reads in Arabic and the board fits a phone without sideways scrolling', async () => {
+    const over = (pg: Page) => pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, accountant);
+    await ph.goto(`${BASE}/c/${company}/Sales/e-invoicing`, { waitUntil: 'networkidle' });
+    await ph.locator('#einv-support').waitFor({ timeout: 15000 });
+    expect(await over(ph), 'permission card on a phone').toBeLessThanOrEqual(2);
+    await ph.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await ph.reload({ waitUntil: 'networkidle' });
+    await ph.locator('#einv-support').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#einv-support').innerText()).toContain('السماح لنسّوح بوكس');
+    await screenshotTo(ph, 'einvoicing-support-ar');
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const { page: op } = await newPage(390, true);
+    await signIn(op, platform);
+    await op.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
+    await op.locator('#oz-board').waitFor({ timeout: 15000 });
+    expect(await over(op), 'owner board on a phone').toBeLessThanOrEqual(2);
+    await op.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await op.reload({ waitUntil: 'networkidle' });
+    await op.locator('#oz-board').waitFor({ timeout: 15000 });
+    expect(await op.locator('#oz-board').innerText()).toContain('روابط هيئة الزكاة');
+    await screenshotTo(op, 'owner-zatca-board-ar');
+  });
+});

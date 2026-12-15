@@ -49,7 +49,7 @@ export async function withUser<T>(pool: pg.Pool, userId: string, fn: (db: Db) =>
 
 /** The automatic jobs (db/migrations/0051, 0052): ZATCA's answers, paid online payments, recurring invoices, automatic
  *  reminders, the month-end exchange-rate revaluation and bank feed syncs. */
-export type SystemJob = 'einvoice' | 'online_payment' | 'recurring' | 'reminders' | 'fx' | 'bank_feed';
+export type SystemJob = 'einvoice' | 'einvoice_assist' | 'online_payment' | 'recurring' | 'reminders' | 'fx' | 'bank_feed';
 /** Runs `fn` as the built-in automatic sender, for one company and one job. The database allows nothing else. */
 export async function withSystem<T>(pool: pg.Pool, companyId: string, job: SystemJob, fn: (db: Db) => Promise<T>): Promise<T> {
   const client = await pool.connect();

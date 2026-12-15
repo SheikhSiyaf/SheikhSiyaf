@@ -7,6 +7,7 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { fmt } from '../money.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from './common.tsx';
+import { SupportConnect } from './SupportConnect.tsx';
 import { moduleForType, pageForType } from '../books/nav.ts';
 
 interface Settings { enabled: boolean; street: string | null; buildingNumber: string | null; district: string | null; postalCode: string | null;
@@ -71,6 +72,7 @@ function Saudi({ books, o, reload }: { books: CompanyBooks; o: Overview; reload:
   return (
     <>
       <div className="mut small" style={{ marginBottom: 10 }}>{t('einv.hintSA')}</div>
+      <SupportConnect books={books} />
       {active ? (
         <div className="card">
           <div className="actions"><h2 style={{ margin: 0 }}>{t('einv.connected')}</h2><span className={`badge ${active.environment === 'production' ? 'good' : 'warn'}`}>{t(`einv.env.${active.environment}` as Key)}</span>

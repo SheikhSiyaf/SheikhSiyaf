@@ -1350,3 +1350,15 @@ The new table points only at companies, orders, items and warehouses, so Product
 | Account "Bank charges" (5440) | Added to the standard chart for new companies, and by this migration to companies that already have a chart, on the first free code from 5440 to 5499. Skipped for a company that already has an account of that name or has no expense account. No entry is posted. |
 
 The fee is booked in the same entry as the payment: paid out, Dr payables (the payment), Dr bank charges (the fee), Cr bank (payment plus fee); received, Dr bank (receipt less fee), Dr bank charges, Cr receivables (receipt). The invoice or bill is settled by the full payment, and the fee can carry a cost centre. A payment is never edited, so the fee can only be set when the payment is made, and voiding the payment reverses the whole entry including the fee. Row-level security and the audit trigger on `payments` are unchanged and cover the new columns. Reversible: drop the two columns and delete the accounts that have no lines.
+
+## 0164 Production P4: outside processors, lots and expiry
+
+| Change | Detail |
+|---|---|
+| Columns `boms.track_lots`, `boms.shelf_life_days` | Whether the formula's output gets a lot number and expiry date, and the shelf life in days (whole days above 0, only with lots on). Existing formulas keep lots off. |
+| Columns `production_orders.processor_id`, `track_lots`, `shelf_life_days` | The outside processor (a supplier of the same company, checked by trigger `production_orders_processor`) and a copy of the formula's lot setting taken when the order is saved. A completed order stays final, as before. |
+| Cost kind `outside_processing` and column `production_order_costs.bill_id` | The processor's charge, taken from one of its issued bills. Trigger `before_production_cost_bill` requires an issued bill of this company from the processor named on the order, and refuses to move more of the bill into stock than its net total across all non-cancelled orders. The charge is absorbed like any conversion cost (IAS 2.10-12). |
+| Table `production_lots` | One lot per completed order with lot tracking: item, warehouse, lot number (unique per item), quantity made, quantity used by production, production and expiry dates. Never deleted; only `used_qty` may rise, never above the quantity made. Row-level security, audit trigger. |
+| Table `production_lot_uses` | Which lots an order used as material (first expiry first), insert-only. Row-level security, audit trigger. |
+
+Lots are production traceability only: sales, transfers and stock adjustments do not change them.

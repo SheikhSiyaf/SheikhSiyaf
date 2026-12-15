@@ -72,7 +72,9 @@ describe('job titles', () => {
 
 describe('Production needs Inventory and nothing else', () => {
   // Its tables may point at the always-on core, at Inventory (items, warehouses), at the ledger entry a loss posts, and at each other.
-  const ALLOWED = new Set(['companies', 'users', 'cost_centres', 'accounts', 'journal_entries', 'items', 'warehouses']);
+  // P4 adds two optional references: the outside processor (a contact, which is core data) and the issued bill its charge comes from
+  // (a document). Both are optional: a company without Purchases has no bills, the picker is empty, and everything else still works.
+  const ALLOWED = new Set(['companies', 'users', 'cost_centres', 'accounts', 'journal_entries', 'items', 'warehouses', 'contacts', 'documents']);
   it('its tables exist, and each points only at those or at another Production table', async () => {
     const tables = (await owner.query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'production\\_%' OR tablename = 'boms' OR tablename = 'bom_lines' ORDER BY 1`)).rows.map((r) => r.tablename as string);
     for (const t of ['boms', 'bom_lines', 'production_orders', 'production_order_lines']) expect(tables).toContain(t);

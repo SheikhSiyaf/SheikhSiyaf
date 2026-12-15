@@ -45,7 +45,7 @@ export function unitCost(finishedValue: string, goodQty: string): string | null 
 // The database function production_figures() does this arithmetic for real; these are the same rules written once more so a test can compare the two.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 export const FIXED_KINDS = ['fixed_overhead', 'depreciation'] as const;
-export const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation'] as const;
+export const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation', 'outside_processing'] as const;
 export type CostKind = (typeof COST_KINDS)[number];
 
 /** The overhead a run takes on. Labour and variable overhead are what the run really used; a fixed overhead pool is shared out on normal capacity (or on the units made when those are more). */

@@ -18,6 +18,10 @@ export function registerProductionRoutes(app: FastifyInstance, { as }: Ctx) {
     return { id: await P.saveBom(db, await P.companyOfBom(db, b.id), req.body ?? {}, b.id) };
   }));
 
+  app.get<{ Params: Id; Querystring: { days?: string; asOf?: string } }>('/api/companies/:id/production/lots', async (req) => as(req, (db) => P.listLots(db, co(req), req.query)));
+  app.get<{ Params: Id; Querystring: { processorId?: string; orderId?: string } }>('/api/companies/:id/production/processor-bills', async (req) =>
+    as(req, (db) => P.processorBills(db, co(req), String(req.query.processorId ?? ''), req.query.orderId)));
+
   app.get<{ Params: Id; Querystring: { q?: string } }>('/api/companies/:id/production/orders', async (req) => as(req, (db) => P.listOrders(db, co(req), req.query.q)));
   app.post<{ Params: Id; Body: P.OrderInput }>('/api/companies/:id/production/orders', async (req) => as(req, async (db) => ({ id: await P.saveOrder(db, co(req), req.body ?? {}) })));
   app.get<{ Params: Id }>('/api/production-orders/:id', async (req) => as(req, (db) => P.getOrder(db, uuidParam(req.params.id))));

@@ -53,6 +53,7 @@ import { registerPaymentRoutes } from './payments.js';
 import { registerRentalRoutes } from './rentals.js';
 import { registerManpowerRoutes } from './manpower.js';
 import { registerLogisticsRoutes } from './logistics.js';
+import { registerProductionRoutes } from './production.js';
 import { accessTo } from '../books/modules.js';
 import { registerRoomRoutes } from './rooms.js';
 import { registerCompanyDocsRoutes } from './companyDocs.js';
@@ -344,6 +345,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerRentalRoutes(app, ctx);
   registerManpowerRoutes(app, ctx);
   registerLogisticsRoutes(app, ctx);
+  registerProductionRoutes(app, ctx);
   registerRoomRoutes(app, ctx);
   registerCompanyDocsRoutes(app, ctx);
   registerOwnershipRoutes(app, ctx);

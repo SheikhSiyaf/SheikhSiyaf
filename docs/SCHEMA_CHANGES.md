@@ -1300,3 +1300,31 @@ No new table, no new account. The audit trigger and row-level security of `conta
 | `items.sqm_per_unit numeric(12,4)`, optional | The floor space one unit of the item takes (for example per pallet). Constraint refuses a negative value |
 
 No new table and no new account. Occupied space, free space and the percentage full are worked out from `item_stock` when asked and are never stored, so they cannot disagree with the stock. Nothing here posts to the ledger.
+## 0160 Production, step P1: formulas, production orders and the one-step completion
+
+| Change | Why |
+|---|---|
+| `companies.modules` may hold `Production`; check `companies_production_needs_inventory` | A new optional module. Its materials and finished goods are stock items, so it cannot be on without Inventory (the one allowed dependency; it needs no other module) |
+| `client_roles.requires_module` may be `Production`; the default job titles are extended | Finance views it, Operations and the Client accountant edit it, Operations has its amounts hidden; HR and Sales have none |
+| Every function that lists the modules is rewritten to include `Production` | The same text replacement as for Logistics (asserts that at least 9 functions changed) |
+| Account `5360 Production wastage` (expense, no cost centre required) added only to companies with the module, by trigger `add_production_accounts` | The only ledger account the module needs: materials and finished goods are both on 1300 Inventory, so the books move only for the scrapped share |
+| Tables `boms`, `bom_lines`, `production_orders`, `production_order_lines` | The formulas (materials per batch with expected wastage) and the orders (which keep their own copy of the materials, so editing a formula never changes an order already made). Each row has `company_id`, row-level security, the audit trigger; formulas and orders are never deleted (archive or cancel) |
+| Trigger `before_production_order_change` | On completion the database itself takes each material out of the warehouse at that warehouse's average cost, puts the good units in at their share, checks the locked period and that a run with a loss has its own journal entry (Dr 5360, Cr 1300, dated and sourced to the order); a completed or cancelled order is final. A hand-made update cannot set the values |
+| Triggers on the line tables | A line's `value` can be set only by the completion; the lines of a final order cannot change; a formula cannot use its own finished item as a material |
+
+The only tables that point at the new ones are each other; the new tables point only at companies, users, cost centres, accounts, journal entries, items and warehouses (a test checks it), so Production can be switched off or bought without touching any other module.
+
+## 0161 Production, step P2: conversion costs, normal and abnormal waste (IAS 2)
+
+| Change | Why |
+|---|---|
+| Account `5360 Production wastage` is now in `cost_of_sales` on the profit and loss (it defaulted to an indirect expense); the `add_production_accounts` trigger inserts it that way | Abnormal waste is part of cost of sales, not an operating expense. Companies that already have 5360 are updated |
+| `boms.normal_scrap_pct` (0 to 100) | The waste a formula always has. Normal scrap stays in the cost of the good units (IAS 2.16 excludes only abnormal waste) |
+| `production_orders`: `batch_qty`, `normal_scrap_pct` (copied from the formula, so a later formula edit changes no order), `conversion_value`, `excess_value`, `abnormal_scrap_value`; `production_order_lines`: `std_qty`, `wastage_pct` | An order keeps its own copy of the allowance so it can be audited. Existing rows are backfilled from the planned quantity |
+| Table `production_order_costs` (kind: labour, variable overhead, fixed overhead, depreciation; the expense account it is recorded in; the amount for the run; the normal capacity for fixed kinds; `amount` = what completion moved into stock) | Conversion costs (IAS 2.12): wages, depreciation and overhead are posted by payroll, the depreciation run and bills as before; completing a run moves the production share into 1300 Inventory. Nothing is rebuilt: the costs stay in their own accounts until moved. Row-level security, audit, grants as the other production tables |
+| Trigger `before_production_cost_change` | Only a draft order's costs can change; the account must be an expense account of the same company and not 5000, 5070, 5230 or 5360 (selling, stock adjustment, commission and wastage costs are never part of the cost of stock, IAS 2.16); `amount` can be set only by the completion |
+| Function `production_figures(order, good, scrap)` (security definer, checks the caller's companies) | The one place the figures are worked out: materials at the warehouse average, the formula's allowance for the units run, material beyond it (expensed), conversion costs with fixed overhead on normal capacity (IAS 2.13), abnormal scrap and its share of cost, the cost of the good units. The service and the completion trigger both use it, and a test compares it with the TypeScript rules |
+| Trigger `before_production_order_change` rewritten | On completion it checks that the entry is Dr 1300 for the conversion costs, Cr each cost's expense account for exactly what that account's costs took on, Dr 5360 / Cr 1300 for the loss, with no other account, and that no expense account is left below zero (a cost cannot be moved into stock twice or before it was recorded) |
+
+The new table points only at companies, users, orders, accounts and journal entries, so Production is still independent of every module except Inventory. Net-realisable-value write-downs, work in progress, by-products and the IAS 2 disclosure splits are not built.
+

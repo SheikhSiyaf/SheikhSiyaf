@@ -19,7 +19,8 @@ const alertsOn = () => process.env.TRIAL_EMAILS === 'on';
 const modulesOf = (v: unknown): string[] => {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || v.some((m) => !(SELLABLE_MODULES as readonly string[]).includes(String(m)))) bad('Choose optional modules from the list.', 'err.orderModules');
-  return [...new Set((v as unknown[]).map(String))];
+  const list = [...new Set((v as unknown[]).map(String))];
+  return list.includes('Production') && !list.includes('Inventory') ? [...list, 'Inventory'] : list;   // Production works on stock
 };
 
 // ------------------------------------------------------------------ the customer

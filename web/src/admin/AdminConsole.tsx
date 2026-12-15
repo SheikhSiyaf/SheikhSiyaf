@@ -247,7 +247,7 @@ export function CompanyForm({ f, set, editing, fyStart }: { f: Fields; set: (k: 
                 const on = chosen.includes(m);
                 return (
                   <label key={m} className={`chip ${on ? 'on' : ''}`}>
-                    <input type="checkbox" checked={on} onChange={() => set('modules', (on ? chosen.filter((x) => x !== m) : [...chosen, m]).join(','))} />
+                    <input type="checkbox" checked={on} onChange={() => set('modules', (on ? (m === 'Inventory' && chosen.includes('Production') ? chosen : chosen.filter((x) => x !== m)) : (m === 'Production' && !chosen.includes('Inventory') ? [...chosen, 'Inventory', m] : [...chosen, m])).join(','))} />
                     {t(`mod.${m}` as Key)}
                   </label>
                 );

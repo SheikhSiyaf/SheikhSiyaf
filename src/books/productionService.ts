@@ -9,7 +9,7 @@ import { HttpError } from '../api/errors.js';
 import { fromMinor, toMinor } from '../money.js';
 import { postEntry } from '../ledger/ledger.js';
 import { nextNumber } from './documentsService.js';
-import { requiredQty, unitCost, COST_KINDS, FIXED_KINDS, type CostKind } from '../production/rules.js';
+import { requiredQty, maxMakeable, unitCost, COST_KINDS, FIXED_KINDS, type CostKind } from '../production/rules.js';
 
 const bad = (message: string, key: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -147,7 +147,7 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
 // ------------------------------------------------------------------ production orders
 export interface CostInput { billId?: string | null; kind?: string; description?: string | null; accountId?: string; amount?: string | number; normalCapacity?: string | number | null }
 export interface OutputInput { id?: string; itemId?: string; quantity?: string | number; unitValue?: string | number | null; warehouseId?: string | null }
-export interface OrderInput { processorId?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
+export interface OrderInput { plannedStart?: string | null; plannedEnd?: string | null; processorId?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
 export interface CompleteInput { lotNo?: string; expiryDate?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
 
 async function defaultWarehouse(db: Db, companyId: string): Promise<string> {
@@ -231,21 +231,25 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
   const cc = optId(i.costCentreId);
   if (cc && !(await db.query(`SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2`, [cc, companyId])).rows[0]) notFound();
   const costs = i.costs === undefined ? undefined : await cleanCosts(db, companyId, i.costs);
+  // planned dates (0165): optional; an end needs a start and cannot be before it
+  const day = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(v)) ? v : bad('Enter the planned dates as dates, the end not before the start.', 'err.orderPlanDates'));
+  const planStart = day(i.plannedStart), planEnd = day(i.plannedEnd);
+  if (planEnd && (!planStart || planEnd < planStart)) bad('Enter the planned dates as dates, the end not before the start.', 'err.orderPlanDates');
 
   let orderId: string;
   if (!id) {
     const number = await nextNumber(db, companyId, 'production', 'PRD-');
     orderId = (await db.query(
-      `INSERT INTO production_orders (company_id, number, bom_id, item_id, planned_qty, batch_qty, normal_scrap_pct, order_date, warehouse_id, output_warehouse_id, cost_centre_id, notes, processor_id, track_lots, shelf_life_days, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15, app_user_id()) RETURNING id`, [companyId, number, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000), processor, bom.trackLots, bom.shelf])).rows[0].id;
+      `INSERT INTO production_orders (company_id, number, bom_id, item_id, planned_qty, batch_qty, normal_scrap_pct, order_date, warehouse_id, output_warehouse_id, cost_centre_id, notes, processor_id, track_lots, shelf_life_days, planned_start, planned_end, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17, app_user_id()) RETURNING id`, [companyId, number, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000), processor, bom.trackLots, bom.shelf, planStart, planEnd])).rows[0].id;
   } else {
     if (!isId(id)) notFound();
     const cur = (await db.query(`SELECT status FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
     if (cur.status !== 'draft') bad('Only a draft order can be changed.', 'err.orderNotDraft');
     await db.query(
-      `UPDATE production_orders SET bom_id = $3, item_id = $4, planned_qty = $5, batch_qty = $6, normal_scrap_pct = $7, order_date = $8, warehouse_id = $9, output_warehouse_id = $10, cost_centre_id = $11, notes = $12, processor_id = $13, track_lots = $14, shelf_life_days = $15
+      `UPDATE production_orders SET bom_id = $3, item_id = $4, planned_qty = $5, batch_qty = $6, normal_scrap_pct = $7, order_date = $8, warehouse_id = $9, output_warehouse_id = $10, cost_centre_id = $11, notes = $12, processor_id = $13, track_lots = $14, shelf_life_days = $15, planned_start = $16, planned_end = $17
         WHERE id = $1 AND company_id = $2`,
-      [id, companyId, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000), processor, bom.trackLots, bom.shelf]);
+      [id, companyId, bom.id, bom.item_id, planned, bom.batch, bom.scrap, date, wh, out, cc, txt(i.notes, 1000), processor, bom.trackLots, bom.shelf, planStart, planEnd]);
     await db.query(`DELETE FROM production_order_lines WHERE order_id = $1`, [id]);
     orderId = id;
   }
@@ -262,7 +266,7 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
 
 const ORDER_COLS = `o.id, o.number, o.bom_id AS "bomId", b.name AS "bomName", o.item_id AS "itemId", i.name AS "itemName", i.sku AS "itemSku", i.unit,
   o.planned_qty::text AS "plannedQty", o.order_date::text AS "orderDate", o.warehouse_id AS "warehouseId", o.output_warehouse_id AS "outputWarehouseId", o.cost_centre_id AS "costCentreId",
-  o.status, o.notes, o.processor_id AS "processorId", (SELECT c.name FROM contacts c WHERE c.id = o.processor_id) AS "processorName", o.track_lots AS "trackLots", o.shelf_life_days AS "shelfLifeDays", o.completed_date::text AS "completedDate", o.good_qty::text AS "goodQty", o.scrap_qty::text AS "scrapQty",
+  o.status, o.notes, o.planned_start::text AS "plannedStart", o.planned_end::text AS "plannedEnd", o.processor_id AS "processorId", (SELECT c.name FROM contacts c WHERE c.id = o.processor_id) AS "processorName", o.track_lots AS "trackLots", o.shelf_life_days AS "shelfLifeDays", o.completed_date::text AS "completedDate", o.good_qty::text AS "goodQty", o.scrap_qty::text AS "scrapQty",
   o.material_value::text AS "materialValue", o.finished_value::text AS "finishedValue", o.loss_value::text AS "lossValue", o.conversion_value::text AS "conversionValue",
   o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.recovered_value::text AS "recoveredValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId"`;
 
@@ -468,3 +472,101 @@ interface Figures {
 /** The company a formula or an order belongs to (the person must be able to see it and the company must have the module). */
 export const companyOfBom = (db: Db, id: string): Promise<string> => companyOfRow(db, 'boms', id);
 export const companyOfOrder = (db: Db, id: string): Promise<string> => companyOfRow(db, 'production_orders', id);
+
+// ------------------------------------------------------------------ planning (P5): read-only views of the draft orders and the stock held
+type Need = { orderId: string; number: string; itemId: string; itemName: string; unit: string | null; warehouseId: string; warehouseName: string; qty: string; available: string };
+
+/** What each draft order still needs of each material, with what its warehouse holds today. Quantities only, no amounts. */
+async function draftNeeds(db: Db, companyId: string, orderIds: string[] | null, from: string | null, to: string | null): Promise<{ orders: Record<string, unknown>[]; needs: Need[] }> {
+  const orders = (await db.query(
+    `SELECT o.id, o.number, i.name AS "itemName", o.planned_qty::text AS "plannedQty", o.planned_start::text AS "plannedStart", o.planned_end::text AS "plannedEnd", w.name AS "warehouseName"
+       FROM production_orders o JOIN items i ON i.id = o.item_id JOIN warehouses w ON w.id = o.warehouse_id
+      WHERE o.company_id = $1 AND o.status = 'draft' AND ($2::uuid[] IS NULL OR o.id = ANY ($2::uuid[]))
+        AND ($3::date IS NULL OR o.planned_start >= $3) AND ($4::date IS NULL OR o.planned_start <= $4)
+      ORDER BY o.planned_start NULLS LAST, o.number`, [companyId, orderIds, from, to])).rows;
+  if (orders.length === 0) return { orders, needs: [] };
+  const needs = (await db.query(
+    `SELECT o.id AS "orderId", o.number, l.item_id AS "itemId", i.name AS "itemName", i.unit, o.warehouse_id AS "warehouseId", w.name AS "warehouseName",
+            l.actual_qty::text AS qty, coalesce(s.qty_on_hand, 0)::text AS available
+       FROM production_order_lines l JOIN production_orders o ON o.id = l.order_id JOIN items i ON i.id = l.item_id JOIN warehouses w ON w.id = o.warehouse_id
+       LEFT JOIN item_stock s ON s.item_id = l.item_id AND s.warehouse_id = o.warehouse_id
+      WHERE o.id = ANY ($1::uuid[]) ORDER BY i.name, o.number`, [orders.map((o) => o.id)])).rows as Need[];
+  return { orders, needs };
+}
+
+/** Group needs by material and warehouse. A clash is two or more orders that each fit the stock but not together. */
+function addUp(needs: Need[]) {
+  const groups = new Map<string, Need[]>();
+  for (const n of needs) groups.set(`${n.itemId}|${n.warehouseId}`, [...(groups.get(`${n.itemId}|${n.warehouseId}`) ?? []), n]);
+  return [...groups.values()].map((g) => {
+    const g0 = g[0] as Need;
+    const total = g.reduce((a, n) => a + milli(n.qty), 0n), avail = milli(g0.available);
+    const short = total > avail ? total - avail : 0n;
+    return {
+      itemId: g0.itemId, itemName: g0.itemName, unit: g0.unit, warehouseName: g0.warehouseName,
+      needed: fromMilli(total), available: fromMilli(avail), short: fromMilli(short),
+      clash: g.length >= 2 && total > avail && g.every((n) => milli(n.qty) <= avail),
+      orders: g.map((n) => ({ id: n.orderId, number: n.number, needed: n.qty })),
+    };
+  });
+}
+
+/** "Can I make N of this formula?" What each material needs, what the warehouse holds, what is short, and the most that could be made today. */
+export async function availability(db: Db, companyId: string, i: { bomId?: string; qty?: string | number; warehouseId?: string | null }) {
+  await requireModule(db, companyId);
+  if (!isId(i.bomId)) notFound();
+  const want = qty(i.qty, 'err.orderQty', 'Enter how many units to make (more than 0, up to 3 decimals).');
+  const bom = (await db.query(`SELECT b.id, b.name, b.batch_qty::text AS batch, it.name AS "itemName" FROM boms b JOIN items it ON it.id = b.item_id WHERE b.id = $1 AND b.company_id = $2`, [i.bomId, companyId])).rows[0] ?? notFound();
+  const wh = optId(i.warehouseId) ?? await defaultWarehouse(db, companyId);
+  await warehouseIn(db, companyId, wh);
+  const rows = (await db.query(
+    `SELECT l.item_id AS "itemId", it.name AS "itemName", it.unit, l.quantity::text AS q, l.wastage_pct::text AS w, coalesce(s.qty_on_hand, 0)::text AS available
+       FROM bom_lines l JOIN items it ON it.id = l.item_id LEFT JOIN item_stock s ON s.item_id = l.item_id AND s.warehouse_id = $2
+      WHERE l.bom_id = $1 ORDER BY l.line_no`, [bom.id, wh])).rows;
+  const lines = rows.map((r) => {
+    const needed = requiredQty(r.q, r.w, want, bom.batch);
+    const short = milli(needed) > milli(r.available) ? milli(needed) - milli(r.available) : 0n;
+    return { itemId: r.itemId, itemName: r.itemName, unit: r.unit, needed, available: fromMilli(milli(r.available)), short: fromMilli(short) };
+  });
+  const maxQty = maxMakeable(rows.map((r) => ({ quantity: r.q, wastagePct: r.w, available: r.available })), bom.batch);
+  return { bomId: bom.id, bomName: bom.name, itemName: bom.itemName, qty: want, canMake: lines.length > 0 && lines.every((l) => l.short === '0.000'), maxQty, lines };
+}
+
+/** The combined materials of the draft orders (the ones named, or all of them, optionally those planned to start in a date window), with the shortage of each. */
+export async function requirements(db: Db, companyId: string, i: { orderIds?: string[]; from?: string | null; to?: string | null }) {
+  await requireModule(db, companyId);
+  const ids = i.orderIds === undefined ? null : (Array.isArray(i.orderIds) ? i.orderIds : []).map((x) => (isId(x) ? x : notFound()));
+  const from = i.from && DATE.test(i.from) ? i.from : null, to = i.to && DATE.test(i.to) ? i.to : null;
+  const { orders, needs } = await draftNeeds(db, companyId, ids, from, to);
+  const lines = addUp(needs);
+  return { orders, lines, clashes: lines.filter((l) => l.clash).length, shortCount: lines.filter((l) => l.short !== '0.000').length };
+}
+
+/** A month of planned draft orders by day. An order sits on every day from its planned start to its planned end (or on its start day alone). */
+export async function calendar(db: Db, companyId: string, i: { month?: string }) {
+  await requireModule(db, companyId);
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(i.month ?? '')) ?? bad('Choose a month as YYYY-MM.', 'err.month');
+  const first = `${m[1]}-${m[2]}-01`;
+  const last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).toISOString().slice(0, 10);
+  const { orders, needs } = await draftNeeds(db, companyId, null, null, last);
+  const inMonth = orders.filter((o) => o.plannedStart && String(o.plannedEnd ?? o.plannedStart) >= first) as { id: string; number: string; itemName: string; plannedQty: string; plannedStart: string; plannedEnd: string | null }[];
+  const short = new Set(addUp(needs).flatMap((l) => (l.short !== '0.000' ? l.orders.map((o) => o.id) : [])));
+  const days = new Map<string, typeof inMonth>();
+  for (const o of inMonth) {
+    for (let d = new Date(`${o.plannedStart}T00:00:00Z`); d.toISOString().slice(0, 10) <= (o.plannedEnd ?? o.plannedStart); d = new Date(d.getTime() + 86_400_000)) {
+      const k = d.toISOString().slice(0, 10);
+      if (k >= first && k <= last) days.set(k, [...(days.get(k) ?? []), o]);
+    }
+  }
+  return {
+    month: `${m[1]}-${m[2]}`,
+    days: [...days.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, os]) => {
+      const ids = new Set(os.map((o) => o.id));
+      const clashing = addUp(needs.filter((n) => ids.has(n.orderId))).filter((l) => l.clash);
+      return {
+        date, clash: clashing.length > 0, clashItems: clashing.map((l) => l.itemName),
+        orders: os.map((o) => ({ id: o.id, number: o.number, itemName: o.itemName, plannedQty: o.plannedQty, plannedStart: o.plannedStart, plannedEnd: o.plannedEnd, short: short.has(o.id) })),
+      };
+    }),
+  };
+}

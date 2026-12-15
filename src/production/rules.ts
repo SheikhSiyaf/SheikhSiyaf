@@ -97,3 +97,17 @@ export function runFigures(i: { lines: { value: string; actualQty: string; allow
     recovered: fromMinor(v), recoveredToLoss: fromMinor(toLoss), recoveredToGood: fromMinor(toGood), loss: fromMinor(lossGross - toLoss), finished: fromMinor(finished),
   };
 }
+
+/** The most units a stock position can make: the smallest whole-thousandth quantity that every material allows, rounded down. Nothing is invented: a formula with no materials makes none. */
+export function maxMakeable(lines: { quantity: string; wastagePct: string; available: string }[], batchQty: string): string {
+  const b = scaled(batchQty, 3);
+  if (b === 0n || lines.length === 0) return '0.000';
+  let best: bigint | null = null;
+  for (const l of lines) {
+    const q = scaled(l.quantity, 3), w = scaled(l.wastagePct, 2), a = scaled(l.available, 3);
+    if (q === 0n) continue;                                            // a material that takes none limits nothing
+    const n = (a * b * 10_000n) / (q * (10_000n + w));                 // floor
+    if (best === null || n < best) best = n;
+  }
+  return milliToString(best ?? 0n);
+}

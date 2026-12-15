@@ -18,6 +18,10 @@ export function registerProductionRoutes(app: FastifyInstance, { as }: Ctx) {
     return { id: await P.saveBom(db, await P.companyOfBom(db, b.id), req.body ?? {}, b.id) };
   }));
 
+  app.get<{ Params: Id; Querystring: { bomId?: string; qty?: string; warehouseId?: string } }>('/api/companies/:id/production/availability', async (req) => as(req, (db) => P.availability(db, co(req), req.query)));
+  app.get<{ Params: Id; Querystring: { orderIds?: string; from?: string; to?: string } }>('/api/companies/:id/production/requirements', async (req) =>
+    as(req, (db) => P.requirements(db, co(req), { orderIds: req.query.orderIds === undefined ? undefined : req.query.orderIds.split(',').filter(Boolean), from: req.query.from, to: req.query.to })));
+  app.get<{ Params: Id; Querystring: { month?: string } }>('/api/companies/:id/production/calendar', async (req) => as(req, (db) => P.calendar(db, co(req), req.query)));
   app.get<{ Params: Id; Querystring: { days?: string; asOf?: string } }>('/api/companies/:id/production/lots', async (req) => as(req, (db) => P.listLots(db, co(req), req.query)));
   app.get<{ Params: Id; Querystring: { processorId?: string; orderId?: string } }>('/api/companies/:id/production/processor-bills', async (req) =>
     as(req, (db) => P.processorBills(db, co(req), String(req.query.processorId ?? ''), req.query.orderId)));

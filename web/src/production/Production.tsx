@@ -16,13 +16,17 @@ interface OrderRow { id: string; number: string; bomName: string; itemName: stri
 interface OLine { id: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; actualQty: string; value: string | null; available: string; short: boolean }
 interface LotRow { lotNo: string; producedQty: string; usedQty?: string; expiryDate: string | null; producedDate?: string }
 interface LotUse { id: string; lotNo: string; itemName: string; unit: string | null; qty: string; expiryDate: string | null; madeBy: string }
-interface Order { processorId: string | null; processorName: string | null; trackLots: boolean; shelfLifeDays: number | null; lot: LotRow | null; lotUses: LotUse[]; id: string; number: string; bomId: string; bomName: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; warehouseId: string; outputWarehouseId: string;
+interface Order { plannedStart: string | null; plannedEnd: string | null; processorId: string | null; processorName: string | null; trackLots: boolean; shelfLifeDays: number | null; lot: LotRow | null; lotUses: LotUse[]; id: string; number: string; bomId: string; bomName: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; warehouseId: string; outputWarehouseId: string;
   costCentreId: string | null; status: string; notes: string | null; completedDate: string | null; goodQty: string | null; scrapQty: string | null; materialValue: string | null; finishedValue: string | null;
   lossValue: string | null; recoveredValue: string | null; conversionValue: string | null; excessValue: string | null; abnormalScrapValue: string | null; normalScrapPct: string; anyShort: boolean; lines: OLine[]; costs: OCost[]; outputs: OOut[] }
 interface OOut { id?: string; itemId: string; itemName?: string; unit?: string | null; warehouseId: string; warehouseName?: string; quantity: string; unitValue: string | null; value?: string | null }
 interface OCost { billId?: string | null; billNumber?: string | null; kind: string; description: string | null; accountId: string; accountCode?: string; accountName?: string; poolAmount: string; normalCapacity: string | null; amount: string | null }
 const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation', 'outside_processing'] as const;
 interface ProcessorBill { id: string; number: string; issueDate: string; netTotal: string | null; left: string | null }
+interface Avail { qty: string; canMake: boolean; maxQty: string; lines: { itemId: string; itemName: string; unit: string | null; needed: string; available: string; short: string }[] }
+interface ReqLine { itemId: string; itemName: string; unit: string | null; warehouseName: string; needed: string; available: string; short: string; clash: boolean; orders: { id: string; number: string; needed: string }[] }
+interface Reqs { orders: { id: string; number: string; itemName: string; plannedQty: string; plannedStart: string | null; plannedEnd: string | null }[]; lines: ReqLine[]; clashes: number; shortCount: number }
+interface CalDay { date: string; clash: boolean; clashItems: string[]; orders: { id: string; number: string; itemName: string; plannedQty: string; plannedStart: string; plannedEnd: string | null; short: boolean }[] }
 interface LotListRow { id: string; lotNo: string; itemName: string; unit: string | null; warehouseName: string; orderNumber: string; producedQty: string; usedQty: string; left: string; expiryDate: string | null; daysLeft: number | null }
 const FIXED = ['fixed_overhead', 'depreciation'];
 
@@ -41,7 +45,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const dash = (v: string | null | undefined) => (v === null || v === undefined || v === '' ? '—' : v);   // a hidden amount shows as a dash
 
 export function Production({ books, sub }: { books: CompanyBooks; sub?: string }) {
-  return sub === 'pr-formulas' ? <Formulas books={books} /> : sub === 'pr-lots' ? <Lots books={books} /> : <Orders books={books} />;
+  return sub === 'pr-formulas' ? <Formulas books={books} /> : sub === 'pr-lots' ? <Lots books={books} /> : sub === 'pr-plan' ? <Plan books={books} /> : sub === 'pr-calendar' ? <Calendar books={books} /> : <Orders books={books} />;
 }
 
 // ------------------------------------------------------------------ production orders
@@ -76,7 +80,7 @@ function Orders({ books }: { books: CompanyBooks }) {
 }
 
 function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; id: string; pick: Pick; boms: BomRow[]; onClose: () => void; onChange: () => void }) {
-  const { t } = useI18n();
+  const { t, has } = useI18n();
   const isNew = id === 'new';
   const one = useApi<Order>(isNew ? `${base}/pick` : `/api/production-orders/${id}`);
   const { run, busy, note } = useAction();
@@ -86,6 +90,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
   const [outRows, setOutRows] = useState<OOut[] | null>(null);
   const [processorSel, setProcessorSel] = useState<string | null>(null);
   const [warn, setWarn] = useState('');
+  const [avail, setAvail] = useState<Avail | string | null>(null);
   // the bills of the chosen processor, for the outside processing cost lines
   const procForBills = processorSel ?? (isNew ? '' : one.data?.processorId ?? '');
   const bills = useApi<ProcessorBill[]>(procForBills ? `${base}/processor-bills?processorId=${procForBills}${isNew ? '' : `&orderId=${id}`}` : null);
@@ -106,7 +111,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
   const defaultWh = pick.warehouses.find((w) => w.isDefault)?.id ?? pick.warehouses[0]?.id ?? '';
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const body = { bomId: val(e, 'bomId'), plannedQty: val(e, 'plannedQty'), orderDate: val(e, 'orderDate'), warehouseId: val(e, 'warehouseId') || null,
+    const body = { bomId: val(e, 'bomId'), plannedQty: val(e, 'plannedQty'), orderDate: val(e, 'orderDate'), plannedStart: val(e, 'plannedStart') || null, plannedEnd: val(e, 'plannedEnd') || null, warehouseId: val(e, 'warehouseId') || null,
       outputWarehouseId: val(e, 'outputWarehouseId') || null, costCentreId: val(e, 'costCentreId') || null, notes: val(e, 'notes') || null, processorId: processorId || null, ...(costsHidden ? {} : { costs: costBody() }), outputs: outBody() };
     void run(() => api(isNew ? `${base}/orders` : `/api/production-orders/${id}`, { body }), t('pr.saved'), () => { onChange(); if (isNew) onClose(); else { setCostRows(null); setOutRows(null); one.reload(); } });
   };
@@ -134,6 +139,8 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
             {boms.map((b) => <option key={b.id} value={b.id}>{b.name} · {b.itemName}</option>)}</select></label>
           <label className="f">{t('pr.plannedQty')}<input name="plannedQty" inputMode="decimal" dir="ltr" defaultValue={o?.plannedQty ?? ''} required /></label>
           <label className="f">{t('pr.date')}<input name="orderDate" type="date" dir="ltr" defaultValue={o?.orderDate ?? today()} required /></label>
+          <label className="f">{t('pr.plannedStart')}<input name="plannedStart" id="pr-planned-start" type="date" dir="ltr" defaultValue={o?.plannedStart ?? ''} /></label>
+          <label className="f">{t('pr.plannedEnd')}<input name="plannedEnd" id="pr-planned-end" type="date" dir="ltr" defaultValue={o?.plannedEnd ?? ''} /></label>
           <label className="f">{t('pr.materialsFrom')}<select name="warehouseId" defaultValue={o?.warehouseId ?? defaultWh}>{pick.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
           <label className="f">{t('pr.goodsTo')}<select name="outputWarehouseId" defaultValue={o?.outputWarehouseId ?? defaultWh}>{pick.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
           <label className="f">{t('pr.costCentre')}<select name="costCentreId" defaultValue={o?.costCentreId ?? ''}><option value="">—</option>
@@ -143,6 +150,25 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
           <label className="f">{t('pr.notes')}<input name="notes" defaultValue={o?.notes ?? ''} /></label>
         </div>
       </fieldset>
+      {(isNew || o?.status === 'draft') && (
+        <div id="pr-check-box">
+          <button type="button" className="ghost" id="pr-check" disabled={busy} onClick={() => {
+            const f = document.getElementById('pr-order-form') as HTMLFormElement;
+            const d = new FormData(f), bomId = String(d.get('bomId') ?? ''), q = String(d.get('plannedQty') ?? '');
+            if (!bomId || !q) { setAvail('pick'); return; }
+            const w = String(d.get('warehouseId') ?? '');
+            api<Avail>(`${base}/availability?bomId=${bomId}&qty=${encodeURIComponent(q)}${w ? `&warehouseId=${w}` : ''}`).then(setAvail, (err) => setAvail(errorText(t, has, err)));
+          }}>{t('pr.check')}</button>
+          {avail === 'pick' && <p className="muted" id="pr-avail-note">{t('pr.checkPick')}</p>}
+          {typeof avail === 'string' && avail !== 'pick' && <p className="bad" role="alert">{avail}</p>}
+          {avail && typeof avail === 'object' && (
+            <div id="pr-avail">
+              <p className={avail.canMake ? 'ok' : 'bad'} id="pr-avail-note" role="status">{avail.canMake ? t('pr.checkOk') : t('pr.checkNo', { qty: avail.qty, max: avail.maxQty })}</p>
+              <div className="wrap"><table className="stack"><thead><tr><th>{t('pr.material')}</th><th>{t('pr.needed')}</th><th>{t('pr.available')}</th><th>{t('pr.shortCol')}</th></tr></thead>
+                <tbody>{avail.lines.map((l) => (<tr key={l.itemId} className={l.short !== '0.000' ? 'bad' : undefined}><td data-label={t('pr.material')}>{l.itemName}</td>
+                  <td data-label={t('pr.needed')} dir="ltr">{l.needed} {l.unit ?? ''}</td><td data-label={t('pr.available')} dir="ltr">{l.available}</td><td data-label={t('pr.shortCol')} dir="ltr">{l.short}</td></tr>))}</tbody></table></div>
+            </div>)}
+        </div>)}
       {o && (
         <div className="wrap"><table className="stack" id="pr-materials"><thead><tr><th>{t('pr.material')}</th><th>{t('pr.needed')}</th>
           <th>{completing || o.status !== 'draft' ? t('pr.used') : t('pr.available')}</th>{o.status === 'completed' && <th>{t('pr.cost')}</th>}</tr></thead>
@@ -351,6 +377,68 @@ function Lots({ books }: { books: CompanyBooks }) {
               <td data-label={t('pr.lotProduced')} dir="ltr">{l.producedQty} {l.unit ?? ''}</td><td data-label={t('pr.lotUsedCol')} dir="ltr">{l.usedQty}</td><td data-label={t('pr.lotLeft')} dir="ltr">{l.left}</td>
               <td data-label={t('pr.lotExpiry')} dir="ltr">{l.expiryDate ?? '—'}{l.daysLeft !== null && <div className="muted small">{l.daysLeft < 0 ? t('pr.lotExpired') : t('pr.lotDaysLeft', { days: String(l.daysLeft) })}</div>}</td>
               <td data-label={t('pr.warehouse')}>{l.warehouseName}</td></tr>))}</tbody></table></div>)}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ planning (P5): materials needed together, and the calendar
+function Plan({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/production`;
+  const list = useApi<Order[]>(`${base}/orders`);
+  const [off, setOff] = useState<Set<string>>(new Set());          // drafts that are not ticked; all are ticked to begin with
+  const drafts = (list.data ?? []).filter((o) => o.status === 'draft');
+  const chosen = drafts.filter((o) => !off.has(o.id)).map((o) => o.id);
+  const req = useApi<Reqs>(chosen.length ? `${base}/requirements?orderIds=${chosen.join(',')}` : null);
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <Loading />;
+  return (
+    <div className="card" id="pr-plan-card">
+      <h2 style={{ margin: 0 }}>{t('pr.planTitle')}</h2>
+      <p className="muted">{t('pr.planNote')}</p>
+      {drafts.length === 0 ? <p className="muted" id="pr-plan-none">{t('pr.planNone')}</p> : (
+        <div className="wrap"><table className="stack" id="pr-plan-orders"><thead><tr><th></th><th>{t('pr.number')}</th><th>{t('pr.item')}</th><th>{t('pr.planned')}</th><th>{t('pr.plannedStart')}</th></tr></thead>
+          <tbody>{drafts.map((o) => (
+            <tr key={o.id}><td><input type="checkbox" aria-label={o.number} className="pr-plan-pick" checked={!off.has(o.id)} onChange={(e) => setOff((p) => { const n = new Set(p); if (e.target.checked) n.delete(o.id); else n.add(o.id); return n; })} /></td>
+              <td data-label={t('pr.number')}>{o.number}</td><td data-label={t('pr.item')}>{o.itemName}</td><td data-label={t('pr.planned')} dir="ltr">{o.plannedQty} {o.unit ?? ''}</td>
+              <td data-label={t('pr.plannedStart')} dir="ltr">{o.plannedStart ?? '—'}</td></tr>))}</tbody></table></div>)}
+      {drafts.length > 0 && chosen.length === 0 && <p className="muted" id="pr-plan-pick-note">{t('pr.planPick')}</p>}
+      {req.error && <ErrorNote error={req.error} onRetry={req.reload} />}
+      {req.data && (
+        <div id="pr-req">
+          <h3>{t('pr.reqTitle')}</h3>
+          {req.data.clashes > 0 && <div className="notice" id="pr-req-clash" role="alert">{req.data.lines.filter((l) => l.clash).map((l) => t('pr.clashWarn', { item: l.itemName })).join(' ')}</div>}
+          <div className="wrap"><table className="stack" id="pr-req-table"><thead><tr><th>{t('pr.material')}</th><th>{t('pr.warehouse')}</th><th>{t('pr.needed')}</th><th>{t('pr.available')}</th><th>{t('pr.shortCol')}</th><th>{t('pr.ordersCol')}</th></tr></thead>
+            <tbody>{req.data.lines.map((l) => (
+              <tr key={`${l.itemId}${l.warehouseName}`} className={l.short !== '0.000' ? 'bad' : undefined}>
+                <td data-label={t('pr.material')}>{l.itemName}</td><td data-label={t('pr.warehouse')}>{l.warehouseName}</td>
+                <td data-label={t('pr.needed')} dir="ltr">{l.needed} {l.unit ?? ''}</td><td data-label={t('pr.available')} dir="ltr">{l.available}</td><td data-label={t('pr.shortCol')} dir="ltr">{l.short}</td>
+                <td data-label={t('pr.ordersCol')} dir="ltr">{l.orders.map((o) => o.number).join(', ')}</td></tr>))}</tbody></table></div>
+          <button type="button" className="ghost" id="pr-print" onClick={() => window.print()}>{t('pr.print')}</button>
+        </div>)}
+    </div>
+  );
+}
+
+function Calendar({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/production`;
+  const [month, setMonth] = useState(today().slice(0, 7));
+  const cal = useApi<{ days: CalDay[] }>(/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `${base}/calendar?month=${month}` : null);
+  return (
+    <div className="card" id="pr-cal-card">
+      <h2 style={{ margin: 0 }}>{t('pr.calTitle')}</h2>
+      <label className="f">{t('pr.calMonth')}<input type="month" id="pr-cal-month" dir="ltr" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+      {cal.error && <ErrorNote error={cal.error} onRetry={cal.reload} />}
+      {!cal.error && !cal.data && <Loading />}
+      {cal.data && (cal.data.days.length === 0 ? <p className="muted" id="pr-cal-none">{t('pr.calNone')}</p> : (
+        <div id="pr-cal">{cal.data.days.map((d) => (
+          <section key={d.date} className="pr-cal-day" data-date={d.date}>
+            <h4 dir="ltr">{d.date}</h4>
+            {d.clash && <div className="notice" role="alert">{t('pr.calClash', { items: d.clashItems.join(', ') })}</div>}
+            <ul>{d.orders.map((o) => (<li key={o.id} className={o.short ? 'bad' : undefined}><span dir="ltr">{o.number}</span> · {o.itemName} · <span dir="ltr">{o.plannedQty}</span>
+              {o.plannedEnd && <div className="muted small" dir="ltr">{o.plannedStart} → {o.plannedEnd}</div>}{o.short && <div className="muted small">{t('pr.calShort')}</div>}</li>))}</ul>
+          </section>))}</div>))}
     </div>
   );
 }

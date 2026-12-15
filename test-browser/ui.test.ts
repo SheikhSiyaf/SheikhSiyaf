@@ -5254,6 +5254,74 @@ describe('Production (formulas and production orders)', () => {
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/production-lots-phone-ar.png', fullPage: true });
   });
+
+  it('P5: "can I make this?" on the order form, planned dates, the combined materials list with a clash warning, and the calendar (Arabic on a phone too)', async () => {
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0].id;
+    const wood = (await post(`/api/companies/${company}/items`, { sku: `PW-${stamp}`, name: `Plan wood ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    const chair = (await post(`/api/companies/${company}/items`, { sku: `PC-${stamp}`, name: `Plan chair ${stamp}`, unit: 'pc', salePrice: '0' })).json.id!;
+    expect((await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-04', otherAccountId: other, lines: [{ itemId: wood, quantity: '50', unitCost: '2.00' }] })).status).toBe(200);
+    const bomId = (await post(`/api/companies/${company}/production/boms`, { name: `Chair ${stamp}`, itemId: chair, batchQty: '10', lines: [{ itemId: wood, quantity: '10' }] })).json.id!;
+    // order A, from the screen: a check first (30 units need 30 kg of the 50 held), then the dates
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-new-order').click();
+    await page.locator('#pr-order-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-check').click();
+    await page.locator('#pr-avail-note').waitFor({ timeout: 15000 });                          // nothing chosen yet: it asks for a formula and a quantity
+    expect(await page.locator('#pr-avail-note').innerText()).toContain('Choose a formula');
+    await page.locator('#pr-order-form [name=bomId]').selectOption(bomId);
+    await page.locator('#pr-order-form [name=plannedQty]').fill('80');
+    await page.locator('#pr-check').click();
+    await expect.poll(async () => page.locator('#pr-avail-note').innerText(), { timeout: 15000 }).toContain('Not enough for 80');
+    expect(await page.locator('#pr-avail').innerText()).toContain('80.000');
+    await page.locator('#pr-order-form [name=plannedQty]').fill('30');
+    await page.locator('#pr-check').click();
+    await expect.poll(async () => page.locator('#pr-avail-note').innerText(), { timeout: 15000 }).toContain('Yes');
+    await page.locator('#pr-planned-start').fill('2027-03-04');
+    await page.locator('#pr-planned-end').fill('2027-03-05');
+    await page.locator('#pr-order-save').click();
+    await expect.poll(async () => (await db.query(`SELECT planned_start::text AS s, planned_end::text AS e FROM production_orders WHERE company_id = $1 AND planned_start IS NOT NULL ORDER BY created_at DESC LIMIT 1`, [company])).rows[0], { timeout: 15000 }).toEqual({ s: '2027-03-04', e: '2027-03-05' });
+    // order B (another 30 units) on the 5th: each fits the 50 kg, together they need 60
+    const b = await post(`/api/companies/${company}/production/orders`, { bomId, plannedQty: '30', orderDate: '2026-12-15', plannedStart: '2027-03-05' });
+    expect(b.status, JSON.stringify(b.json)).toBe(200);
+    // the materials list for the two orders
+    await page.goto(`${BASE}/c/${company}/Production/pr-plan`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-plan-orders').waitFor({ timeout: 15000 });
+    const picks = page.locator('.pr-plan-pick');
+    for (let i = 0; i < await picks.count(); i++) {                                            // tick only the two orders of this test
+      const row = page.locator('#pr-plan-orders tbody tr').nth(i);
+      const planned = (await row.locator('td').nth(4).innerText()).trim();
+      if (!/^2027-03-0[45]$/.test(planned)) await picks.nth(i).uncheck();
+    }
+    await page.locator('#pr-req-table').waitFor({ timeout: 15000 });
+    const reqRow = page.locator('#pr-req-table tbody tr', { hasText: `Plan wood ${stamp}` });
+    expect(await reqRow.innerText()).toContain('60.000');
+    expect(await reqRow.innerText()).toContain('10.000');                                      // 60 needed, 50 held, 10 short
+    expect(await page.locator('#pr-req-clash').innerText()).toContain(`Plan wood ${stamp}`);
+    await screenshotTo(page, 'production-plan');
+    // the calendar
+    await page.goto(`${BASE}/c/${company}/Production/pr-calendar`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-cal-month').fill('2027-03');
+    await page.locator('#pr-cal').waitFor({ timeout: 15000 });
+    expect(await page.locator('.pr-cal-day[data-date="2027-03-04"]').innerText()).toContain('30.000');
+    expect(await page.locator('.pr-cal-day[data-date="2027-03-05"]').innerText()).toContain(`Plan wood ${stamp}`);   // the clash is on the 5th, where both run
+    expect(await page.locator('.pr-cal-day[data-date="2027-03-04"] [role=alert]').count()).toBe(0);
+    await screenshotTo(page, 'production-calendar');
+    const { page: p } = await newPage(390);
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Production/pr-calendar`, { waitUntil: 'networkidle' });
+    await p.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
+    await p.reload({ waitUntil: 'networkidle' });
+    await p.locator('#pr-cal-month').fill('2027-03');
+    await p.locator('#pr-cal').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pr-cal-card h2').innerText()).toBe('جدول الإنتاج');
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/production-calendar-phone-ar.png', fullPage: true });
+    await p.goto(`${BASE}/c/${company}/Production/pr-plan`, { waitUntil: 'networkidle' });
+    await p.locator('#pr-req-table').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pr-plan-card h2').innerText()).toBe('تخطيط المواد');
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/production-plan-phone-ar.png', fullPage: true });
+  });
 });
 
 describe('Bank charges on a payment', () => {

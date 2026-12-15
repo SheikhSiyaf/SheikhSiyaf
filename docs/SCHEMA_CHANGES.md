@@ -1362,3 +1362,12 @@ The fee is booked in the same entry as the payment: paid out, Dr payables (the p
 | Table `production_lot_uses` | Which lots an order used as material (first expiry first), insert-only. Row-level security, audit trigger. |
 
 Lots are production traceability only: sales, transfers and stock adjustments do not change them.
+
+## 0165 Production P5: planning
+
+| Change | Detail |
+|---|---|
+| Columns `production_orders.planned_start`, `planned_end` | Optional planned dates of a draft order. An end needs a start and cannot be before it (check `production_orders_plan_dates`). Completed and cancelled orders keep theirs; the order trigger already makes them final. Existing orders have none. |
+| Index `production_orders_planned_start` | For the calendar and the date window of the requirements list. |
+
+The stock check ("can I make N?"), the combined requirements list and the calendar are read-only: they add nothing to the ledger or to stock.

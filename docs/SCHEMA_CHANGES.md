@@ -1328,3 +1328,13 @@ The only tables that point at the new ones are each other; the new tables point 
 
 The new table points only at companies, users, orders, accounts and journal entries, so Production is still independent of every module except Inventory. Net-realisable-value write-downs, work in progress, by-products and the IAS 2 disclosure splits are not built.
 
+
+## 0163 Bank charges on a payment
+
+| Change | Detail |
+|---|---|
+| Column `payments.bank_charge` | `numeric(18,2) NOT NULL DEFAULT 0`, never negative. What the bank charged for the payment, in the company's currency, with no VAT. Every existing payment keeps 0. |
+| Column `payments.bank_charge_account_id` | The expense account the fee was booked to (an account of the same company, checked in code). Required whenever the fee is more than 0 (check `payments_bank_charge_account`). |
+| Account "Bank charges" (5440) | Added to the standard chart for new companies, and by this migration to companies that already have a chart, on the first free code from 5440 to 5499. Skipped for a company that already has an account of that name or has no expense account. No entry is posted. |
+
+The fee is booked in the same entry as the payment: paid out, Dr payables (the payment), Dr bank charges (the fee), Cr bank (payment plus fee); received, Dr bank (receipt less fee), Dr bank charges, Cr receivables (receipt). The invoice or bill is settled by the full payment, and the fee can carry a cost centre. A payment is never edited, so the fee can only be set when the payment is made, and voiding the payment reverses the whole entry including the fee. Row-level security and the audit trigger on `payments` are unchanged and cover the new columns. Reversible: drop the two columns and delete the accounts that have no lines.

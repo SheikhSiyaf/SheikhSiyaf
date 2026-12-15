@@ -15,7 +15,7 @@ import { earnOnIssue } from './commissionService.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
-  numberPrefix, postingFor, postingForPayment, priceLine, rateToScaled, rateToString, rateToTidy, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
+  numberPrefix, postingFor, postingForPayment, withBankCharge, priceLine, rateToScaled, rateToString, rateToTidy, roundVatByCategory, sideOf, VAT_CODES, PAYMENT_METHODS,
   type AgeBucket, type Direction, type DocType, type LineInput, type PricedLine, type VatCode,
 } from './documents.js';
 
@@ -628,6 +628,9 @@ export interface PaymentInput {
   /** Made in another currency (0058). `amount` and every allocation amount are then read in THAT currency; what
    *  reaches the bank is worked out from the rate. */
   currency?: string | null; fxRate?: string | null;
+  /** What the bank charged for this payment (0163), in the company's currency, with no VAT. It is booked as an expense in
+   *  the same entry: paid out, the bank gives up the payment plus the fee; received, the bank gets the receipt less it. */
+  bankCharge?: string; bankChargeAccountId?: string; bankChargeCostCentreId?: string | null;
 }
 
 export async function recordPayment(db: Db, companyId: string, p: PaymentInput): Promise<string> {
@@ -648,6 +651,13 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
   if (amount <= 0n) bad('Enter the amount.', 'err.amount');
   if (allocs.some((a) => a.amount <= 0n)) bad('Amounts must be more than 0.', 'err.amount');
   if (allocs.reduce((s, a) => s + a.amount, 0n) > amount) bad('The amounts settled are more than the payment.', 'err.overAllocated');
+  // The bank's fee (0163): an amount of 0 or nothing means no fee.
+  let charge = 0n;
+  const rawCharge = String(p.bankCharge ?? '').replace(/,/g, '').trim();
+  if (rawCharge !== '') {
+    try { charge = toMinor(rawCharge); } catch { bad('The bank charge must be a number with at most 2 decimals.', 'err.bankCharge'); }
+    if (charge < 0n) bad('The bank charge cannot be negative.', 'err.bankCharge');
+  }
 
   const refund = Boolean(p.refund);
   // A refund reverses the side: money paid out to a customer is the sales side, money received back from a supplier
@@ -697,18 +707,33 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
     fx = { settled, accountId: sys.fxGainLoss! };
   }
 
+  // The expense account the fee goes to: the one chosen, or the company's "Bank charges". It must be this company's own
+  // expense account. A received fee has to be smaller than the receipt, or nothing would reach the bank.
+  let chargeAccountId: string | null = null;
+  if (charge > 0n) {
+    const found = (await db.query(
+      p.bankChargeAccountId
+        ? `SELECT id, type FROM accounts WHERE id = $2 AND company_id = $1`
+        : `SELECT id, type FROM accounts WHERE company_id = $1 AND name = 'Bank charges' AND $2::uuid IS NULL ORDER BY code LIMIT 1`,
+      [companyId, p.bankChargeAccountId || null])).rows[0];
+    if (!found || found.type !== 'expense') bad('Choose one of this company\'s expense accounts for the bank charge.', 'err.bankChargeAccount');
+    chargeAccountId = found.id;
+    if (direction === 'received' && charge >= cash) bad('The bank charge must be less than the amount received.', 'err.bankChargeTooHigh');
+  }
+
   const id = randomUUID();
   const number = await nextNumber(db, companyId, direction === 'received' ? 'receipt' : 'payment', numberPrefix(direction === 'received' ? 'receipt' : 'payment', ''));
   const contact = await getContact(db, p.contactId!);
   const entryId = await postEntry(db, {
     companyId, entryDate: p.date!, memo: `${number} · ${contact.name}`, sourceType: direction === 'received' ? 'payment_received' : 'payment_made', sourceId: id,
-    lines: postingForPayment(direction, cash, p.accountId!, sys, !refund && Boolean(contact.isEmployee), side, fx),
+    lines: withBankCharge(postingForPayment(direction, cash, p.accountId!, sys, !refund && Boolean(contact.isEmployee), side, fx),
+      direction, p.accountId!, charge, chargeAccountId ?? '', p.bankChargeCostCentreId || null),
   });
   await db.query(
-    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16)`,
+    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount, bank_charge, bank_charge_account_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16, $17, $18)`,
     [id, companyId, direction, number, p.contactId, p.date, fromMinor(cash), p.accountId, method, p.reference?.trim() || null, entryId, p.approvalRequestId || null, refund,
-     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount)]);
+     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount), fromMinor(charge), chargeAccountId]);
   for (const a of allocs) {
     const mine = settledOf.get(a.documentId);
     await db.query('INSERT INTO payment_allocations (payment_id, document_id, amount, fx_amount) VALUES ($1, $2, $3, $4)',
@@ -730,6 +755,7 @@ const PAY_COLS = `p.id, p.direction, p.number, p.contact_id AS "contactId", c.na
   p.amount::text, p.account_id AS "accountId", a.name AS "accountName", a.name_ar AS "accountNameAr", p.method, p.reference,
   p.voided_at AS "voidedAt", p.created_at AS "createdAt", p.is_refund AS "isRefund",
   p.currency, p.fx_rate::text AS "fxRate", p.fx_amount::text AS "fxAmount",
+  p.bank_charge::text AS "bankCharge", p.bank_charge_account_id AS "bankChargeAccountId",
   (p.amount - coalesce((SELECT sum(x.amount) FROM payment_allocations x WHERE x.payment_id = p.id), 0))::numeric(18,2)::text AS unallocated`;
 
 /** Payments of one LEDGER SIDE, named by its ordinary direction: 'received' lists receipts from customers together

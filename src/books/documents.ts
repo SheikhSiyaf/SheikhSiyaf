@@ -287,6 +287,26 @@ export function postingForPayment(direction: Direction, amount: Minor, bankAccou
   return out;
 }
 
+/** Adds the bank's fee to a payment's journal lines (0163). Paid out, the bank gives up the payment AND the fee; received,
+ *  the bank gets the receipt LESS the fee. Either way the fee is a debit to the expense account, the control account is
+ *  untouched (the invoice or bill is settled by the full amount), and the entry still balances. */
+export function withBankCharge(lines: PostingLine[], direction: Direction, bankAccountId: string, charge: Minor, expenseAccountId: string,
+  costCentreId: string | null): PostingLine[] {
+  if (charge <= 0n) return lines;
+  const out = lines.map((l) => ({ ...l }));
+  const bank = out.find((l) => l.accountId === bankAccountId);
+  if (!bank) throw new Error('bank line');
+  if (direction === 'made') {
+    bank.credit = fromMinor(toMinor(bank.credit ?? '0.00') + charge);
+  } else {
+    const left = toMinor(bank.debit ?? '0.00') - charge;
+    if (left <= 0n) throw new Error('The bank charge must be less than the amount received.');
+    bank.debit = fromMinor(left);
+  }
+  out.push({ accountId: expenseAccountId, costCentreId, debit: fromMinor(charge) });
+  return out;
+}
+
 /** Spreads a payment over open documents, oldest due first. */
 export function autoAllocate(amount: Minor, open: { id: string; due: Minor }[]): { id: string; amount: Minor }[] {
   let left = amount;

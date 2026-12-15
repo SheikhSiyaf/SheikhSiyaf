@@ -57,6 +57,8 @@ export async function requestPayment(db: Db, companyId: string, p: PaymentInput 
   try { amount = toMinor(String(p.amount ?? '').replace(/,/g, '')); } catch { return bad('Enter the amount.', 'err.amount'); }
   if (amount <= 0n) bad('Enter the amount.', 'err.amount');
   const payment = { direction: 'made', contactId: p.contactId, date: p.date, amount: fromMinor(amount), accountId: p.accountId, method: p.method, reference: p.reference,
+    // The bank's fee (0163) is part of what was approved: kept so it is booked when the payment is made.
+    ...(String(p.bankCharge ?? '').trim() !== '' ? { bankCharge: p.bankCharge, bankChargeAccountId: p.bankChargeAccountId, bankChargeCostCentreId: p.bankChargeCostCentreId } : {}),
     allocations: listOf<{ amount?: string }>(p.allocations, 'allocations').filter((a) => a.amount && String(a.amount).trim() !== '' && String(a.amount).trim() !== '0') };
   return (await db.query(
     `INSERT INTO approval_requests (company_id, kind, payment, contact_id, amount, note, requested_by) VALUES ($1, 'payment', $2, $3, $4, $5, app_user_id()) RETURNING id`,

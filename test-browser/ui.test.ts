@@ -5158,3 +5158,50 @@ describe('Production (formulas and production orders)', () => {
     await p.screenshot({ path: 'test-browser/output/production-phone-ar.png', fullPage: true });
   });
 });
+
+describe('Bank charges on a payment', () => {
+  let supplierId: string;
+  it('a payment made takes the bank\'s fee as an expense in the same entry, and the payment page shows it', async () => {
+    supplierId = (await db.query(`INSERT INTO contacts (company_id, name, is_supplier) VALUES ($1, 'Bank Fee Supplier Co', true) RETURNING id`, [company])).rows[0].id as string;
+    await page.goto(`${BASE}/c/${company}/Purchases/payments-made/new`, { waitUntil: 'networkidle' });
+    await page.locator('#pay-contact').waitFor({ timeout: 15000 });
+    await page.locator('#pay-contact').selectOption(supplierId);
+    await page.locator('#pay-amount').fill('100.00');
+    expect(await page.locator('#pay-charge-account').count()).toBe(0);                       // the account is asked only once there is a fee
+    await page.locator('#pay-charge').fill('2.50');
+    await page.locator('#pay-charge-account').waitFor({ timeout: 10000 });
+    expect(await page.locator('#pay-charge-hint').innerText()).toContain('102.50');         // what the bank will pay out in all
+    expect(await page.locator('#pay-charge-account').inputValue()).not.toBe('');             // the company's "Bank charges" is already chosen
+    await screenshotTo(page, 'bank-charge-form');
+    await page.getByRole('button', { name: /Record|Save/i }).first().click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM payments WHERE company_id = $1 AND contact_id = $2`, [company, supplierId])).rows[0].n, { timeout: 15000 }).toBe(1);
+    const p = (await db.query(`SELECT id, journal_entry_id AS e, bank_charge::text AS fee FROM payments WHERE contact_id = $1`, [supplierId])).rows[0];
+    expect(p.fee).toBe('2.50');
+    const ls = (await db.query(`SELECT a.code, a.name, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [p.e])).rows as { code: string; name: string; d: string; c: string }[];
+    expect(ls.find((l) => l.code === '1000')?.c).toBe('102.50');
+    expect(ls.find((l) => l.name === 'Bank charges')?.d).toBe('2.50');
+    expect(ls.find((l) => l.code === '2000')?.d).toBe('100.00');
+    await page.goto(`${BASE}/c/${company}/Purchases/payments-made/${p.id}`, { waitUntil: 'networkidle' });
+    await page.locator('#pay-charge-shown').waitFor({ timeout: 15000 });
+    expect(await page.locator('#pay-charge-shown').innerText()).toContain('2.50');
+    await screenshotTo(page, 'bank-charge-payment');
+  });
+
+  it('a fee that is not a number stops the payment with a plain message, and the form reads in Arabic on a phone', async () => {
+    const { page: p } = await newPage(390, true);
+    await signIn(p, accountant);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.goto(`${BASE}/c/${company}/Purchases/payments-made/new`, { waitUntil: 'networkidle' });
+    await p.locator('#pay-contact').waitFor({ timeout: 15000 });
+    await p.locator('#pay-contact').selectOption(supplierId);
+    await p.locator('#pay-amount').fill('50.00');
+    await p.locator('#pay-charge').fill('abc');
+    await p.getByRole('button', { name: /تسجيل|حفظ/ }).first().click();
+    await p.locator('ul.bad li').first().waitFor({ timeout: 10000 });
+    expect(await p.locator('body').innerText()).toContain('يجب أن تكون الرسوم البنكية رقمًا');
+    expect(await p.locator('label:has(#pay-charge)').innerText()).toContain('رسوم بنكية');
+    expect((await db.query(`SELECT count(*)::int AS n FROM payments WHERE contact_id = $1`, [supplierId])).rows[0].n).toBe(1);   // nothing more was posted
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/bank-charge-phone-ar.png', fullPage: true });
+  });
+});

@@ -93,6 +93,12 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   // documents written in it can be settled, because a payment never spans two currencies.
   const [currency, setCurrency] = useState('');
   const [fxRate, setFxRate] = useState('');
+  // The bank's fee on this payment (0163): an expense account (the company's "Bank charges" unless changed) and, where the
+  // account asks for one, a cost centre.
+  const expenseAccounts = books.accounts.filter((a) => a.type === 'expense');
+  const [bankCharge, setBankCharge] = useState('');
+  const [chargeAccountId, setChargeAccountId] = useState(expenseAccounts.find((a) => a.name === 'Bank charges')?.id ?? '');
+  const [chargeCc, setChargeCc] = useState('');
   const [rateTouched, setRateTouched] = useState(false);
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -151,6 +157,19 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   if (currency && onAccount > 0n) problems.push(t('err.fxAllocateAll'));
   // What actually reaches the bank, in the company's own currency.
   const cash = amt !== null && rateOk ? convertMinor(amt, rateOk) : null;
+  // The same for a payment in the company's own currency, where nothing is converted.
+  const reaches = currency ? cash : amt;
+  // The bank's fee: it is in the company's currency, whatever the payment's.
+  const chargeText = bankCharge.trim();
+  const chargeMinor = chargeText !== '' && isAmount(chargeText) ? toMinor(normalise(chargeText)) : 0n;
+  const chargeAccount = expenseAccounts.find((a) => a.id === chargeAccountId);
+  if (chargeText !== '' && (!isAmount(chargeText) || chargeMinor < 0n)) problems.push(t('err.bankCharge'));
+  if (chargeMinor > 0n) {
+    if (!chargeAccount) problems.push(t('err.bankChargeAccount'));
+    else if (chargeAccount.costCentreRequired && !chargeCc) problems.push(t('journal.needCostCentre', { account: `${chargeAccount.code} ${local(chargeAccount.name, chargeAccount.nameAr)}` }));
+    if (direction === 'received' && reaches !== null && chargeMinor >= reaches) problems.push(t('err.bankChargeTooHigh'));
+  }
+  const chargeFields = chargeMinor > 0n ? { bankCharge: normalise(chargeText), bankChargeAccountId: chargeAccountId, bankChargeCostCentreId: chargeCc || null } : {};
 
   // Approval rules are written for supplier payments; a refund of the customer's own money is not one.
   const needsApproval = direction === 'made' && !refund && amt !== null && approvalRules.needs('payment', amt);
@@ -160,7 +179,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
     setBusy(true); setError(undefined);
     try {
       await api(`/api/companies/${books.company.id}/approvals/payments`, { body: {
-        direction, contactId, date, amount: normalise(amount), accountId, method, reference,
+        direction, contactId, date, amount: normalise(amount), accountId, method, reference, ...chargeFields,
         currency: currency || null, fxRate: rateOk ? rateToString(rateOk) : null,
         allocations: Object.entries(alloc).filter(([, v]) => isAmount(v) && toMinor(normalise(v)) > 0n).map(([documentId, v]) => ({ documentId, amount: normalise(v) })),
       } });
@@ -173,7 +192,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
     setBusy(true); setError(undefined);
     try {
       const r = await api<{ id: string }>(`/api/companies/${books.company.id}/payments`, { body: {
-        direction, refund: Boolean(refund), contactId, date, amount: normalise(amount), accountId, method, reference,
+        direction, refund: Boolean(refund), contactId, date, amount: normalise(amount), accountId, method, reference, ...chargeFields,
         currency: currency || null, fxRate: rateOk ? rateToString(rateOk) : null,
         allocations: Object.entries(alloc).filter(([, v]) => isAmount(v) && toMinor(normalise(v)) > 0n).map(([documentId, v]) => ({ documentId, amount: normalise(v) })),
       } });
@@ -232,6 +251,30 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
             </select>
           </label>
           <label className="f">{t('pay.reference')}<input id="pay-ref" dir="ltr" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t('pay.referenceHint')} /></label>
+        </div>
+        <div className="row">
+          <label className="f">{t('pay.bankCharge')}
+            <input id="pay-charge" inputMode="decimal" className="num ltr amount" value={bankCharge} onChange={(e) => setBankCharge(e.target.value)} placeholder="0.00" aria-describedby="pay-charge-hint" />
+            <span id="pay-charge-hint" className="mut small">{chargeMinor > 0n && reaches !== null
+              ? t(direction === 'received' ? 'pay.bankChargeInHint' : 'pay.bankChargeOutHint', { total: `${fmt(fromMinor(direction === 'received' ? reaches - chargeMinor : reaches + chargeMinor))} ${books.company.currency}` })
+              : t('pay.bankChargeHint')}</span>
+          </label>
+          {chargeMinor > 0n && (
+            <label className="f">{t('pay.bankChargeAccount')}
+              <select id="pay-charge-account" value={chargeAccountId} onChange={(e) => setChargeAccountId(e.target.value)}>
+                <option value="">—</option>
+                {expenseAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}</option>)}
+              </select>
+            </label>
+          )}
+          {chargeMinor > 0n && books.costCentres.length > 0 && (
+            <label className="f">{t('pay.bankChargeCc')}
+              <select id="pay-charge-cc" value={chargeCc} onChange={(e) => setChargeCc(e.target.value)}>
+                <option value="">—</option>
+                {books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}
+              </select>
+            </label>
+          )}
         </div>
       </div>
 
@@ -333,6 +376,7 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
             <tr><td className="mut">{t('doc.date')}</td><td>{x.date}</td></tr>
             <tr><td className="mut">{t('pay.amount')}</td><td className="ltr"><b>{fmt(x.amount)} {books.company.currency}</b></td></tr>
             <tr><td className="mut">{t(direction === 'received' ? 'pay.intoAccount' : 'pay.fromAccount')}</td><td>{local(x.accountName, x.accountNameAr)} · {t(`method.${x.method}` as Key)}</td></tr>
+            {x.bankCharge && toMinor(x.bankCharge) > 0n && <tr id="pay-charge-shown"><td className="mut">{t('pay.bankChargeShown')}</td><td className="ltr">{fmt(x.bankCharge)} {books.company.currency} · {local(books.accounts.find((a) => a.id === x.bankChargeAccountId)?.name ?? '', books.accounts.find((a) => a.id === x.bankChargeAccountId)?.nameAr ?? null)}</td></tr>}
             {x.reference && <tr><td className="mut">{t('pay.reference')}</td><td className="ltr">{x.reference}</td></tr>}
             {toMinor(x.unallocated) > 0n && <tr><td className="mut">{t('pay.onAccount')}</td><td className="ltr">{fmt(x.unallocated)}</td></tr>}
           </tbody>

@@ -51,7 +51,7 @@ export function ZatcaMonitor({ books }: { books: CompanyBooks }) {
       setBusy(true); setMsg({});
       try { await api(`/api/companies/${books.company.id}/einvoices/send-pending`, { body: {} }); setMsg({ ok: t('zmon.sentNow') }); m.reload(); }
       catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
-    } else if (f.action !== 'none') go('Sales', 'e-invoicing');
+    } else if (f.action !== 'none') go('Settings', 'zatca-integration');
   };
 
   return (

@@ -25,7 +25,9 @@ export async function goLiveFinished(db: Db, companyId: string): Promise<boolean
 }
 
 /** Pages that belong to Saudi companies only (multi-country, step M1). */
-export const SAUDI_ONLY_PAGES = ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Sales/e-invoicing'];
+export const SAUDI_ONLY_PAGES = ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Settings/zatca-integration', 'Settings/zatca-monitor'];
+/** The ZATCA integration is the company Administrator's: the menu leaves it out for everyone else. */
+export const ZATCA_ADMIN_PAGES = ['Settings/zatca-integration', 'Settings/zatca-monitor'];
 
 /** Pages ("Module/page") the menu, search and "More" links leave out for this company. */
 export async function hiddenPages(db: Db, companyId: string): Promise<string[]> {

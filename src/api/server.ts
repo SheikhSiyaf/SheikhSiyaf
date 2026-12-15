@@ -34,7 +34,7 @@ import { registerMonthCloseRoutes } from './monthClose.js';
 import { registerCommissionRoutes } from './commissions.js';
 import { registerGoLiveRoutes } from './goLive.js';
 import { pagesHiddenBy } from '../books/roleLimits.js';
-import { hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
+import { ZATCA_ADMIN_PAGES, hiddenPages, registerFeatureGate, showUnfinished } from '../books/hiddenFeatures.js';
 import { registerOwnerRoutes } from './owner.js';
 import { registerReportRoutes } from './reports.js';
 import { registerPortalRoutes } from './portal.js';
@@ -165,7 +165,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       // Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind.
       portal: (await db.query('SELECT portal_is_firm($1) AS firm, app_has_role($1, calendar_roles()) AS "calendarEdit", app_firm_kind() AS "tenantKind"', [id])).rows[0],
       canPost: POSTING_ROLES.includes(role), canLock: role === 'partner',
-      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits)], unfinishedShown: showUnfinished(),
+      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits), ...((await db.query('SELECT app_is_company_admin($1) AS ok', [id])).rows[0]?.ok ? [] : ZATCA_ADMIN_PAGES)], unfinishedShown: showUnfinished(),
       hiddenModules: (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [id])).rows[0]?.h ?? [],
       docDefaults: (await db.query(`SELECT doc_type AS "docType", default_account_id AS "accountId", default_cost_centre_id AS "costCentreId", default_vat_code AS "vatCode" FROM company_document_settings WHERE company_id = $1 AND (default_account_id IS NOT NULL OR default_cost_centre_id IS NOT NULL OR default_vat_code IS NOT NULL)`, [id])).rows,
       accounts: accounts.rows, costCentres: costCentres.rows, periods: periods.rows,

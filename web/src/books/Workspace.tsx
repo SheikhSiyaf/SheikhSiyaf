@@ -293,7 +293,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       return item ? <AssetPage key={item} books={books} id={item} /> : <AssetRegister books={books} />;
     case 'Rentals': return <Rentals books={books} sub={sub} item={item} />;
     case 'Rooms': return <Rooms books={books} sub={sub} item={item} />;
-    case 'Settings': return sub === 'email-log' ? <EmailsSent books={books} /> : <Settings books={books} sub={sub} onChanged={reloadBooks} />;
+    case 'Settings': return sub === 'zatca-integration' ? <EInvoicing books={books} /> : sub === 'zatca-monitor' ? <ZatcaMonitor books={books} /> : sub === 'email-log' ? <EmailsSent books={books} /> : <Settings books={books} sub={sub} onChanged={reloadBooks} />;
     case 'Ownership': return <Ownership books={books} sub={sub} />;
     case 'Review': return <Review books={books} sub={sub} item={item} />;
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;
@@ -339,8 +339,6 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Sales':
     case 'Purchases': {
       if (sub === 'overview') return <Overview books={books} side={side} />;
-      if (sub === 'e-invoicing') return <EInvoicing books={books} />;
-      if (sub === 'zatca') return <ZatcaMonitor books={books} />;
       if (sub === 'online-payments') return <OnlinePayments books={books} />;
       if (sub === 'recurring-invoices') return <RecurringInvoices books={books} id={item} />;
       if (sub === 'commissions') return <Commissions books={books} />;

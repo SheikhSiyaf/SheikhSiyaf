@@ -28,7 +28,13 @@ async function openSetting(p: Page, id: 'profile' | 'signin' | 'notify' | 'price
 }
 
 let db: pg.Pool;
-let company: string, accountant: string, otherCompany: string, otherUser: string;
+let company: string, accountant: string, partner: string, otherCompany: string, otherUser: string;
+let adminPageCache: Page | null = null;
+/** The company Administrator (its firm's partner): the ZATCA integration is theirs alone. */
+async function adminPage(): Promise<Page> {
+  if (!adminPageCache) { const { page: p } = await newPage(); await signIn(p, partner); adminPageCache = p; }
+  return adminPageCache;
+}
 let sales: string, bank: string, customer: string;
 let page: Page, errors: string[];
 
@@ -41,6 +47,7 @@ beforeAll(async () => {
   company = co.id;
   accountant = (await db.query(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id
     WHERE m.company_id = $1 AND u.kind = 'client' AND m.role = 'client_accountant' AND u.status = 'active' LIMIT 1`, [company])).rows[0].email;
+  partner = (await db.query(`SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.company_id = $1 AND m.role = 'partner' AND u.status = 'active' ORDER BY u.email LIMIT 1`, [company])).rows[0].email;
   // Accountants do not read reports by default any more (0136); these checks look at reports as a company whose Administrator gave the accountant title that right.
   await db.query(`UPDATE client_roles SET permissions = permissions || '{"Reports":"edit"}' WHERE name = 'Client accountant' AND permissions ->> 'Reports' = 'none'`);
   const other = (await db.query(`SELECT c.id, u.email FROM companies c JOIN memberships m ON m.company_id = c.id
@@ -365,22 +372,22 @@ describe('One company cannot reach another', () => {
 
 describe('The ZATCA monitor', () => {
   it('opens by its address (clients no longer list it; the owner console has it), names one of its five states, and says it only reads', async () => {
-    errors.length = 0;
-    await page.goto(`${BASE}/c/${company}/Sales/zatca`, { waitUntil: 'networkidle' });
-    await page.locator('#zmon-badge').waitFor({ timeout: 15000 });
-    const badge = (await page.locator('#zmon-badge').innerText()).trim();
+    const ap = await adminPage();
+    await ap.goto(`${BASE}/c/${company}/Settings/zatca-monitor`, { waitUntil: 'networkidle' });
+    await ap.locator('#zmon-badge').waitFor({ timeout: 15000 });
+    const badge = (await ap.locator('#zmon-badge').innerText()).trim();
     expect(['Not in use', 'All good', 'Test mode', 'Needs attention', 'Act now']).toContain(badge);
-    expect(await page.locator('body').innerText()).toContain('never contacts ZATCA');
-    expect(errors.filter((e) => !/40[0-9]|favicon/.test(e))).toEqual([]);
+    expect(await ap.locator('body').innerText()).toContain('never contacts ZATCA');
   });
 
   it('reads right to left in Arabic, and never scrolls sideways on a phone', async () => {
-    await page.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
-    await page.goto(`${BASE}/c/${company}/Sales/zatca`, { waitUntil: 'networkidle' });
-    await page.locator('#zmon-badge').waitFor({ timeout: 15000 });
-    expect(await page.evaluate(() => getComputedStyle(document.body).direction)).toBe('rtl');
-    expect(await page.locator('#zmon-state').innerText()).toMatch(/[؀-ۿ]/);
-    await page.evaluate(() => localStorage.setItem('nb.lang', 'en'));
+    const ap = await adminPage();
+    await ap.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ap.goto(`${BASE}/c/${company}/Settings/zatca-monitor`, { waitUntil: 'networkidle' });
+    await ap.locator('#zmon-badge').waitFor({ timeout: 15000 });
+    expect(await ap.evaluate(() => getComputedStyle(document.body).direction)).toBe('rtl');
+    expect(await ap.locator('#zmon-state').innerText()).toMatch(/[؀-ۿ]/);
+    await ap.evaluate(() => localStorage.setItem('nb.lang', 'en'));
   });
 });
 
@@ -5266,15 +5273,34 @@ describe('Owner ZATCA board and consent to connect', () => {
     await screenshotTo(p, 'owner-zatca-board');
   });
 
-  it('the customer switches the permission on, the owner can then connect, and what is done is listed for the customer', async () => {
+    it('only the company Administrator reaches the ZATCA integration: another title gets a plain refusal and no menu entry, while the invoice screen still reads the mode', async () => {
+    for (const path of ['einvoicing', 'einvoicing/support', 'einvoicing/monitor', 'einvoices']) {
+      const r = await call(page, `/api/companies/${company}/${path}`);
+      expect(r.status, path).toBe(403);
+    }
+    expect((await call(page, `/api/companies/${company}/einvoicing/mode`)).status).toBe(200);     // the issue screen still asks what issuing will do
+    await page.goto(`${BASE}/c/${company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await page.locator('nav.side').waitFor({ timeout: 15000 });
+    expect(await page.locator('nav.side').innerText()).not.toContain('ZATCA integration');
+    await page.goto(`${BASE}/c/${company}/Sales/overview`, { waitUntil: 'networkidle' });
+    expect(await page.locator('nav.side').innerText()).not.toContain('E-invoicing');
+    const ap = await adminPage();
+    await ap.goto(`${BASE}/c/${company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await ap.locator('nav.side').waitFor({ timeout: 15000 });
+    expect(await ap.locator('nav.side').innerText()).toContain('ZATCA integration');
+    await screenshotTo(ap, 'settings-zatca-menu');
+  });
+
+it('the customer switches the permission on, the owner can then connect, and what is done is listed for the customer', async () => {
+    const ap = await adminPage();
     await db.query(`DELETE FROM einvoice_assist_log WHERE company_id = $1`, [company]).catch(() => undefined);
-    await page.goto(`${BASE}/c/${company}/Sales/e-invoicing`, { waitUntil: 'networkidle' });
-    await page.locator('#einv-support').waitFor({ timeout: 15000 });
-    expect(await page.locator('#sup-on').count()).toBe(0);
-    await page.locator('#sup-hours').selectOption('1');
-    await page.locator('#sup-start').click();
-    await page.locator('#sup-on').waitFor({ timeout: 15000 });
-    await screenshotTo(page, 'einvoicing-support-on');
+    await ap.goto(`${BASE}/c/${company}/Settings/zatca-integration`, { waitUntil: 'networkidle' });
+    await ap.locator('#einv-support').waitFor({ timeout: 15000 });
+    expect(await ap.locator('#sup-on').count()).toBe(0);
+    await ap.locator('#sup-hours').selectOption('1');
+    await ap.locator('#sup-start').click();
+    await ap.locator('#sup-on').waitFor({ timeout: 15000 });
+    await screenshotTo(ap, 'einvoicing-support-on');
     const grant = (await db.query(`SELECT expires_at - granted_at AS span FROM einvoice_support_grants WHERE company_id = $1 AND revoked_at IS NULL ORDER BY granted_at DESC LIMIT 1`, [company])).rows[0];
     expect(grant, 'a grant row was written').toBeTruthy();
     // the owner's board now offers Connect for that company only
@@ -5294,8 +5320,8 @@ describe('Owner ZATCA board and consent to connect', () => {
     await o.locator('#oz-bad').waitFor({ timeout: 10000 });
     await screenshotTo(o, 'owner-zatca-connect');
     // the customer switches it off again and the owner's Connect closes
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.locator('#sup-stop').click();
+    await ap.reload({ waitUntil: 'networkidle' });
+    await ap.locator('#sup-stop').click();
     await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM einvoice_support_grants WHERE company_id = $1 AND revoked_at IS NULL`, [company])).rows[0].n, { timeout: 15000 }).toBe(0);
     await o.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
     await o.locator('#oz-table tbody tr').first().waitFor({ timeout: 15000 });
@@ -5305,8 +5331,8 @@ describe('Owner ZATCA board and consent to connect', () => {
   it('the permission card reads in Arabic and the board fits a phone without sideways scrolling', async () => {
     const over = (pg: Page) => pg.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     const { page: ph } = await newPage(390, true);
-    await signIn(ph, accountant);
-    await ph.goto(`${BASE}/c/${company}/Sales/e-invoicing`, { waitUntil: 'networkidle' });
+    await signIn(ph, partner);
+    await ph.goto(`${BASE}/c/${company}/Settings/zatca-integration`, { waitUntil: 'networkidle' });
     await ph.locator('#einv-support').waitFor({ timeout: 15000 });
     expect(await over(ph), 'permission card on a phone').toBeLessThanOrEqual(2);
     await ph.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });

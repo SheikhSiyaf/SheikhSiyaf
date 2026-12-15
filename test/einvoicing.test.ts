@@ -319,13 +319,13 @@ describe('Renewing the certificate and the warning before it ends (0054)', () =>
     const days = (await as(f.staff, (db) => E.devices(db, f.a.id))).find((x: { id: string }) => x.id === d.id).certDaysLeft;
     expect(days).toBeGreaterThan(0); expect(days).toBeLessThanOrEqual(30);
     const notes = await as(f.staff, (db) => notifications(db, f.a.id));
-    expect(notes.find((n) => n.kind === 'einvoiceCert')).toMatchObject({ module: 'Sales', sub: 'e-invoicing', params: { days } });
+    expect(notes.find((n) => n.kind === 'einvoiceCert')).toMatchObject({ module: 'Settings', sub: 'zatca-integration', params: { days } });
     const only = (id: string) => id === f.a.id;
     const sent = await sendCertWarnings(owner, new Date(), 'https://books.example.com', only);
     expect(sent).toBeGreaterThan(0);
     const mail = (await owner.query(`SELECT subject, body_text FROM email_outbox WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`, [f.a.id])).rows[0];
     expect(mail.subject).toMatch(/Renew the ZATCA certificate/);
-    expect(mail.body_text).toMatch(/Sales\/e-invoicing/);
+    expect(mail.body_text).toMatch(/Settings\/zatca-integration/);
     expect(await sendCertWarnings(owner, new Date(), 'https://books.example.com', only)).toBe(0);
     // After a renewal the new certificate is warned about afresh (a new expiry date).
     await as(f.staff, (db) => E.renew(db, d.id, { otp: '123345' }));

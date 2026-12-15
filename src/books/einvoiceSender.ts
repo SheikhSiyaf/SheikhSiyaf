@@ -121,7 +121,7 @@ async function sendWarnings(pool: pg.Pool, now: Date, base: string | undefined, 
   for (const g of groups.values()) {
     const numbers = g.items.map((e) => e.number);
     const oldest = Math.floor(Math.max(...g.items.map((e) => (now.getTime() - new Date(e.created_at).getTime()) / 3_600_000)));
-    const mail = warningMail(g.stage, g.company, numbers, oldest, base ? `${base.replace(/\/+$/, '')}/c/${g.company_id}/Sales/e-invoicing` : '');
+    const mail = warningMail(g.stage, g.company, numbers, oldest, base ? `${base.replace(/\/+$/, '')}/c/${g.company_id}/Settings/zatca-integration` : '');
     const people = (await pool.query('SELECT name, email FROM einvoice_warning_recipients($1)', [g.company_id])).rows as { name: string; email: string }[];
     const client = await pool.connect();
     try {
@@ -144,7 +144,7 @@ export async function sendCertWarnings(pool: pg.Pool, now: Date, base?: string, 
   for (const d of due) {
     const date = new Date(d.cert_valid_to).toISOString().slice(0, 10);
     const days = Math.ceil((new Date(d.cert_valid_to).getTime() - now.getTime()) / 86_400_000);
-    const link = base ? `${base.replace(/\/+$/, '')}/c/${d.company_id}/Sales/e-invoicing` : '';
+    const link = base ? `${base.replace(/\/+$/, '')}/c/${d.company_id}/Settings/zatca-integration` : '';
     const mail = bilingual(`Renew the ZATCA certificate before ${date} · جدّد شهادة الهيئة قبل ${date}`,
       [days > 0 ? `${d.company}: the ZATCA certificate of the e-invoicing device "${d.device}" ends on ${date} (${days} days).` : `${d.company}: the ZATCA certificate of the e-invoicing device "${d.device}" ended on ${date}. Invoices cannot be sent to ZATCA until it is renewed.`,
         'Renew it in Sales > E-invoicing with a one-time password from the Fatoora portal. Invoice numbering carries on as before.', ...(link ? [link] : [])],

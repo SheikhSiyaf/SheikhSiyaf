@@ -138,7 +138,7 @@ describe('a company outside Saudi Arabia, end to end', () => {
   it('cannot prepare Saudi payroll or connect ZATCA, and the pages are hidden from its menu', async () => {
     await as(f.admin, async (db) => {
       const hidden = await hiddenPages(db, coId);
-      for (const p of ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Sales/e-invoicing']) expect(hidden, p).toContain(p);
+      for (const p of ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Settings/zatca-integration', 'Settings/zatca-monitor']) expect(hidden, p).toContain(p);
     });
     await as(f.admin, async (db) => { await fail(prepareRun(db, coId, '2020-01-31'), 'err.saudiOnly'); });
     await as(f.admin, async (db) => { await fail(saveSettings(db, coId, { enabled: true }), 'err.einvCountry'); });
@@ -146,7 +146,7 @@ describe('a company outside Saudi Arabia, end to end', () => {
   it('a Saudi company still shows those pages', async () => {
     await as(f.admin, async (db) => {
       const hidden = await hiddenPages(db, f.a.id);
-      for (const p of ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Sales/e-invoicing']) expect(hidden, p).not.toContain(p);
+      for (const p of ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Settings/zatca-integration', 'Settings/zatca-monitor']) expect(hidden, p).not.toContain(p);
     });
   });
   it('a document is stamped with the company\'s own local date, not Riyadh time', () => {

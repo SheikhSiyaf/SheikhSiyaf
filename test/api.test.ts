@@ -161,13 +161,22 @@ describe('API', () => {
   });
 
   it('e-invoicing through the API: the overview, settings by role, and XML download refused for others', async () => {
-    const st = await signIn('staff'), v = await signIn('viewerA'), c = await signIn('clientA');
-    const o = (await get(v, `/api/companies/${f.a.id}/einvoicing`)).json();
+    const st = await signIn('staff'), v = await signIn('viewerA'), c = await signIn('clientA'), p = await signIn('partner');
+    // The ZATCA integration is the company Administrator's: anyone else gets a plain refusal.
+    for (const who of [v, st, c]) {
+      const r = await get(who, `/api/companies/${f.a.id}/einvoicing`);
+      expect(r.statusCode).toBe(403);
+      expect(r.json()).toMatchObject({ key: 'err.zatcaAdminOnly' });
+    }
+    const o = (await get(p, `/api/companies/${f.a.id}/einvoicing`)).json();
     expect(o).toMatchObject({ country: 'SA', settings: { enabled: false }, devices: [] });
     expect((await post(v, `/api/companies/${f.a.id}/einvoicing/settings`, { street: 'X' })).statusCode).toBe(403);
-    expect((await post(st, `/api/companies/${f.a.id}/einvoicing/settings`, { street: 'Olaya', buildingNumber: '1234', district: 'Olaya', postalCode: '12345' })).statusCode).toBe(200);
-    expect((await post(st, `/api/companies/${f.a.id}/einvoicing/settings`, { enabled: true })).json()).toMatchObject({ key: 'err.einvNoDevice' });
-    expect((await post(c, `/api/companies/${f.a.id}/einvoicing/devices`, { environment: 'sandbox', otp: '12' })).json()).toMatchObject({ key: 'err.einvOtp' });
+    expect((await post(p, `/api/companies/${f.a.id}/einvoicing/settings`, { street: 'Olaya', buildingNumber: '1234', district: 'Olaya', postalCode: '12345' })).statusCode).toBe(200);
+    expect((await post(p, `/api/companies/${f.a.id}/einvoicing/settings`, { enabled: true })).json()).toMatchObject({ key: 'err.einvNoDevice' });
+    expect((await post(p, `/api/companies/${f.a.id}/einvoicing/devices`, { environment: 'sandbox', otp: '12' })).json()).toMatchObject({ key: 'err.einvOtp' });
+    expect((await post(c, `/api/companies/${f.a.id}/einvoicing/devices`, { environment: 'sandbox', otp: '12' })).statusCode).toBe(403);
+    // what the invoice screen asks stays open to the people who issue invoices
+    expect((await get(st, `/api/companies/${f.a.id}/einvoicing/mode`)).statusCode).toBe(200);
     expect((await get(c, `/api/companies/${f.b.id}/einvoices`)).statusCode).toBe(404);
   });
 });

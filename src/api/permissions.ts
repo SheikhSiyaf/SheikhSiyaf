@@ -207,10 +207,13 @@ const RULES: Rule[] = [
     const r = (await db.query('SELECT company_id, kind FROM import_runs WHERE id = $1', [m[1]])).rows[0];
     return r ? { companyId: r.company_id, modules: IMPORT_MODULES[r.kind as string] ?? ['Ledger'] } : null;
   }],
-  // e-invoicing belongs to Sales
+  // The ZATCA integration (Settings > ZATCA integration) is the company Administrator's, whatever modules the role has; the route itself checks the Administrator.
+  // What an invoice screen asks (the mode) and each document's own e-invoice stay with Sales and Restaurant.
+  ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing(?!/mode$)(/.*)?|einvoices(/send-pending)?)$`), c([])],
+  ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, [])],
+  // e-invoicing on a document belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],
-  ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, ['Sales'])],
   // rooms (billing and checking out make a sales invoice, so they need Sales too)
   ['POST', new RegExp(`^/api/bookings/${UUID}/(bill|check-out|deposit/apply|advance)$`), async (db, m) => { const n = await companyOf(db, 'bookings', m[1]!, ['Rooms']); return n && { ...n, also: ['Sales'] }; }],
   ['*', new RegExp(`^/api/companies/${UUID}/(rooms|room-types|room-rates|room-settings|room-charges|bookings)(/.*)?$`), c(['Rooms'])],

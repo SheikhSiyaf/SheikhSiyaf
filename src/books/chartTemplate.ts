@@ -91,4 +91,5 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '5300', name: 'Utilities and telecom', nameAr: 'المرافق والاتصالات', type: 'expense' },
   { code: '5400', name: 'Office and general expenses', nameAr: 'مصروفات مكتبية وعامة', type: 'expense' },
   { code: '5430', name: 'IT and software expenses', nameAr: 'مصروفات تقنية المعلومات والبرمجيات', type: 'expense' },   // IT costs that are spent, not bought as equipment (1530)
+  { code: '5440', name: 'Bank charges', nameAr: 'رسوم بنكية', type: 'expense' },   // the fee a bank takes on a payment (0163)
 ];

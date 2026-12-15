@@ -98,6 +98,17 @@ describe('Bills', () => {
 });
 
 describe('Supplier payments', () => {
+  it('the bank charge on an approved payment is kept and booked when the payment is made (0163)', async () => {
+    const pay = { direction: 'made' as const, contactId: supplier, date: '2026-11-06', amount: '13000.00', accountId: f.a.cash, method: 'bank_transfer',
+      bankCharge: '7.50', bankChargeAccountId: f.a.rent };
+    const r = await as(f.a.clientAccountant, (db) => A.requestPayment(db, f.a.id, { ...pay, note: 'With bank fee' }));
+    await as(f.reviewer, (db) => A.decide(db, r, 'approved'));
+    const paymentId = await as(f.a.clientAccountant, (db) => A.payApproved(db, r));
+    const row = (await owner.query(`SELECT p.bank_charge::text AS fee, p.bank_charge_account_id AS acct, l.debit::text AS d FROM payments p
+      JOIN journal_lines l ON l.entry_id = p.journal_entry_id AND l.account_id = p.bank_charge_account_id WHERE p.id = $1`, [paymentId])).rows[0];
+    expect(row).toEqual({ fee: '7.50', acct: f.a.rent, d: '7.50' });
+  });
+
   it('a payment at or above the amount is refused without approval; once approved it is recorded exactly as approved', async () => {
     const pay = { direction: 'made' as const, contactId: supplier, date: '2026-11-05', amount: '12000.00', accountId: f.a.cash, method: 'bank_transfer' };
     await expect(as(f.a.clientAccountant, (db) => S.recordPayment(db, f.a.id, pay))).rejects.toThrow(/needs approval/);

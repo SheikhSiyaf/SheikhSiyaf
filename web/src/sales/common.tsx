@@ -49,6 +49,8 @@ export interface PaymentRow {
   accountName: string; accountNameAr: string | null; method: string; reference: string | null; voidedAt: string | null; unallocated: string;
   /** Made in another currency (0058): amount above is always what reached the bank, in the company's currency. */
   currency?: string | null; fxRate?: string | null; fxAmount?: string | null; isRefund?: boolean;
+  /** What the bank charged on this payment (0163), booked as an expense with it. */
+  bankCharge?: string; bankChargeAccountId?: string | null;
 }
 
 export const sideOf = (t: DocType): Side => (t === 'quotation' || t === 'invoice' || t === 'credit_note' || t === 'debit_note' ? 'sales' : 'purchases');

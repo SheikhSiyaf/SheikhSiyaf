@@ -581,7 +581,9 @@ export async function getDocument(db: Db, id: string) {
   const now = localNow(sellerRow?.country ?? 'SA', new Date(), sellerRow?.timezone);
   const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
-  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
+  // The moment of issue, on the company's own clock (what the printed copy shows beside the date; the ZATCA XML and QR carry the same moment).
+  const issuedTime = d.issuedAt ? localNow(sellerRow?.country ?? 'SA', new Date(d.issuedAt), sellerRow?.timezone).time : null;
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

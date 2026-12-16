@@ -8,6 +8,7 @@ import * as D from '../src/books/companyDocsService.js';
 import { renderTaxDocument, money, qtyText, TITLES, type TaxDocInput } from '../src/pdf/taxDocument.js';
 import { kindOf, taxDocumentPdf } from '../src/books/documentPdf.js';
 import { readZatcaQr, zatcaQrPayload } from '../src/einvoice/zatcaQr.js';
+import { localNow } from '../src/books/dateRules.js';
 import type { EInvoiceData } from '../src/einvoice/invoiceData.js';
 
 async function texts(bytes: Uint8Array): Promise<string[]> {
@@ -61,6 +62,14 @@ describe('the A4 tax invoice', () => {
     const pdf = await PDFDocument.load(bytes);
     expect(pdf.getPage(0).getSize().width).toBeCloseTo(595.28, 1);
     expect(TITLES.tax_invoice[1]).toBe('فاتورة ضريبية');
+  });
+  it('prints the time of issue beside the date on a tax invoice, a simplified invoice, a credit note and a debit note, but not on a quotation', async () => {
+    for (const kind of ['tax_invoice', 'simplified_invoice', 'credit_note', 'debit_note'] as const) {
+      const t = (await texts(await renderTaxDocument(input({ kind }, kind === 'tax_invoice' ? {} : { buyer: null })))).join(' ');
+      expect(t, kind).toContain('Issue time'); expect(t, kind).toContain('10:15:00');
+    }
+    const q = (await texts(await renderTaxDocument(input({ kind: 'quotation' })))).join(' ');
+    expect(q).not.toContain('Issue time');
   });
   it('the QR printed holds the five ZATCA fields exactly as given', () => {
     const q = readZatcaQr(input().qr!);
@@ -153,6 +162,18 @@ describe('from the books', () => {
     expect((await PDFDocument.load(mm.bytes)).getPage(0).getSize().width).toBeCloseTo(226.77, 1);
     const notAllowed = await as(f.staff, (db) => taxDocumentPdf(db, tax, { paper: '80mm' }));      // 80 mm is only for the simplified invoice
     expect((await PDFDocument.load(notAllowed.bytes)).getPage(0).getSize().width).toBeCloseTo(595.28, 1);
+  });
+  it('the printed time of issue is the moment the document was issued, on the company\'s own clock', async () => {
+    for (const id of [tax, simple, credit]) {
+      const issuedAt = (await owner.query(`SELECT issued_at FROM documents WHERE id = $1`, [id])).rows[0].issued_at as Date;
+      const expected = localNow('SA', new Date(issuedAt), 'Asia/Riyadh').time;
+      expect(expected).toMatch(/^\d\d:\d\d:\d\d$/);
+      const t = (await texts((await as(f.staff, (db) => taxDocumentPdf(db, id))).bytes)).join(' ');
+      expect(t).toContain('Issue time'); expect(t).toContain(expected);
+      expect((await as(f.staff, (db) => S.getDocument(db, id)) as { issuedTime: string | null }).issuedTime).toBe(expected);
+    }
+    const draft = await as(f.staff, async (db) => S.saveDraft(db, f.a.id, { type: 'invoice', contactId: (await db.query(`SELECT id FROM contacts WHERE company_id = $1 AND is_customer LIMIT 1`, [f.a.id])).rows[0].id, issueDate: '2026-11-03', lines: [{ description: 'x', quantity: '1', unitPrice: '10.00', accountId: f.a.sales, vatCode: 'standard' }] }));
+    expect((await as(f.staff, (db) => S.getDocument(db, draft)) as { issuedTime: string | null }).issuedTime).toBeNull();   // a draft has no time of issue yet
   });
   it('the credit note names the invoice it corrects', async () => {
     const t = (await texts((await as(f.staff, (db) => taxDocumentPdf(db, credit))).bytes)).join(' ');

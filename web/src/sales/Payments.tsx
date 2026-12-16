@@ -344,7 +344,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
         {needsApproval
           ? <button className="b p" id="pay-send-approval" disabled={busy || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
           : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => void save()}>{t('pay.save')}</button>}
-        <span className="mut small">{needsApproval ? t('apr.payNeedsHint', { amount: fmt(approvalRules.threshold('payment') ?? '0'), cur: books.company.currency }) : t('pay.saveHint')}</span>
+        {needsApproval && <span className="mut small">{t('apr.payNeedsHint', { amount: fmt(approvalRules.threshold('payment') ?? '0'), cur: books.company.currency })}</span>}
       </div>
     </>
   );
@@ -415,7 +415,7 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
             </tbody></table>
           </>
         )}
-        <p className="mut small">{x.voidedAt ? t('pay.voidedNote') : t('pay.postedNote')}</p>
+        {x.voidedAt && <p className="mut small">{t('pay.voidedNote')}</p>}
       </div>
     </>
   );

@@ -35,7 +35,7 @@ export const TITLES: Record<TaxKind, [string, string]> = {
 };
 /** Every label printed, English then Arabic. (Listed in docs/PDF_ARABIC_STRINGS.md for a native speaker.) */
 export const L = {
-  number: ['Document no.', 'رقم المستند'], issue: ['Issue date', 'تاريخ الإصدار'], time: ['Time', 'الوقت'], supply: ['Supply date', 'تاريخ التوريد'], due: ['Due date', 'تاريخ الاستحقاق'],
+  number: ['Document no.', 'رقم المستند'], issue: ['Issue date', 'تاريخ الإصدار'], time: ['Issue time', 'وقت الإصدار'], supply: ['Supply date', 'تاريخ التوريد'], due: ['Due date', 'تاريخ الاستحقاق'],
   original: ['Original invoice', 'الفاتورة الأصلية'], reason: ['Reason', 'السبب'], terms: ['Payment terms', 'شروط الدفع'], days: ['days', 'يوم'],
   seller: ['Seller', 'البائع'], buyer: ['Buyer', 'المشتري'], vat: ['VAT no.', 'الرقم الضريبي'], trn: ['TRN', 'رقم التسجيل الضريبي'], cr: ['CR no.', 'السجل التجاري'],
   desc: ['Description', 'الوصف'], qty: ['Qty', 'الكمية'], price: ['Unit price', 'سعر الوحدة'], net: ['Net', 'الصافي'], rate: ['VAT %', 'نسبة الضريبة'], vatAmt: ['VAT', 'الضريبة'], total: ['Total', 'الإجمالي'],
@@ -123,7 +123,8 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
   // ---- the document's facts
   const note = kind === 'credit_note' || kind === 'debit_note';
   const facts: { label: Pair; value: string }[] = [{ label: NUMBER_LABEL[kind], value: d.number }, { label: L.issue, value: d.issueDate }];
-  if (kind === 'simplified_invoice') facts.push({ label: L.time, value: d.issueTime });
+  // ZATCA stamps the time of issue on every tax document (it is in the XML and the QR code), so the printed copy shows it beside the date.
+  if (kind !== 'quotation' && kind !== 'purchase_order' && d.issueTime) facts.push({ label: L.time, value: d.issueTime });
   if (kind === 'tax_invoice' || kind === 'simplified_invoice' || note) facts.push({ label: L.supply, value: d.supplyEnd && d.supplyEnd !== d.supplyDate ? `${d.supplyDate} to ${d.supplyEnd}` : d.supplyDate });
   if (d.dueDate && kind === 'tax_invoice') facts.push({ label: L.due, value: d.dueDate });
   if (d.dueDate && kind === 'quotation') facts.push({ label: L.validUntil, value: d.dueDate });

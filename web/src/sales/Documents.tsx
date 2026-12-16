@@ -195,7 +195,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const blankLine = (): EditLine => ({ description: '', descriptionAr: '', unit: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '' });
 
   const extra = useDocFields(books.company.id, type, id);
-  const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; reference: string; notes: string; docDiscount: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
+  const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; termsPick: string; termsDays: string; reference: string; notes: string; docDiscount: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -208,6 +208,14 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
 
   const termsFor = (contactId: string) => contacts.data?.find((c) => c.id === contactId)?.paymentTermsDays ?? books.company.paymentTermsDays ?? 30;
   const addDays = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  // Payment terms: pick a number of days and the due date works itself out from the document date.
+  const TERMS_PRESETS = ['0', '7', '14', '15', '30', '45', '60', '90'];
+  const termsFromDays = (n: number) => ({ termsPick: TERMS_PRESETS.includes(String(n)) ? String(n) : 'other', termsDays: String(n) });
+  const termsFromDates = (issue: string, due: string | null | undefined) => {
+    if (!due) return { termsPick: 'date', termsDays: '' };
+    const n = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${issue}T00:00:00Z`)) / 86_400_000);
+    return Number.isInteger(n) && n >= 0 && n <= 365 ? termsFromDays(n) : { termsPick: 'date', termsDays: '' };
+  };
   const hasDue = type === 'invoice' || type === 'bill' || type === 'quotation' || type === 'debit_note' || type === 'purchase_order';
 
   // Fill the form once the draft (or contacts, for a new document) are loaded.
@@ -215,14 +223,14 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     const d = existing.data;
     const contactId = d?.contactId ?? presetContactId ?? '';
     setForm(d ? {
-      contactId, issueDate: d.issueDate, supplyDate: d.supplyDate ?? '', supplyFrom: d.supplyFrom ?? '', supplyTo: d.supplyTo ?? '', dueDate: d.dueDate ?? '', dueTouched: true, reference: d.reference ?? '', notes: d.notes ?? '', docDiscount: showDiscount(d.discountPct, d.discountAmount),
+      contactId, issueDate: d.issueDate, supplyDate: d.supplyDate ?? '', supplyFrom: d.supplyFrom ?? '', supplyTo: d.supplyTo ?? '', dueDate: d.dueDate ?? '', dueTouched: true, ...termsFromDates(d.issueDate, d.dueDate), reference: d.reference ?? '', notes: d.notes ?? '', docDiscount: showDiscount(d.discountPct, d.discountAmount),
       payee: d.payee ?? '', paidFrom: d.paidFromAccountId ?? banks[0]?.id ?? '',
       currency: d.currency ?? '', fxRate: d.fxRate ?? '', rateTouched: Boolean(d.fxRate),
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
       lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
     } : {
       contactId, issueDate: todayIn(books.company.timezone), supplyDate: todayIn(books.company.timezone), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(todayIn(books.company.timezone), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
-      dueTouched: false, reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
+      dueTouched: false, ...termsFromDays(contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30), reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
       currency: '', fxRate: '', rateTouched: false,
     });
   }
@@ -270,11 +278,21 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     const cc = isClaim ? contacts.data?.find((c) => c.id === contactId)?.defaultCostCentreId ?? '' : '';
     // A customer or supplier with a default currency starts the document in it. It never changes the currency of a document that already has prices typed (they would be read in the new currency).
     const dc = canFx && !isCreditDoc && !form.currency && form.lines.every((l) => !l.unitPrice.trim()) ? contacts.data?.find((c) => c.id === contactId)?.currency ?? '' : '';
-    set({ contactId, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(form.issueDate, termsFor(contactId)) }),
+    set({ contactId, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(form.issueDate, termsFor(contactId)), ...termsFromDays(termsFor(contactId)) }),
       ...(dc ? { currency: dc, fxRate: '', rateTouched: false } : {}),
       ...(cc ? { lines: form.lines.map((l) => (l.costCentreId ? l : { ...l, costCentreId: cc })) } : {}) });
   };
-  const setIssueDate = (issueDate: string) => set({ issueDate, ...(form.dueTouched || !hasDue ? {} : { dueDate: addDays(issueDate, termsFor(form.contactId)) }) });
+  const setIssueDate = (issueDate: string) => set({ issueDate, ...(!hasDue ? {} : form.termsPick === 'date' || form.termsDays === '' ? {} : { dueDate: addDays(issueDate, Number(form.termsDays)) }) });
+  const setTermsPick = (pick: string) => {
+    if (pick === 'date') { set({ termsPick: 'date', termsDays: '', dueTouched: true }); return; }
+    if (pick === 'other') { set({ termsPick: 'other', dueTouched: true }); return; }
+    set({ termsPick: pick, termsDays: pick, dueDate: addDays(form.issueDate, Number(pick)), dueTouched: true });
+  };
+  const setTermsDays = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 3);
+    const n = digits === '' ? null : Math.min(365, Number(digits));
+    set({ termsDays: n === null ? '' : String(n), dueTouched: true, ...(n === null ? {} : { dueDate: addDays(form.issueDate, n) }) });
+  };
 
   // Everything the database would refuse, said first in plain words.
   const problems: string[] = [];
@@ -391,9 +409,29 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
             </label>
           )}
           {hasDue && (
-            <label className="f">{t(type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}
-              <input id="doc-due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value, dueTouched: true })} />
-            </label>
+            <>
+              <label className="f">{t(type === 'quotation' ? 'doc.validFor' : 'doc.terms')}
+                <select id="doc-terms" value={form.termsPick} onChange={(e) => setTermsPick(e.target.value)}>
+                  {TERMS_PRESETS.map((n) => <option key={n} value={n}>{n === '0' ? t(type === 'quotation' ? 'doc.termsSameDay' : 'doc.termsOnReceipt') : t('doc.termsDays', { n })}</option>)}
+                  <option value="other">{t('doc.termsOther')}</option>
+                  <option value="date">{t('doc.termsPickDate')}</option>
+                </select>
+              </label>
+              {form.termsPick === 'other' && (
+                <label className="f">{t('doc.termsDaysInput')}
+                  <input id="doc-terms-days" inputMode="numeric" value={form.termsDays} onChange={(e) => setTermsDays(e.target.value)} dir="ltr" />
+                </label>
+              )}
+              {form.termsPick === 'date' ? (
+                <label className="f">{t(type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}
+                  <input id="doc-due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value, dueTouched: true })} />
+                </label>
+              ) : (
+                <div className="f"><span>{t(type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}</span>
+                  <b id="doc-due-shown" className="ltr">{form.dueDate || '—'}</b>
+                </div>
+              )}
+            </>
           )}
           <DocFieldInputs x={extra} />
           <label className="f">{t(side === 'sales' ? 'doc.referenceSales' : isExpense ? 'exp.receiptNo' : isClaim ? 'claim.receipts' : 'doc.referencePurchases')}
@@ -715,7 +753,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
             ) : <b>{local(x.seller.name, x.seller.nameAr)}</b>}
           </div>
           <div className="small">
-            <div>{t('doc.date')}: <b>{x.issueDate}</b></div>
+            <div>{t(x.issuedTime ? 'doc.dateTime' : 'doc.date')}: <b className={x.issuedTime ? 'ltr' : undefined}>{x.issueDate}{x.issuedTime ? ` · ${x.issuedTime}` : ''}</b></div>
             {(x.supplyFrom || x.supplyDate) && <div>{t('dr.supplyDate')}: <b>{x.supplyFrom ?? x.supplyDate}{x.supplyTo ? ` → ${x.supplyTo}` : ''}</b></div>}
             {x.dueDate && <div>{t(x.type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}: <b>{x.dueDate}</b></div>}
             {x.reference && <div>{t(side === 'sales' ? 'doc.referenceSales' : 'doc.referencePurchases')}: <b className="ltr">{x.reference}</b></div>}
@@ -746,7 +784,6 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           advances={[...(x.advances ?? []), ...(x.advanceReceipts ?? []).map((r) => ({ number: r.number, total: r.total }))]} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />
         {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: rateDisplay(x.fxRate), base: cur, total: fmt(x.grossTotal) })}</p>}
         {x.notes && <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{x.notes}</p>}
-        {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}
       </div>
 
       {x.type === 'invoice' && x.status === 'issued' && <CommissionCard books={books} documentId={x.id} draft={false} />}

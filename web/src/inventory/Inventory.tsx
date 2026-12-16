@@ -459,7 +459,6 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
         {note.notes && <p className="small">{note.notes}</p>}
       </div>
       <AttachmentsCard owner="stock-notes" id={note.id} canAdd={books.canPost} canRemove={false} hint={t('att.noteHint')} />
-      <p className="mut small">{w('inv.correctNote')}</p>
     </>
   );
 }

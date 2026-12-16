@@ -5735,7 +5735,7 @@ describe('Advance payment in Payments received', () => {
     expect(Number((await db.query(`SELECT gross_total::numeric - 230 AS owed, document_amount_due($1) AS due FROM documents WHERE id = $1`, [id])).rows[0].due)).toBeCloseTo(1150 - 230, 2);   // 1,000 + 15% VAT, less the 230 advance
   });
 
-  it('a company that issues no VAT advance invoice keeps a plain advance receipt in 2160 and applies it to a later invoice', async () => {
+  it('a company that issues no VAT advance invoice keeps a plain advance receipt and applies it to a later invoice', async () => {
     const stamp = Date.now();
     const before = (await db.query(`SELECT vat_status, vat_number, vat_rate FROM companies WHERE id = $1`, [company])).rows[0];
     await db.query(`UPDATE companies SET vat_status = 'unregistered', vat_number = NULL, vat_rate = 0 WHERE id = $1`, [company]);
@@ -5745,7 +5745,7 @@ describe('Advance payment in Payments received', () => {
       await page.locator('#pay-contact').selectOption(customer);
       await page.locator('#pay-advance').check();
       await page.locator('#pay-advance-hint').waitFor({ timeout: 10000 });
-      expect(await page.locator('#pay-advance-hint').innerText()).toContain('2160');
+      expect(await page.locator('#pay-advance-hint').innerText()).toContain('kept as an advance');
       await page.locator('#pay-amount').fill('400.00');
       await page.locator('#pay-ref').fill(`RCV-${stamp}`);
       await page.getByRole('button', { name: /Record|Save/i }).first().click();
@@ -6023,3 +6023,81 @@ describe('Gate pass: security registers the truck, the delivery note picks it, a
     await p.screenshot({ path: 'test-browser/output/gate-pass-phone-ar.png', fullPage: true });
   });
 });
+
+describe('Payment terms: pick the days and the due date works itself out', () => {
+  const plus = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  it('a new invoice offers 15, 30 and other days; the due date follows the document date, in English and Arabic', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await p.locator('#doc-terms').waitFor({ timeout: 15000 });
+    const day = await p.locator('#doc-date').inputValue();
+    expect(day).toMatch(/^\d{4}-\d\d-\d\d$/);
+    const options = await p.locator('#doc-terms option').allInnerTexts();
+    expect(options).toEqual(expect.arrayContaining(['15 days', '30 days', 'Due on receipt', 'Other number of days', 'Choose a date']));
+    await p.locator('#doc-terms').selectOption('15');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 15));
+    await p.locator('#doc-terms').selectOption('30');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 30));
+    await p.locator('#doc-terms').selectOption('other');
+    await p.locator('#doc-terms-days').fill('20');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 20));
+    await p.locator('#doc-terms-days').fill('9999');                 // more than a year is held at 365
+    expect(await p.locator('#doc-terms-days').inputValue()).toBe('365');
+    await p.locator('#doc-terms').selectOption('0');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(day);
+    await p.locator('#doc-terms').selectOption('date');             // a fixed date can still be chosen
+    await p.locator('#doc-due').waitFor({ timeout: 5000 });
+    await screenshotTo(p, 'payment-terms').catch(() => undefined);
+    await p.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await p.waitForTimeout(600);
+    if (await p.evaluate(() => document.documentElement.dir === 'rtl')) {
+      await p.locator('#doc-terms').selectOption('15');
+      expect(await p.locator('#doc-terms option:checked').innerText()).toContain('15');
+      expect(await p.locator('body').innerText()).toContain('شروط الدفع');
+    }
+  });
+  it('a quotation says "valid for" and an existing invoice keeps its saved due date', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/quotations/new`, { waitUntil: 'networkidle' });
+    await p.locator('#doc-terms').waitFor({ timeout: 15000 });
+    expect(await p.locator('body').innerText()).toContain('Valid for');
+    const row = (await db.query(`SELECT id, issue_date::text AS issue_date, due_date::text AS due_date FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'draft' AND due_date IS NOT NULL LIMIT 1`, [company])).rows[0];
+    if (!row) return;                                                // the demo company may hold no draft invoice with a due date
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/${row.id}/edit`, { waitUntil: 'networkidle' }).catch(() => undefined);
+    if (await p.locator('#doc-due-shown, #doc-due').count()) {
+      const shown = (await p.locator('#doc-due-shown').count()) ? await p.locator('#doc-due-shown').innerText() : await p.locator('#doc-due').inputValue();
+      expect(shown).toBe(row.due_date);
+    }
+  });
+});
+
+describe('The issue time is shown with the date on an issued invoice (ZATCA stamps both)', () => {
+  it('the invoice screen reads "Date and time" with the time of issue in the company\'s clock, in English and Arabic; the API gives the same time and a draft has none', async () => {
+    const row = (await db.query(`SELECT id, issued_at FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'issued' AND issued_at IS NOT NULL ORDER BY issued_at DESC LIMIT 1`, [company])).rows[0];
+    expect(row, 'the demo company has an issued invoice').toBeTruthy();
+    const tz = (await db.query(`SELECT timezone FROM companies WHERE id = $1`, [company])).rows[0].timezone as string;
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(row.issued_at)).map((x) => [x.type, x.value])) as Record<string, string>;
+    const expected = `${parts.hour}:${parts.minute}:${parts.second}`;
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/${row.id}`, { waitUntil: 'networkidle' });
+    await waitForText(p, 'Date and time');
+    expect(await p.locator('body').innerText()).toMatch(new RegExp(`Date and time:\\s*\\d{4}-\\d\\d-\\d\\d · ${expected}`));
+    const api = await call(p, `/api/documents/${row.id}`);
+    expect((api.json as { issuedTime: string | null }).issuedTime).toBe(expected);
+    await p.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await p.waitForTimeout(600);
+    if (await p.evaluate(() => document.documentElement.lang === 'ar' || document.documentElement.dir === 'rtl')) expect(await p.locator('body').innerText()).toContain('التاريخ والوقت');
+    await screenshotTo(p, 'invoice-issue-time').catch(() => undefined);
+  });
+  it('a draft invoice has no time of issue', async () => {
+    const d = (await db.query(`SELECT id FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'draft' LIMIT 1`, [company])).rows[0];
+    if (!d) return;                                   // the demo company may hold no draft invoice: nothing to check then
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    expect(((await call(p, `/api/documents/${d.id}`)).json as { issuedTime: string | null }).issuedTime).toBeNull();
+  });
+});
+

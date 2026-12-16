@@ -99,7 +99,7 @@ function Totals({ rows, currency }: { rows: [Key, string, boolean?, string?][]; 
 
 // ------------------------------------------------------------------ sales: tax invoice, credit note, quotation
 export interface SaleDoc {
-  type: string; status: string; number: string | null; issueDate: string; dueDate: string | null; reference: string | null; notes: string | null;
+  type: string; status: string; number: string | null; issueDate: string; /** The time of issue on the company's clock (HH:MM:SS); null on a draft. */ issuedTime?: string | null; dueDate: string | null; reference: string | null; notes: string | null;
   netTotal: string; vatTotal: string; grossTotal: string; amountDue: string;
   /** A discount on the whole document (0125), as typed: a percentage or an amount. Absent on older documents. */
   discountPct?: string | null; discountAmount?: string | null;
@@ -150,7 +150,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
           <Party label="pdf.buyer" name={c?.name ?? ''} nameAr={c?.nameAr} lines={[['pdf.vatNo', c?.vatNumber], ['pdf.crNo', c?.crNumber], ['pdf.address', [c?.address, c?.city].filter(Boolean).join(', ')]]} />
           <Meta rows={[
             [d.type === 'quotation' ? 'pdf.quoteNo' : d.type === 'credit_note' ? 'pdf.creditNo' : 'pdf.invoiceNo', <b>{d.number ?? en('pdf.draft')}</b>],
-            ['pdf.issueDate', d.issueDate], [d.type === 'quotation' ? 'pdf.validUntil' : 'pdf.supplyDate', d.type === 'quotation' ? d.dueDate : d.issueDate],
+            ['pdf.issueDate', d.issueDate], ['pdf.issueTime', d.type === 'invoice' || d.type === 'credit_note' || d.type === 'debit_note' ? d.issuedTime ?? null : null], [d.type === 'quotation' ? 'pdf.validUntil' : 'pdf.supplyDate', d.type === 'quotation' ? d.dueDate : d.issueDate],
             ['pdf.dueDate', d.type === 'invoice' ? d.dueDate : null], ['pdf.originalInvoice', d.type === 'credit_note' ? d.seller.originalNumber ?? d.reference : null],
             ['pdf.customerRef', d.type !== 'credit_note' ? d.reference : null], ['pdf.currency', docCur],
             ['pdf.fxRate', d.currency ? `1 ${d.currency} = ${rateDisplay(d.fxRate)} ${d.seller.currency}` : null],

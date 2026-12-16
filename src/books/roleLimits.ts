@@ -1,6 +1,7 @@
 // Finer limits on a client role (client_roles.limits, 0136), on top of none / view / edit per module. The Administrator sets them; the server
 // applies them to every answer so what a person may not see is never sent to their browser. Shared by the API and the web app.
 import { ROLE_MODULES } from './modules.js';
+import { cleanRights } from './rights.js';
 
 export interface Limits {
   /** Modules in which prices, costs, totals and balances are hidden from the person. */
@@ -11,6 +12,8 @@ export interface Limits {
   hideReports?: string[];
   /** Calendar deadline kinds they do not see, on top of the ones their modules already hide. */
   hideDeadlines?: string[];
+  /** Named actions taken away from the title (a deny list: { "invoice.issue": false }). Anything not listed is allowed as before. See rights.ts. */
+  rights?: Record<string, false>;
   /** The gate-pass title (Security): the person reaches the gate pass page only and nothing else in Inventory or elsewhere. */
   gateOnly?: boolean;
 }
@@ -45,6 +48,8 @@ export function cleanLimits(raw: unknown): Limits {
   if (docTypes) out.docTypes = docTypes;
   if (hideReports) out.hideReports = hideReports;
   if (hideDeadlines) out.hideDeadlines = hideDeadlines;
+  const rights = cleanRights(r.rights);
+  if (rights) out.rights = rights;
   if (r.gateOnly === true) out.gateOnly = true;
   return out;
 }

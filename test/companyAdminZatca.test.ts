@@ -1,4 +1,4 @@
-// The Administrator of a company that runs its own books can connect the company to ZATCA (db/migrations/0148): the
+// The Administrator of a company that runs its own books can connect the company to ZATCA (db/migrations/0171): the
 // national address, connecting with the one-time password, renewing, and the numbers of e-invoices. The books stay out
 // of reach, and no other Administrator (another customer, or an accounting firm's) can do it.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

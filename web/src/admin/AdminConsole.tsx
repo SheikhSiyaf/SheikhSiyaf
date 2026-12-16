@@ -1061,7 +1061,7 @@ interface UnsentRow { id: string; company: string; number: string; issuedAt: str
   attempts: number; nextAttemptAt: string | null }
 
 /** ZATCA for a company's own Administrator: the national address, connecting with the one-time password, the certificate, and
- *  the numbers of e-invoices waiting, cleared, reported or rejected (db/migrations/0148). The invoices themselves stay in the books. */
+ *  the numbers of e-invoices waiting, cleared, reported or rejected (db/migrations/0171). The invoices themselves stay in the books. */
 function AdminZatca() {
   const { t } = useI18n();
   const list = useApi<ClientRow[]>('/api/admin/companies');

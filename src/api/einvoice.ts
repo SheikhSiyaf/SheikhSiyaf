@@ -13,9 +13,9 @@ async function member(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1 AND (id = ANY (app_company_ids()) OR app_company_admin(id))', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
 }
 
-/** The ZATCA integration (Settings > ZATCA integration) is for the company Administrator: the firm's partner or a client role that manages users. */
+/** The ZATCA integration (Settings > ZATCA integration) is for the company Administrator: the firm's partner, a client role that manages users, or the company's separate Administrator login in the admin area (0171). */
 async function adminOf(db: Db, companyId: string) {
-  if (!(await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok) throw new HttpError(403, 'Only the company Administrator can manage the ZATCA integration.', 'err.zatcaAdminOnly');
+  if (!(await db.query('SELECT (app_is_company_admin($1) OR app_company_admin($1)) AS ok', [companyId])).rows[0]?.ok) throw new HttpError(403, 'Only the company Administrator can manage the ZATCA integration.', 'err.zatcaAdminOnly');
 }
 
 /** A device belongs to a company; whoever works on it must be that company's Administrator (and a member, so another company's device reads as not found). */

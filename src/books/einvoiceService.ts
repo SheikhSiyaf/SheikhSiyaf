@@ -276,7 +276,7 @@ export async function renew(db: Db, deviceId: string, b: { otp?: string }): Prom
   const waiting = (await db.query('SELECT einvoice_device_waiting($1) AS n', [deviceId])).rows[0].n;
   const lockedOut = waiting > 0 && (await db.query('SELECT einvoice_device_locked_out($1) AS v', [deviceId])).rows[0].v === true;
   if (waiting && !lockedOut) bad('Send the e-invoices that are waiting before renewing the certificate.', 'err.einvRenewPending');
-  // Signing the waiting invoices again needs the invoices themselves, which the company's Administrator cannot reach (0148).
+  // Signing the waiting invoices again needs the invoices themselves, which the company's Administrator cannot reach (0171).
   if (lockedOut && !(await db.query('SELECT $1::uuid = ANY (app_company_ids()) AS v', [dev.company_id])).rows[0].v)
     bad('Invoices are waiting that must be signed again with the new certificate. Ask the person who keeps the books to renew it.', 'err.einvRenewByBooks');
   const co = await company(db, dev.company_id);
@@ -478,7 +478,7 @@ export function qrFromXml(xml: string): string | null {
 }
 export async function overview(db: Db, companyId: string) {
   const co = await company(db, companyId);
-  const counts = (await db.query('SELECT status, n FROM einvoice_counts($1)', [companyId])).rows;   // numbers only: also for the company's Administrator (0148)
+  const counts = (await db.query('SELECT status, n FROM einvoice_counts($1)', [companyId])).rows;   // numbers only: also for the company's Administrator (0171)
   return { country: co.country, vatStatus: co.vatStatus, settings: await getSettings(db, companyId), devices: await devices(db, companyId),
     counts: Object.fromEntries(counts.map((r) => [r.status, r.n])) as Record<string, number>, productionAllowed: await productionAllowedFor(db, companyId), certWarnDays: CERT_WARN_DAYS };
 }

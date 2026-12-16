@@ -20,24 +20,24 @@ const enable = (companyId: string) => owner.query(`INSERT INTO einvoice_settings
 
 describe('zatcaMode', () => {
   it('off when the company does not e-invoice, or has no active device yet', async () => {
-    expect(await mode()).toEqual({ mode: 'off', environment: null });
+    expect(await mode()).toEqual({ mode: 'off', environment: null, sends: false });
     await enable(f.a.id);
-    expect(await mode()).toEqual({ mode: 'off', environment: null });
+    expect(await mode()).toEqual({ mode: 'off', environment: null, sends: false });
     await device(f.a.id, 'production', 'checks_passed');                       // a device still being set up is not connected
-    expect(await mode()).toEqual({ mode: 'off', environment: null });
+    expect(await mode()).toEqual({ mode: 'off', environment: null, sends: false });
   });
   it('test when the active device is on Simulation or Sandbox; live when it is on Production', async () => {
     await enable(f.b.id);
     await device(f.b.id, 'production', 'active');
-    expect(await mode(f.b.id)).toEqual({ mode: 'live', environment: 'production' });
+    expect(await mode(f.b.id)).toEqual({ mode: 'live', environment: 'production', sends: true });
     const dev = (await owner.query(`SELECT id FROM einvoice_devices WHERE company_id = $1`, [f.b.id])).rows[0].id;
     await owner.query(`UPDATE einvoice_devices SET status = 'retired' WHERE id = $1`, [dev]);
     await device(f.b.id, 'simulation', 'active');
-    expect(await mode(f.b.id)).toEqual({ mode: 'test', environment: 'simulation' });
+    expect(await mode(f.b.id)).toEqual({ mode: 'test', environment: 'simulation', sends: false });
   });
   it('a company sees only its own mode', async () => {
     expect((await mode(f.a.id)).mode).toBe('off');
     expect((await mode(f.b.id)).mode).toBe('test');
-    await expect(as(f.a.clientAccountant, (db) => E.zatcaMode(db, f.b.id))).resolves.toEqual({ mode: 'off', environment: null });   // another company's setup is not visible
+    await expect(as(f.a.clientAccountant, (db) => E.zatcaMode(db, f.b.id))).resolves.toEqual({ mode: 'off', environment: null, sends: false });   // another company's setup is not visible
   });
 });

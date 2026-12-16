@@ -2,6 +2,7 @@
 import { CloseMonth } from './CloseMonth.tsx';
 import { Fragment, useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Entry } from '../api.ts';
+import { mayDo } from '../may.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
 import { fmt, isAmount, normalise, toMinor, fromMinor } from '../money.ts';
 import { today } from '../router.ts';
@@ -24,7 +25,7 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
   const [query, setQuery] = useState('');
   const entries = useApi<Entry[]>(sub === 'entries' ? `/api/companies/${books.company.id}/entries?q=${encodeURIComponent(query)}` : null);
   if (sub === 'new') {
-    return books.canPost ? <NewEntry books={books} onPosted={() => undefined} onShowEntries={() => go('entries')} /> : <div className="notice warn">{t('viewOnly')}</div>;
+    return books.canPost && mayDo(books, 'journal.post') ? <NewEntry books={books} onPosted={() => undefined} onShowEntries={() => go('entries')} /> : <div className="notice warn">{t('viewOnly')}</div>;
   }
   if (sub === 'close-month') return <CloseMonth books={books} onChanged={reloadBooks} />;
   if (sub === 'periods') return <Periods books={books} onChanged={reloadBooks} />;
@@ -38,7 +39,7 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
           <input type="search" value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setQuery(''); }} placeholder={t('journal.searchPlaceholder')} aria-label={t('search')} style={{ minWidth: 220 }} />
           <button className="b" type="submit">{t('search')}</button>
         </form>
-        {books.canPost && <button className="b p" onClick={() => go('new')}>{t('journal.new')}</button>}
+        {books.canPost && mayDo(books, 'journal.post') && <button className="b p" onClick={() => go('new')}>{t('journal.new')}</button>}
       </div>
       <div className="mut small" style={{ marginBottom: 8 }}>{t('journal.neverEdited')}</div>
       {entries.error && <ErrorNote error={entries.error} onRetry={entries.reload} />}
@@ -255,7 +256,7 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
         {entry.reversesEntryId && <span className="badge">{t('journal.reversalOf')}</span>}
         <span className="spacer" />
         {madeByDocument && !entry.reversedById && !entry.reversesEntryId && <span className="mut small" title={t('journal.reverseSystemHint')}>{t('journal.reverseSystem')}</span>}
-        {books.canPost && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && (
+        {books.canPost && mayDo(books, 'journal.reverse') && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && (
           <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirming(true)}>{t('journal.reverse')}</button>
         )}
       </div>

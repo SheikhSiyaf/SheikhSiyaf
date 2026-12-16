@@ -1,6 +1,7 @@
 // Payments received (from customers) and made (to suppliers): list, record, view and void.
 import { useEffect, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
+import { mayDo } from '../may.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today } from '../router.ts';
@@ -26,7 +27,7 @@ export function PaymentList({ books, direction }: { books: CompanyBooks; directi
     <>
       <div className="top" style={{ marginBottom: 10 }}>
         <input type="search" placeholder={t('pay.search')} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: '1 1 220px' }} aria-label={t('search')} />
-        {books.canPost && <BannerAction><button className="b p" onClick={() => go(m, pageOf(direction), 'new')}>{t(direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</button></BannerAction>}
+        {books.canPost && mayDo(books, direction === 'received' ? 'payment.receive' : 'payment.make') && <BannerAction><button className="b p" onClick={() => go(m, pageOf(direction), 'new')}>{t(direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -375,7 +376,7 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, pageOf(direction))}>{t(direction === 'received' ? 'pay.backReceived' : 'pay.backMade')}</button>
         <span className="spacer" />
-        {books.canPost && !x.voidedAt && <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirm(true)}>{t('pay.void')}</button>}
+        {books.canPost && mayDo(books, 'payment.void') && !x.voidedAt && <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirm(true)}>{t('pay.void')}</button>}
       </div>
       {error && <div className="notice bad" role="alert">{error}</div>}
       {confirm && <ConfirmBar message={t('pay.voidConfirm')} busy={busy} onYes={() => void voidIt()} onNo={() => setConfirm(false)} />}

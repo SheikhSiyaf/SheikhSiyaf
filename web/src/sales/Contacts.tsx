@@ -3,6 +3,7 @@ import { ActivityPanel } from '../crm/Crm.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 import { useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
+import { mayDo } from '../may.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
 import { useCountryName, useCountryOptions } from '../countries.ts';
@@ -44,7 +45,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
           </select>
         )}
         {books.canPost && <button className="b" id="import-contacts" onClick={() => go(m, pageOf(side), 'import')}>{t('imp.fromExcel')}</button>}
-        {books.canPost && <BannerAction><button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button></BannerAction>}
+        {books.canPost && mayDo(books, side === 'sales' ? 'customer.create' : 'supplier.create') && <BannerAction><button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button></BannerAction>}
       </div>
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
@@ -141,7 +142,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
   const form = f ?? base;
   const v = (k: string) => String(form[k] ?? '');
   const set = (k: string, val: string | boolean) => setF({ ...form, [k]: val });
-  const readOnly = !books.canPost;
+  const readOnly = !books.canPost || !mayDo(books, `${side === 'sales' ? 'customer' : 'supplier'}.${isNew ? 'create' : 'edit'}`);
 
   const problem = (): string | undefined => {
     if (!v('name').trim()) return t('err.contactName');

@@ -4,6 +4,8 @@ import { DocEmail } from './DocEmail.tsx';
 import { ApprovalPanel, useApprovalRules, type ApprovalRequest } from '../approvals/Approvals.tsx';
 import { useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
+import { mayDo } from '../may.ts';
+import { docRight } from '../../../src/books/rights.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, isAmount, normalise, toMinor } from '../money.ts';
 import { today, todayIn } from '../router.ts';
@@ -52,7 +54,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
   const m = moduleForType(type);
   const page = pageForType(type);
   const list = useApi<DocRow[]>(`/api/companies/${books.company.id}/documents?type=${type}&status=${status}&q=${encodeURIComponent(q)}`);
-  const canCreate = books.canPost && (type === 'invoice' || type === 'quotation' || type === 'bill' || type === 'expense' || type === 'claim' || type === 'purchase_order');
+  const canCreate = books.canPost && mayDo(books, docRight(type, 'make')) && (type === 'invoice' || type === 'quotation' || type === 'bill' || type === 'expense' || type === 'claim' || type === 'purchase_order');
   const hasDueCol = type === 'invoice' || type === 'bill' || type === 'debit_note';
   const hasAmountDue = hasDueCol || type === 'claim';
   // Bulk: issue many drafts at once (invoices, credit notes, bills), or email many issued sales documents.
@@ -93,7 +95,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
       {bulkMsg.bad && <div className="notice warn" role="alert" id="bulk-msg">{bulkMsg.bad}</div>}
       {canBulk && picked.length > 0 && <div className="actions bulk-bar" id="bulk-bar">
         <b>{t('bulk.selected', { n: picked.length })}</b>
-        {drafts.length > 0 && <button className="b p" id="bulk-issue" disabled={bulkBusy} onClick={() => void bulk('issue', drafts.map((d) => d.id))}>{t('bulk.issue', { n: drafts.length })}</button>}
+        {drafts.length > 0 && mayDo(books, docRight(type, 'issue')) && <button className="b p" id="bulk-issue" disabled={bulkBusy} onClick={() => void bulk('issue', drafts.map((d) => d.id))}>{t('bulk.issue', { n: drafts.length })}</button>}
         {sendable.length > 0 && <button className="b" id="bulk-email" disabled={bulkBusy} onClick={() => void bulk('email', sendable.map((d) => d.id))}>{t('bulk.email', { n: sendable.length })}</button>}
         <button className="link small" onClick={() => setPicked([])}>{t('bulk.clear')}</button>
       </div>}
@@ -507,8 +509,10 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       <div className="actions">
         {needsApproval
           ? <button className="b p" id="doc-send-approval" disabled={busy || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
-          : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => { if (zatcaDoc && zatcaMode === 'live') { setTried(true); if (!problems.length) setConfirmIssue(true); } else void save(true); }}>{t(`doc.issue.${type}` as Key)}</button>}
-        <button className="b" disabled={busy} onClick={() => void save(false)}>{t('doc.saveDraft')}</button>
+          : mayDo(books, docRight(type, 'issue'))
+            ? <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => { if (zatcaDoc && zatcaMode === 'live') { setTried(true); if (!problems.length) setConfirmIssue(true); } else void save(true); }}>{t(`doc.issue.${type}` as Key)}</button>
+            : <span className="mut small" id="doc-no-issue">{t('right.noIssueHint')}</span>}
+        {mayDo(books, docRight(type, 'make')) && <button className="b" disabled={busy} onClick={() => void save(false)}>{t('doc.saveDraft')}</button>}
         {id && <button className="b" disabled={busy} onClick={() => setConfirmDelete(true)}>{t('doc.deleteDraft')}</button>}
         {id && <PdfButton onPrint={() => printDocument(books, id)} />}
         <span className="mut small">{needsApproval ? t('apr.needsHint', { amount: fmt(approvalRules.threshold(type as 'bill' | 'credit_note') ?? '0'), cur: books.company.currency })

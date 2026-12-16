@@ -4592,6 +4592,78 @@ describe('Logistics', () => {
   }, 120000);
 });
 
+// Roles, steps R1 and R2: named rights inside a title. The Administrator unticks actions on the title's screen; the summary says what is taken away; the person with that
+// title no longer sees the button, and the server refuses the action either way.
+describe('Roles: what a title may do', () => {
+  it('the Administrator takes "Issue invoices" away from a new title: the summary says so, the title is saved with it, and it reads right to left in Arabic on a phone', async () => {
+    const firmAdmin = (await db.query(`SELECT u.email FROM users u JOIN firms f ON f.id = u.firm_id WHERE u.kind = 'admin' AND u.status = 'active' AND f.kind = 'firm' ORDER BY f.name LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    await signIn(p, firmAdmin);
+    await p.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+    await p.locator('#role-new').click();
+    await p.locator('#role-form').waitFor({ timeout: 15000 });
+    const name = `Quote clerk ${String(Date.now()).slice(-6)}`;
+    await p.locator('#role-name').fill(name);
+    expect(await p.locator('[id="right-invoice.issue"]').isDisabled()).toBe(true);        // Sales is not Edit yet: the action cannot be ticked
+    await p.locator('#perm-Sales-edit').check();
+    expect(await p.locator('[id="right-invoice.issue"]').isChecked()).toBe(true);         // nothing is taken away by default
+    await p.locator('[id="right-invoice.issue"]').uncheck();
+    expect(await p.locator('#rights-taken').innerText()).toContain('Issue invoices');
+    expect(await p.locator('#rights-summary').innerText()).toContain('Prepare invoices');
+    await screenshotTo(p, 'roles-rights');
+    await p.locator('#role-save').click();
+    await p.locator('#role-form').waitFor({ state: 'detached', timeout: 15000 });          // the form closes once the title is saved
+    const saved = (await db.query(`SELECT limits FROM client_roles WHERE name = $1`, [name])).rows[0]?.limits;
+    expect(saved).toEqual({ rights: { 'invoice.issue': false } });
+    const row = p.locator('tr', { hasText: name });
+    await row.waitFor({ timeout: 15000 });
+    expect(await row.innerText()).toContain('Cannot Issue invoices');                      // the roles table says it in words
+    await p.context().close();
+    const { page: ph } = await newPage(390);
+    await signIn(ph, firmAdmin);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+    await ph.locator('#role-new').click();
+    await ph.locator('#rights-card').waitFor({ timeout: 15000 });
+    expect(await ph.locator('#rights-card').innerText()).toContain('ما يستطيع هذا المسمى فعله');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'roles-rights-ar-phone');
+    await ph.context().close();   // the title stays: titles are kept for the audit trail, and its name is unique to this run
+  }, 120000);
+
+  it('a person whose title lacks a right sees no button for it, and the server refuses the action', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0] as { email: string; firm: string; company: string };
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    const was = (await db.query(`SELECT permissions, limits FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    try {
+      const setTitle = (rights: object) => db.query(`UPDATE client_roles SET permissions = permissions || '{"Sales":"edit","Purchases":"edit","Journal":"edit"}'::jsonb, limits = $2::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, JSON.stringify({ rights })]);
+      await setTitle({ 'invoice.issue': false });
+      const { page: p } = await newPage();
+      await signIn(p, solo.email);
+      await p.goto(`${BASE}/c/${solo.company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+      await p.locator('#doc-no-issue').waitFor({ timeout: 15000 });                        // "your title can prepare this but not issue it" instead of the Issue button
+      expect(await p.locator('#doc-no-issue').innerText()).toContain('not issue');
+      await screenshotTo(p, 'roles-no-issue');
+      await setTitle({ 'invoice.make': false, 'customer.create': false });
+      await p.goto(`${BASE}/c/${solo.company}/Sales/invoices`, { waitUntil: 'networkidle' });
+      await p.locator('main').waitFor({ timeout: 15000 });
+      expect(await p.locator('main').innerText()).not.toContain('+ New invoice');
+      const made = await call(p, `/api/companies/${solo.company}/documents`, { type: 'invoice' });
+      expect(made.status).toBe(403);
+      expect((made.json as { key?: string }).key).toBe('err.roleNoRight');
+      const cust = await call(p, `/api/companies/${solo.company}/contacts`, { isCustomer: true, name: 'Should not be made' });
+      expect(cust.status).toBe(403);
+      expect((await db.query(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name = 'Should not be made'`, [solo.company])).rows[0].n).toBe(0);
+      await p.context().close();
+    } finally {
+      await db.query(`UPDATE client_roles SET permissions = $2::jsonb, limits = $3::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, JSON.stringify(was.permissions), JSON.stringify(was.limits ?? {})]);
+    }
+  }, 120000);
+});
+
 // Logistics, step L5 (db/migrations/0168): storage billing by the square metre, an international (zero-rated) job, the trip sheet, and a driver linked to an employee.
 describe('Logistics L5', () => {
   let solo: { email: string; firm: string; company: string };

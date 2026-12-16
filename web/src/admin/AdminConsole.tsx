@@ -7,6 +7,7 @@ import { DEFAULT_MODULES, INDUSTRIES, OPTIONAL_MODULES, ROLE_MODULES, type Acces
 import { createContext, useContext, useEffect, useState, type FormEvent } from 'react';
 import { api, setActingTenant, useApi, type Me, type RoleLimits } from '../api.ts';
 import { DOC_TYPES, HIDEABLE_DEADLINES } from '../../../src/books/roleLimits.ts';
+import { RIGHTS, RIGHT_GROUPS, rightStates, rightWarnings } from '../../../src/books/rights.ts';
 import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { CURRENCY_CODES, TIMEZONES, useCountryName, useCountryOptions, useCurrencyName } from '../countries.ts';
@@ -770,13 +771,14 @@ function RoleOptions({ roles, current, modules }: { roles?: ClientRole[]; curren
   return <>{(roles ?? []).filter((r) => (r.status === 'active' || r.id === current) && fits(r)).map((r) => <option key={r.id} value={r.id}>{local(r.name, r.nameAr)}</option>)}</>;
 }
 
-function AccessSummary({ permissions }: { permissions: Record<string, AccessLevel> }) {
+function AccessSummary({ permissions, limits }: { permissions: Record<string, AccessLevel>; limits?: RoleLimits }) {
   const { t } = useI18n();
   const list = ROLE_MODULES.filter((m) => permissions[m] === 'view' || permissions[m] === 'edit');
   if (!list.length) return <span className="mut small">{t('roles.noModules')}</span>;
   return (
     <span className="chips">
       {list.map((m) => <span key={m} className={`badge ${permissions[m] === 'edit' ? 'good' : ''}`}>{t(`mod.${m}` as Key)} · {t(`access.${permissions[m]}` as Key)}</span>)}
+      {rightStates(permissions, limits).filter((s) => s.available && s.denied).map((s) => <span key={s.key} className="badge warn" title={t('roles.rights.taken')}>{t('roles.rights.not')} {t(`right.${s.key}` as Key)}</span>)}
     </span>
   );
 }
@@ -790,7 +792,7 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
   const { t } = useI18n();
   const l = draft.limits;
   const set = (patch: Partial<RoleLimits>) => onChange({ ...draft, limits: { ...l, ...patch } });
-  const toggle = (key: keyof RoleLimits, v: string, on: boolean) => {
+  const toggle = (key: Exclude<keyof RoleLimits, 'rights'>, v: string, on: boolean) => {
     const cur = new Set(l[key] ?? []);
     if (on) cur.add(v); else cur.delete(v);
     set({ [key]: cur.size ? [...cur] : undefined } as Partial<RoleLimits>);
@@ -828,6 +830,50 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
           {OPTIONAL_MODULES.map((m) => <option key={m} value={m}>{t(`mod.${m}` as Key)}</option>)}
         </select>
       </label>
+    </details>
+  );
+}
+
+/** What this job title may DO, action by action (roles step R1). Module access above is the ceiling; here the Administrator takes single actions away. */
+function RightsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d: RoleDraft) => void }) {
+  const { t } = useI18n();
+  const l = draft.limits;
+  const states = rightStates(draft.permissions, l);
+  const warnings = rightWarnings(draft.permissions, l, draft.canApprove);
+  const name = (k: string) => t(`right.${k}` as Key);
+  const setAllowed = (key: string, allowed: boolean) => {
+    const rights: Record<string, false> = { ...(l.rights ?? {}) };
+    if (allowed) delete rights[key]; else rights[key] = false;
+    onChange({ ...draft, limits: { ...l, rights: Object.keys(rights).length ? rights : undefined } });
+  };
+  const can = states.filter((s) => s.allowed).map((s) => name(s.key));
+  const taken = states.filter((s) => s.available && s.denied).map((s) => name(s.key));
+  return (
+    <details className="card inset" id="rights-card" style={{ marginTop: 12 }} open>
+      <summary><b>{t('roles.rights.title')}</b></summary>
+      <p className="small mut">{t('roles.rights.hint')}</p>
+      {RIGHT_GROUPS.map((g) => (
+        <div key={g} style={{ marginTop: 8 }}>
+          <b className="small" style={{ display: 'block' }}>{t(`roles.rights.group.${g}` as Key)}</b>
+          <div className="chips">{RIGHTS.filter((r) => r.group === g).map((r) => {
+            const s = states.find((x) => x.key === r.key)!;
+            return (
+              <label key={r.key} className="check-one" style={{ marginTop: 4, opacity: s.available ? 1 : 0.55 }}>
+                <input type="checkbox" id={`right-${r.key}`} checked={s.available && !s.denied} disabled={!s.available} onChange={(e) => setAllowed(r.key, e.target.checked)} />
+                <span>{name(r.key)}
+                  {s.why === 'module' && <span className="small mut" style={{ display: 'block' }}>{t('roles.rights.whyModule', { modules: r.modules.map((m) => t(`mod.${m}` as Key)).join(' / ') })}</span>}
+                  {s.why === 'docType' && <span className="small mut" style={{ display: 'block' }}>{t('roles.rights.whyDocType')}</span>}
+                </span>
+              </label>
+            );
+          })}</div>
+        </div>
+      ))}
+      <div className="notice small" id="rights-summary" style={{ marginTop: 10 }}>
+        <div><b>{t('roles.rights.can')}</b> {can.length ? can.join(', ') : t('roles.rights.nothing')}</div>
+        {taken.length > 0 && <div id="rights-taken"><b>{t('roles.rights.taken')}</b> {taken.join(', ')}</div>}
+      </div>
+      {warnings.map((w) => <div key={w} className="notice warn small" role="status">{w.startsWith('allDenied.') ? t('roles.rights.warn.allDenied', { group: t(`roles.rights.group.${w.slice(10)}` as Key) }) : t(`roles.rights.warn.${w}` as Key)}</div>)}
     </details>
   );
 }
@@ -912,6 +958,7 @@ function Roles() {
         <span>{t('roles.manageUsers')}<span className="small mut" style={{ display: 'block' }}>{t('roles.manageUsersHint')}</span></span>
       </label>}
       <RoleLimitsEditor draft={edit} onChange={setEdit} />
+      <RightsEditor draft={edit} onChange={setEdit} />
       <div className="small mut" style={{ margin: '4px 0 10px' }}>{t('roles.levelsHint')}</div>
       <div className="actions">
         <button className="b p" type="submit" id="role-save" disabled={busy}>{t('roles.save')}</button>
@@ -935,7 +982,7 @@ function Roles() {
                 <tr key={r.id} className={r.status === 'archived' ? 'mut' : ''}>
                   <td data-label={t('roles.title')}><b>{local(r.name, r.nameAr)}</b>{r.status === 'archived' && <> <span className="badge">{t('roles.archived')}</span></>}
                     {r.description && <div className="small mut">{roleDescription(lang, r.description)}</div>}</td>
-                  <td data-label={t('roles.access')}><AccessSummary permissions={r.permissions} /></td>
+                  <td data-label={t('roles.access')}><AccessSummary permissions={r.permissions} limits={r.limits} /></td>
                   <td data-label={t('roles.approves')}>{r.canApprove ? t('yes') : t('no')}{r.canSignOff ? <div className="small"><span className="badge good">{t('roles.signsOff')}</span></div> : r.canReview ? <div className="small"><span className="badge">{t('roles.reviews')}</span></div> : null}{r.posMode && <div className="small"><span className="badge">{t('roles.counter')}</span></div>}</td>
                   <td className="num" data-label={t('roles.people')}>{r.users}</td>
                   <td className="num">

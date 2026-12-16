@@ -1416,3 +1416,7 @@ The stock check ("can I make N?"), the combined requirements list and the calend
 | Table `logistics_storage_contracts` | A customer, what is stored, area in sqm, monthly rate per sqm, VAT code, start and end dates. Row-level security and audit trigger. |
 | Table `logistics_storage_bills` (unique per contract and month; updates blocked) | The months already billed, with the document, so a month is never billed twice. Row-level security and audit trigger. |
 | Function `add_logistics_accounts` | Also adds account 4140 Storage revenue (and backfills companies that have Logistics). |
+
+## Roles R1 and R2: named rights inside a job title (2026-12-16, no migration)
+
+No table or column changes. The rights are stored inside the existing `client_roles.limits` (added in 0136) as a deny list: `{"rights": {"invoice.issue": false}}`. Only known right names that are `false` are kept (`cleanLimits` in `src/books/roleLimits.ts`, catalogue in `src/books/rights.ts`). A title with none denied is stored and behaves exactly as before, so no existing title changes. Module access (none, view, edit) stays the ceiling: a right can only take an action away from a title that has Edit on the module.

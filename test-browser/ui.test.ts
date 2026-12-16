@@ -652,7 +652,7 @@ describe('Add customer: Company own accounts', () => {
     await q.locator('#raise-issue').waitFor({ timeout: 15000 });
     const side = await q.locator('nav.side').innerText();
     for (const want of ['Users', 'Roles and permissions', 'Raise an issue']) expect(side, want).toContain(want);
-    for (const gone of ['Activity', 'E-invoices', 'Billing', 'Settings', 'Companies', 'Staff', 'Back to my books']) expect(side, gone).not.toContain(gone);
+    for (const gone of ['E-invoices', 'Settings', 'Companies', 'Staff', 'Back to my books']) expect(side, gone).not.toContain(gone);
     const mine = await q.locator('main').innerText();
     expect(mine).toContain(`Flow Test Trading ${stamp}`);
     expect(mine).toContain('Flow Sales');
@@ -668,6 +668,30 @@ describe('Add customer: Company own accounts', () => {
     expect(zat).toContain('Not connected to ZATCA yet');
     expect(zat).toContain('Needs attention');
     await screenshotTo(q, 'add-customer-6b-company-admin-zatca');
+    // The company's settings moved here from the books: its details and look, numbering and defaults, security, activity,
+    // subscription and billing, and who is emailed.
+    for (const word of ['Company', 'Numbering and defaults', 'Security', 'Activity', 'Subscription and billing', 'Notifications']) expect(side, word).toContain(word);
+    const goTab = async (label: string, url: RegExp, shot: string) => {
+      await q.locator('nav.side button', { hasText: new RegExp(`^${label}$`) }).first().click();
+      await q.waitForURL(url, { timeout: 15000 });
+      await q.locator('main .card').first().waitFor({ timeout: 15000 });
+      await screenshotTo(q, shot);
+      return q.locator('main').innerText();
+    };
+    const comp = await goTab('Company', /\/admin\/company/, 'add-customer-6c-admin-company');
+    for (const w of ['Your organisation', 'Company logo', 'Bank details for your invoices']) expect(comp, w).toContain(w);
+    const numb = await goTab('Numbering and defaults', /\/admin\/numbering/, 'add-customer-6d-admin-numbering');
+    for (const w of ['Document numbering', 'Next number', 'Defaults for each document']) expect(numb, w).toContain(w);
+    expect(numb).not.toContain('Default account');   // the chart of accounts is the books team's
+    const sec = await goTab('Security', /\/admin\/security/, 'add-customer-6e-admin-security');
+    for (const w of ['People and two-step sign-in', 'Two-step sign-in']) expect(sec, w).toContain(w);
+    await goTab('Activity', /\/admin\/activity/, 'add-customer-6f-admin-activity');
+    await goTab('Subscription and billing', /\/admin\/billing/, 'add-customer-6g-admin-billing');
+    const noti = await goTab('Notifications', /\/admin\/notifications/, 'add-customer-6h-admin-notifications');
+    for (const w of ['E-invoicing emails', 'Emailed now']) expect(noti, w).toContain(w);
+    await q.locator('#notify-extra').fill('accounts@example.com');
+    await q.getByRole('button', { name: 'Save' }).click();
+    await q.getByText('Saved', { exact: false }).first().waitFor({ timeout: 15000 });
     await q.locator('#raise-issue').click();
     await q.locator('#sup-subject').waitFor({ timeout: 15000 });   // the form to raise an issue with Nusuh Books opens straight away
     await screenshotTo(q, 'add-customer-7-raise-issue');

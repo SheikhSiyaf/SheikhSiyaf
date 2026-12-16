@@ -141,14 +141,15 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   // Counter roles (POS users) see only their counters: no books menu.
   if (b?.access?.posMode) return <Counter me={me} books={b} path={path} onSignOut={onSignOut} />;
 
-  const menu = b ? navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])]) : NAV.filter((m) => m.key === 'Home');
+  const withPages = (list: typeof NAV) => list.filter((m) => m.subs.length === 0 || subsFor(m, perms, hide).length > 0);   // a module whose pages are all left out for this person is not listed
+  const menu = b ? withPages(navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])])) : NAV.filter((m) => m.key === 'Home');
   const tabs = ['Home', 'Sales', 'Purchases', 'Bank'].map((k) => menu.find((m) => m.key === k)).filter((m): m is (typeof NAV)[number] => Boolean(m));
   return (
     <div className={`app has-tabbar${sheet ? ' sheet-open' : ''}`}>
       {b && me.user.kind !== 'owner' && <SetupGate books={b} onChanged={books.reload} />}
       <Sidebar subtitle={b ? local(b.company.name, b.company.nameAr) : ''} user={me.user} roleLabel={b ? (b.access ? local(b.access.name, b.access.nameAr ?? null) : t(`role.${b.role}`)) : undefined} onSignOut={onSignOut}>
         {b && <QuickSearch books={b} />}
-        {(b ? navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])]) : NAV.filter((m) => m.key === 'Home')).map((m, i, all) => (
+        {(b ? withPages(navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])])) : NAV.filter((m) => m.key === 'Home')).map((m, i, all) => (
           <div key={m.key}>
             {(i === 0 || groupOf(all[i - 1]!.key) !== groupOf(m.key)) && <div className="side-group">{t(`navg.${groupOf(m.key)}` as Key)}</div>}
             <button className={`${m.key === mod.key ? 'on' : ''} ${isModuleBuilt(m) ? '' : 'soon'}`} aria-current={m.key === mod.key && !sub ? 'page' : undefined}

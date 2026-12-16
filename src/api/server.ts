@@ -169,7 +169,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       // Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind.
       portal: (await db.query('SELECT portal_is_firm($1) AS firm, app_has_role($1, calendar_roles()) AS "calendarEdit", app_firm_kind() AS "tenantKind"', [id])).rows[0],
       canPost: POSTING_ROLES.includes(role), canLock: role === 'partner',
-      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits), ...((await db.query('SELECT app_is_company_admin($1) AS ok', [id])).rows[0]?.ok ? [] : ZATCA_ADMIN_PAGES), ...((await canSeeAudit(db, id)) ? [] : ['Settings/audit-log'])], unfinishedShown: showUnfinished(),
+      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits), ...((await db.query('SELECT app_is_company_admin($1) AS ok', [id])).rows[0]?.ok ? [] : ZATCA_ADMIN_PAGES), ...((await canSeeAudit(db, id)) ? [] : ['Settings/audit-log']), ...(await companySettingsMoved(db, id))], unfinishedShown: showUnfinished(),
       hiddenModules: (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [id])).rows[0]?.h ?? [],
       docDefaults: (await db.query(`SELECT doc_type AS "docType", default_account_id AS "accountId", default_cost_centre_id AS "costCentreId", default_vat_code AS "vatCode" FROM company_document_settings WHERE company_id = $1 AND (default_account_id IS NOT NULL OR default_cost_centre_id IS NOT NULL OR default_vat_code IS NOT NULL)`, [id])).rows,
       accounts: accounts.rows, costCentres: costCentres.rows, periods: periods.rows,
@@ -412,3 +412,10 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
 }
 
 export const WEB_DIST = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+
+/** In a company that runs its own books, the company settings live in the Administrator console (0172), and the e-mail log is for its administrator only. */
+async function companySettingsMoved(db: Db, companyId: string): Promise<string[]> {
+  if ((await db.query('SELECT app_firm_kind() AS k')).rows[0]?.k !== 'company') return [];
+  const admin = (await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok === true;
+  return admin ? ['Settings/company-settings'] : ['Settings/company-settings', 'Settings/email-log'];
+}

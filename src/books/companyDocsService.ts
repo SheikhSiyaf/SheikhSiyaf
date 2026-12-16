@@ -5,7 +5,11 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { requireAdmin } from './roomContractService.js';
+
+/** The company's own administrator: a person who manages its users, or its separate Administrator login (0172). */
+export async function requireAdmin(db: Db, companyId: string): Promise<void> {
+  if (!(await db.query('SELECT (app_is_company_admin($1) OR app_company_admin($1)) AS ok', [companyId])).rows[0]?.ok) throw new HttpError(403, 'Only an administrator can change this.', 'err.roomAdminOnly');
+}
 import * as R from './companyDocsRules.js';
 import { ROLE_MODULES } from './modules.js';
 import { VAT_CODES } from './documents.js';
@@ -185,7 +189,7 @@ export async function saveBank(db: Db, companyId: string, x: BankInput): Promise
 export async function getAll(db: Db, companyId: string) {
   if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');   // not a company of this person
   return { branding: await getBranding(db, companyId), stamp: await getStampDetails(db, companyId), documents: await getDocSettings(db, companyId), bank: await getBank(db, companyId), menu: await getMenu(db, companyId),
-    canEdit: (await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok === true };
+    canEdit: (await db.query('SELECT (app_is_company_admin($1) OR app_company_admin($1)) AS ok', [companyId])).rows[0]?.ok === true };
 }
 
 /** The branding of a company the person belongs to (for the top of the app): 404 for anyone else. */

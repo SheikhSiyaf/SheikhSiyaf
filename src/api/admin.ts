@@ -426,6 +426,66 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     });
   }));
 
+  // ------------------------------------------------------------ numbering, notifications, security (0172)
+  const DOC_TYPES = ['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order', 'bill', 'supplier_credit', 'receipt', 'payment'];
+  const PREFIX: Record<string, string> = { quotation: 'QT-', credit_note: 'CN-', debit_note: 'DN-', purchase_order: 'PO-', bill: 'BILL-', supplier_credit: 'SC-', receipt: 'RCPT-', payment: 'PAY-' };
+  app.get<{ Params: { id: string } }>('/api/admin/companies/:id/numbering', async (req) => admin(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    const rows = (await db.query('SELECT type, next_no AS next FROM company_numbering($1)', [id])).rows as { type: string; next: number }[];
+    if (!rows.length) throw new HttpError(404, 'Not found.', 'err.notFound');
+    const inv = String((await db.query('SELECT invoice_prefix AS p FROM companies WHERE id = $1', [id])).rows[0]?.p ?? 'INV-');
+    return rows.map((r) => ({ type: r.type, next: r.next, prefix: r.type === 'invoice' ? inv : PREFIX[r.type] ?? '' }));
+  }));
+  app.post<{ Params: { id: string }; Body: { type?: string; next?: unknown } }>('/api/admin/companies/:id/numbering', async (req) => {
+    const id = uuidParam(req.params.id);
+    const type = String(req.body?.type ?? '');
+    const next = Number(req.body?.next);
+    if (!DOC_TYPES.includes(type)) throw new HttpError(400, 'Choose a document type.', 'err.numType');
+    if (!Number.isInteger(next) || next < 1 || next > 99_999_999) throw new HttpError(400, 'Enter a whole number.', 'err.numWhole');
+    return admin(req, async (db) => {
+      const cur = (await db.query('SELECT next_no AS next FROM company_numbering($1) WHERE type = $2', [id, type])).rows[0] as { next: number } | undefined;
+      if (!cur) throw new HttpError(404, 'Not found.', 'err.notFound');
+      if (next <= cur.next) throw new HttpError(400, 'The next number can only be raised, so no number is used twice.', 'err.numRaise');
+      await db.query('SELECT company_raise_numbering($1, $2, $3)', [id, type, next]);
+      return { ok: true };
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/admin/companies/:id/notifications', async (req) => admin(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    const ok = (await db.query('SELECT 1 FROM companies WHERE id = $1', [id])).rows[0];
+    if (!ok) throw new HttpError(404, 'Not found.', 'err.notFound');
+    const r = (await db.query('SELECT cert_expiry AS "certExpiry", einvoice_wait AS "einvoiceWait", extra_emails AS "extraEmails" FROM company_notify_prefs WHERE company_id = $1', [id])).rows[0];
+    // The people who are warned by default, so the Administrator sees who gets the emails.
+    const to = (await db.query(
+      `SELECT DISTINCT u.full_name AS name FROM users u JOIN companies c ON c.id = $1
+       WHERE u.status = 'active' AND u.removed_at IS NULL AND (
+             (u.kind = 'admin' AND u.firm_id = c.firm_id)
+          OR EXISTS (SELECT 1 FROM memberships m LEFT JOIN client_roles r ON r.id = m.client_role_id
+                     WHERE m.user_id = u.id AND m.company_id = $1
+                       AND (m.role IN ('partner', 'staff_accountant') OR coalesce(r.permissions->>'Sales', '') = 'edit')))
+       ORDER BY 1`, [id])).rows.map((x) => x.name as string);
+    return { certExpiry: r?.certExpiry ?? true, einvoiceWait: r?.einvoiceWait ?? true, extraEmails: (r?.extraEmails ?? []) as string[], people: to };
+  }));
+  app.post<{ Params: { id: string }; Body: { certExpiry?: boolean; einvoiceWait?: boolean; extraEmails?: unknown } }>('/api/admin/companies/:id/notifications', async (req) => {
+    const id = uuidParam(req.params.id);
+    const raw = Array.isArray(req.body?.extraEmails) ? req.body!.extraEmails as unknown[] : [];
+    const emails = [...new Set(raw.map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+    if (emails.length > 5) throw new HttpError(400, 'Add at most 5 extra addresses.', 'err.notifyMany');
+    if (emails.some((e) => e.length > 200 || !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(e))) throw new HttpError(400, 'Enter valid email addresses.', 'err.email');
+    return admin(req, async (db) => {
+      if (!(await db.query('SELECT 1 FROM companies WHERE id = $1', [id])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+      await db.query(
+        `INSERT INTO company_notify_prefs (company_id, cert_expiry, einvoice_wait, extra_emails) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (company_id) DO UPDATE SET cert_expiry = excluded.cert_expiry, einvoice_wait = excluded.einvoice_wait, extra_emails = excluded.extra_emails, updated_at = now()`,
+        [id, req.body?.certExpiry !== false, req.body?.einvoiceWait !== false, emails]);
+      return { ok: true };
+    });
+  });
+
+  app.get('/api/admin/security', async (req) => admin(req, async (db) =>
+    (await db.query('SELECT id, name, email, kind, status, two_factor AS "twoFactor", last_login AS "lastLogin" FROM admin_security_people()')).rows));
+
   // ------------------------------------------------------------ settings
   app.get('/api/admin/settings', async (req) => admin(req, async (db) => {
     const firm = await db.query('SELECT name, kind, app_is_owner() AS owner FROM firms WHERE id = app_firm_id()');

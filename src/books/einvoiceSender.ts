@@ -122,7 +122,7 @@ async function sendWarnings(pool: pg.Pool, now: Date, base: string | undefined, 
     const numbers = g.items.map((e) => e.number);
     const oldest = Math.floor(Math.max(...g.items.map((e) => (now.getTime() - new Date(e.created_at).getTime()) / 3_600_000)));
     const mail = warningMail(g.stage, g.company, numbers, oldest, base ? `${base.replace(/\/+$/, '')}/c/${g.company_id}/Settings/zatca-integration` : '');
-    const people = (await pool.query('SELECT name, email FROM einvoice_warning_recipients($1)', [g.company_id])).rows as { name: string; email: string }[];
+    const people = (await pool.query('SELECT name, email FROM einvoice_notify_recipients($1, $2)', [g.company_id, 'unsent'])).rows as { name: string; email: string }[];
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -150,7 +150,7 @@ export async function sendCertWarnings(pool: pg.Pool, now: Date, base?: string, 
         'Renew it in Sales > E-invoicing with a one-time password from the Fatoora portal. Invoice numbering carries on as before.', ...(link ? [link] : [])],
       [days > 0 ? `${d.company}: تنتهي شهادة الهيئة لجهاز الفوترة "${d.device}" في ${date} (بعد ${days} يوماً).` : `${d.company}: انتهت شهادة الهيئة لجهاز الفوترة "${d.device}" في ${date}. لا يمكن إرسال الفواتير إلى الهيئة حتى تُجدَّد.`,
         'جدّدها من المبيعات > الفوترة الإلكترونية برمز لمرة واحدة من بوابة فاتورة. يستمر تسلسل الفواتير كما هو.', ...(link ? [link] : [])], 'Nusuh Books');
-    const people = (await pool.query('SELECT name, email FROM einvoice_warning_recipients($1)', [d.company_id])).rows as { name: string; email: string }[];
+    const people = (await pool.query('SELECT name, email FROM einvoice_notify_recipients($1, $2)', [d.company_id, 'cert'])).rows as { name: string; email: string }[];
     const client = await pool.connect();
     try {
       await client.query('BEGIN');

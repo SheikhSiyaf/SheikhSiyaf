@@ -2,7 +2,7 @@
 // Printed only: the ZATCA XML, the QR code and every amount never read them. Only the administrator defines fields; a field is archived, never deleted.
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
-import { requireAdmin } from './roomContractService.js';
+import { requireAdmin } from './companyDocsService.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 export const FIELD_DOC_TYPES = ['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'] as const;

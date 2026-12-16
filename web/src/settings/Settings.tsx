@@ -28,7 +28,10 @@ function useAction() {
   return { run, busy, note: <>{msg.ok && <div className="notice">{msg.ok}</div>}{msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}</> };
 }
 
-export function Settings({ books, sub, onChanged }: { books: CompanyBooks; sub?: string; onChanged?: () => void }) {
+/** `part` splits the page for the Administrator console: the company's look and details, or the document defaults.
+ *  `adminView` is the company's separate Administrator, who has no bookkeeping data: the default account and cost centre
+ *  are hidden for them and left as the books team set them. */
+export function Settings({ books, sub, onChanged, part, adminView }: { books: CompanyBooks; sub?: string; onChanged?: () => void; part?: 'company' | 'defaults'; adminView?: boolean }) {
   void sub;
   const { t } = useI18n();
   const all = useApi<All>(`/api/companies/${books.company.id}/document-settings`);
@@ -38,13 +41,13 @@ export function Settings({ books, sub, onChanged }: { books: CompanyBooks; sub?:
   return (
     <>
       {!d.canEdit && <div className="notice" id="cs-readonly">{t('cs.adminOnly')}</div>}
-      <LogoCard books={books} d={d} reload={all.reload} />
-      <StampCard books={books} d={d} reload={all.reload} />
-      <BrandCard books={books} d={d} reload={all.reload} />
-      <DocsCard books={books} d={d} reload={all.reload} />
-      <FieldsCard books={books} d={d} />
-      <MenuCard books={books} d={d} reload={all.reload} onChanged={onChanged} />
-      <BankCard books={books} d={d} reload={all.reload} />
+      {part !== 'defaults' && <LogoCard books={books} d={d} reload={all.reload} />}
+      {part !== 'defaults' && <StampCard books={books} d={d} reload={all.reload} />}
+      {part !== 'defaults' && <BrandCard books={books} d={d} reload={all.reload} />}
+      {part !== 'company' && <DocsCard books={books} d={d} reload={all.reload} adminView={adminView} />}
+      {part !== 'defaults' && <FieldsCard books={books} d={d} />}
+      {part !== 'defaults' && <MenuCard books={books} d={d} reload={all.reload} onChanged={onChanged} />}
+      {part !== 'defaults' && <BankCard books={books} d={d} reload={all.reload} />}
     </>
   );
 }
@@ -193,7 +196,13 @@ function BrandCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: 
 const LINE_TYPES = ['tax_invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'];
 const TYPE_KEYS: Record<string, Key> = { tax_invoice: 'cs.t.tax_invoice', quotation: 'cs.t.quotation', simplified_invoice: 'cs.t.simplified_invoice', credit_note: 'cs.t.credit_note',
   debit_note: 'cs.t.debit_note', payment_receipt: 'cs.t.payment_receipt', statement: 'cs.t.statement', purchase_order: 'cs.t.purchase_order' };
-function DocsCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: () => void }) {
+/** The Administrator never sees the chart of accounts or cost centres, so their save leaves those two defaults as they are. */
+function omitBooksDefaults<T extends { defaultAccountId?: string; defaultCostCentreId?: string }>(f: T): Omit<T, 'defaultAccountId' | 'defaultCostCentreId'> {
+  const { defaultAccountId: _a, defaultCostCentreId: _c, ...rest } = f;
+  void _a; void _c;
+  return rest;
+}
+function DocsCard({ books, d, reload, adminView }: { books: CompanyBooks; d: All; reload: () => void; adminView?: boolean }) {
   const { t } = useI18n();
   const { run, busy, note } = useAction();
   return (
@@ -201,11 +210,11 @@ function DocsCard({ books, d, reload }: { books: CompanyBooks; d: All; reload: (
       <h2>{t('cs.docs')}</h2>
       <div className="small mut">{t('cs.docsHint', { days: d.documents.companyTerms })}</div>
       {note}
-      {d.documents.types.map((x) => <DocRow key={x.docType} books={books} x={x} canEdit={d.canEdit} busy={busy} run={run} reload={reload} />)}
+      {d.documents.types.map((x) => <DocRow key={x.docType} books={books} x={x} canEdit={d.canEdit} busy={busy} run={run} reload={reload} adminView={adminView} />)}
     </div>
   );
 }
-function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks; x: All['documents']['types'][number]; canEdit: boolean; busy: boolean; run: ReturnType<typeof useAction>['run']; reload: () => void }) {
+function DocRow({ books, x, canEdit, busy, run, reload, adminView }: { books: CompanyBooks; x: All['documents']['types'][number]; canEdit: boolean; busy: boolean; run: ReturnType<typeof useAction>['run']; reload: () => void; adminView?: boolean }) {
   const { t } = useI18n();
   const [f, setF] = useState({ paymentTermsDays: x.paymentTermsDays === null ? '' : String(x.paymentTermsDays), notesEn: x.notesEn ?? '', notesAr: x.notesAr ?? '', paper: x.paper,
     defaultAccountId: x.defaultAccountId ?? '', defaultCostCentreId: x.defaultCostCentreId ?? '', defaultVatCode: x.defaultVatCode ?? '' });
@@ -214,7 +223,7 @@ function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks;
   const accts = lineAccounts(books, x.docType === 'purchase_order' ? 'purchases' : 'sales');
   const ro = !canEdit;
   return (
-    <form className="inset cs-doc" id={`cs-doc-${x.docType}`} style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/document-settings/${x.docType}`, { body: f }), t('cs.saved'), reload); }}>
+    <form className="inset cs-doc" id={`cs-doc-${x.docType}`} style={{ marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); void run(() => api(`/api/companies/${books.company.id}/document-settings/${x.docType}`, { body: adminView ? omitBooksDefaults(f) : f }), t('cs.saved'), reload); }}>
       <b>{t(TYPE_KEYS[x.docType]!)}</b>
       <div className="row">
         <label className="f">{t('cs.terms')}<input inputMode="numeric" dir="ltr" disabled={ro} id={`cs-terms-${x.docType}`} value={f.paymentTermsDays} placeholder={t('cs.termsDefault')} onChange={(e) => setF({ ...f, paymentTermsDays: e.target.value.replace(/\D/g, '') })} /></label>
@@ -227,10 +236,10 @@ function DocRow({ books, x, canEdit, busy, run, reload }: { books: CompanyBooks;
       </div>
       {hasLines && (
         <div className="row">
-          <label className="f">{t('cs.defAccount')}<select id={`cs-def-account-${x.docType}`} disabled={ro} value={f.defaultAccountId} onChange={(e) => setF({ ...f, defaultAccountId: e.target.value })}>
-            <option value="">{t('cs.defNone')}</option>{accts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr ?? '')}</option>)}</select></label>
-          <label className="f">{t('cs.defCostCentre')}<select id={`cs-def-cc-${x.docType}`} disabled={ro} value={f.defaultCostCentreId} onChange={(e) => setF({ ...f, defaultCostCentreId: e.target.value })}>
-            <option value="">{t('cs.defNone')}</option>{books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr ?? '')}</option>)}</select></label>
+          {!adminView && <label className="f">{t('cs.defAccount')}<select id={`cs-def-account-${x.docType}`} disabled={ro} value={f.defaultAccountId} onChange={(e) => setF({ ...f, defaultAccountId: e.target.value })}>
+            <option value="">{t('cs.defNone')}</option>{accts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr ?? '')}</option>)}</select></label>}
+          {!adminView && <label className="f">{t('cs.defCostCentre')}<select id={`cs-def-cc-${x.docType}`} disabled={ro} value={f.defaultCostCentreId} onChange={(e) => setF({ ...f, defaultCostCentreId: e.target.value })}>
+            <option value="">{t('cs.defNone')}</option>{books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr ?? '')}</option>)}</select></label>}
           <label className="f">{t('cs.defVat')}<select id={`cs-def-vat-${x.docType}`} disabled={ro} value={f.defaultVatCode} onChange={(e) => setF({ ...f, defaultVatCode: e.target.value })}>
             <option value="">{t('cs.defNone')}</option>{(['standard', 'zero', 'exempt', 'out_of_scope'] as const).map((v) => <option key={v} value={v}>{t(`vat.${v}` as Key, { rate: 15 })}</option>)}</select></label>
         </div>)}

@@ -6013,3 +6013,53 @@ describe('Gate pass: security registers the truck, the delivery note picks it, a
     await p.screenshot({ path: 'test-browser/output/gate-pass-phone-ar.png', fullPage: true });
   });
 });
+
+describe('The notifications bell and the checklist panel read in light mode as well as dark mode', () => {
+  // Both panels sit inside the coloured page banner, which forces white text on everything in it. Each panel is a
+  // normal card, so its texts were white on white in light mode: only dark mode showed them.
+  for (const theme of ['light', 'dark'] as const) {
+    it(`every text in the open bell and checklist panels has readable contrast in ${theme} mode`, async () => {
+      const { page: p } = await newPage();
+      await p.route('**/notifications', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify([
+        { key: 'a', kind: 'approvals', params: { n: 2 }, module: 'Approvals', at: null, read: false },
+        { key: 'b', kind: 'emailsFailed', params: { n: 1 }, module: 'Settings', at: null, read: true },
+      ]) }));
+      await signIn(p, accountant);
+      await p.evaluate((t) => { localStorage.setItem('nb.theme', t as string); }, theme as never);
+      await p.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      const measure = (arg: { panel: string; pick: string }) => p.evaluate((a: { panel: string; pick: string }) => {
+        const rgba = (c: string) => { const m = c.match(/[\d.]+/g)!.map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+        const lum = (c: { r: number; g: number; b: number }) => { const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+        const ratio = (fg: { r: number; g: number; b: number }, bg: { r: number; g: number; b: number }) => { const l1 = lum(fg), l2 = lum(bg); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+        const panel = document.querySelector(a.panel) as HTMLElement;
+        const card = rgba(getComputedStyle(panel).backgroundColor);
+        const out: { text: string; ratio: number }[] = [];
+        for (const el of [...panel.querySelectorAll(a.pick)] as HTMLElement[]) {
+          const text = (el.innerText || '').trim();
+          if (!text) continue;
+          const own = rgba(getComputedStyle(el).backgroundColor);
+          const bg = own.a > 0.9 ? own : card;        // a button with its own solid background is measured against that
+          out.push({ text: text.slice(0, 30), ratio: ratio(rgba(getComputedStyle(el).color), bg) });
+        }
+        return { theme: document.documentElement.dataset.theme, out };
+      }, arg as never);
+      // The bell.
+      await p.locator('#bell').waitFor({ timeout: 15000 });
+      await p.locator('#bell').click();
+      await p.locator('#bell-menu').waitFor({ timeout: 10000 });
+      const bell = await measure({ panel: '#bell-menu', pick: 'b, .bell-item span, button.link' });
+      expect(bell.theme).toBe(theme);
+      expect(bell.out.length, 'the heading, both items and the mark-all-seen link were checked').toBeGreaterThanOrEqual(4);
+      for (const x of bell.out) expect(x.ratio, `bell: "${x.text}" has contrast ${x.ratio.toFixed(2)} in ${theme} mode`).toBeGreaterThanOrEqual(4.5);
+      await screenshotTo(p, `bell-panel-${theme}`).catch(() => undefined);
+      await p.locator('#bell').click();
+      // The checklist.
+      await p.locator('#checklist-btn').click();
+      await p.locator('#checklist-panel').waitFor({ timeout: 10000 });
+      const ck = await measure({ panel: '#checklist-panel', pick: 'b, .small, button.b, label b, summary, h3' });
+      expect(ck.out.length, 'the title, the progress line, the Close button and the items were checked').toBeGreaterThanOrEqual(5);
+      for (const x of ck.out) expect(x.ratio, `checklist: "${x.text}" has contrast ${x.ratio.toFixed(2)} in ${theme} mode`).toBeGreaterThanOrEqual(4.5);
+      await screenshotTo(p, `checklist-panel-${theme}`).catch(() => undefined);
+    });
+  }
+});

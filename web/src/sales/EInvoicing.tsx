@@ -30,14 +30,14 @@ export async function downloadXml(id: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function EInvoicing({ books }: { books: CompanyBooks }) {
+export function EInvoicing({ books, adminView }: { books: CompanyBooks; adminView?: boolean }) {
   const { t } = useI18n();
   const o = useApi<Overview>(`/api/companies/${books.company.id}/einvoicing`);
   if (o.error) return <ErrorNote error={o.error} onRetry={o.reload} />;
   if (!o.data) return <Loading />;
   const d = o.data;
   if (d.vatStatus !== 'registered') return <div className="card"><h2>{t('einv.title')}</h2><p className="mut">{t('einv.notVat')}</p></div>;
-  return <Saudi books={books} o={d} reload={o.reload} />;
+  return <Saudi books={books} o={d} reload={o.reload} adminView={adminView} />;
 }
 
 function useRun(reload: () => void) {
@@ -56,7 +56,7 @@ function useRun(reload: () => void) {
 }
 
 // ------------------------------------------------------------------ Saudi Arabia (ZATCA)
-function Saudi({ books, o, reload }: { books: CompanyBooks; o: Overview; reload: () => void }) {
+function Saudi({ books, o, reload, adminView }: { books: CompanyBooks; o: Overview; reload: () => void; adminView?: boolean }) {
   const { t } = useI18n();
   const active = o.devices.find((x) => x.status === 'active');
   const unfinished = o.devices.find((x) => ['compliance', 'checks_failed', 'checks_passed'].includes(x.status));
@@ -71,8 +71,8 @@ function Saudi({ books, o, reload }: { books: CompanyBooks; o: Overview; reload:
   const tile = (k: string, tone = '') => <div className={`card fig ${o.counts[k] && tone ? tone : ''}`}><small>{t(`einv.s.${k}` as Key)}</small><b>{o.counts[k] ?? 0}</b><small>{t(`einv.sub.${k}` as Key)}</small></div>;
   return (
     <>
-      <div className="mut small" style={{ marginBottom: 10 }}>{t('einv.hintSA')}</div>
-      <SupportConnect books={books} />
+      {!adminView && <div className="mut small" style={{ marginBottom: 10 }}>{t('einv.hintSA')}</div>}
+      {!adminView && <SupportConnect books={books} />}
       {active ? (
         <div className="card">
           <div className="actions"><h2 style={{ margin: 0 }}>{t('einv.connected')}</h2><span className={`badge ${active.environment === 'production' ? 'good' : 'warn'}`}>{t(`einv.env.${active.environment}` as Key)}</span>
@@ -121,8 +121,9 @@ function Saudi({ books, o, reload }: { books: CompanyBooks; o: Overview; reload:
                 <td data-label={t('einv.devStatus')}><span className={`badge ${d.status === 'active' ? 'good' : d.status === 'checks_failed' ? 'bad' : d.status === 'retired' ? '' : 'warn'}`}>{t(`einv.dev.${d.status}` as Key)}</span></td>
                 <td data-label={t('einv.counter')} className="ltr">{d.icv}</td><td data-label={t('einv.certUntil')} className="ltr">{d.certValidTo?.slice(0, 10) ?? '—'}</td></tr>))}</tbody></table>
         </div>)}
-      {active?.environment === 'simulation' && <TestInvoices books={books} />}
-      {active && <EInvoiceList books={books} reload={reload} />}
+      {/* The company's Administrator sees the numbers, not the invoices: no test invoices and no invoice list here. */}
+      {active?.environment === 'simulation' && !adminView && <TestInvoices books={books} />}
+      {active && !adminView && <EInvoiceList books={books} reload={reload} />}
     </>
   );
 }

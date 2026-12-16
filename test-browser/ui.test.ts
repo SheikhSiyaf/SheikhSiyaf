@@ -658,6 +658,16 @@ describe('Add customer: Company own accounts', () => {
     expect(mine).toContain('Flow Sales');
     for (const firmWord of ['Firm staff', 'All clients', 'Client users']) expect(mine, firmWord).not.toContain(firmWord);
     await screenshotTo(q, 'add-customer-6-company-admin');
+    // ZATCA is the one compliance job the Administrator does for its company: the national address, connecting with the one-time
+    // password, the certificate and the numbers of e-invoices (never the invoices themselves).
+    expect(side).toContain('ZATCA');
+    await q.locator('nav.side button', { hasText: 'ZATCA' }).first().click();
+    await q.waitForURL(/\/admin\/zatca/, { timeout: 15000 });
+    await q.getByText('Not connected to ZATCA yet').waitFor({ timeout: 15000 });
+    const zat = await q.locator('main').innerText();
+    expect(zat).toContain('Not connected to ZATCA yet');
+    expect(zat).toContain('Needs attention');
+    await screenshotTo(q, 'add-customer-6b-company-admin-zatca');
     await q.locator('#raise-issue').click();
     await q.locator('#sup-subject').waitFor({ timeout: 15000 });   // the form to raise an issue with Nusuh Books opens straight away
     await screenshotTo(q, 'add-customer-7-raise-issue');

@@ -10,7 +10,7 @@ import * as OE from '../books/ownerEinvoiceService.js';
 
 type Id = { id: string };
 async function member(db: Db, companyId: string) {
-  if (!(await db.query('SELECT 1 FROM companies WHERE id = $1 AND id = ANY (app_company_ids())', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+  if (!(await db.query('SELECT 1 FROM companies WHERE id = $1 AND (id = ANY (app_company_ids()) OR app_company_admin(id))', [companyId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
 }
 
 /** The ZATCA integration (Settings > ZATCA integration) is for the company Administrator: the firm's partner or a client role that manages users. */

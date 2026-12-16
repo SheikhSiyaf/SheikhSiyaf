@@ -650,6 +650,23 @@ td.pick, th.pick { width: 28px; }
 .bell-item:hover, .bell-item:focus-visible { background: var(--tealbg); }
 .bell-item.read { color: var(--mut); }
 .bell-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); margin-top: 6px; flex: none; }
+/* The bell and the checklist panels sit inside the coloured page banner, which forces white text, pale-teal helper text, translucent-white
+   buttons and fields on everything in it. Each panel is a normal card (white in light mode, dark in dark mode), so inside it the theme's
+   own colours apply again. Without this the headings, items, buttons and helper texts were white on white in light mode and readable
+   only in dark mode. The ids keep these rules stronger than the banner's. */
+#bell-menu, #checklist-panel { color: var(--ink); text-shadow: none; }
+#bell-menu b, #checklist-panel b { color: var(--ink); }
+#bell-menu .small, #bell-menu .mut, #checklist-panel .small, #checklist-panel .mut { color: var(--mut); }
+#bell-menu button.bell-item { background: none; color: var(--ink); border: 0; box-shadow: none; }
+#bell-menu button.bell-item.read { color: var(--mut); }
+#bell-menu button.bell-item:hover:not(:disabled), #bell-menu button.bell-item:focus-visible { background: var(--tealbg); border: 0; }
+#bell-menu button.link, #bell-menu button.link.small, #checklist-panel button.link, #checklist-panel button.link.small { background: none; color: var(--teal); border: 0; box-shadow: none; }
+#bell-menu button.link:hover:not(:disabled), #checklist-panel button.link:hover:not(:disabled) { background: none; border: 0; text-decoration: underline; }
+#checklist-panel button.b, #checklist-panel select, #checklist-panel input, #checklist-panel textarea { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+#checklist-panel input[type="checkbox"] { background: none; }
+#checklist-panel button.b:hover:not(:disabled) { background: var(--card); border-color: var(--teal); }
+#checklist-panel button.p, #checklist-panel button.b.p { background: var(--teal); color: var(--onteal); border-color: var(--teal); box-shadow: none; }
+#checklist-panel select option { color: var(--ink); }
 /* Budgets */
 .bd-grid select { display: block; min-width: 180px; margin-bottom: 4px; }
 .bd-cell { width: 84px; padding: 5px 6px; }

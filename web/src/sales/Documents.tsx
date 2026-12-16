@@ -746,7 +746,6 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           advances={[...(x.advances ?? []), ...(x.advanceReceipts ?? []).map((r) => ({ number: r.number, total: r.total }))]} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />
         {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: rateDisplay(x.fxRate), base: cur, total: fmt(x.grossTotal) })}</p>}
         {x.notes && <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{x.notes}</p>}
-        {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}
       </div>
 
       {x.type === 'invoice' && x.status === 'issued' && <CommissionCard books={books} documentId={x.id} draft={false} />}

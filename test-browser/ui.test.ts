@@ -5725,7 +5725,7 @@ describe('Advance payment in Payments received', () => {
     expect(Number((await db.query(`SELECT gross_total::numeric - 230 AS owed, document_amount_due($1) AS due FROM documents WHERE id = $1`, [id])).rows[0].due)).toBeCloseTo(1150 - 230, 2);   // 1,000 + 15% VAT, less the 230 advance
   });
 
-  it('a company that issues no VAT advance invoice keeps a plain advance receipt in 2160 and applies it to a later invoice', async () => {
+  it('a company that issues no VAT advance invoice keeps a plain advance receipt and applies it to a later invoice', async () => {
     const stamp = Date.now();
     const before = (await db.query(`SELECT vat_status, vat_number, vat_rate FROM companies WHERE id = $1`, [company])).rows[0];
     await db.query(`UPDATE companies SET vat_status = 'unregistered', vat_number = NULL, vat_rate = 0 WHERE id = $1`, [company]);
@@ -5735,7 +5735,7 @@ describe('Advance payment in Payments received', () => {
       await page.locator('#pay-contact').selectOption(customer);
       await page.locator('#pay-advance').check();
       await page.locator('#pay-advance-hint').waitFor({ timeout: 10000 });
-      expect(await page.locator('#pay-advance-hint').innerText()).toContain('2160');
+      expect(await page.locator('#pay-advance-hint').innerText()).toContain('kept as an advance');
       await page.locator('#pay-amount').fill('400.00');
       await page.locator('#pay-ref').fill(`RCV-${stamp}`);
       await page.getByRole('button', { name: /Record|Save/i }).first().click();

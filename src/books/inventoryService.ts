@@ -98,13 +98,15 @@ export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: str
 
 // ------------------------------------------------------------------ goods notes
 export interface NoteLineInput { itemId?: string; quantity?: string; unitCost?: string | null; costCentreId?: string | null }
-export interface NoteInput { type?: NoteType; warehouseId?: string | null; date?: string; contactId?: string | null; reference?: string; notes?: string; otherAccountId?: string | null; lines?: NoteLineInput[] }
+export interface NoteInput { type?: NoteType; warehouseId?: string | null; date?: string; contactId?: string | null; reference?: string; notes?: string; otherAccountId?: string | null; gateVisitId?: string | null; lines?: NoteLineInput[] }
 
 const NOTE_COLS = `n.id, n.company_id AS "companyId", n.type, n.status, n.number, n.note_date::text AS date, n.contact_id AS "contactId",
   c.name AS "contactName", c.name_ar AS "contactNameAr", n.reference, n.notes, n.other_account_id AS "otherAccountId",
   a.code AS "otherAccountCode", a.name AS "otherAccountName", a.name_ar AS "otherAccountNameAr", n.total_value::text AS "totalValue",
   n.journal_entry_id AS "journalEntryId", n.created_at AS "createdAt", n.warehouse_id AS "warehouseId", n.adjustment, n.count_id AS "countId",
   (SELECT w.name FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseName", (SELECT w.name_ar FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseNameAr",
+  n.gate_visit_id AS "gateVisitId", (SELECT g.number FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateNumber",
+  (SELECT g.truck_number FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateTruck", (SELECT g.driver_name FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateDriver",
   (SELECT count(*) FROM stock_note_lines l WHERE l.note_id = n.id)::int AS "lineCount"`;
 
 /** Goods notes of one type. `manualOnly` leaves out the notes made by restaurant food sales. */
@@ -131,7 +133,7 @@ export async function getNote(db: Db, id: string) {
 }
 
 async function lockNote(db: Db, id: string) {
-  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId", warehouse_id AS "warehouseId"
+  const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId", warehouse_id AS "warehouseId", gate_visit_id AS "gateVisitId"
     FROM stock_notes WHERE id = $1 FOR UPDATE`, [id]);
   return rows[0] ?? notFound();
 }
@@ -156,14 +158,18 @@ export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?
     return { itemId: l.itemId!, qty: q, cost, costCentreId: l.costCentreId || null };
   });
   const warehouseId = n.warehouseId || (await db.query('SELECT default_warehouse($1) AS id', [companyId])).rows[0].id as string;
-  const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other, warehouseId];
+  // a delivery note may carry the truck that is inside (gate pass); left out of the request, an existing note keeps its truck
+  const gateRaw = n.gateVisitId === undefined ? existing?.gateVisitId ?? null : n.gateVisitId || null;
+  if (gateRaw && !/^[0-9a-f-]{36}$/i.test(String(gateRaw))) bad('Choose a truck from the list.', 'err.format');
+  const gate = type === 'gdn' ? gateRaw : null;
+  const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other, warehouseId, gate];
   let noteId = id;
   if (existing) {
-    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6, warehouse_id=$7 WHERE id = $1`, [id, ...head]);
+    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6, warehouse_id=$7, gate_visit_id=$8 WHERE id = $1`, [id, ...head]);
     await db.query('DELETE FROM stock_note_lines WHERE note_id = $1', [id]);
   } else {
     noteId = (await db.query(
-      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, warehouse_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8, app_user_id()) RETURNING id`,
+      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, warehouse_id, gate_visit_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, app_user_id()) RETURNING id`,
       [companyId, type, ...head])).rows[0].id;
   }
   for (const [i, l] of priced.entries()) {

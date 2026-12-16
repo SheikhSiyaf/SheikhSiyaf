@@ -11,6 +11,8 @@ export interface Limits {
   hideReports?: string[];
   /** Calendar deadline kinds they do not see, on top of the ones their modules already hide. */
   hideDeadlines?: string[];
+  /** The gate-pass title (Security): the person reaches the gate pass page only and nothing else in Inventory or elsewhere. */
+  gateOnly?: boolean;
 }
 
 export const DOC_TYPES = ['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'purchase_order', 'expense', 'claim'] as const;
@@ -43,6 +45,7 @@ export function cleanLimits(raw: unknown): Limits {
   if (docTypes) out.docTypes = docTypes;
   if (hideReports) out.hideReports = hideReports;
   if (hideDeadlines) out.hideDeadlines = hideDeadlines;
+  if (r.gateOnly === true) out.gateOnly = true;
   return out;
 }
 
@@ -84,9 +87,12 @@ const DOC_PAGES: [type: string, module: string, page: string][] = [
   ['expense', 'Expenses', 'expenses'], ['claim', 'Expenses', 'claims'],
 ];
 const INVOICING_PAGES = ['recurring-invoices', 'payments-received', 'commissions', 'online-payments'];
+/** Every Inventory page except the gate pass: the gate-pass title sees none of them. */
+const INVENTORY_PAGES = ['items', 'grn', 'gdn', 'stock-transfers', 'stock-counts', 'stock-value', 'warehouse-desk', 'warehouses', 'price-lists'];
 export function pagesHiddenBy(l: Limits | null | undefined): string[] {
   if (!l) return [];
   const out: string[] = [];
+  if (l.gateOnly) for (const p of INVENTORY_PAGES) out.push(`Inventory/${p}`);
   if (l.docTypes?.length) {
     for (const [type, mod, page] of DOC_PAGES) if (!l.docTypes.includes(type)) out.push(`${mod}/${page}`);
     if (!mayInvoice(l)) for (const p of INVOICING_PAGES) out.push(`Sales/${p}`);

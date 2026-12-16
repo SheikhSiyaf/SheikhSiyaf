@@ -1375,3 +1375,13 @@ Posted payments and entries are never changed. The VAT treatment of advances is 
 
 No row-level security was weakened. The grant never opens the books: the assist job sees the one company, and can write only its e-invoicing connection.
 
+## 0167 Gate pass (Inventory)
+
+| Change | Detail |
+|---|---|
+| Table `gate_visits` | One row per truck visit: company, number (GP-0001 per company, set by trigger), truck number and type, driver name and Iqama/ID number, phone, transport company, notes, status (inside, left, cancelled), who entered and when, who released it and when, cancel reason. Audited, row-level security (members read their company's rows; posting roles write). Never deleted. |
+| Unique index `gate_visits_one_inside` | A truck number (ignoring case and spaces) is inside once at a time per company. |
+| Column `stock_notes.gate_visit_id` | The truck a delivery note carries, with a foreign key on (company, visit). Only a delivery note may carry one, and only while the truck is inside; the truck must still be inside when the note is issued (trigger `stock_notes_gate`). |
+| Function `app_can_gate(company)` | True for the company Administrator, the firm's own staff (no client title) and a title whose limits say `gateOnly`. |
+| Trigger `gate_visits_steps` | Registering and changing a visit needs `app_can_gate`. A truck leaves only when it has at least one delivery note and all its delivery notes are issued; the time and person are stamped. Cancelling needs a reason and is refused once a note is issued (draft notes are freed). A truck that has left or was cancelled cannot change. |
+| Standard title "Security" | Added to `add_default_client_roles` (Inventory edit, limits `{"gateOnly":true,"hideAmounts":["Inventory"]}`, requires Inventory) and inserted for firms that already have the standard titles. |

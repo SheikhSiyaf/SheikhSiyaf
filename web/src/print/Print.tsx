@@ -9,6 +9,7 @@ import { useI18n } from '../i18n.tsx';
 import { toCell, writeXlsx, type Cell } from '../../../src/export/xlsx.ts';
 import type { CompanyBooks } from '../api.ts';
 import { ReportSheet } from './Pdf.tsx';
+import { mayDo } from '../may.ts';
 
 let show: ((x: { node: ReactNode; title: string } | null) => void) | null = null;
 
@@ -116,7 +117,7 @@ export function ExportBar({ books, title, period: fixed, target }: { books: Comp
   return (
     <span className="export-bar no-print">
       <button className="b small" onClick={pdf} title={t('pdf.pdfHint')}>{t('pdf.pdf')}</button>
-      <button className="b small" onClick={excel}>{t('pdf.excel')}</button>
+      {mayDo(books, 'data.export') && <button className="b small" onClick={excel}>{t('pdf.excel')}</button>}
     </span>
   );
 }

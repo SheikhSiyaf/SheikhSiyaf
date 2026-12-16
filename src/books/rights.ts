@@ -5,7 +5,7 @@
 // Shared by the API (which refuses the action) and the web app (which hides the button and shows the summary).
 import { mayUseDocType, type Limits } from './roleLimits.js';
 
-export const RIGHT_GROUPS = ['Sales', 'Purchases', 'Journal'] as const;
+export const RIGHT_GROUPS = ['Sales', 'Purchases', 'Expenses', 'Bank', 'Inventory', 'HR', 'Journal', 'Reports'] as const;
 export type RightGroup = (typeof RIGHT_GROUPS)[number];
 
 export interface RightDef {
@@ -27,14 +27,21 @@ export const RIGHTS: readonly RightDef[] = [
   { key: 'customer.create', group: 'Sales', modules: ['Sales', 'Restaurant'] },
   { key: 'customer.edit', group: 'Sales', modules: ['Sales', 'Restaurant'] },
   { key: 'payment.receive', group: 'Sales', modules: ['Sales'], docTypes: ['invoice'] },
+  { key: 'discount.give', group: 'Sales', modules: ['Sales'], docTypes: ['quotation', 'invoice'] },
   { key: 'payment.void', group: 'Sales', modules: ['Sales', 'Purchases', 'Expenses'] },
   { key: 'purchase.make', group: 'Purchases', modules: ['Purchases'], docTypes: ['bill', 'supplier_credit', 'purchase_order'] },
   { key: 'purchase.issue', group: 'Purchases', modules: ['Purchases'], docTypes: ['bill', 'supplier_credit', 'purchase_order'] },
   { key: 'supplier.create', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
   { key: 'supplier.edit', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
   { key: 'payment.make', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
+  { key: 'expense.record', group: 'Expenses', modules: ['Expenses'], docTypes: ['expense'] },
+  { key: 'bank.reconcile', group: 'Bank', modules: ['Bank'] },
+  { key: 'stock.post', group: 'Inventory', modules: ['Inventory', 'Restaurant'] },
+  { key: 'payroll.post', group: 'HR', modules: ['HRM'] },
+  { key: 'payroll.pay', group: 'HR', modules: ['HRM'] },
   { key: 'journal.post', group: 'Journal', modules: ['Journal'] },
   { key: 'journal.reverse', group: 'Journal', modules: ['Journal'] },
+  { key: 'data.export', group: 'Reports', modules: ['Ledger'] },
 ];
 export const RIGHT_KEYS: readonly string[] = RIGHTS.map((r) => r.key);
 export const isRight = (k: string): boolean => RIGHT_KEYS.includes(k);
@@ -50,13 +57,14 @@ export function cleanRights(raw: unknown): Record<string, false> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** The right needed to ISSUE or to PREPARE a document of a type; null = the type is covered by its module alone (expenses and claims). */
+/** The right needed to ISSUE or to PREPARE a document of a type; null = the type is covered by its module alone (claims). */
 export function docRight(type: string | undefined, step: 'make' | 'issue'): string | null {
   switch (type) {
     case 'quotation': return `quotation.${step}`;
     case 'invoice': return `invoice.${step}`;
     case 'credit_note': case 'debit_note': return `note.${step}`;
     case 'bill': case 'supplier_credit': case 'purchase_order': return `purchase.${step}`;
+    case 'expense': return 'expense.record';   // an expense is recorded as paid: there is no separate prepare step
     default: return null;
   }
 }

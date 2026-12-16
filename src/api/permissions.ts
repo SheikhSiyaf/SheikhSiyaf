@@ -7,7 +7,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { routePath, type Ctx } from './context.js';
 import { accessTo, type AccessLevel } from '../books/modules.js';
-import { amountsHidden, maskMoney, mayInvoice, mayUseDocType, type Limits } from '../books/roleLimits.js';
+import { amountsHidden, maskMoney, mayInvoice, mayOpenReport, mayUseDocType, type Limits } from '../books/roleLimits.js';
 import { docRight, rightAllowed } from '../books/rights.js';
 
 /** `docType`: the document type being read or made (a role may be limited to some types). `invoicing`: the action invoices customers, so a role
@@ -49,6 +49,20 @@ function docActionRight(path: string, type: string | undefined, method: string, 
   if (/^\/api\/documents\/[0-9a-f-]{36}(\/delete|\/quotation-status)?$/.test(path)) { const r = docRight(type, 'make'); return r ? [r] : undefined; }
   return undefined;
 }
+/** A document body that gives a discount (on the whole document or on a line): saving it needs the discount right. */
+const nonZero = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== '' && Number(String(v).replace(/[,%\s]/g, '')) !== 0;
+function givesDiscount(b: Record<string, unknown>): boolean {
+  if (nonZero(b.discountPct) || nonZero(b.discountAmount)) return true;
+  return Array.isArray(b.lines) && b.lines.some((l) => l && typeof l === 'object' && (nonZero((l as Record<string, unknown>).discountPct) || nonZero((l as Record<string, unknown>).discountAmount) || nonZero((l as Record<string, unknown>).discount)));
+}
+const withDiscount = (r: string[] | undefined, req: FastifyRequest): string[] | undefined => (req.method === 'POST' && givesDiscount(body(req)) ? [...(r ?? []), 'discount.give'] : r);
+/** Adds rights to a rule's answer for the writing calls only (reading is never limited by a right). */
+const withRights = (resolve: (db: Db, m: RegExpMatchArray, req: FastifyRequest) => Promise<Need | null> | Need | null, pick: (path: string) => string[] | undefined) =>
+  async (db: Db, m: RegExpMatchArray, req: FastifyRequest): Promise<Need | null> => {
+    const n = await resolve(db, m, req);
+    const r = req.method === 'POST' ? pick(routePath(req)) : undefined;
+    return n && r ? { ...n, rights: [...(n.rights ?? []), ...r] } : n;
+  };
 const c = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules });
 /** Like c(), for actions that invoice customers: a role limited to quotations is refused. */
 const inv = (modules: string[]) => (_db: Db, m: RegExpMatchArray): Need => ({ companyId: m[1]!, modules, invoicing: true });
@@ -68,12 +82,12 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/documents$`), (_db, m, req) => {
     const type = req.method === 'GET' ? query(req).type : body(req).type;
     const r = req.method === 'POST' ? docRight(typeof type === 'string' ? type : undefined, 'make') : null;
-    return { companyId: m[1]!, modules: docModules(String(type)), docType: typeof type === 'string' ? type : undefined, rights: r ? [r] : undefined };
+    return { companyId: m[1]!, modules: docModules(String(type)), docType: typeof type === 'string' ? type : undefined, rights: withDiscount(r ? [r] : undefined, req) };
   }],
   ['POST', new RegExp(`^/api/documents/${UUID}/(approve|reject)$`), async (db, m) => { const n = await docOwner(db, m[1]!); return n && { ...n, approve: true }; }],
   ['*', new RegExp(`^/api/documents/${UUID}(/.*)?$`), async (db, m, req) => {
     const n = await docOwner(db, m[1]!);
-    return n && { ...n, rights: docActionRight(routePath(req), n.docType, req.method, body(req).status) };
+    return n && { ...n, rights: withDiscount(docActionRight(routePath(req), n.docType, req.method, body(req).status), req) };
   }],
   ['*', new RegExp(`^/api/attachments/${UUID}(/.*)?$`), async (db, m) => {
     const r = (await db.query(`SELECT a.company_id, d.type, a.stock_note_id, a.employee_document_id, a.portal_upload_id, a.booking_id FROM attachments a LEFT JOIN documents d ON d.id = a.document_id WHERE a.id = $1`, [m[1]])).rows[0];
@@ -144,9 +158,9 @@ const RULES: Rule[] = [
   // bank
   ['GET', new RegExp(`^/api/companies/${UUID}/bank-accounts$`), c(['Bank', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(bank-accounts|bank-rules)(/.*)?$`), c(['Bank'])],
-  ['*', new RegExp(`^/api/bank-accounts/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_accounts', m[1]!, ['Bank'])],
-  ['*', new RegExp(`^/api/bank-lines/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_statement_lines', m[1]!, ['Bank'])],
-  ['*', new RegExp(`^/api/bank-imports/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_imports', m[1]!, ['Bank'])],
+  ['*', new RegExp(`^/api/bank-accounts/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_accounts', m[1]!, ['Bank']), (p) => (/\/(import|apply-rules)$/.test(p) ? ['bank.reconcile'] : undefined))],
+  ['*', new RegExp(`^/api/bank-lines/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_statement_lines', m[1]!, ['Bank']), () => ['bank.reconcile'])],
+  ['*', new RegExp(`^/api/bank-imports/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_imports', m[1]!, ['Bank']), () => ['bank.reconcile'])],
   ['*', new RegExp(`^/api/bank-rules/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_rules', m[1]!, ['Bank'])],
   // stock (inventory, or the restaurant's materials)
   // the counter's invoice needs Sales too, its supplier bill (and open purchase orders) Purchases
@@ -157,12 +171,12 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/(items|stock-notes|stock-value)(/.*)?$`), c(['Inventory', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(items-priced|warehouses|warehouse-occupancy|stock-by-warehouse|stock-transfers|stock-counts|price-lists)(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/warehouses/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'warehouses', m[1]!, ['Inventory'])],
-  ['*', new RegExp(`^/api/stock-transfers/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'stock_transfers', m[1]!, ['Inventory'])],
-  ['*', new RegExp(`^/api/stock-counts/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'stock_counts', m[1]!, ['Inventory'])],
+  ['*', new RegExp(`^/api/stock-transfers/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'stock_transfers', m[1]!, ['Inventory']), (p) => (/\/post$/.test(p) ? ['stock.post'] : undefined))],
+  ['*', new RegExp(`^/api/stock-counts/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'stock_counts', m[1]!, ['Inventory']), (p) => (/\/post$/.test(p) ? ['stock.post'] : undefined))],
   ['*', new RegExp(`^/api/price-lists/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'price_lists', m[1]!, ['Inventory'])],
   ['POST', new RegExp(`^/api/contacts/${UUID}/price-list$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['Inventory'])],
   ['*', new RegExp(`^/api/items/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'items', m[1]!, ['Inventory', 'Restaurant'])],
-  ['*', new RegExp(`^/api/stock-notes/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'stock_notes', m[1]!, ['Inventory', 'Restaurant'])],
+  ['*', new RegExp(`^/api/stock-notes/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'stock_notes', m[1]!, ['Inventory', 'Restaurant']), (p) => (/\/post$/.test(p) ? ['stock.post'] : undefined))],
   // restaurant
   ['*', new RegExp(`^/api/companies/${UUID}/(recipes|restaurant)(/.*)?$`), c(['Restaurant'])],
   ['*', new RegExp(`^/api/recipes/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recipes', m[1]!, ['Restaurant'])],
@@ -205,11 +219,11 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/budgets/${UUID}$`), (db, m) => companyOf(db, 'budgets', m[1]!, ['Ledger', 'Reports'])],
   ['POST', new RegExp(`^/api/companies/${UUID}/bulk/(issue|email)$`), (_db, m, req) => ({ companyId: m[1]!, modules: ['Sales', 'Purchases'], docIds: body(req).ids ?? body(req).documentIds, bulkIssue: m[2] === 'issue' })],
   ['POST', new RegExp(`^/api/companies/${UUID}/bulk/approve$`), async (_db, m) => ({ companyId: m[1]!, modules: ['Purchases', 'Expenses'], approve: true })],
-  ['GET', new RegExp(`^/api/companies/${UUID}/export$`), c(['Ledger'])],
+  ['GET', new RegExp(`^/api/companies/${UUID}/export$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Ledger'], rights: ['data.export'] })],
   ['POST', new RegExp(`^/api/emails/${UUID}/retry$`), async (db, m) => companyOf(db, 'email_outbox', m[1]!, ['Sales'])],
   ['*', new RegExp(`^/api/fiscal-years/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'fiscal_years', m[1]!, ['Journal'])],
   ['*', new RegExp(`^/api/fx-revaluations/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'fx_revaluations', m[1]!, ['Ledger'])],
-  ['*', new RegExp(`^/api/payroll/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'payroll_runs', m[1]!, ['HRM'])],
+  ['*', new RegExp(`^/api/payroll/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'payroll_runs', m[1]!, ['HRM']), (p) => (/\/post$/.test(p) ? ['payroll.post'] : /\/pay$/.test(p) ? ['payroll.pay'] : undefined))],
   ['*', new RegExp(`^/api/payroll-lines/${UUID}$`), (db, m) => companyOf(db, 'payroll_lines', m[1]!, ['HRM'])],
   ['*', new RegExp(`^/api/hr-documents/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'employee_documents', m[1]!, ['HRM'])],
   // CRM (a quotation made from a deal also needs Sales)
@@ -373,7 +387,7 @@ export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
         }
       }
       const report = path.match(/\/reports\/([a-z0-9-]+)/)?.[1];
-      if (report && limits.hideReports?.includes(report)) throw denied();
+      if (report && !mayOpenReport(limits, report)) throw denied();
       // Amounts hidden for this role in the module(s) it reached this data through: the answer is sent with its money fields emptied.
       const reached = need.modules.filter((m) => rank[accessTo(r.permissions, m)] >= rank[wanted]);
       if (amountsHidden(limits, reached)) { masked.add(req); if (need.keepKeys) kept.set(req, need.keepKeys); }

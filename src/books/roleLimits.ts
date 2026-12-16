@@ -10,6 +10,8 @@ export interface Limits {
   docTypes?: string[];
   /** Report pages they may not open although they have the Reports module (the page's key, e.g. "trial-balance"). */
   hideReports?: string[];
+  /** The ONLY report pages they may open (an allow-list, R3). Absent = every report except the ones in hideReports; present = a report that is not ticked stays closed, new reports included. */
+  onlyReports?: string[];
   /** Calendar deadline kinds they do not see, on top of the ones their modules already hide. */
   hideDeadlines?: string[];
   /** Named actions taken away from the title (a deny list: { "invoice.issue": false }). Anything not listed is allowed as before. See rights.ts. */
@@ -18,6 +20,9 @@ export interface Limits {
   gateOnly?: boolean;
 }
 
+/** Every report page (the keys of the Reports menu). A test checks this list against the menu, so a new report cannot be added without being listed here. */
+export const REPORT_PAGES = ['owner-summary', 'profit-and-loss', 'balance-sheet', 'cash-flow', 'cash-forecast', 'budgets', 'trial-balance', 'cost-centres', 'expenses-by-category', 'expenses-by-payee',
+  'aged-receivables', 'aged-payables', 'customer-statements', 'supplier-statements', 'manpower-reports', 'vat-summary', 'vat-return', 'tax-summary'] as const;
 export const DOC_TYPES = ['quotation', 'invoice', 'credit_note', 'debit_note', 'bill', 'supplier_credit', 'purchase_order', 'expense', 'claim'] as const;
 export const HIDEABLE_DEADLINES = ['vat_return', 'social_insurance', 'zakat', 'cr_renewal', 'document_expiry', 'fleet_expiry'] as const;
 /** The module(s) a deadline belongs to: a role needs View on one of them to see it. Custom entries belong to their creator. */
@@ -43,10 +48,14 @@ export function cleanLimits(raw: unknown): Limits {
   const hideAmounts = list(r.hideAmounts, (s) => (ROLE_MODULES as readonly string[]).includes(s), 30);
   const docTypes = list(r.docTypes, (s) => (DOC_TYPES as readonly string[]).includes(s), 20);
   const hideReports = list(r.hideReports, (s) => /^[a-z0-9-]{1,40}$/.test(s), 60);
+  const onlyReportsRaw = Array.isArray(r.onlyReports);
+  const onlyReports = list(r.onlyReports, (s) => /^[a-z0-9-]{1,40}$/.test(s), 60);
   const hideDeadlines = list(r.hideDeadlines, (s) => (HIDEABLE_DEADLINES as readonly string[]).includes(s), 10);
   if (hideAmounts) out.hideAmounts = hideAmounts;
   if (docTypes) out.docTypes = docTypes;
   if (hideReports) out.hideReports = hideReports;
+  // An allow-list that is empty on purpose ("no report at all") is kept as [], so it is never mistaken for "no limit".
+  if (onlyReports) out.onlyReports = onlyReports; else if (onlyReportsRaw) out.onlyReports = [];
   if (hideDeadlines) out.hideDeadlines = hideDeadlines;
   const rights = cleanRights(r.rights);
   if (rights) out.rights = rights;
@@ -103,5 +112,9 @@ export function pagesHiddenBy(l: Limits | null | undefined): string[] {
     if (!mayInvoice(l)) for (const p of INVOICING_PAGES) out.push(`Sales/${p}`);
   }
   for (const r of l.hideReports ?? []) out.push(`Reports/${r}`);
+  if (l.onlyReports) for (const r of REPORT_PAGES) if (!l.onlyReports.includes(r)) out.push(`Reports/${r}`);
   return out;
 }
+
+/** Whether the title may open a report: closed when it is hidden by name, or when an allow-list exists and the report is not on it. */
+export const mayOpenReport = (l: Limits | null | undefined, key: string): boolean => !l?.hideReports?.includes(key) && (!l?.onlyReports || l.onlyReports.includes(key));

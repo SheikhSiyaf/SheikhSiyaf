@@ -33,7 +33,7 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/approvals', async (req) => inCompany(req, req.params.id, (db, c) => A.list(db, c, req.query.status || undefined)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/waiting', async (req) => inCompany(req, req.params.id, (db, c) => A.waiting(db, c)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, (db, c) => A.rules(db, c)));
-  app.post<{ Params: Id; Body: { kind?: string; threshold?: string; active?: boolean } }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, async (db, c) => { await A.saveRule(db, c, req.body ?? {}); return ok; }));
+  app.post<{ Params: Id; Body: { kind?: string; threshold?: string; active?: boolean; approverIds?: unknown } }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, async (db, c) => { await A.saveRule(db, c, req.body ?? {}); return ok; }));
   // who approves a vacation, step by step: set by the people who can approve (0141)
   app.get<{ Params: Id }>('/api/companies/:id/approvals/vacation-steps', async (req) => inCompany(req, req.params.id, (db, c) => H.vacationSteps(db, c)));
   app.post<{ Params: Id; Body: { steps?: unknown } }>('/api/companies/:id/approvals/vacation-steps', async (req) => inCompany(req, req.params.id, async (db, c) => { await H.saveVacationSteps(db, c, req.body?.steps); return ok; }));

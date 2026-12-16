@@ -16,9 +16,12 @@ export type Kind = (typeof KINDS)[number];
 export async function rules(db: Db, companyId: string) {
   const rows = (await db.query(`SELECT kind, threshold::text, active, person_name(updated_by) AS "updatedBy", updated_at AS "updatedAt" FROM approval_rules WHERE company_id = $1`, [companyId])).rows;
   const canEdit = (await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a as boolean;
-  return { canEdit, rules: KINDS.map((k) => rows.find((r) => r.kind === k) ?? { kind: k, threshold: '0.00', active: false, updatedBy: null, updatedAt: null }) };
+  // R4: the people the administrator chose to decide each kind (none = anyone whose title may approve, as before).
+  const named = (await db.query(`SELECT kind, user_id AS "userId", name, can_now AS "canNow" FROM approval_named($1) ORDER BY name`, [companyId])).rows;
+  const candidates = (await db.query('SELECT user_id AS "userId", name, title FROM approval_candidates($1) ORDER BY name', [companyId])).rows;
+  return { canEdit, candidates, rules: KINDS.map((k) => ({ ...(rows.find((r) => r.kind === k) ?? { kind: k, threshold: '0.00', active: false, updatedBy: null, updatedAt: null }), approvers: named.filter((n) => n.kind === k).map(({ userId, name, canNow }) => ({ userId, name, canNow })) })) };
 }
-export async function saveRule(db: Db, companyId: string, b: { kind?: string; threshold?: string; active?: boolean }): Promise<void> {
+export async function saveRule(db: Db, companyId: string, b: { kind?: string; threshold?: string; active?: boolean; approverIds?: unknown }): Promise<void> {
   const kind = KINDS.find((k) => k === b.kind) ?? bad('Choose what needs approval.', 'err.format');
   let threshold: bigint;
   try { threshold = toMinor(String(b.threshold ?? '0').replace(/,/g, '') || '0'); } catch { return bad('Enter the amount from which approval is needed.', 'err.amount'); }
@@ -26,6 +29,16 @@ export async function saveRule(db: Db, companyId: string, b: { kind?: string; th
   await db.query(
     `INSERT INTO approval_rules (company_id, kind, threshold, active) VALUES ($1, $2, $3, $4)
      ON CONFLICT (company_id, kind) DO UPDATE SET threshold = $3, active = $4`, [companyId, kind, fromMinor(threshold), b.active !== false]);
+  // The people who decide it: sent as a list = replaces the list (an empty list = back to "anyone who may approve"); not sent = left as it is.
+  if (b.approverIds !== undefined) {
+    if (!Array.isArray(b.approverIds)) bad('Choose the people who decide this.', 'err.format');
+    const ids = [...new Set((b.approverIds as unknown[]).filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)))];
+    if (ids.length !== (b.approverIds as unknown[]).length) bad('Choose the people who decide this.', 'err.format');
+    const ok = (await db.query('SELECT user_id::text AS id FROM approval_candidates($1) WHERE user_id = ANY ($2::uuid[])', [companyId, ids])).rows.map((r) => r.id as string);
+    if (ok.length !== ids.length) bad('Only people whose title may approve can be chosen.', 'err.approverNotAllowed');
+    await db.query('DELETE FROM approval_rule_approvers WHERE company_id = $1 AND kind = $2 AND NOT (user_id = ANY ($3::uuid[]))', [companyId, kind, ids]);
+    for (const id of ids) await db.query('INSERT INTO approval_rule_approvers (company_id, kind, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [companyId, kind, id]);
+  }
 }
 export async function needed(db: Db, companyId: string, kind: string, amount: string): Promise<boolean> {
   if (!KINDS.includes(kind as Kind)) return false;
@@ -72,8 +85,9 @@ export async function decide(db: Db, id: string, decision: string, reason?: stri
   const r = await request(db, id);
   if (r.status !== 'pending') bad('This is no longer waiting for approval.', 'err.approvalClosed');
   if (decision === 'rejected' && !text(reason)) bad('Give a reason for rejecting.', 'err.rejectReason');
-  const can = (await db.query('SELECT app_can_approve($1) AS a', [r.company_id])).rows[0].a;
-  if (!can) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
+  const can = (await db.query('SELECT app_can_approve($1) AS a, app_may_decide($1, $2) AS d', [r.company_id, r.kind])).rows[0];
+  if (!can.a) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
+  if (!can.d) throw new HttpError(403, 'You are not one of the people chosen to decide this kind of approval.', 'err.notChosenApprover');
   await db.query('UPDATE approval_requests SET status = $2, reason = $3 WHERE id = $1', [id, decision, text(reason)]);
 }
 export async function withdraw(db: Db, id: string): Promise<void> {
@@ -95,7 +109,7 @@ export async function payApproved(db: Db, id: string, date?: string): Promise<st
 const COLS = `r.id, r.kind, r.status, r.amount::text, r.note, r.reason, r.document_id AS "documentId", d.number AS "docNumber", d.type AS "docType", d.issue_date::text AS "docDate",
   r.payment, r.payment_id AS "paymentId", p.number AS "paymentNumber", c.name AS contact, c.name_ar AS "contactAr",
   person_name(r.requested_by) AS "requestedBy", r.requested_at AS "requestedAt", person_name(r.decided_by) AS "decidedBy", r.decided_at AS "decidedAt", r.done_at AS "doneAt",
-  r.requested_by = app_user_id() AS mine, (r.requested_by <> app_user_id() AND app_can_approve(r.company_id)) AS "canDecide"`;
+  r.requested_by = app_user_id() AS mine, (r.requested_by <> app_user_id() AND app_may_decide(r.company_id, r.kind)) AS "canDecide"`;
 const FROM = `FROM approval_requests r JOIN contacts c ON c.id = r.contact_id LEFT JOIN documents d ON d.id = r.document_id LEFT JOIN payments p ON p.id = r.payment_id`;
 export async function list(db: Db, companyId: string, status?: string) {
   const open = status === 'open';
@@ -108,7 +122,7 @@ export async function forDocument(db: Db, documentId: string) {
 /** What waits for this person: requests they can decide, and employee claims (their own approval flow). */
 export async function waiting(db: Db, companyId: string) {
   const canApprove = (await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a as boolean;
-  const requests = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'pending' AND requested_by <> app_user_id()`, [companyId])).rows[0].n;
+  const requests = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'pending' AND requested_by <> app_user_id() AND app_may_decide(company_id, kind)`, [companyId])).rows[0].n;
   const claims = (await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'claim' AND status = 'submitted' AND submitted_by IS DISTINCT FROM app_user_id()`, [companyId])).rows[0].n;
   const approved = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'approved'`, [companyId])).rows[0].n;
   const corrections = (await db.query(`SELECT count(*)::int AS n FROM hr_attendance_corrections WHERE company_id = $1 AND status = 'requested' AND created_by <> app_user_id()`, [companyId])).rows[0].n;

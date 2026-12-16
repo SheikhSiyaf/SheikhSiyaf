@@ -7,23 +7,25 @@ import { app as appPool, owner, seed, as, type Fixture } from './helpers.js';
 import { buildServer } from '../src/api/server.js';
 import { hashPassword } from '../src/auth/password.js';
 import * as S from '../src/books/documentsService.js';
-import { cleanLimits } from '../src/books/roleLimits.js';
+import { cleanLimits, mayOpenReport, pagesHiddenBy, REPORT_PAGES } from '../src/books/roleLimits.js';
 import { RIGHTS, RIGHT_KEYS, cleanRights, docRight, rightStates, rightWarnings } from '../src/books/rights.js';
 
 let f: Fixture, server: FastifyInstance;
 const emails: Record<string, string> = {};
-let customer: string, supplier: string, invoice: string, quotation: string, creditNote: string, bill: string, paymentId: string, entryId: string;
+let customer: string, supplier: string, invoice: string, quotation: string, creditNote: string, bill: string, paymentId: string, entryId: string, bankAccountId: string, stockNoteId: string, payrollRunId: string;
 
+const cookies: Record<string, string> = {};   // one sign-in per person: the title is read from the database on every request, so a cookie stays valid after the title changes (and the login throttle is not hit)
 async function signIn(who: string): Promise<string> {
+  if (cookies[who]) return cookies[who]!;
   const res = await server.inject({ method: 'POST', url: '/api/login', payload: { email: emails[who], password: 'pw-123456' } });
   expect(res.statusCode).toBe(200);
-  return String(res.headers['set-cookie']).split(';')[0]!;
+  return (cookies[who] = String(res.headers['set-cookie']).split(';')[0]!);
 }
 const send = (cookie: string, method: 'GET' | 'POST', url: string, payload?: object) => server.inject({ method, url, headers: { cookie }, payload });
 
 /** One request per right that is refused for lack of the right and, when allowed, does nothing harmful (it fails validation or hits something already done). */
 const co = () => `/api/companies/${f.a.id}`;
-const PROBES: Record<string, () => { url: string; payload?: object }> = {
+const PROBES: Record<string, () => { url: string; payload?: object; method?: 'GET' | 'POST' }> = {
   'quotation.make': () => ({ url: `${co()}/documents`, payload: { type: 'quotation' } }),
   'quotation.issue': () => ({ url: `/api/documents/${quotation}/quotation-status`, payload: { status: 'sent' } }),   // a quotation is issued by being sent
   'invoice.make': () => ({ url: `${co()}/documents`, payload: { type: 'invoice' } }),
@@ -39,10 +41,19 @@ const PROBES: Record<string, () => { url: string; payload?: object }> = {
   'supplier.create': () => ({ url: `${co()}/contacts`, payload: { isSupplier: true } }),
   'supplier.edit': () => ({ url: `/api/contacts/${supplier}`, payload: { isSupplier: true } }),
   'payment.make': () => ({ url: `${co()}/payments`, payload: { direction: 'made' } }),
+  'discount.give': () => ({ url: `${co()}/documents`, payload: { type: 'quotation', discountPct: '10' } }),   // a discounted quotation needs the discount right AND quotation.make (see NEEDS)
+  'expense.record': () => ({ url: `${co()}/documents`, payload: { type: 'expense' } }),
+  'bank.reconcile': () => ({ url: `/api/bank-accounts/${bankAccountId}/apply-rules`, payload: {} }),
+  'stock.post': () => ({ url: `/api/stock-notes/${stockNoteId}/post`, payload: {} }),
+  'payroll.post': () => ({ url: `/api/payroll/${payrollRunId}/post`, payload: {} }),
+  'payroll.pay': () => ({ url: `/api/payroll/${payrollRunId}/pay`, payload: {} }),
+  'data.export': () => ({ url: `${co()}/export`, method: 'GET' }),
   'journal.post': () => ({ url: `${co()}/entries`, payload: {} }),
   'journal.reverse': () => ({ url: `/api/entries/${entryId}/reverse`, payload: {} }),
 };
-const ALL_EDIT = { Sales: 'edit', Purchases: 'edit', Expenses: 'edit', Journal: 'edit', Restaurant: 'edit' };
+/** Probes that only reach their right when another right is also held (a discounted quotation is also a quotation being prepared). */
+const NEEDS: Record<string, string[]> = { 'discount.give': ['quotation.make'] };
+const ALL_EDIT = { Sales: 'edit', Purchases: 'edit', Expenses: 'edit', Journal: 'edit', Restaurant: 'edit', Bank: 'edit', Inventory: 'edit', HRM: 'edit', Ledger: 'edit', Reports: 'edit' };
 
 /** A title with the given module access and limits, given to the company's client accountant; returns the signed-in cookie. */
 let n = 0;
@@ -56,7 +67,7 @@ async function asTitle(permissions: Record<string, string>, limits: object = {})
 }
 const refused = async (cookie: string, key: string) => {
   const p = PROBES[key]!();
-  return send(cookie, 'POST', p.url, p.payload);
+  return send(cookie, p.method ?? 'POST', p.url, p.payload);
 };
 
 beforeAll(async () => {
@@ -81,6 +92,12 @@ beforeAll(async () => {
     return id;
   });
   entryId = (await owner.query(`SELECT id FROM journal_entries WHERE company_id = $1 LIMIT 1`, [f.a.id])).rows[0].id;
+  // Rows for the probes of R3: a bank account, a draft stock note and a draft payroll run (the permission rules look the company up from the row).
+  bankAccountId = (await owner.query(`SELECT id FROM bank_accounts WHERE company_id = $1 LIMIT 1`, [f.a.id])).rows[0]?.id
+    ?? (await owner.query(`INSERT INTO bank_accounts (company_id, account_id, kind, bank_name) VALUES ($1, $2, 'bank', 'Test bank') RETURNING id`, [f.a.id, f.a.cash])).rows[0].id;
+  const wh = (await owner.query(`INSERT INTO warehouses (company_id, name, is_default) VALUES ($1, 'Probe warehouse', false) RETURNING id`, [f.a.id])).rows[0].id;
+  stockNoteId = (await owner.query(`INSERT INTO stock_notes (company_id, type, note_date, other_account_id, created_by, warehouse_id) VALUES ($1, 'grn', '2026-03-01', (SELECT id FROM accounts WHERE company_id = $1 AND code = '2000'), $2, $3) RETURNING id`, [f.a.id, f.staff, wh])).rows[0].id;
+  payrollRunId = (await owner.query(`INSERT INTO payroll_runs (company_id, period_end, created_by) VALUES ($1, '2026-03-31', $2) RETURNING id`, [f.a.id, f.staff])).rows[0].id;
   const hash = await hashPassword('pw-123456');
   for (const [k, id] of Object.entries({ admin: f.admin, clientA: f.a.clientAccountant })) emails[k] = (await owner.query('UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING email', [hash, id])).rows[0].email;
   server = buildServer({ pool: appPool, sessionSecret: 'test-secret' });
@@ -103,7 +120,9 @@ describe('the rights catalogue', () => {
     expect(docRight('quotation', 'issue')).toBe('quotation.issue');
     expect(docRight('debit_note', 'make')).toBe('note.make');
     expect(docRight('supplier_credit', 'issue')).toBe('purchase.issue');
-    expect(docRight('expense', 'issue')).toBeNull();
+    expect(docRight('expense', 'issue')).toBe('expense.record');
+    expect(docRight('expense', 'make')).toBe('expense.record');
+    expect(docRight('claim', 'issue')).toBeNull();
   });
 });
 
@@ -121,7 +140,7 @@ describe('taking one right away', () => {
       const r = await refused(c, k);
       expect(r.statusCode).toBe(403);
       expect(r.json().key).toBe('err.roleNoRight');
-      for (const other of RIGHT_KEYS.filter((x) => x !== k)) expect((await refused(c, other)).statusCode, `${k} denied, ${other}`).not.toBe(403);
+      for (const other of RIGHT_KEYS.filter((x) => x !== k && !NEEDS[x]?.includes(k))) expect((await refused(c, other)).statusCode, `${k} denied, ${other}`).not.toBe(403);
     });
   }
   it('issuing many documents at once is refused when one of them needs a right the title lacks', async () => {
@@ -191,5 +210,55 @@ describe('no write route on documents, payments, contacts or journals is left wi
     expect(found.length).toBeGreaterThan(10);
     const undecided = [...new Set(found)].filter((p) => !(p in DECIDED));
     expect(undecided, `decide the right for: ${undecided.join(', ')}`).toEqual([]);
+  });
+});
+
+describe('R3: reports as an allow-list', () => {
+  it('keeps the list as sent, an empty list on purpose, and nothing for a bad value', () => {
+    expect(cleanLimits({ onlyReports: ['trial-balance', 'Bad Key!', 'trial-balance'] })).toEqual({ onlyReports: ['trial-balance'] });
+    expect(cleanLimits({ onlyReports: [] })).toEqual({ onlyReports: [] });          // "no report at all" is not the same as "no limit"
+    expect(cleanLimits({ onlyReports: 'trial-balance' })).toEqual({});
+    expect(cleanLimits({ hideReports: ['budgets'] })).toEqual({ hideReports: ['budgets'] });
+  });
+  it('decides by the list when there is one, and by the hidden reports when there is not', () => {
+    expect(mayOpenReport(null, 'budgets')).toBe(true);
+    expect(mayOpenReport({ hideReports: ['budgets'] }, 'budgets')).toBe(false);
+    expect(mayOpenReport({ hideReports: ['budgets'] }, 'cash-flow')).toBe(true);
+    expect(mayOpenReport({ onlyReports: ['cash-flow'] }, 'cash-flow')).toBe(true);
+    expect(mayOpenReport({ onlyReports: ['cash-flow'] }, 'budgets')).toBe(false);
+    expect(mayOpenReport({ onlyReports: ['cash-flow'] }, 'a-report-added-next-year')).toBe(false);   // a new report stays closed until it is ticked
+    expect(mayOpenReport({ onlyReports: [] }, 'cash-flow')).toBe(false);
+    expect(mayOpenReport({ onlyReports: ['cash-flow'], hideReports: ['cash-flow'] }, 'cash-flow')).toBe(false);   // hidden wins
+  });
+  it('the menu hides every page that is not on the list', () => {
+    const hidden = pagesHiddenBy({ onlyReports: ['cash-flow'] });
+    expect(hidden).toContain('Reports/budgets');
+    expect(hidden).not.toContain('Reports/cash-flow');
+    expect(hidden.filter((h) => h.startsWith('Reports/')).length).toBe(REPORT_PAGES.length - 1);
+    expect(pagesHiddenBy({ onlyReports: [] }).filter((h) => h.startsWith('Reports/')).length).toBe(REPORT_PAGES.length);
+    expect(pagesHiddenBy({}).filter((h) => h.startsWith('Reports/'))).toEqual([]);
+  });
+  it('the list of report pages is the Reports menu, and every page has its name in both languages', () => {
+    const nav = readFileSync('web/src/books/nav.ts', 'utf8');
+    const block = nav.slice(nav.indexOf("key: 'Reports'"), nav.indexOf("key: 'Review'"));
+    const inMenu = [...block.matchAll(/\b(?:own|h|s|q)\('([a-z-]+)'\)/g)].map((m) => m[1]!);
+    expect([...inMenu].sort()).toEqual([...REPORT_PAGES].sort());
+    const i18n = readFileSync('web/src/i18n.tsx', 'utf8');
+    for (const k of REPORT_PAGES) expect([...i18n.matchAll(new RegExp(`'sub\\.${k}':`, 'g'))].length, `sub.${k} in English and Arabic`).toBe(2);
+  });
+  it('the server closes a report that is not on the list, one added later too, and opens one that is', async () => {
+    const c = await asTitle({ ...ALL_EDIT, OwnerReports: 'edit' }, { onlyReports: ['trial-balance'] });
+    const open = await send(c, 'GET', `${co()}/reports/trial-balance?asOf=2026-03-31`);
+    expect(open.statusCode).toBe(200);
+    for (const closed of ['profit-and-loss', 'balance-sheet', 'owner-summary', 'a-report-added-next-year']) {
+      const r = await send(c, 'GET', `${co()}/reports/${closed}`);
+      expect(r.statusCode, closed).toBe(403);
+    }
+  });
+  it('an empty list closes every report, and a title with no list is not affected', async () => {
+    const none = await asTitle({ ...ALL_EDIT, OwnerReports: 'edit' }, { onlyReports: [] });
+    expect((await send(none, 'GET', `${co()}/reports/trial-balance?asOf=2026-03-31`)).statusCode).toBe(403);
+    const all = await asTitle({ ...ALL_EDIT, OwnerReports: 'edit' }, {});
+    expect((await send(all, 'GET', `${co()}/reports/trial-balance?asOf=2026-03-31`)).statusCode).toBe(200);
   });
 });

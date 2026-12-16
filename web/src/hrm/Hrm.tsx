@@ -13,6 +13,7 @@ import { AttachmentsCard } from '../print/Attachments.tsx';
 import { ClockImport, ClockMonth, CorrectionForm } from './AttendanceClock.tsx';
 import { MpOutputsLive } from '../manpower/ManpowerDemoPages.tsx';
 import { VacationRequestsTable } from './VacationRequests.tsx';
+import { mayDo } from '../may.ts';
 
 // ------------------------------------------------------------------ shared
 export interface HrEmp {
@@ -424,13 +425,13 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
         {draft && books.canPost && <>
           <button className="b" disabled={busy} onClick={() => void run(async () => { await api(`/api/payroll/${id}/refresh`, { body: {} }); r.reload(); }, t('hr.refreshed'))}>{t('hr.refresh')}</button>
           <button className="b" disabled={busy} onClick={() => setConfirm('delete')}>{t('hr.removeDraft')}</button>
-          <button className="b p" id="pr-post" disabled={busy || !d.lines.length} onClick={() => setConfirm('post')}>{t('hr.post')}</button>
+          {mayDo(books, 'payroll.post') && <button className="b p" id="pr-post" disabled={busy || !d.lines.length} onClick={() => setConfirm('post')}>{t('hr.post')}</button>}
         </>}
         {!draft && <>
           <button className="b" id="pr-payslips" disabled={busy} onClick={() => void payslips()}>{t('hr.payslips')}</button>
           <button className="b" id="pr-file" disabled={busy} onClick={() => void salaryFile()}>{t('hr.payrollFile')}</button>
           {hasManpower && <button className="b" id="pr-mp-file" disabled={busy} onClick={() => void mpFile()}>{t('hr.mpPayFile')}</button>}
-          {d.status === 'posted' && books.canPost && !pay && <button className="b p" id="pr-pay" onClick={() => setPay({ bankAccountId: banks[0]?.id ?? '', date: today() })}>{t('hr.paySalaries')}</button>}
+          {d.status === 'posted' && books.canPost && mayDo(books, 'payroll.pay') && !pay && <button className="b p" id="pr-pay" onClick={() => setPay({ bankAccountId: banks[0]?.id ?? '', date: today() })}>{t('hr.paySalaries')}</button>}
           <button className="b" onClick={() => go('Journal', 'entries', d.entryId!)}>{t('hr.viewEntry')}</button>
         </>}
       </div>

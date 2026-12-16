@@ -10,6 +10,7 @@ import { useGo, type Contact } from '../sales/common.tsx';
 import { isLocked } from '../books/Workspace.tsx';
 import { qty, type Item } from './Inventory.tsx';
 import { quantityToMilli } from '../../../src/books/inventory.ts';
+import { mayDo } from '../may.ts';
 
 export interface Warehouse {
   id: string; name: string; nameAr: string | null; isDefault: boolean; status: 'active' | 'archived'; itemCount: number; value: string;
@@ -273,7 +274,7 @@ export function TransferEditor({ books, id }: { books: CompanyBooks; id?: string
       ) : (
         <div className="actions">
           <button className="b" disabled={busy || !ok} onClick={() => save(false)}>{t('doc.saveDraft')}</button>
-          <button id="tr-post" className="b p" disabled={busy || !ok} onClick={() => setConfirm(true)}>{t('sd.trPost')}</button>
+          {mayDo(books, 'stock.post') && <button id="tr-post" className="b p" disabled={busy || !ok} onClick={() => setConfirm(true)}>{t('sd.trPost')}</button>}
           {id && <button className="b" disabled={busy} onClick={remove}>{t('doc.deleteDraft')}</button>}
         </div>
       ))}
@@ -438,7 +439,7 @@ export function CountEditor({ books, id }: { books: CompanyBooks; id?: string })
       ) : (
         <div className="actions">
           <button className="b" disabled={busy || !ok} onClick={() => save(false)}>{t('doc.saveDraft')}</button>
-          <button id="ct-post" className="b p" disabled={busy || !ok} onClick={() => setConfirm(true)}>{t('sd.ctPost')}</button>
+          {mayDo(books, 'stock.post') && <button id="ct-post" className="b p" disabled={busy || !ok} onClick={() => setConfirm(true)}>{t('sd.ctPost')}</button>}
           {id && <button className="b" disabled={busy} onClick={remove}>{t('doc.deleteDraft')}</button>}
         </div>
       ))}

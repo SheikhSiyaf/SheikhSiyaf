@@ -247,6 +247,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   // ordinary line arithmetic. Showing both means nobody issues an invoice without seeing what it books.
   const canFx = !isClaim;   // an expense can be in another currency (0093); an employee claim stays in the company's
   const docCur = canFx ? form?.currency ?? '' : '';
+  const mayDiscount = mayDo(books, 'discount.give');   // the boxes stay visible (a draft may already carry a discount) but cannot be typed in without the right
   const discountOk = !isExpense && !isClaim && !docCur;   // an expense is what was paid; another currency has no discounts yet (0125)
   const rateOk = (() => { try { return docCur ? rateToTidy(form!.fxRate) : null; } catch { return null; } })();
   const suggested = useApi<{ rate: { rate: string; rateDate: string; source: string } | null }>(
@@ -452,7 +453,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
                       <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>
                     <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} aria-label={t('doc.price')} placeholder={t('doc.price')} /></td>
-                    {discountOk && <td className="dl-disc"><input inputMode="decimal" className="num ltr" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
+                    {discountOk && <td className="dl-disc"><input inputMode="decimal" className="num ltr" disabled={!mayDiscount} value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
                     <td className="dl-vat">
                       <select value={l.vatCode} onChange={(e) => setLine(i, { vatCode: e.target.value as VatCode })} aria-label={t('doc.vat')}>
                         {(['standard', 'zero', 'exempt', 'out_of_scope'] as const).map((c) => (
@@ -487,7 +488,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           </table>
         </div>
         <button className="b" style={{ marginTop: 8 }} onClick={() => set({ lines: [...form.lines, blankLine()] })}>{t('journal.addLine')}</button>
-        {discountOk && <label className="f" style={{ maxWidth: 260, marginTop: 8 }}>{t('doc.discountAll')}<input id="doc-discount" inputMode="decimal" className="num ltr" value={form.docDiscount} onChange={(e) => set({ docDiscount: e.target.value })} placeholder={t('doc.discountHint')} /></label>}
+        {discountOk && <label className="f" style={{ maxWidth: 260, marginTop: 8 }}>{t('doc.discountAll')}<input id="doc-discount" inputMode="decimal" className="num ltr" disabled={!mayDiscount} value={form.docDiscount} onChange={(e) => set({ docDiscount: e.target.value })} placeholder={t('doc.discountHint')} /></label>}
         <Totals net={fromMinor(totals.net)} vat={fromMinor(totals.vat)} gross={fromMinor(totals.gross)} cur={docCur || cur} discount={discountTotal > 0n ? fromMinor(discountTotal) : undefined}
           converted={converted ? { gross: fromMinor(converted.gross), cur } : undefined} />
         <label className="f" style={{ marginTop: 10 }}>{t('doc.notes')}<textarea id="doc-notes" rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={t('doc.notesHint')} /></label>

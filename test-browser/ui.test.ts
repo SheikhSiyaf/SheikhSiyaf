@@ -4665,6 +4665,84 @@ describe('Roles: what a title may do', () => {
 });
 
 // Logistics, step L5 (db/migrations/0168): storage billing by the square metre, an international (zero-rated) job, the trip sheet, and a driver linked to an employee.
+describe('Roles R3 and R4: the report allow-list, more rights, and who decides an approval', () => {
+  it('the Administrator lists the only reports a title may open and takes the bank rights away; both are saved and shown in words', async () => {
+    const firmAdmin = (await db.query(`SELECT u.email FROM users u JOIN firms f ON f.id = u.firm_id WHERE u.kind = 'admin' AND u.status = 'active' AND f.kind = 'firm' ORDER BY f.name LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(1280);
+    await signIn(p, firmAdmin);
+    await p.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+    await p.locator('#role-new').click();
+    await p.locator('#role-form').waitFor({ timeout: 15000 });
+    const name = `Report reader ${String(Date.now()).slice(-6)}`;
+    await p.locator('#role-name').fill(name);
+    await p.locator('#perm-Reports-edit').check();
+    await p.locator('#perm-Bank-edit').check();
+    await p.locator('summary', { hasText: 'Hide things from this job title' }).click();
+    await p.locator('#lim-only-on').check();
+    expect(await p.locator('[id="lim-only-trial-balance"]').isChecked()).toBe(true);        // switching it on starts with everything that was open, so nothing changes by itself
+    for (const k of ['budgets', 'cash-forecast']) await p.locator(`[id="lim-only-${k}"]`).uncheck();
+    await p.locator('[id="right-bank.reconcile"]').uncheck();
+    expect(await p.locator('#rights-taken').innerText()).toContain('Match, book and reconcile bank statement lines');
+    await screenshotTo(p, 'roles-r3');
+    await p.locator('#role-save').click();
+    await p.locator('#role-form').waitFor({ state: 'detached', timeout: 15000 });
+    const saved = (await db.query(`SELECT limits FROM client_roles WHERE name = $1`, [name])).rows[0]?.limits as { onlyReports: string[]; rights: object };
+    expect(saved.rights).toEqual({ 'bank.reconcile': false });
+    expect(saved.onlyReports).toContain('trial-balance');
+    expect(saved.onlyReports).not.toContain('budgets');
+    expect(saved.onlyReports).not.toContain('cash-forecast');
+    await p.context().close();
+  }, 120000);
+
+  it('Approvals > Rules: the administrator of the company ticks who decides bills, the choice is saved, and clearing it goes back to anyone who may approve', async () => {
+    const solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company, m.client_role_id AS role FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' AND m.client_role_id IS NOT NULL LIMIT 1`)).rows[0] as { email: string; firm: string; company: string; role: string };
+    const stamp = String(Date.now()).slice(-6);
+    const was = (await db.query(`SELECT can_approve FROM client_roles WHERE id = $1`, [solo.role])).rows[0].can_approve as boolean;
+    await db.query(`UPDATE client_roles SET can_approve = true WHERE id = $1`, [solo.role]);
+    const mk = async (n: string) => {
+      const id = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) VALUES ($1, 'client', $2, $3, 'x') RETURNING id`, [solo.firm, n, `${n.replace(/\W/g, '').toLowerCase()}@browser-r4.example.com`])).rows[0].id as string;
+      await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_viewer', $3)`, [id, solo.company, solo.role]);
+      return id;
+    };
+    const ann = await mk(`Ann Decider ${stamp}`);
+    try {
+      const { page: p } = await newPage(1280);
+      await signIn(p, solo.email);
+      await p.goto(`${BASE}/c/${solo.company}/Approvals/approval-rules`, { waitUntil: 'networkidle' });
+      await p.locator('#deciders-bill').waitFor({ timeout: 15000 });
+      expect(await p.locator('#deciders-bill').innerText()).toContain('Nobody chosen: anyone whose title may approve can decide.');
+      await p.locator(`#decider-bill-${ann}`).check();
+      expect(await p.locator('#deciders-bill').innerText()).toContain('Only the people ticked decide this.');
+      await screenshotTo(p, 'approval-deciders');
+      await p.locator('#deciders-bill-save').click();
+      await p.getByText('Saved. The people who decide have been updated.').first().waitFor({ timeout: 15000 });
+      expect((await db.query(`SELECT user_id FROM approval_rule_approvers WHERE company_id = $1 AND kind = 'bill'`, [solo.company])).rows).toEqual([{ user_id: ann }]);
+      expect((await db.query(`SELECT count(*)::int AS n FROM approval_rule_approvers WHERE company_id = $1 AND kind <> 'bill'`, [solo.company])).rows[0].n).toBe(0);   // the other kinds are untouched
+      await p.reload({ waitUntil: 'networkidle' });
+      expect(await p.locator(`#decider-bill-${ann}`).isChecked()).toBe(true);              // it comes back from the server
+      await p.locator(`#decider-bill-${ann}`).uncheck();
+      await p.locator('#deciders-bill-save').click();
+      await p.getByText('Saved. The people who decide have been updated.').first().waitFor({ timeout: 15000 });
+      expect((await db.query(`SELECT 1 FROM approval_rule_approvers WHERE company_id = $1`, [solo.company])).rowCount).toBe(0);
+      await p.context().close();
+      // in Arabic on a phone
+      const { page: ph } = await newPage(390);
+      await signIn(ph, solo.email);
+      await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+      await ph.goto(`${BASE}/c/${solo.company}/Approvals/approval-rules`, { waitUntil: 'networkidle' });
+      await ph.locator('#deciders-bill').waitFor({ timeout: 15000 });
+      expect(await ph.locator('#deciders-bill').innerText()).toContain('لم يُختر أحد');
+      expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, 'approval-deciders-ar-phone');
+      await ph.context().close();
+    } finally {
+      await db.query(`UPDATE client_roles SET can_approve = $2 WHERE id = $1`, [solo.role, was]);
+    }
+  }, 120000);
+});
+
 describe('Logistics L5', () => {
   let solo: { email: string; firm: string; company: string };
   let was: { s: string | null; r: string | null };

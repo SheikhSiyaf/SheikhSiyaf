@@ -1420,3 +1420,12 @@ The stock check ("can I make N?"), the combined requirements list and the calend
 ## Roles R1 and R2: named rights inside a job title (2026-12-16, no migration)
 
 No table or column changes. The rights are stored inside the existing `client_roles.limits` (added in 0136) as a deny list: `{"rights": {"invoice.issue": false}}`. Only known right names that are `false` are kept (`cleanLimits` in `src/books/roleLimits.ts`, catalogue in `src/books/rights.ts`). A title with none denied is stored and behaves exactly as before, so no existing title changes. Module access (none, view, edit) stays the ceiling: a right can only take an action away from a title that has Edit on the module.
+
+## Roles R3 and R4: more rights, the reports allow-list and named approvers (2026-12-16, migration 0169)
+
+| Change | Why |
+|---|---|
+| No table change for R3. `client_roles.limits` (0136) gains `onlyReports` (a list; absent = every report except `hideReports`, present = only those, an empty list = none) and seven more names in `limits.rights`: `discount.give`, `expense.record`, `bank.reconcile`, `stock.post`, `payroll.post`, `payroll.pay`, `data.export` | A report added later stays closed to a title that has an allow-list until the administrator ticks it. A title with neither behaves exactly as before. |
+| New table `approval_rule_approvers (company_id, kind, user_id)`, RLS on, audited | The administrator names who decides bills, supplier payments and customer credit notes. Nobody named = anyone whose title may approve, as before. |
+| New functions `user_can_approve(company, user)`, `app_may_decide(company, kind)`, `approval_candidates(company)`, `approval_named(company)` | `app_may_decide` only narrows `app_can_approve`: a named person must already be able to approve, and if none of the named people can approve any more the kind falls back to "anyone who may approve", so a request is never stuck. The two list functions read `users` with definer rights because a person's row is not visible to every member. |
+| `before_approval_request_change()` replaced | An approve or reject now asks `app_may_decide`, so the database refuses a decision by someone who is not named, whatever route is used. The rest of the function is as in 0026. |

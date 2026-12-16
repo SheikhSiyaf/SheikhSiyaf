@@ -14,6 +14,7 @@ import { issueCost, quantityToMilli, receivedValue } from '../../../src/books/in
 import { badCheckDigit, cleanBarcode, validBarcode } from '../../../src/books/barcode.ts';
 import { BarcodeSvg, usePrintLabels } from './Barcode.tsx';
 import { useWarehouses } from './StockDepth.tsx';
+import { mayDo } from '../may.ts';
 
 const DEMO = import.meta.env.VITE_DEMO === '1';
 
@@ -408,7 +409,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
       ) : (
         <div className="actions">
           <button className="b" disabled={busy || !canSave} onClick={() => save(false)}>{t('doc.saveDraft')}</button>
-          <button id="nt-post" className="b p" disabled={busy || !canSave} onClick={() => setConfirm(true)}>{w(type === 'grn' ? 'inv.postGrn' : 'inv.postGdn')}</button>
+          {mayDo(books, 'stock.post') && <button id="nt-post" className="b p" disabled={busy || !canSave} onClick={() => setConfirm(true)}>{w(type === 'grn' ? 'inv.postGrn' : 'inv.postGdn')}</button>}
           {id && <><span className="spacer" /><PdfButton onPrint={() => printNote(books, id, mod === 'Restaurant')} /><button className="b" onClick={remove}>{t('doc.deleteDraft')}</button></>}
         </div>
       ))}

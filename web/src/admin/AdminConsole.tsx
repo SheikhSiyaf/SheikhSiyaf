@@ -6,7 +6,7 @@ import { DefaultsEditor } from '../dash/Dashboard.tsx';
 import { DEFAULT_MODULES, INDUSTRIES, OPTIONAL_MODULES, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import { createContext, useContext, useEffect, useState, type FormEvent } from 'react';
 import { api, setActingTenant, useApi, type Me, type RoleLimits } from '../api.ts';
-import { DOC_TYPES, HIDEABLE_DEADLINES } from '../../../src/books/roleLimits.ts';
+import { DOC_TYPES, HIDEABLE_DEADLINES, REPORT_PAGES } from '../../../src/books/roleLimits.ts';
 import { RIGHTS, RIGHT_GROUPS, rightStates, rightWarnings } from '../../../src/books/rights.ts';
 import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
@@ -792,7 +792,7 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
   const { t } = useI18n();
   const l = draft.limits;
   const set = (patch: Partial<RoleLimits>) => onChange({ ...draft, limits: { ...l, ...patch } });
-  const toggle = (key: Exclude<keyof RoleLimits, 'rights'>, v: string, on: boolean) => {
+  const toggle = (key: Exclude<keyof RoleLimits, 'rights' | 'onlyReports'>, v: string, on: boolean) => {
     const cur = new Set(l[key] ?? []);
     if (on) cur.add(v); else cur.delete(v);
     set({ [key]: cur.size ? [...cur] : undefined } as Partial<RoleLimits>);
@@ -800,12 +800,13 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
   const withAccess = ROLE_MODULES.filter((m) => (draft.permissions[m] ?? 'none') !== 'none');
   const reports = moduleOf('Reports').subs.filter((x) => !x.quiet && x.key !== 'owner-summary');
   const docLimited = Boolean(l.docTypes?.length);
+  const onlyReports = l.onlyReports !== undefined;
   const docs = DOC_TYPES.map((d) => ({ type: d, page: pageForType(d) }));
   const box = (id: string, label: string, checked: boolean, on: (v: boolean) => void) => (
     <label key={id} className="check-one" style={{ marginTop: 4 }}><input type="checkbox" id={id} checked={checked} onChange={(e) => on(e.target.checked)} />{label}</label>
   );
   return (
-    <details className="card inset" style={{ marginTop: 12 }} open={Boolean(l.hideAmounts?.length || l.docTypes?.length || l.hideReports?.length || l.hideDeadlines?.length)}>
+    <details className="card inset" style={{ marginTop: 12 }} open={Boolean(l.hideAmounts?.length || l.docTypes?.length || l.hideReports?.length || l.onlyReports !== undefined || l.hideDeadlines?.length)}>
       <summary><b>{t('roles.lim.title')}</b></summary>
       <p className="small mut">{t('roles.lim.hint')}</p>
       <b className="small">{t('roles.lim.amounts')}</b>
@@ -819,7 +820,19 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
       {docLimited && <div className="small mut">{t('roles.lim.docsHint')}</div>}
       {(draft.permissions.Reports ?? 'none') !== 'none' && <>
         <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.reports')}</b>
-        <div className="chips">{reports.map((r) => box(`lim-rep-${r.key}`, t(`sub.${r.key}` as Key), Boolean(l.hideReports?.includes(r.key)), (on) => toggle('hideReports', r.key, on)))}</div>
+        <label className="check-one" style={{ marginTop: 4 }}>
+          <input type="checkbox" id="lim-only-on" checked={onlyReports} onChange={(e) => set(e.target.checked
+            ? { onlyReports: REPORT_PAGES.filter((k) => !l.hideReports?.includes(k)), hideReports: undefined } : { onlyReports: undefined })} />{t('roles.lim.onlyReports')}
+        </label>
+        {onlyReports
+          ? <>
+            <div className="small mut">{t('roles.lim.onlyReportsHint')}</div>
+            <div className="chips">{REPORT_PAGES.map((k) => box(`lim-only-${k}`, t(`sub.${k}` as Key), Boolean(l.onlyReports?.includes(k)), (on) => {
+              const cur = new Set(l.onlyReports ?? []); if (on) cur.add(k); else cur.delete(k);
+              set({ onlyReports: REPORT_PAGES.filter((x) => cur.has(x)) });
+            }))}</div>
+          </>
+          : <div className="chips">{reports.map((r) => box(`lim-rep-${r.key}`, t(`sub.${r.key}` as Key), Boolean(l.hideReports?.includes(r.key)), (on) => toggle('hideReports', r.key, on)))}</div>}
       </>}
       <b className="small" style={{ display: 'block', marginTop: 10 }}>{t('roles.lim.deadlines')}</b>
       <div className="small mut">{t('roles.lim.deadlinesHint')}</div>

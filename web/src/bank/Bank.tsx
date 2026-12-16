@@ -9,6 +9,7 @@ import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint } from '../arabic.tsx';
 import { bankFromIban, decodeText, detectLayout, findAccountInFile, ibanValid, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
+import { mayDo } from '../may.ts';
 
 export interface BankAccount {
   id: string; accountId: string; kind: 'bank' | 'cash' | 'card'; bankName: string | null; accountNumber: string | null; iban: string | null; status: string;
@@ -277,13 +278,13 @@ function StatementLine({ books, line, onChange }: { books: CompanyBooks; line: L
       </div>
       {line.status === 'matched' && (
         <div className="bl-sugg"><span className="badge good">{t('bank.matched')}</span> <span className="small">{line.matchedMemo}</span>
-          {books.canPost && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.unmatch')}</button>}</div>
+          {(books.canPost && mayDo(books, 'bank.reconcile')) && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.unmatch')}</button>}</div>
       )}
       {line.status === 'ignored' && (
         <div className="bl-sugg"><span className="badge">{t('bank.ignored')}</span>
-          {books.canPost && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.restore')}</button>}</div>
+          {(books.canPost && mayDo(books, 'bank.reconcile')) && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.restore')}</button>}</div>
       )}
-      {line.status === 'open' && books.canPost && (
+      {line.status === 'open' && (books.canPost && mayDo(books, 'bank.reconcile')) && (
         <div className="bl-sugg">
           {s?.kind === 'match' && <><span className="small">{t('bank.sugMatch', { memo: s.memo ?? '', date: s.date })}</span>
             <button className="b small p" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/match`, { journalLineId: s.journalLineId })}>{t('bank.match')}</button></>}

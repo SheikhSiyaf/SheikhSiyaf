@@ -217,6 +217,8 @@ const RAISED: [RegExp, string][] = [
   [/This is waiting for approval/, 'err.waitingApproval'],
   [/someone else must approve or reject it/, 'err.selfApprove'],
   [/Your role does not allow approving/, 'err.roleNoApprove'],
+  [/not one of the people chosen to decide/, 'err.notChosenApprover'],
+  [/An approver must be an active person of this company whose title may approve/, 'err.approverNotAllowed'],
   [/This payment is not approved/, 'err.approvalNotApproved'],
   [/not the one that was approved/, 'err.approvalMismatch'],
   [/Only drafts are sent for approval/, 'err.approvalDraft'],

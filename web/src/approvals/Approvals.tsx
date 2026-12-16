@@ -17,7 +17,8 @@ export interface ApprovalRequest {
   paymentId: string | null; paymentNumber: string | null; contact: string; contactAr: string | null;
   requestedBy: string | null; requestedAt: string; decidedBy: string | null; decidedAt: string | null; doneAt: string | null; mine: boolean; canDecide: boolean;
 }
-interface Rule { kind: 'bill' | 'payment' | 'credit_note'; threshold: string; active: boolean; updatedBy: string | null; updatedAt: string | null }
+interface Rule { kind: 'bill' | 'payment' | 'credit_note'; threshold: string; active: boolean; updatedBy: string | null; updatedAt: string | null; approvers?: { userId: string; name: string; canNow: boolean }[] }
+interface Candidate { userId: string; name: string; title: string }
 const TONE: Record<string, string> = { pending: 'warn', approved: 'good', rejected: 'bad', withdrawn: '', done: 'good' };
 
 /** The rules for this company, and whether an amount of a kind needs approval. */
@@ -146,8 +147,9 @@ function RequestList({ books, history }: { books: CompanyBooks; history: boolean
 
 function Rules({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
-  const r = useApi<{ canEdit: boolean; rules: Rule[] }>(`/api/companies/${books.company.id}/approvals/rules`);
+  const r = useApi<{ canEdit: boolean; rules: Rule[]; candidates?: Candidate[] }>(`/api/companies/${books.company.id}/approvals/rules`);
   const [edit, setEdit] = useState<Record<string, { threshold: string; active: boolean }>>({});
+  const [who, setWho] = useState<Record<string, string[]>>({});   // the people being chosen to decide a kind, until saved
   const { run, busy, notes } = useActions(r.reload);
   if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
   if (!r.data) return <Loading />;
@@ -174,6 +176,28 @@ function Rules({ books }: { books: CompanyBooks }) {
           </tr>
         );
       })}</tbody></table>
+      <h3 style={{ marginTop: 18 }}>{t('apr.decidersTitle')}</h3>
+      <p className="mut small">{t('apr.decidersHint')}</p>
+      {r.data.rules.map((x) => {
+        const saved = (x.approvers ?? []).map((a) => a.userId);
+        const cur = who[x.kind] ?? saved;
+        const none = (x.approvers ?? []).length > 0 && !(x.approvers ?? []).some((a) => a.canNow);
+        const toggle = (id: string, on: boolean) => setWho({ ...who, [x.kind]: on ? [...new Set([...cur, id])] : cur.filter((y) => y !== id) });
+        return (
+          <div key={x.kind} id={`deciders-${x.kind}`} style={{ marginTop: 10 }}>
+            <b className="small">{t(`apr.rule.${x.kind}` as Key)}</b>
+            <div className="small mut">{cur.length ? t('apr.decidersNamed') : t('apr.decidersAnyone')}</div>
+            <div className="chips">{(r.data!.candidates ?? []).map((c) => (
+              <label key={c.userId} className="check-one" style={{ marginTop: 4 }}>
+                <input type="checkbox" id={`decider-${x.kind}-${c.userId}`} disabled={!can} checked={cur.includes(c.userId)} onChange={(e) => toggle(c.userId, e.target.checked)} />{c.name} <span className="small mut">· {c.title}</span>
+              </label>))}</div>
+            {none && <div className="notice warn small" role="status">{t('apr.decidersFallback')}</div>}
+            {can && who[x.kind] && <button className="b small p" id={`deciders-${x.kind}-save`} style={{ marginTop: 6 }} disabled={busy}
+              onClick={() => void run(() => api(`/api/companies/${books.company.id}/approvals/rules`, { body: { kind: x.kind, threshold: x.threshold, active: x.active, approverIds: cur } }), t('apr.decidersSaved'))
+                .then((ok) => { if (ok) { const n = { ...who }; delete n[x.kind]; setWho(n); } })}>{t('save')}</button>}
+          </div>
+        );
+      })}
       {(books.company.modules ?? []).includes('HRM') && books.company.country === 'SA' && <VacationSteps books={books} />}
     </div>
   );

@@ -43,7 +43,6 @@ const RAISED: [RegExp, string][] = [
   [/not inside the gate/, 'err.gateNotInside'],
   [/A truck that has/, 'err.gateClosed'],
   [/Only a delivery note carries a truck/, 'err.gateOnlyGdn'],
-  [/Choose an employee of this company/, 'err.lgEmployee'],
   [/period is locked/, 'err.periodLocked'],
   [/You can save at most \d+ testimonials/, 'err.tmFull'],
   [/You have \d+ testimonials saved/, 'err.tmLimitLow'],

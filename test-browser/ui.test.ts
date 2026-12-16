@@ -4592,6 +4592,102 @@ describe('Logistics', () => {
   }, 120000);
 });
 
+// Logistics, step L5 (db/migrations/0168): storage billing by the square metre, an international (zero-rated) job, the trip sheet, and a driver linked to an employee.
+describe('Logistics L5', () => {
+  let solo: { email: string; firm: string; company: string };
+  let was: { s: string | null; r: string | null };
+  beforeAll(async () => {
+    solo = (await db.query(`SELECT u.email, u.firm_id AS firm, m.company_id AS company FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' LIMIT 1`)).rows[0];
+    await db.query('SELECT add_default_client_roles($1)', [solo.firm]);
+    was = (await db.query(`SELECT permissions->>'Sales' AS s, permissions->>'Reports' AS r FROM client_roles WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm])).rows[0];
+    await db.query(`UPDATE client_roles SET permissions = permissions || '{"Logistics":"edit","Sales":"edit","Reports":"view"}'::jsonb WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm]);
+    await db.query(`UPDATE memberships SET client_role_id = (SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Owner') WHERE user_id = (SELECT id FROM users WHERE email = $2) AND company_id = $3`, [solo.firm, solo.email, solo.company]);
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'Logistics') WHERE id = $1`, [solo.company]);
+    await db.query(`UPDATE companies SET modules = modules || ARRAY['Logistics'] WHERE id = $1`, [solo.company]);
+  });
+  afterAll(async () => {
+    await db.query(`UPDATE client_roles SET permissions = CASE WHEN $2::text IS NULL THEN permissions - 'Sales' ELSE jsonb_set(permissions, '{Sales}', to_jsonb($2::text)) END WHERE firm_id = $1 AND name = 'Owner'`, [solo.firm, was.s]);
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'Logistics') WHERE id = $1`, [solo.company]);
+  });
+
+  it('a storage contract is added on its screen, its months are listed with exact amounts, and picking them makes ONE draft invoice on Storage revenue', async () => {
+    const customer = (await db.query(`INSERT INTO contacts (company_id, name, is_customer) VALUES ($1, 'Cold Chain Trading', true) RETURNING id`, [solo.company])).rows[0].id as string;
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-storage`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-storage-contracts-card').waitFor({ timeout: 15000 });
+    await p.locator('#lg-new-contract').click();
+    await p.locator('#lg-contract-form').waitFor({ timeout: 15000 });
+    await p.locator('#lg-contract-form select[name=customerId]').selectOption(customer);
+    await p.locator('#lg-contract-form input[name=name]').fill('Cold room 2');
+    await p.locator('#lg-contract-form input[name=sqm]').fill('100');
+    await p.locator('#lg-contract-form input[name=ratePerSqm]').fill('40');
+    await p.locator('#lg-contract-form input[name=startDate]').fill('2026-09-01');
+    await p.locator('#lg-contract-save').click();
+    await p.locator('#lg-contracts').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-contracts').innerText()).toContain('Cold room 2');
+    await p.locator('#lg-storage-due').waitFor({ timeout: 15000 });
+    const dueText = await p.locator('#lg-storage-due').innerText();
+    expect(dueText).toContain('4,000.00');                                  // 100 sqm x 40.00 for a whole month
+    expect(await p.locator('#lg-storage-create').isDisabled()).toBe(true);   // nothing chosen yet
+    await p.locator('#lg-storage-due tbody input[type=checkbox]').first().check();
+    await screenshotTo(p, 'logistics-storage');
+    await p.locator('#lg-storage-create').click();
+    await p.locator('#lg-storage-made').waitFor({ timeout: 20000 });
+    const made = (await db.query(`SELECT d.type::text AS type, d.status::text AS status, d.net_total::text AS net, a.code FROM logistics_storage_bills b JOIN documents d ON d.id = b.document_id
+      JOIN document_lines l ON l.document_id = d.id JOIN accounts a ON a.id = l.account_id WHERE b.company_id = $1`, [solo.company])).rows;
+    expect(made).toEqual([expect.objectContaining({ type: 'invoice', status: 'draft', net: '4000.00', code: '4140' })]);
+    // the month that was billed is not offered again
+    await p.reload({ waitUntil: 'networkidle' });
+    await p.locator('#lg-storage-contracts-card').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-storage-due').innerText()).not.toContain('2026-09-01 → 2026-09-30');
+    await p.context().close();
+  }, 120000);
+
+  it('an international job is marked on its form, shows as International in Ready to invoice, and the trip sheet downloads as a PDF', async () => {
+    const customer = (await db.query(`SELECT id FROM contacts WHERE company_id = $1 AND name = 'Cold Chain Trading'`, [solo.company])).rows[0].id as string;
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    const api = (url: string, body: unknown) => call(p, url, body);
+    const co = `/api/companies/${solo.company}/logistics`;
+    const veh = await api(`${co}/vehicles`, { plateNo: 'INT 100', vehicleType: 'truck' }) as { status: number };
+    expect(veh.status).toBe(200);
+    const drv = await api(`${co}/drivers`, { name: 'Intl Driver', licenceNo: 'L-INTL' }) as { status: number };
+    expect(drv.status).toBe(200);
+    const pick = (await db.query(`SELECT (SELECT id FROM logistics_vehicles WHERE company_id = $1 AND plate_no = 'INT 100') AS v, (SELECT id FROM logistics_drivers WHERE company_id = $1 AND licence_no = 'L-INTL') AS d`, [solo.company])).rows[0];
+    const job = await api(`${co}/jobs`, { customerId: customer, vehicleId: pick.v, driverId: pick.d, agreedAmount: '900.00', international: true, transportDocNo: 'BL-55' }) as { status: number; body?: { id?: string }; json?: { id?: string } };
+    expect(job.status).toBe(200);
+    const jobId = (await db.query(`SELECT id FROM logistics_jobs WHERE company_id = $1 AND transport_doc_no = 'BL-55'`, [solo.company])).rows[0].id as string;
+    for (const action of ['assign', 'start', 'complete']) expect(((await api(`/api/logistics-jobs/${jobId}/move`, { action })) as { status: number }).status).toBe(200);
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-invoice`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-ready').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-ready').innerText()).toContain('International');
+    await p.goto(`${BASE}/c/${solo.company}/Logistics/lg-jobs`, { waitUntil: 'networkidle' });
+    await p.locator('#lg-jobs tbody tr').first().waitFor({ timeout: 15000 });
+    await p.locator('#lg-jobs tbody tr').first().getByRole('button').click();
+    await p.locator('#lg-job-form').waitFor({ timeout: 15000 });
+    expect(await p.locator('#lg-international').count()).toBe(1);
+    await p.locator('#lg-trip-sheet').waitFor({ timeout: 15000 });
+    const dl = await Promise.all([p.waitForEvent('download', { timeout: 20000 }), p.locator('#lg-trip-sheet').click()]);
+    expect(dl[0].suggestedFilename()).toMatch(/\.pdf$/);
+    await p.context().close();
+  }, 120000);
+
+  it('the storage page reads right to left in Arabic and fits a phone', async () => {
+    const { page: ph } = await newPage(390);
+    await signIn(ph, solo.email);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${solo.company}/Logistics/lg-storage`, { waitUntil: 'networkidle' });
+    await ph.locator('.card').first().waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#lg-storage-contracts-card').innerText()).toContain('عقود التخزين');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'logistics-storage-ar-phone');
+    await ph.context().close();
+  }, 120000);
+});
+
 // Multi-country, step M1 (db/migrations/0151): a customer can be added in another country with its own currency, tax rate and timezone, and a company
 // outside Saudi Arabia does not get the Saudi-only pages.
 describe('Multi-country', () => {

@@ -6,10 +6,11 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { fmt } from '../money.ts';
+import { downloadServerPdf } from '../print/Print.tsx';
 
 interface Pick { customers: { id: string; name: string }[]; locations: { id: string; name: string }[]; drivers: { id: string; name: string }[];
   vehicles: { id: string; plateNo: string; name: string | null }[]; suppliers: { id: string; name: string }[]; bankAccounts: { id: string; code: string; name: string }[];
-  expenseAccounts: { id: string; code: string; name: string }[]; jobs: { id: string; number: string }[]; bases: string[]; costKinds: string[] }
+  expenseAccounts: { id: string; code: string; name: string }[]; jobs: { id: string; number: string }[]; employees: { id: string; name: string }[]; bases: string[]; costKinds: string[] }
 interface Cost { id: string; vehicleId: string; plateNo: string; kind: string; costDate: string; documentId: string; status: string; reference: string | null; payeeName: string | null;
   netAmount?: string; vatAmount?: string; totalAmount?: string; jobId: string | null; jobNumber: string | null; odometerKm: string | null; litres: string | null; notes: string | null }
 interface Priced { base: string; waiting: string; extraStops: string; surcharge: string; total: string }
@@ -17,10 +18,10 @@ interface Job { id: string; number: string; customerId: string; customerName: st
   deliveryLocationId: string | null; deliveryName: string | null; deliveryText: string | null; pickupAt: string | null; deliveryDue: string | null; cargoDescription: string | null;
   weightKg: string | null; quantity: string | null; distanceKm: string | null; waitingHours: string; extraStops: number; vehicleId: string | null; plateNo: string | null; driverId: string | null;
   driverName: string | null; rateId: string | null; agreedAmount: string | null; transportDocNo: string | null; customerReference: string | null; notes: string | null;
-  completedAt: string | null; price?: Priced | { missing: string } | null }
+  completedAt: string | null; international: boolean; price?: Priced | { missing: string } | null }
 interface Vehicle { id: string; plateNo: string; name: string | null; vehicleType: string; capacityKg: string | null; make: string | null; model: string | null; modelYear: number | null;
   registrationExpiry: string | null; insuranceExpiry: string | null; inspectionExpiry: string | null; status: string; notes: string | null }
-interface Driver { id: string; name: string; phone: string | null; idNumber: string | null; licenceNo: string | null; licenceExpiry: string | null; status: string; notes: string | null }
+interface Driver { id: string; name: string; employeeContactId: string | null; phone: string | null; idNumber: string | null; licenceNo: string | null; licenceExpiry: string | null; status: string; notes: string | null }
 interface Place { id: string; name: string; nameAr: string | null; kind: string; city: string | null; address: string | null; status: string }
 interface Rate { id: string; customerId: string | null; customerName: string | null; name: string; basis: string; unitPrice: string | null; originId: string | null; destinationId: string | null;
   waitingHourRate: string | null; extraStopRate: string | null; fuelSurchargeRatePct: string | null; validFrom: string; validTo: string | null; status: string }
@@ -46,6 +47,7 @@ export function Logistics({ books, sub }: { books: CompanyBooks; sub?: string })
   if (sub === 'lg-rates') return <Rates books={books} />;
   if (sub === 'lg-costs') return <Costs books={books} />;
   if (sub === 'lg-invoice') return <ReadyToInvoice books={books} />;
+  if (sub === 'lg-storage') return <Storage books={books} />;
   if (sub === 'lg-profit') return <TripProfit books={books} />;
   return <Jobs books={books} />;
 }
@@ -106,7 +108,7 @@ function JobForm({ base, id, pick, books, onClose, onChange }: { base: string; i
     deliveryText: val(e, 'deliveryText') || null, pickupAt: val(e, 'pickupAt') || null, deliveryDue: val(e, 'deliveryDue') || null, cargoDescription: val(e, 'cargo') || null,
     weightKg: val(e, 'weightKg') || null, quantity: val(e, 'quantity') || null, distanceKm: val(e, 'distanceKm') || null, waitingHours: val(e, 'waitingHours') || null,
     extraStops: val(e, 'extraStops') || 0, vehicleId: val(e, 'vehicleId') || null, driverId: val(e, 'driverId') || null, rateId: val(e, 'rateId') || null,
-    agreedAmount: val(e, 'agreedAmount') || null, transportDocNo: val(e, 'transportDocNo') || null, customerReference: val(e, 'customerReference') || null, notes: val(e, 'notes') || null,
+    agreedAmount: val(e, 'agreedAmount') || null, international: val(e, 'international') === 'on', transportDocNo: val(e, 'transportDocNo') || null, customerReference: val(e, 'customerReference') || null, notes: val(e, 'notes') || null,
   });
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -141,6 +143,7 @@ function JobForm({ base, id, pick, books, onClose, onChange }: { base: string; i
           <label className="f">{t('lg.waitingHours')}<input name="waitingHours" inputMode="decimal" dir="ltr" defaultValue={j?.waitingHours ?? ''} /></label>
           <label className="f">{t('lg.extraStops')}<input name="extraStops" inputMode="numeric" dir="ltr" defaultValue={j?.extraStops ?? 0} /></label>
           <label className="f">{t('lg.transportDoc')}<input name="transportDocNo" dir="ltr" defaultValue={j?.transportDocNo ?? ''} /></label>
+          <label className="f check"><input type="checkbox" name="international" id="lg-international" defaultChecked={j?.international ?? false} /> {t('lg.international')}<span className="muted small"> {t('lg.internationalHint')}</span></label>
           <label className="f">{t('lg.notes')}<input name="notes" defaultValue={j?.notes ?? ''} /></label>
         </div>
       </fieldset>
@@ -154,6 +157,7 @@ function JobForm({ base, id, pick, books, onClose, onChange }: { base: string; i
       <div className="actions">
         {editable && <button className="b p" id="lg-job-save" disabled={busy}>{t('save')}</button>}
         {j && (ACTIONS[j.status] ?? []).map((a) => <button type="button" key={a.action} id={`lg-act-${a.action}`} className={a.primary ? 'b p' : 'b'} disabled={busy} onClick={() => move(a.action)}>{t(a.label)}</button>)}
+        {j && <button type="button" className="b" id="lg-trip-sheet" disabled={busy} onClick={() => void run(async () => { if (!(await downloadServerPdf(`/api/logistics-jobs/${j.id}/trip-sheet.pdf`, 'trip-sheet.pdf'))) throw new Error('trip sheet'); })}>{t('lg.tripSheet')}</button>}
         <button type="button" className="b" onClick={onClose}>{t('lg.close')}</button>
       </div>
     </form>
@@ -178,7 +182,7 @@ function Fleet({ books }: { books: CompanyBooks }) {
   const saveD = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     void run(() => api(`${base}/drivers`, { body: { id: d !== 'new' && d ? d.id : undefined, name: val(e, 'name'), phone: val(e, 'phone') || null, idNumber: val(e, 'idNumber') || null, licenceNo: val(e, 'licenceNo') || null,
-      licenceExpiry: val(e, 'licenceExpiry') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setD(null); drivers.reload(); alerts.reload(); });
+      licenceExpiry: val(e, 'licenceExpiry') || null, employeeContactId: val(e, 'employeeContactId') || null, status: val(e, 'status') } }), t('lg.saved'), () => { setD(null); drivers.reload(); alerts.reload(); });
   };
   const cv = v && v !== 'new' ? v : null, cd = d && d !== 'new' ? d : null;
   return (
@@ -223,7 +227,8 @@ function Fleet({ books }: { books: CompanyBooks }) {
       {d && (
         <form className="card" id="lg-driver-form" key={cd?.id ?? 'new'} onSubmit={saveD}><h3>{cd ? cd.name : t('lg.newDriver')}</h3>
           <div className="grid2">
-            <label className="f">{t('lg.driverName')}<input name="name" defaultValue={cd?.name ?? ''} required /></label>
+            {(pick.data.employees.length > 0 || cd?.employeeContactId) && <label className="f">{t('lg.employee')}<select name="employeeContactId" id="lg-driver-employee" defaultValue={cd?.employeeContactId ?? ''}><option value="">—</option><Opts rows={pick.data.employees} /></select><span className="muted small">{t('lg.employeeHint')}</span></label>}
+            <label className="f">{t('lg.driverName')}<input name="name" defaultValue={cd?.name ?? ''} /></label>
             <label className="f">{t('lg.phone')}<input name="phone" dir="ltr" defaultValue={cd?.phone ?? ''} /></label>
             <label className="f">{t('lg.idNumber')}<input name="idNumber" dir="ltr" defaultValue={cd?.idNumber ?? ''} /></label>
             <label className="f">{t('lg.licenceNo')}<input name="licenceNo" dir="ltr" defaultValue={cd?.licenceNo ?? ''} /></label>
@@ -393,7 +398,7 @@ function Rates({ books }: { books: CompanyBooks }) {
 }
 
 // ------------------------------------------------------------------ L4: Ready to invoice
-interface Ready { id: string; number: string; customerId: string; customerName: string; route: string; completedAt: string | null; customerReference: string | null; source: string | null; missing: string | null; netAmount: string | null }
+interface Ready { id: string; number: string; international: boolean; customerId: string; customerName: string; route: string; completedAt: string | null; customerReference: string | null; source: string | null; missing: string | null; netAmount: string | null }
 function ReadyToInvoice({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const base = `/api/companies/${books.company.id}/logistics`;
@@ -405,7 +410,8 @@ function ReadyToInvoice({ books }: { books: CompanyBooks }) {
   const canBill = !books.access || (perms?.Logistics === 'edit' && perms?.Sales === 'edit' && (!docTypes || docTypes.includes('invoice')));
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
-  const customer = chosen.length ? list.data.find((r) => r.id === chosen[0])?.customerId : null;
+  const first = chosen.length ? list.data.find((r) => r.id === chosen[0]) : undefined;
+  const customer = first?.customerId ?? null;
   const toggle = (r: Ready) => setChosen((c) => (c.includes(r.id) ? c.filter((x) => x !== r.id) : [...c, r.id]));
   const create = () => void run(async () => { setMade(await api<{ documentId: string; jobs: number }>(`${base}/invoice-jobs`, { body: { jobIds: chosen } })); setChosen([]); }, undefined, list.reload);
   return (
@@ -417,9 +423,9 @@ function ReadyToInvoice({ books }: { books: CompanyBooks }) {
       {list.data.length === 0 ? <p className="muted" id="lg-nothing-ready">{t('lg.nothingReady')}</p> : (
         <div className="wrap"><table className="stack" id="lg-ready"><thead><tr>{canBill && <th />}<th>{t('lg.number')}</th><th>{t('lg.customer')}</th><th>{t('lg.route')}</th><th>{t('lg.completedOn')}</th><th>{t('lg.netAmount')}</th></tr></thead>
           <tbody>{list.data.map((r) => {
-            const blocked = !!r.missing || (customer !== null && customer !== undefined && customer !== r.customerId);
+            const blocked = !!r.missing || (customer !== null && customer !== r.customerId) || (first !== undefined && first.international !== r.international);
             return (<tr key={r.id}>{canBill && <td><input type="checkbox" aria-label={r.number} id={`lg-pick-${r.number}`} checked={chosen.includes(r.id)} disabled={blocked} onChange={() => toggle(r)} /></td>}
-              <td data-label={t('lg.number')}>{r.number}</td><td data-label={t('lg.customer')}>{r.customerName}</td><td data-label={t('lg.route')}>{r.route}</td>
+              <td data-label={t('lg.number')}>{r.number}{r.international && <span className="chip" id={`lg-intl-${r.number}`}> {t('lg.internationalChip')}</span>}</td><td data-label={t('lg.customer')}>{r.customerName}</td><td data-label={t('lg.route')}>{r.route}</td>
               <td data-label={t('lg.completedOn')} dir="ltr">{r.completedAt ? r.completedAt.slice(0, 10) : '—'}</td>
               <td data-label={t('lg.netAmount')} dir="ltr">{r.missing ? <span className="chip">{r.missing === 'price' ? t('lg.noPriceYet') : t('lg.priceNeeds')} {r.missing === 'price' ? '' : t(`lg.need.${r.missing}` as Key)}</span> : r.netAmount === null ? '—' : fmt(r.netAmount)}</td></tr>);
           })}</tbody></table></div>)}
@@ -498,3 +504,77 @@ function TripProfit({ books }: { books: CompanyBooks }) {
 }
 
 export type { ReactNode };
+
+// ------------------------------------------------------------------ L5: storage billing by the square metre
+interface Contract { id: string; customerId: string; customerName: string; name: string; nameAr: string | null; sqm: string; ratePerSqm: string; vatCode: string; startDate: string; endDate: string | null; status: string; notes: string | null; monthsBilled: number; billedTo: string | null }
+interface DueMonth { contractId: string; customerId: string; customerName: string; name: string; sqm: string; ratePerSqm: string; periodStart: string; periodEnd: string; days: number; monthDays: number; amount: string }
+function Storage({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const base = `/api/companies/${books.company.id}/logistics`;
+  const contracts = useApi<Contract[]>(`${base}/storage/contracts`), due = useApi<DueMonth[]>(`${base}/storage/due`), pick = useApi<Pick>(`${base}/pick`);
+  const [open, setOpen] = useState<Contract | 'new' | null>(null), [chosen, setChosen] = useState<string[]>([]);
+  const [made, setMade] = useState<{ documentId: string; months: number } | null>(null);
+  const { run, busy, note } = useAction();
+  const perms = books.access?.permissions, docTypes = books.access?.limits?.docTypes;
+  const canBill = !books.access || (perms?.Logistics === 'edit' && perms?.Sales === 'edit' && (!docTypes || docTypes.includes('invoice')));
+  for (const x of [contracts, due, pick]) if (x.error) return <ErrorNote error={x.error} onRetry={x.reload} />;
+  if (!contracts.data || !due.data || !pick.data) return <Loading />;
+  const key = (d: DueMonth) => `${d.contractId}|${d.periodStart}`;
+  const firstCustomer = chosen.length ? due.data.find((d) => key(d) === chosen[0])?.customerId : null;
+  const toggle = (d: DueMonth) => setChosen((c) => (c.includes(key(d)) ? c.filter((x) => x !== key(d)) : [...c, key(d)]));
+  const cc = open && open !== 'new' ? open : null;
+  const save = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void run(() => api(`${base}/storage/contracts`, { body: { id: cc?.id, customerId: val(e, 'customerId'), name: val(e, 'name'), nameAr: val(e, 'nameAr') || null, sqm: val(e, 'sqm'), ratePerSqm: val(e, 'ratePerSqm'),
+      vatCode: val(e, 'vatCode'), startDate: val(e, 'startDate'), endDate: val(e, 'endDate') || null, notes: val(e, 'notes') || null } }), t('lg.saved'), () => { setOpen(null); contracts.reload(); due.reload(); });
+  };
+  const create = () => void run(async () => {
+    const items = chosen.map((k) => { const [contractId, periodStart] = k.split('|'); return { contractId, periodStart }; });
+    setMade(await api<{ documentId: string; months: number }>(`${base}/storage/invoice`, { body: { items } })); setChosen([]);
+  }, undefined, () => { contracts.reload(); due.reload(); });
+  return (
+    <>
+      <div className="card" id="lg-storage-due-card">
+        <h2 style={{ marginTop: 0 }}>{t('lg.storageDue')}</h2>
+        <p className="small mut">{t('lg.storageDueHint')}</p>
+        {note}
+        {made && <div className="notice" id="lg-storage-made">{t('lg.storageMade', { n: made.months })} <a href={`/c/${books.company.id}/Sales/invoices/${made.documentId}`} id="lg-storage-open">{t('lg.openInvoice')}</a></div>}
+        {due.data.length === 0 ? <p className="muted" id="lg-storage-none">{t('lg.storageNone')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-storage-due"><thead><tr>{canBill && <th />}<th>{t('lg.customer')}</th><th>{t('lg.storedWhat')}</th><th>{t('lg.sqm')}</th><th>{t('lg.storagePeriod')}</th><th>{t('lg.storageAmount')}</th></tr></thead>
+            <tbody>{due.data.map((d) => {
+              const blocked = firstCustomer !== null && firstCustomer !== undefined && firstCustomer !== d.customerId;
+              return (<tr key={key(d)}>{canBill && <td><input type="checkbox" id={`lg-storage-pick-${d.periodStart}`} aria-label={`${d.name} ${d.periodStart}`} checked={chosen.includes(key(d))} disabled={blocked} onChange={() => toggle(d)} /></td>}
+                <td data-label={t('lg.customer')}>{d.customerName}</td><td data-label={t('lg.storedWhat')}>{d.name}</td><td data-label={t('lg.sqm')} dir="ltr">{Number(d.sqm)}</td>
+                <td data-label={t('lg.storagePeriod')} dir="ltr">{d.periodStart} → {d.periodEnd}{d.days !== d.monthDays && <span className="chip"> {d.days}/{d.monthDays}</span>}</td>
+                <td data-label={t('lg.storageAmount')} dir="ltr">{fmt(d.amount)}</td></tr>);
+            })}</tbody></table></div>)}
+        {canBill && <div className="actions"><button className="b p" id="lg-storage-create" disabled={busy || chosen.length === 0} onClick={create}>{t('lg.storageCreate', { n: chosen.length })}</button></div>}
+        {!canBill && due.data.length > 0 && <p className="muted small">{t('lg.accountantBills')}</p>}
+      </div>
+      <div className="card" id="lg-storage-contracts-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><h2 style={{ margin: 0 }}>{t('lg.storageContracts')}</h2><button className="b p" id="lg-new-contract" onClick={() => setOpen('new')}>{t('lg.newContract')}</button></div>
+        {contracts.data.length === 0 ? <p className="muted">{t('lg.noContracts')}</p> : (
+          <div className="wrap"><table className="stack" id="lg-contracts"><thead><tr><th>{t('lg.customer')}</th><th>{t('lg.storedWhat')}</th><th>{t('lg.sqm')}</th><th>{t('lg.ratePerSqm')}</th><th>{t('lg.startDate')}</th><th>{t('lg.endDate')}</th><th>{t('lg.monthsBilled')}</th><th /></tr></thead>
+            <tbody>{contracts.data.map((c) => (<tr key={c.id}><td data-label={t('lg.customer')}>{c.customerName}</td><td data-label={t('lg.storedWhat')}>{c.name}</td><td data-label={t('lg.sqm')} dir="ltr">{Number(c.sqm)}</td>
+              <td data-label={t('lg.ratePerSqm')} dir="ltr">{fmt(c.ratePerSqm)}</td><td data-label={t('lg.startDate')} dir="ltr">{c.startDate}</td><td data-label={t('lg.endDate')} dir="ltr">{dash(c.endDate)}</td>
+              <td data-label={t('lg.monthsBilled')} dir="ltr">{c.monthsBilled}</td><td><button className="b small" onClick={() => setOpen(c)}>{t('lg.edit')}</button></td></tr>))}</tbody></table></div>)}
+      </div>
+      {open && (
+        <form className="card" id="lg-contract-form" key={cc?.id ?? 'new'} onSubmit={save}><h3>{cc ? cc.name : t('lg.newContract')}</h3>
+          {cc && cc.monthsBilled > 0 && <div className="notice" id="lg-contract-locked">{t('lg.contractBilledNote')}</div>}
+          <div className="grid2">
+            <label className="f">{t('lg.customer')}<select name="customerId" defaultValue={cc?.customerId ?? ''} required><option value="">—</option><Opts rows={pick.data.customers} /></select></label>
+            <label className="f">{t('lg.storedWhat')}<input name="name" defaultValue={cc?.name ?? ''} required /></label>
+            <label className="f">{t('lg.storedWhatAr')}<input name="nameAr" dir="rtl" defaultValue={cc?.nameAr ?? ''} /></label>
+            <label className="f">{t('lg.sqm')}<input name="sqm" inputMode="decimal" dir="ltr" defaultValue={cc ? Number(cc.sqm) : ''} required /></label>
+            <label className="f">{t('lg.ratePerSqm')}<input name="ratePerSqm" inputMode="decimal" dir="ltr" defaultValue={cc?.ratePerSqm ?? ''} required /></label>
+            <label className="f">{t('lg.costVat')}<select name="vatCode" defaultValue={cc?.vatCode ?? 'standard'}>{VAT_CODES.map((k) => <option key={k} value={k}>{t(`vat.${k}` as Key, { rate: 15 })}</option>)}</select></label>
+            <label className="f">{t('lg.startDate')}<input name="startDate" type="date" dir="ltr" defaultValue={cc?.startDate ?? ''} required /></label>
+            <label className="f">{t('lg.endDate')}<input name="endDate" type="date" dir="ltr" defaultValue={cc?.endDate ?? ''} /></label>
+            <label className="f">{t('lg.notes')}<input name="notes" defaultValue={cc?.notes ?? ''} /></label>
+          </div>
+          <div className="actions"><button className="b p" id="lg-contract-save" disabled={busy}>{t('save')}</button><button type="button" className="b" onClick={() => setOpen(null)}>{t('lg.close')}</button></div>
+        </form>)}
+    </>
+  );
+}

@@ -1405,3 +1405,14 @@ Lots are production traceability only: sales, transfers and stock adjustments do
 | Index `production_orders_planned_start` | For the calendar and the date window of the requirements list. |
 
 The stock check ("can I make N?"), the combined requirements list and the calendar are read-only: they add nothing to the ledger or to stock.
+
+## 0168 Logistics L5: international transport, driver link, storage billing (2026-12-16)
+
+| Change | Why |
+|---|---|
+| Column `logistics_jobs.international` (default false) | The accountant marks a job as international transport. Billing it makes the invoice zero-rated, and needs the transport document number. |
+| Columns `documents.zero_reason_code`, `zero_reason` (both set or both empty, check `documents_zero_reason_pair`) | An invoice can carry its own zero-rating reason (the e-invoice used one company-wide default before). Logistics sets `VATEX-SA-34-1`, The international transport of Goods. Other documents leave them empty and keep the company default. |
+| Column `logistics_drivers.employee_contact_id` (unique per company; trigger `logistics_driver_employee` needs an employee of the same company) | A driver can optionally be an employee; the name and Iqama number come from the employee. Pay stays in payroll. Nothing is rebuilt. |
+| Table `logistics_storage_contracts` | A customer, what is stored, area in sqm, monthly rate per sqm, VAT code, start and end dates. Row-level security and audit trigger. |
+| Table `logistics_storage_bills` (unique per contract and month; updates blocked) | The months already billed, with the document, so a month is never billed twice. Row-level security and audit trigger. |
+| Function `add_logistics_accounts` | Also adds account 4140 Storage revenue (and backfills companies that have Logistics). |

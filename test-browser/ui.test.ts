@@ -4539,7 +4539,7 @@ describe('Logistics', () => {
     const made = (await db.query(`SELECT j.status::text AS status, j.invoiced_amount::text AS amount, d.type::text AS type, d.status::text AS dstatus, d.net_total::text AS net, d.id AS doc
       FROM logistics_jobs j JOIN documents d ON d.id = j.document_id WHERE j.company_id = $1`, [solo.company])).rows;
     expect(made).toEqual([expect.objectContaining({ status: 'invoiced', amount: '1600.00', type: 'invoice', dstatus: 'draft', net: '1600.00' })]);
-    expect(await p.locator('#lg-nothing-ready').count()).toBe(1);                                // nothing is left to bill
+    await p.locator('#lg-nothing-ready').waitFor({ timeout: 15000 });                            // nothing is left to bill (the list reloads just after the notice shows)
     const docId = made[0].doc as string;
     // the accountant issues it as always; then a supplier bill (an outside carrier) is entered and linked to the job
     expect((await call(p, `/api/documents/${docId}/issue`, {})).status).toBe(200);

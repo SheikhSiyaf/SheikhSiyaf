@@ -5431,6 +5431,9 @@ describe('Audit log: who issued what, in Settings, without amounts', () => {
     expect(await p.locator('body').innerText()).toContain('أصدر');
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/audit-log-phone-ar.png', fullPage: true });
+  });
+});
+
 describe('Advance payment in Payments received', () => {
   const draftFor = async (description: string, price: string) => {
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
@@ -5526,6 +5529,8 @@ describe('Advance payment in Payments received', () => {
     expect(await p.locator('body').innerText()).toContain('دفعة مقدمة');
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/advance-phone-ar.png', fullPage: true });
+  });
+});
 
 describe('Owner ZATCA board and consent to connect', () => {
   it('the owner sees every Saudi company\'s connection, and Connect stays off until the customer allows it', async () => {
@@ -5628,6 +5633,8 @@ it('the customer switches the permission on, the owner can then connect, and wha
     await op.locator('#oz-board').waitFor({ timeout: 15000 });
     expect(await op.locator('#oz-board').innerText()).toContain('روابط هيئة الزكاة');
     await screenshotTo(op, 'owner-zatca-board-ar');
+  });
+});
 
 describe('Gate pass: security registers the truck, the delivery note picks it, and it leaves only after the note is issued', () => {
   it('Security sees only the gate pass; registers a truck; it is Inside, then Ready once the note is issued, then Left after the exit is approved', async () => {

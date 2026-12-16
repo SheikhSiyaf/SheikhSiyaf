@@ -84,3 +84,67 @@ export async function available(db: Db, companyId: string, contactId: string) {
       AND NOT EXISTS (SELECT 1 FROM documents c WHERE c.original_id = a.id AND c.type = 'credit_note' AND c.status = 'issued')
     ORDER BY a.issue_date, a.number`, [companyId, contactId])).rows as { id: string; number: string; issueDate: string; total: string; leftNet: string; leftVat: string }[];
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Advance payment from the Payments received screen (0164).
+// A VAT-registered Saudi company takes an advance as a VAT advance invoice (ZATCA 386) with the receipt recorded against
+// it. Any other company takes a plain advance receipt: Dr bank / Cr 2160, no invoice, nothing owed. Either is later taken
+// off a draft final invoice of the same customer. The VAT treatment is to be confirmed by a qualified accountant.
+// ---------------------------------------------------------------------------------------------------------------------
+export type AdvanceMode = 'invoice' | 'receipt';
+export async function advanceMode(db: Db, companyId: string): Promise<AdvanceMode> {
+  const co = (await db.query('SELECT country, vat_status FROM companies WHERE id = $1', [companyId])).rows[0] ?? notFound();
+  return co.country === 'SA' && co.vat_status === 'registered' ? 'invoice' : 'receipt';
+}
+
+export interface ReceiveAdvanceInput { contactId?: string; amount?: string; date?: string; accountId?: string; method?: string; reference?: string; description?: string }
+
+/** Takes an advance from a customer. Returns what was made: the advance invoice, or the plain advance receipt. */
+export async function receiveAdvance(db: Db, companyId: string, x: ReceiveAdvanceInput): Promise<{ mode: AdvanceMode; documentId: string | null; paymentId: string }> {
+  if (!x.contactId) bad('Choose the customer.', 'err.contact');
+  if (!x.accountId) bad('Choose the bank or cash account.', 'err.bankAccount');
+  const mode = await advanceMode(db, companyId);
+  if (mode === 'invoice') {
+    const documentId = await createAdvance(db, companyId, { contactId: x.contactId, amount: x.amount, date: x.date, description: x.description,
+      payment: { accountId: x.accountId, method: x.method, reference: x.reference } });
+    const paymentId = (await db.query('SELECT payment_id AS id FROM payment_allocations WHERE document_id = $1 LIMIT 1', [documentId])).rows[0]?.id
+      ?? notFound();
+    return { mode, documentId, paymentId };
+  }
+  const paymentId = await recordPayment(db, companyId, { direction: 'received', contactId: x.contactId, date: x.date && DATE.test(x.date) ? x.date : today(),
+    amount: x.amount, accountId: x.accountId, method: x.method, reference: x.reference, advance: true });
+  return { mode, documentId: null, paymentId };
+}
+
+/** A customer's advances still to be taken off an invoice: paid advance invoices, and plain advance receipts with something left. */
+export async function availableAdvances(db: Db, companyId: string, contactId: string) {
+  const invoices = await available(db, companyId, contactId);
+  const receipts = (await db.query(`SELECT p.id, p.number, p.payment_date::text AS date, p.amount::text AS total, advance_receipt_left(p.id)::numeric(18,2)::text AS "left"
+    FROM payments p WHERE p.company_id = $1 AND p.contact_id = $2 AND p.is_advance AND p.voided_at IS NULL AND advance_receipt_left(p.id) > 0
+    ORDER BY p.payment_date, p.number`, [companyId, contactId])).rows as { id: string; number: string; date: string; total: string; left: string }[];
+  return { mode: await advanceMode(db, companyId), invoices, receipts };
+}
+
+/** Takes an advance receipt (or part of it) off a draft final invoice of the same customer. Without an amount, all that is left of the
+ *  receipt, but no more than the invoice can still take. */
+export async function applyReceipt(db: Db, invoiceId: string, paymentId: string, amount?: string): Promise<void> {
+  const f = (await db.query(`SELECT company_id, gross_total::text AS gross, status, (SELECT coalesce(sum(net_amount + vat_amount), 0) FROM advance_deductions WHERE document_id = $1)::text AS ded,
+    (SELECT coalesce(sum(amount), 0) FROM advance_receipt_applications WHERE document_id = $1)::text AS rec FROM documents WHERE id = $1`, [invoiceId])).rows[0] ?? notFound();
+  if (f.status !== 'draft') bad('An advance is applied only to a draft invoice.', 'err.advanceDraft');
+  const left = (await db.query('SELECT advance_receipt_left($1)::text AS l', [paymentId])).rows[0]?.l;
+  if (left === null || left === undefined) notFound();
+  const room = toMinor(f.gross) - toMinor(f.ded) - toMinor(f.rec);
+  let want = amount !== undefined && String(amount).trim() !== '' ? amountOf(amount) : toMinor(left);
+  if (want > toMinor(left)) bad(`Only ${left} of this advance receipt is left to apply.`, 'err.advanceTooMuch');
+  if (want > room) want = room;
+  if (want <= 0n) bad('The invoice is already covered by advances.', 'err.advanceTooMuch');
+  await db.query('INSERT INTO advance_receipt_applications (company_id, payment_id, document_id, amount) VALUES ($1,$2,$3,$4)', [f.company_id, paymentId, invoiceId, fromMinor(want)]);
+}
+export async function removeReceipt(db: Db, invoiceId: string, paymentId: string): Promise<void> {
+  await db.query('DELETE FROM advance_receipt_applications WHERE document_id = $1 AND payment_id = $2', [invoiceId, paymentId]);
+}
+/** The advance receipts applied to an invoice. */
+export async function receiptsOf(db: Db, invoiceId: string) {
+  return (await db.query(`SELECT x.payment_id AS "paymentId", p.number, p.payment_date::text AS date, x.amount::text AS total
+    FROM advance_receipt_applications x JOIN payments p ON p.id = x.payment_id WHERE x.document_id = $1 ORDER BY p.payment_date, p.number`, [invoiceId])).rows as { paymentId: string; number: string; date: string; total: string }[];
+}

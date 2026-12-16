@@ -5297,5 +5297,100 @@ describe('Audit log: who issued what, in Settings, without amounts', () => {
     expect(await p.locator('body').innerText()).toContain('أصدر');
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/audit-log-phone-ar.png', fullPage: true });
+describe('Advance payment in Payments received', () => {
+  const draftFor = async (description: string, price: string) => {
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, description, '1', price);
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    const mine = () => db.query(`SELECT d.id FROM documents d JOIN document_lines l ON l.document_id = d.id WHERE d.company_id = $1 AND l.description = $2 LIMIT 1`, [company, description]);
+    await expect.poll(async () => (await mine()).rows.length, { timeout: 15000 }).toBe(1);
+    return (await mine()).rows[0].id as string;
+  };
+
+  it('a VAT-registered Saudi company gets a VAT advance invoice, paid, and takes it off the final invoice', async () => {
+    const stamp = Date.now();
+    await page.goto(`${BASE}/c/${company}/Sales/payments-received/new`, { waitUntil: 'networkidle' });
+    await page.locator('#pay-contact').waitFor({ timeout: 15000 });
+    await page.locator('#pay-contact').selectOption(customer);
+    await page.locator('#pay-advance').check();
+    await page.locator('#pay-advance-hint').waitFor({ timeout: 10000 });
+    expect(await page.locator('#pay-advance-hint').innerText()).toContain('advance tax invoice');
+    expect(await page.locator('#pay-nothing-open').count()).toBe(0);                      // the list of invoices to settle is gone
+    expect(await page.locator('#pay-charge').count()).toBe(0);                            // and so is the bank charge: an advance takes none
+    await page.locator('#pay-amount').fill('230.00');
+    await page.locator('#pay-ref').fill(`ADV-${stamp}`);
+    await screenshotTo(page, 'advance-form');
+    await page.getByRole('button', { name: /Record|Save/i }).first().click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM payments WHERE company_id = $1 AND reference = $2`, [company, `ADV-${stamp}`])).rows[0].n, { timeout: 15000 }).toBe(1);
+    const adv = (await db.query(`SELECT d.id, d.number, d.is_advance, d.status, d.gross_total::text AS g, document_amount_due(d.id)::text AS due FROM payments p
+      JOIN payment_allocations a ON a.payment_id = p.id JOIN documents d ON d.id = a.document_id WHERE p.reference = $1`, [`ADV-${stamp}`])).rows[0];
+    expect(adv).toMatchObject({ is_advance: true, status: 'issued', g: '230.00' });
+    expect(Number(adv.due)).toBe(0);                                                       // paid in full by the receipt
+
+    // On the final invoice the advance can be taken off.
+    const id = await draftFor(`Advance check ${stamp}`, '1000.00');
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await page.locator('#advance-card').waitFor({ timeout: 15000 });
+    expect(await page.locator('#advance-card').innerText()).toContain(adv.number);
+    await page.locator('#advance-card .advance-free button').first().click();
+    await page.locator('#advance-card .advance-applied').first().waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT count(*)::int AS n FROM advance_deductions WHERE document_id = $1`, [id])).rows[0].n).toBe(1);
+    await screenshotTo(page, 'advance-card');
+    expect((await call(page, `/api/documents/${id}/issue`, {})).status).toBe(200);
+    expect(Number((await db.query(`SELECT gross_total::numeric - 230 AS owed, document_amount_due($1) AS due FROM documents WHERE id = $1`, [id])).rows[0].due)).toBeCloseTo(1150 - 230, 2);   // 1,000 + 15% VAT, less the 230 advance
+  });
+
+  it('a company that issues no VAT advance invoice keeps a plain advance receipt in 2160 and applies it to a later invoice', async () => {
+    const stamp = Date.now();
+    const before = (await db.query(`SELECT vat_status, vat_number, vat_rate FROM companies WHERE id = $1`, [company])).rows[0];
+    await db.query(`UPDATE companies SET vat_status = 'unregistered', vat_number = NULL, vat_rate = 0 WHERE id = $1`, [company]);
+    try {
+      await page.goto(`${BASE}/c/${company}/Sales/payments-received/new`, { waitUntil: 'networkidle' });
+      await page.locator('#pay-contact').waitFor({ timeout: 15000 });
+      await page.locator('#pay-contact').selectOption(customer);
+      await page.locator('#pay-advance').check();
+      await page.locator('#pay-advance-hint').waitFor({ timeout: 10000 });
+      expect(await page.locator('#pay-advance-hint').innerText()).toContain('2160');
+      await page.locator('#pay-amount').fill('400.00');
+      await page.locator('#pay-ref').fill(`RCV-${stamp}`);
+      await page.getByRole('button', { name: /Record|Save/i }).first().click();
+      await page.locator('#pay-advance-shown').waitFor({ timeout: 15000 });
+      expect(await page.locator('#pay-advance-shown').innerText()).toContain('400.00');
+      await screenshotTo(page, 'advance-receipt');
+      const pay = (await db.query(`SELECT id, journal_entry_id AS e, is_advance FROM payments WHERE reference = $1`, [`RCV-${stamp}`])).rows[0];
+      expect(pay.is_advance).toBe(true);
+      const ls = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY a.code`, [pay.e])).rows as { code: string; d: string; c: string }[];
+      expect(ls.find((l) => l.code === '1000')?.d).toBe('400.00');
+      expect(ls.find((l) => l.code === '2160')?.c).toBe('400.00');
+      expect(ls.some((l) => l.code === '1100')).toBe(false);                               // nothing is owed: receivables are untouched
+
+      const id = await draftFor(`Receipt advance ${stamp}`, '1000.00');
+      await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+      await page.locator('#advance-card').waitFor({ timeout: 15000 });
+      await page.locator('#advance-card .advance-free button').first().click();
+      await page.locator('#advance-card .advance-applied').first().waitFor({ timeout: 15000 });
+      expect((await db.query(`SELECT amount::text AS a FROM advance_receipt_applications WHERE document_id = $1`, [id])).rows[0].a).toBe('400.00');
+      expect((await call(page, `/api/documents/${id}/issue`, {})).status).toBe(200);
+      expect((await db.query(`SELECT document_amount_due($1)::text AS due`, [id])).rows[0].due).toBe('600.00');
+      // Applied, it can no longer be voided.
+      expect((await call(page, `/api/payments/${pay.id}/void`, { date: '2026-12-16' })).status).toBe(400);
+    } finally {
+      await db.query(`UPDATE companies SET vat_status = $2, vat_number = $3, vat_rate = $4 WHERE id = $1`, [company, before.vat_status, before.vat_number, before.vat_rate]);
+    }
+  });
+
+  it('the Advance option reads in Arabic and fits a phone', async () => {
+    const { page: p } = await newPage(390, true);
+    await signIn(p, accountant);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.goto(`${BASE}/c/${company}/Sales/payments-received/new`, { waitUntil: 'networkidle' });
+    await p.locator('#pay-advance').waitFor({ timeout: 15000 });
+    await p.locator('#pay-advance').check();
+    await p.locator('#pay-advance-hint').waitFor({ timeout: 10000 });
+    expect(await p.locator('body').innerText()).toContain('دفعة مقدمة');
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/advance-phone-ar.png', fullPage: true });
   });
 });

@@ -37,6 +37,8 @@ export interface DocDetail extends DocRow {
   /** An advance-payment invoice (ZATCA 386), and the advances deducted on a final invoice (0046). */
   dateRules?: { issueDateBySystem: boolean; today: string; late?: { late: boolean; supplyMonthEnd: string | null; days: number } };
   isAdvance?: boolean; advances?: { advanceId: string; number: string; issueDate: string; total: string }[];
+  /** Advance receipts applied to this invoice (0164): plain advances of a company that issues no VAT advance invoice. */
+  advanceReceipts?: { paymentId: string; number: string; date: string; total: string }[];
   payments: { id: string; number: string; date: string; amount: string; fxAmount?: string | null; currency?: string | null; method: string; voidedAt: string | null }[];
   related: { id: string; type: DocType; status: string; number: string | null; issueDate: string; grossTotal: string }[];
   /** The goods note made with it at the warehouse counter. */
@@ -51,6 +53,8 @@ export interface PaymentRow {
   currency?: string | null; fxRate?: string | null; fxAmount?: string | null; isRefund?: boolean;
   /** What the bank charged on this payment (0163), booked as an expense with it. */
   bankCharge?: string; bankChargeAccountId?: string | null;
+  /** Money received before any invoice (0164), and how much of it has been applied to invoices. */
+  isAdvance?: boolean; advanceApplied?: string;
 }
 
 export const sideOf = (t: DocType): Side => (t === 'quotation' || t === 'invoice' || t === 'credit_note' || t === 'debit_note' ? 'sales' : 'purchases');

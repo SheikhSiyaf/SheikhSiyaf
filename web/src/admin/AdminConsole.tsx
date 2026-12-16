@@ -11,6 +11,7 @@ import { moduleOf, pageForType } from '../books/nav.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
+import { EInvoicing } from '../sales/EInvoicing.tsx';
 import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { clearPendingInvites, takePendingInvites } from './pendingInvites.ts';
@@ -33,7 +34,7 @@ interface ClientDetail {
   staff: { id: string; name: string; role: string; status: string; assigned: boolean }[];
 }
 
-const TABS = ['Clients', 'Staff', 'Roles', 'Activity', 'EInvoices', 'Billing', 'Settings'] as const;
+const TABS = ['Clients', 'Staff', 'Roles', 'ZATCA', 'Activity', 'EInvoices', 'Billing', 'Settings'] as const;
 const LEGAL_FORMS = ['LLC', 'Sole establishment', 'Joint stock company', 'Partnership', 'Branch of foreign company', 'Other'] as const;
 const DERIVED = { SA: { currency: 'SAR', rate: 15 } } as const;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -54,21 +55,21 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
   // A company's own Administrator (a separate login from its Owner, who uses the books) has only its users and their roles and
   // permissions here, and a way to raise an issue with Nusuh Books. The platform owner opening the customer sees the rest.
   const limited = Boolean(tenant.self);
-  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles'] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company'));
+  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles', 'ZATCA'] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company') && !(x === 'ZATCA' && tenant.kind !== 'company'));
   const tab = (tabs.find((x) => x.toLowerCase() === seg[2]) ?? 'Clients');
   const clientId = tab === 'Clients' && seg[3] && seg[3] !== 'new' ? seg[3] : null;
   const adding = tab === 'Clients' && seg[3] === 'new' && tenant.kind !== 'company';   // never for a company's own books
-  const tabLabel = (x: string) => (x === 'Clients' && limited ? t('admin.usersTab') : x === 'Clients' && tenant.kind === 'company' ? t('admin.companyTab') : t(`admin.${x}` as Key));
+  const tabLabel = (x: string) => (x === 'ZATCA' ? t('admin.ZATCA') : x === 'Clients' && limited ? t('admin.usersTab') : x === 'Clients' && tenant.kind === 'company' ? t('admin.companyTab') : t(`admin.${x}` as Key));
   const ownCompany = tab === 'Clients' && tenant.kind === 'company' && !clientId;   // the company IS the customer: its page, not a list
   const title = adding ? t('reg.title') : tabLabel(tab);
   // The line under the page title, as on the firm console boards.
-  const bannerSub = adding ? t('reg.required') : tab === 'Clients' ? (limited || tenant.kind === 'company' ? '' : t('admin.neverBooks')) : tab === 'Staff' ? t('admin.staffHint') : tab === 'Roles' ? t('roles.hint') : tab === 'Activity' ? t('activity.hint') : tab === 'EInvoices' ? t('unsent.hint') : tab === 'Billing' ? t('admin.billingSub') : tab === 'Settings' ? t('admin.settingsSub') : '';
+  const bannerSub = adding ? t('reg.required') : tab === 'Clients' ? (limited || tenant.kind === 'company' ? '' : t('admin.neverBooks')) : tab === 'Staff' ? t('admin.staffHint') : tab === 'Roles' ? t('roles.hint') : tab === 'ZATCA' ? t('zatca.hint') : tab === 'Activity' ? t('activity.hint') : tab === 'EInvoices' ? t('unsent.hint') : tab === 'Billing' ? t('admin.billingSub') : tab === 'Settings' ? t('admin.settingsSub') : '';
   if (!settings.data) return <main>{settings.error ? <ErrorNote error={settings.error} onRetry={settings.reload} /> : <Loading />}</main>;
   return (
     <div className="app">
       <PhoneNav onSignOut={onSignOut} items={[
         ...(selfService && me.companies[0] ? [{ key: 'back', label: t('admin.backToBooks'), icon: 'Home', go: () => navigate(`/c/${me.companies[0]!.id}/Home`) }] : []),
-        ...tabs.map((x) => ({ key: x, label: tabLabel(x), icon: x === 'Clients' ? 'Customers' : x === 'Roles' ? 'Security' : x === 'Staff' ? 'Users' : 'Settings', on: x === tab, go: () => navigate(`/admin/${x.toLowerCase()}`) })),
+        ...tabs.map((x) => ({ key: x, label: tabLabel(x), icon: x === 'Clients' ? 'Customers' : x === 'Roles' ? 'Security' : x === 'ZATCA' ? 'Sales' : x === 'Staff' ? 'Users' : 'Settings', on: x === tab, go: () => navigate(`/admin/${x.toLowerCase()}`) })),
       ]} />
       <Sidebar subtitle={limited || owner ? tenant.name : t('admin.console')} user={me.user} roleLabel={selfService ? t('side.manageUsers') : owner ? t('own.role') : t('role.admin')} onSignOut={onSignOut}>
         {selfService && me.companies[0] && <button id="back-to-books" onClick={() => navigate(`/c/${me.companies[0]!.id}/Home`)}>← {t('admin.backToBooks')}</button>}
@@ -92,7 +93,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
           <TopControls />
         </div>}
         <TenantCtx.Provider value={tenant}>
-        {tab === 'Staff' ? <Staff /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
+        {tab === 'Staff' ? <Staff /> : tab === 'ZATCA' ? <AdminZatca /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
           : adding && tenant.owner ? <AddClient /> : clientId ? <ClientPage id={clientId} /> : ownCompany ? <OwnCompany /> : <Clients />}
         </TenantCtx.Provider>
       </main>
@@ -961,6 +962,27 @@ function Activity() {
 // ------------------------------------------------------------------ Unsent e-invoices (ZATCA)
 interface UnsentRow { id: string; company: string; number: string; issuedAt: string; hoursWaiting: number; status: 'waiting' | 'retrying' | 'rejected'; lastError: string | null;
   attempts: number; nextAttemptAt: string | null }
+
+/** ZATCA for a company's own Administrator: the national address, connecting with the one-time password, the certificate, and
+ *  the numbers of e-invoices waiting, cleared, reported or rejected (db/migrations/0148). The invoices themselves stay in the books. */
+function AdminZatca() {
+  const { t } = useI18n();
+  const list = useApi<ClientRow[]>('/api/admin/companies');
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <Loading />;
+  const c = list.data[0];
+  if (!c) return <div className="mut">{t('admin.noClientsYet')}</div>;
+  // The same screen the books team has under Sales > E-invoicing, with the invoice list left out.
+  const books = { company: { id: c.id, city: c.city, vatNumber: c.vatNumber }, canPost: true } as unknown as Parameters<typeof EInvoicing>[0]['books'];
+  return (
+    <>
+      <EInvoicing books={books} adminView />
+      <h2 style={{ margin: '18px 0 6px' }}>{t('zatca.attention')}</h2>
+      <p className="mut small" style={{ marginTop: 0 }}>{t('unsent.hint')}</p>
+      <UnsentEInvoices />
+    </>
+  );
+}
 
 function UnsentEInvoices() {
   const { t, lang } = useI18n();

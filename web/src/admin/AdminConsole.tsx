@@ -98,7 +98,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
           <TopControls />
         </div>}
         <TenantCtx.Provider value={tenant}>
-        {tab === 'Staff' ? <Staff /> : tab === 'Company' ? <AdminCompany /> : tab === 'Numbering' ? <AdminNumbering /> : tab === 'Security' ? <AdminSecurity /> : tab === 'Notifications' ? <AdminNotifications /> : tab === 'ZATCA' ? <AdminZatca /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
+        {tab === 'Staff' ? <Staff /> : tab === 'Company' ? <AdminCompany member={Boolean(selfService && me.companies[0])} /> : tab === 'Numbering' ? <AdminNumbering member={Boolean(selfService && me.companies[0])} /> : tab === 'Security' ? <AdminSecurity /> : tab === 'Notifications' ? <AdminNotifications /> : tab === 'ZATCA' ? <AdminZatca /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
           : adding && tenant.owner ? <AddClient /> : clientId ? <ClientPage id={clientId} /> : ownCompany ? <OwnCompany /> : <Clients />}
         </TenantCtx.Provider>
       </main>

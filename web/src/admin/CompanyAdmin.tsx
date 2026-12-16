@@ -1,19 +1,23 @@
 // The company Administrator's own pages (db/migrations/0172): the company's details and look, numbering and document
 // defaults, security, and who is emailed. These used to sit in the books Settings for everyone on the company.
 import { useState, type FormEvent } from 'react';
-import { api, useApi } from '../api.ts';
+import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { Settings } from '../settings/Settings.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 
 interface Row { id: string; name: string; nameAr: string | null; vatNumber: string | null }
 
-/** The books-less stand-in the settings cards need: the company's id and name only. The Administrator has no accounts or cost centres. */
-function useOwnCompany() {
+/** The company the settings are for. The company's Owner (a person of the company, who also uses the books) sees the whole page, with the
+ *  chart of accounts and cost centres the document defaults need. The separate Administrator has no books, so gets a stand-in with the
+ *  company's id and name only, and the two defaults that need accounts are left out (and left as the books team set them). */
+function useOwnCompany(member: boolean) {
   const list = useApi<Row[]>('/api/admin/companies');
   const c = list.data?.[0];
-  const books = c ? ({ company: { id: c.id, name: c.name }, accounts: [], costCentres: [], canPost: true } as unknown as Parameters<typeof Settings>[0]['books']) : null;
-  return { list, c, books };
+  const real = useApi<CompanyBooks>(member && c ? `/api/companies/${c.id}` : null);
+  const faux = c ? ({ company: { id: c.id, name: c.name }, accounts: [], costCentres: [], canPost: true } as unknown as CompanyBooks) : null;
+  const books = member ? real.data ?? null : faux;
+  return { list, c, books, adminView: !member, error: member ? real.error : undefined, reload: real.reload };
 }
 
 function useNote() {
@@ -29,14 +33,14 @@ function useNote() {
 }
 
 // ------------------------------------------------------------------ Company: name, logo, stamp, address, fields, menu, bank
-export function AdminCompany() {
+export function AdminCompany({ member }: { member: boolean }) {
   const { t } = useI18n();
-  const { list, c, books } = useOwnCompany();
+  const { list, c, books, adminView, error, reload } = useOwnCompany(member);
   const s = useApi<{ firmName: string }>('/api/admin/settings');
   const [name, setName] = useState<string>();
   const { run, busy, note } = useNote();
-  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
-  if (!list.data || !s.data) return <Loading />;
+  if (list.error || error) return <ErrorNote error={(list.error ?? error)!} onRetry={list.error ? list.reload : reload} />;
+  if (!list.data || !s.data || (c && !books)) return <Loading />;
   if (!c || !books) return <div className="mut">{t('admin.noClientsYet')}</div>;
   const save = (e: FormEvent) => {
     e.preventDefault();
@@ -55,7 +59,7 @@ export function AdminCompany() {
           <button className="b p" type="submit" disabled={busy || name === undefined} style={{ alignSelf: 'flex-end' }}>{t('save')}</button>
         </div>
       </form>
-      <Settings books={books} part="company" adminView />
+      <Settings books={books} part="company" adminView={adminView} />
     </>
   );
 }
@@ -65,16 +69,16 @@ interface Num { type: string; next: number; prefix: string }
 const NUM_TYPES: Record<string, Key> = { invoice: 'doc.title.invoice', quotation: 'doc.title.quotation', credit_note: 'doc.title.credit_note', debit_note: 'doc.title.debit_note',
   purchase_order: 'doc.title.purchase_order', bill: 'doc.title.bill', supplier_credit: 'doc.title.supplier_credit', receipt: 'num.receipt', payment: 'num.payment' };
 
-export function AdminNumbering() {
+export function AdminNumbering({ member }: { member: boolean }) {
   const { t } = useI18n();
-  const { list, c, books } = useOwnCompany();
-  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
-  if (!list.data) return <Loading />;
+  const { list, c, books, adminView, error, reload } = useOwnCompany(member);
+  if (list.error || error) return <ErrorNote error={(list.error ?? error)!} onRetry={list.error ? list.reload : reload} />;
+  if (!list.data || (c && !books)) return <Loading />;
   if (!c || !books) return <div className="mut">{t('admin.noClientsYet')}</div>;
   return (
     <>
       <NumberingCard companyId={c.id} />
-      <Settings books={books} part="defaults" adminView />
+      <Settings books={books} part="defaults" adminView={adminView} />
     </>
   );
 }
@@ -158,7 +162,7 @@ export function AdminSecurity() {
 interface Prefs { certExpiry: boolean; einvoiceWait: boolean; extraEmails: string[]; people: string[] }
 export function AdminNotifications() {
   const { t } = useI18n();
-  const { list, c } = useOwnCompany();
+  const { list, c } = useOwnCompany(false);
   if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
   if (!c) return <div className="mut">{t('admin.noClientsYet')}</div>;

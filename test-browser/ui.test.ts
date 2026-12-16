@@ -2589,14 +2589,17 @@ describe('Settings: the company logo', () => {
     const big = await sharp({ create: { width: 1500, height: 500, channels: 4, background: { r: 15, g: 118, b: 110, alpha: 0.6 } } }).png().toBuffer();
     const { page: p } = await newPage();
     await signIn(p, solo.email);
-    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await p.locator('#cs-logo').waitFor({ timeout: 15000 });
     expect(await p.locator('#cs-logo-none').count()).toBe(1);                                  // no logo yet: the monogram
     await p.locator('#cs-logo-file').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: big });
     await p.locator('#cs-logo-img').waitFor({ timeout: 15000 });
     expect(await p.locator('#cs-logo').innerText()).toContain('600 × 200');
-    await p.locator('#company-logo').waitFor({ timeout: 15000 });                              // at the top of the app, the name is its alternative text
+    await p.goto(`${BASE}/c/${solo.company}/Home`, { waitUntil: 'networkidle' });
+    await p.locator('#company-logo').waitFor({ timeout: 15000 });                              // at the top of the books, the name is its alternative text
     expect(await p.locator('#company-logo').getAttribute('alt')).toBeTruthy();
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-logo').waitFor({ timeout: 15000 });
     const stored = (await db.query(`SELECT content_type, width, height FROM company_logos WHERE company_id = $1`, [solo.company])).rows[0];
     expect(stored).toEqual({ content_type: 'image/png', width: 600, height: 200 });
     // an SVG and a file that is too large are refused with a plain message, and nothing changes
@@ -2616,7 +2619,7 @@ describe('Settings: the company logo', () => {
     const stampPng = await sharp({ create: { width: 500, height: 400, channels: 4, background: { r: 30, g: 60, b: 200, alpha: 0.8 } } }).png().toBuffer();
     const { page: p } = await newPage();
     await signIn(p, solo.email);
-    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await p.locator('#cs-stamp').waitFor({ timeout: 15000 });
     expect(await p.locator('#cs-stamp-none').count()).toBe(1);                                  // no stamp yet
     expect(await p.locator('#cs-stamp-on-quotation').isDisabled()).toBe(true);                  // nothing to switch on until a stamp is uploaded
@@ -2653,7 +2656,7 @@ describe('Settings: the company logo', () => {
   it('the accent colour must carry white text, and the settings read right to left in Arabic and fit a phone', async () => {
     const { page: p } = await newPage(390);
     await signIn(p, solo.email);
-    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await p.locator('#cs-fields').waitFor({ timeout: 15000 });
     await p.waitForLoadState('networkidle');   // every card has loaded before the colour and width are checked
     await p.addStyleTag({ content: '* { font-family: "DejaVu Sans Mono", monospace !important; letter-spacing: 0.04em; }' });
@@ -2671,6 +2674,23 @@ describe('Settings: the company logo', () => {
     await p.waitForTimeout(900);
     expect(await p.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await p.locator('#cs-logo h2').innerText()).toBe('شعار الشركة');
+  });
+
+  it('in a company that runs its own books, the company settings are no longer in the books: they moved to the Administrator console', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, solo.email);
+    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.waitForTimeout(1200);
+    expect(await p.locator('#cs-logo').count()).toBe(0);
+    expect(await p.locator('nav.side').innerText()).not.toContain('Company settings');
+    if (viewerEmail) {
+      // someone who is not an administrator has no Settings in the menu at all
+      const { page: v } = await newPage();
+      await signIn(v, viewerEmail);
+      await v.goto(`${BASE}/c/${solo.company}/Home`, { waitUntil: 'networkidle' });
+      await v.waitForTimeout(800);
+      expect(await v.locator('nav.side .side-label', { hasText: /^Settings$/ }).count()).toBe(0);
+    }
   });
 
   it('a person who is not an administrator sees the settings but cannot change them', async () => {
@@ -3404,7 +3424,7 @@ describe('Company customisation: line defaults and the menu', () => {
   it('the administrator sets what a new invoice line starts with and leaves Reports out of the menu; a new invoice and the menu follow at once', async () => {
     const { page: p } = await newPage();
     await signIn(p, solo.email);
-    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.goto(`${BASE}/admin/numbering`, { waitUntil: 'networkidle' });
     await p.locator('#cs-def-account-tax_invoice').waitFor({ timeout: 15000 });
     const acct = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' ORDER BY code DESC LIMIT 1`, [solo.company])).rows[0].id;
     await p.locator('#cs-def-account-tax_invoice').selectOption(acct);
@@ -3412,7 +3432,10 @@ describe('Company customisation: line defaults and the menu', () => {
     await p.locator('#cs-doc-save-tax_invoice').click();
     await p.waitForTimeout(1200);
     expect((await db.query(`SELECT default_account_id AS a, default_vat_code AS v FROM company_document_settings WHERE company_id = $1 AND doc_type = 'tax_invoice'`, [solo.company])).rows[0]).toEqual({ a: acct, v: 'zero' });
+    await p.goto(`${BASE}/c/${solo.company}/Home`, { waitUntil: 'networkidle' });
     expect(await p.locator('.side-label', { hasText: 'Reports' }).count()).toBeGreaterThan(0);
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
+    await p.locator('#cs-menu-Reports').waitFor({ timeout: 15000 });
     await p.locator('#cs-menu-Reports').uncheck();
     await p.locator('#cs-menu-save').click();
     await p.waitForTimeout(1500);
@@ -3431,7 +3454,7 @@ describe('Company customisation: line defaults and the menu', () => {
     const { page: ph } = await newPage(390);
     await signIn(ph, solo.email);
     await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
-    await ph.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await ph.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await ph.locator('#cs-menu').waitFor({ timeout: 15000 });
     expect(await ph.locator('#cs-menu').innerText()).toContain('القائمة');
     expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
@@ -3691,7 +3714,7 @@ describe('Company customisation: extra document fields', () => {
   it('the administrator adds a field for invoices and it appears on a new invoice; Arabic and phone fit', async () => {
     const { page: p } = await newPage();
     await signIn(p, solo.email);
-    await p.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await p.locator('#cs-field-name').waitFor({ timeout: 15000 });
     await p.locator('#cs-field-name').fill('PO number');
     await p.locator('#cs-field-name-ar').fill('رقم أمر الشراء');
@@ -3704,7 +3727,7 @@ describe('Company customisation: extra document fields', () => {
     const { page: ph } = await newPage(390);
     await signIn(ph, solo.email);
     await ph.evaluate(() => { localStorage.setItem('nb.lang', 'ar'); });
-    await ph.goto(`${BASE}/c/${solo.company}/Settings/company-settings`, { waitUntil: 'networkidle' });
+    await ph.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await ph.locator('#cs-fields').waitFor({ timeout: 15000 });
     expect(await ph.locator('#cs-fields').innerText()).toContain('رقم أمر الشراء');
     expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

@@ -17,6 +17,7 @@ import { AttachmentsCard, PdfButton, printDocument } from '../print/Attachments.
 import { docTitle } from '../print/Pdf.tsx';
 import { DocFieldInputs, DocFieldsView, useDocFields } from './DocFields.tsx';
 import { CommissionCard } from './Commission.tsx';
+import { AdvanceCard } from './AdvanceCard.tsx';
 import { StateBadge, bankAccounts, lineAccounts, sideOf, useGo, type Contact, type DocDetail, type DocRow, type DocType } from './common.tsx';
 
 const FILTERS: Record<string, string[]> = {
@@ -490,6 +491,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
         <label className="f" style={{ marginTop: 10 }}>{t('doc.notes')}<textarea id="doc-notes" rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder={t('doc.notesHint')} /></label>
       </div>
 
+      {type === 'invoice' && id && existing.data?.status === 'draft' && <AdvanceCard books={books} documentId={id} contactId={form.contactId} />}
       {type === 'invoice' && <CommissionCard books={books} documentId={id} draft net={totals.net} />}
 
       {tried && problems.length > 0 && (
@@ -736,7 +738,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
         <Totals discount={viewDisc ? x.lines.reduce((a, l) => a + Number(l.discountAmount) + Number(l.docDiscount), 0).toFixed(2) : undefined} net={x.currency ? x.fxNetTotal ?? x.netTotal : x.netTotal} vat={x.currency ? x.fxVatTotal ?? x.vatTotal : x.vatTotal}
           gross={x.currency ? x.fxGrossTotal ?? x.grossTotal : x.grossTotal} cur={x.currency ?? cur}
           due={due || (isClaim && x.status === 'issued') ? (x.currency ? x.fxAmountDue ?? x.amountDue : x.amountDue) : undefined}
-          advances={x.advances} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />
+          advances={[...(x.advances ?? []), ...(x.advanceReceipts ?? []).map((r) => ({ number: r.number, total: r.total }))]} converted={x.currency ? { gross: x.grossTotal, cur } : undefined} />
         {x.currency && <p className="mut small" id="doc-fx-note">{t('doc.fxNote', { cur: x.currency, rate: rateDisplay(x.fxRate), base: cur, total: fmt(x.grossTotal) })}</p>}
         {x.notes && <p className="small" style={{ whiteSpace: 'pre-wrap' }}>{x.notes}</p>}
         {x.status === 'issued' && <p className="mut small">{t('doc.postedNote')}</p>}

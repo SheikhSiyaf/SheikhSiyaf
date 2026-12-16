@@ -42,7 +42,7 @@ export function PaymentList({ books, direction }: { books: CompanyBooks; directi
                     <td data-label={t('doc.date')}>{p.date}</td>
                     <td className="small" data-label={t('pay.method')}>{t(`method.${p.method}` as Key)} · {local(p.accountName, p.accountNameAr)}</td>
                     <td className="num ltr" data-label={t('pay.amount')}>{fmt(p.amount)}</td>
-                    <td>{p.voidedAt ? <StateBadge state="voided" /> : toMinor(p.unallocated) > 0n ? <span className="badge warn">{t('pay.onAccount')} {fmt(p.unallocated)}</span> : null}</td>
+                    <td>{p.voidedAt ? <StateBadge state="voided" /> : p.isAdvance ? <span className="badge warn">{t('pay.advanceBadge')} {fmt(fromMinor(toMinor(p.amount) - toMinor(p.advanceApplied ?? '0')))}</span> : toMinor(p.unallocated) > 0n ? <span className="badge warn">{t('pay.onAccount')} {fmt(p.unallocated)}</span> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -100,6 +100,9 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   const [chargeAccountId, setChargeAccountId] = useState(expenseAccounts.find((a) => a.name === 'Bank charges')?.id ?? '');
   const [chargeCc, setChargeCc] = useState('');
   const [rateTouched, setRateTouched] = useState(false);
+  // An advance: money from the customer before there is an invoice (0164). A VAT-registered Saudi company gets a VAT advance invoice, any other a plain receipt.
+  const [advance, setAdvance] = useState(false);
+  const advMode = useApi<{ mode: 'invoice' | 'receipt' }>(direction === 'received' && !refund ? `/api/companies/${books.company.id}/advances/mode` : null);
   const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -191,6 +194,11 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
     if (problems.length) return;
     setBusy(true); setError(undefined);
     try {
+      if (advance) {
+        const a = await api<{ paymentId: string }>(`/api/companies/${books.company.id}/advances`, { body: { contactId, date, amount: normalise(amount), accountId, method, reference } });
+        go(m, pageOf('received'), a.paymentId);
+        return;
+      }
       const r = await api<{ id: string }>(`/api/companies/${books.company.id}/payments`, { body: {
         direction, refund: Boolean(refund), contactId, date, amount: normalise(amount), accountId, method, reference, ...chargeFields,
         currency: currency || null, fxRate: rateOk ? rateToString(rateOk) : null,
@@ -225,7 +233,16 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
           </label>
           <label className="f">{t('doc.date')}<input id="pay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         </div>
-        <div className="row">
+        {direction === 'received' && !refund && (
+          <div className="row">
+            <label className="f" style={{ flex: '1 1 100%', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <input id="pay-advance" type="checkbox" checked={advance} onChange={(e) => { setAdvance(e.target.checked); setAlloc({}); setManual(false); if (e.target.checked) { setCurrency(''); setBankCharge(''); } }} />
+              <span>{t('pay.advance')}</span>
+            </label>
+            {advance && <p id="pay-advance-hint" className="mut small" style={{ flex: '1 1 100%', margin: 0 }}>{t(advMode.data?.mode === 'invoice' ? 'pay.advanceHintInvoice' : 'pay.advanceHintReceipt')}</p>}
+          </div>
+        )}
+        {!advance && <div className="row">
           <label className="f">{t('doc.currency')}
             <select id="pay-currency" value={currency} onChange={(e) => onCurrency(e.target.value)}>
               <option value="">{cur}{(() => { const c = CURRENCIES.find((x) => x.code === cur); return c ? ` · ${local(c.en, c.ar)}` : ''; })()}</option>
@@ -238,7 +255,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
               {suggested.data?.rate && <span className="mut small">{t('doc.fxRateFeed', { rate: rateTidyText(suggested.data.rate.rate), date: suggested.data.rate.rateDate })}</span>}
             </label>
           )}
-        </div>
+        </div>}
         <div className="row">
           <label className="f">{t(direction === 'received' ? 'pay.intoAccount' : 'pay.fromAccount')}{/* follows the cash, not the side */}
             <select id="pay-account" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
@@ -252,7 +269,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
           </label>
           <label className="f">{t('pay.reference')}<input id="pay-ref" dir="ltr" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t('pay.referenceHint')} /></label>
         </div>
-        <div className="row">
+        {!advance && <div className="row">
           <label className="f">{t('pay.bankCharge')}
             <input id="pay-charge" inputMode="decimal" className="num ltr amount" value={bankCharge} onChange={(e) => setBankCharge(e.target.value)} placeholder="0.00" aria-describedby="pay-charge-hint" />
             <span id="pay-charge-hint" className="mut small">{chargeMinor > 0n && reaches !== null
@@ -275,10 +292,10 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
               </select>
             </label>
           )}
-        </div>
+        </div>}
       </div>
 
-      {contactId && (
+      {contactId && !advance && (
         <div className="card">
           <div className="actions" style={{ marginBottom: 8 }}>
             <h2 style={{ margin: 0 }}>{t(refund ? 'pay.whichToRefund' : direction === 'received' ? 'pay.whichInvoices' : toEmployee ? 'pay.whichClaims' : 'pay.whichBills')}</h2>
@@ -378,7 +395,9 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
             <tr><td className="mut">{t(direction === 'received' ? 'pay.intoAccount' : 'pay.fromAccount')}</td><td>{local(x.accountName, x.accountNameAr)} · {t(`method.${x.method}` as Key)}</td></tr>
             {x.bankCharge && toMinor(x.bankCharge) > 0n && <tr id="pay-charge-shown"><td className="mut">{t('pay.bankChargeShown')}</td><td className="ltr">{fmt(x.bankCharge)} {books.company.currency} · {local(books.accounts.find((a) => a.id === x.bankChargeAccountId)?.name ?? '', books.accounts.find((a) => a.id === x.bankChargeAccountId)?.nameAr ?? null)}</td></tr>}
             {x.reference && <tr><td className="mut">{t('pay.reference')}</td><td className="ltr">{x.reference}</td></tr>}
-            {toMinor(x.unallocated) > 0n && <tr><td className="mut">{t('pay.onAccount')}</td><td className="ltr">{fmt(x.unallocated)}</td></tr>}
+            {x.isAdvance
+              ? <tr id="pay-advance-shown"><td className="mut">{t('pay.advanceBadge')}</td><td>{t('pay.advanceLeftOf', { left: fmt(fromMinor(toMinor(x.amount) - toMinor(x.advanceApplied ?? '0'))), cur: books.company.currency })}</td></tr>
+              : toMinor(x.unallocated) > 0n && <tr><td className="mut">{t('pay.onAccount')}</td><td className="ltr">{fmt(x.unallocated)}</td></tr>}
           </tbody>
         </table>
         {x.allocations.length > 0 && (

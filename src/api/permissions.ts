@@ -93,6 +93,8 @@ const RULES: Rule[] = [
     const sales = (r.direction === 'received') !== r.is_refund;
     return { companyId: r.company_id, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'], invoicing: sales };
   }],
+  // advances from customers: taking one is sales work; taking one off a draft invoice follows the invoice (the documents rule)
+  ['*', new RegExp(`^/api/companies/${UUID}/advances(/.*)?$`), inv(['Sales'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/refundable$`), c(['Sales', 'Purchases', 'Expenses'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/overview$`), (_db, m, req) => ({ companyId: m[1]!, modules: [query(req).side === 'purchases' ? 'Purchases' : 'Sales'], invoicing: query(req).side !== 'purchases' })],
   // expenses

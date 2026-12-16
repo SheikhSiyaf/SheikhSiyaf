@@ -380,13 +380,15 @@ async function fixVatRounding(db: Db, docId: string, lines: PricedLine[]): Promi
  *  Cr Receivables (prepaid amount), in the invoice's own entry. Nothing for other documents. */
 async function advancePosting(db: Db, companyId: string, documentId: string) {
   const x = (await db.query(`SELECT coalesce(sum(net_amount), 0)::text AS net, coalesce(sum(vat_amount), 0)::text AS vat FROM advance_deductions WHERE document_id = $1`, [documentId])).rows[0];
-  if (toMinor(x.net) === 0n) return [];
+  // Advance receipts applied (0164): no VAT, the whole amount comes off 2160 and off what the customer owes.
+  const rec = toMinor((await db.query(`SELECT coalesce(sum(amount), 0)::text AS a FROM advance_receipt_applications WHERE document_id = $1`, [documentId])).rows[0].a);
+  if (toMinor(x.net) === 0n && rec === 0n) return [];
   const sys = await systemAccounts(db, companyId);
   const adv = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2160'`, [companyId])).rows[0]?.id
     ?? bad("This client's chart of accounts has no account 2160 Customer advances.", 'err.chart');
-  const out = [{ accountId: adv as string, debit: x.net as string }];
+  const out = [{ accountId: adv as string, debit: fromMinor(toMinor(x.net) + rec) }];
   if (toMinor(x.vat) > 0n) out.push({ accountId: sys.outputVat, debit: x.vat });
-  return [...out, { accountId: sys.receivables, credit: fromMinor(toMinor(x.net) + toMinor(x.vat)) }];
+  return [...out, { accountId: sys.receivables, credit: fromMinor(toMinor(x.net) + toMinor(x.vat) + rec) }];
 }
 
 export async function issueDocument(db: Db, id: string): Promise<void> {
@@ -571,12 +573,15 @@ export async function getDocument(db: Db, id: string) {
   // Advances deducted on this invoice (0046): each advance invoice and the amount (with VAT) taken off.
   const advances = (await db.query(`SELECT x.advance_id AS "advanceId", a.number, a.issue_date::text AS "issueDate", (x.net_amount + x.vat_amount)::text AS total
     FROM advance_deductions x JOIN documents a ON a.id = x.advance_id WHERE x.document_id = $1 ORDER BY a.issue_date, a.number`, [id])).rows;
+  // Advance receipts applied to this invoice (0164): the plain advances of companies that issue no VAT advance invoice.
+  const advanceReceipts = (await db.query(`SELECT x.payment_id AS "paymentId", p.number, p.payment_date::text AS date, x.amount::text AS total
+    FROM advance_receipt_applications x JOIN payments p ON p.id = x.payment_id WHERE x.document_id = $1 ORDER BY p.payment_date, p.number`, [id])).rows;
   // The date rules (src/books/dateRules.ts): who sets the issue date, today in the company's time, and the late-issue reminder for a draft.
   const sellerRow = seller.rows[0];
   const now = localNow(sellerRow?.country ?? 'SA', new Date(), sellerRow?.timezone);
   const dateRules = { issueDateBySystem: isZatcaType(d.type) && !historicalDatesAllowed(), today: now.date, issuedAt: d.issuedAt ?? null,
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
-  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims
@@ -631,6 +636,8 @@ export interface PaymentInput {
   /** What the bank charged for this payment (0163), in the company's currency, with no VAT. It is booked as an expense in
    *  the same entry: paid out, the bank gives up the payment plus the fee; received, the bank gets the receipt less it. */
   bankCharge?: string; bankChargeAccountId?: string; bankChargeCostCentreId?: string | null;
+  /** Money received before any invoice (0164): posted to 2160 Customer advances instead of receivables, applied to a later invoice. */
+  advance?: boolean;
 }
 
 export async function recordPayment(db: Db, companyId: string, p: PaymentInput): Promise<string> {
@@ -660,16 +667,27 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
   }
 
   const refund = Boolean(p.refund);
+  const advance = Boolean(p.advance);
+  if (advance) {
+    if (direction !== 'received' || refund) bad('An advance is money received from a customer.', 'err.advanceReceived');
+    if (allocs.length) bad('An advance receipt settles nothing until it is applied to an invoice.', 'err.advanceNoAlloc');
+    if (charge > 0n) bad('Record the bank charge on a payment against an invoice; an advance receipt takes none.', 'err.advanceNoCharge');
+  }
   // A refund reverses the side: money paid out to a customer is the sales side, money received back from a supplier
   // the purchases side. The side picks the control account; the direction still picks the bank entry and the number.
   const side: 'sales' | 'purchases' = (direction === 'received') !== refund ? 'sales' : 'purchases';
   const sys = await systemAccounts(db, companyId);
+  // An advance receipt credits 2160 Customer advances where an ordinary receipt credits receivables.
+  const advanceAccount = advance
+    ? ((await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2160'`, [companyId])).rows[0]?.id as string | undefined) ?? bad("This client's chart of accounts has no account 2160 Customer advances.", 'err.chart')
+    : null;
 
   // Another currency (0058): the amount and the allocations above are in the payment's currency. What reaches the
   // bank is that amount at the payment's rate; what the control account gives up is each document's share at the
   // rate THAT DOCUMENT was booked at. The gap between the two is the realised exchange gain or loss.
   const company = await companyInfo(db, companyId);
   const currency = currencyOf(p.currency, company.currency);
+  if (advance && currency) bad('An advance receipt is in the company\'s own currency.', 'err.advanceCurrency');
   let cash = amount;
   let fx: { settled: bigint; accountId: string } | undefined;
   let fxAmount: bigint | null = null;
@@ -726,14 +744,14 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
   const contact = await getContact(db, p.contactId!);
   const entryId = await postEntry(db, {
     companyId, entryDate: p.date!, memo: `${number} · ${contact.name}`, sourceType: direction === 'received' ? 'payment_received' : 'payment_made', sourceId: id,
-    lines: withBankCharge(postingForPayment(direction, cash, p.accountId!, sys, !refund && Boolean(contact.isEmployee), side, fx),
+    lines: withBankCharge(postingForPayment(direction, cash, p.accountId!, advanceAccount ? { ...sys, receivables: advanceAccount } : sys, !refund && Boolean(contact.isEmployee), side, fx),
       direction, p.accountId!, charge, chargeAccountId ?? '', p.bankChargeCostCentreId || null),
   });
   await db.query(
-    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount, bank_charge, bank_charge_account_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16, $17, $18)`,
+    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount, bank_charge, bank_charge_account_id, is_advance)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16, $17, $18, $19)`,
     [id, companyId, direction, number, p.contactId, p.date, fromMinor(cash), p.accountId, method, p.reference?.trim() || null, entryId, p.approvalRequestId || null, refund,
-     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount), fromMinor(charge), chargeAccountId]);
+     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount), fromMinor(charge), chargeAccountId, advance]);
   for (const a of allocs) {
     const mine = settledOf.get(a.documentId);
     await db.query('INSERT INTO payment_allocations (payment_id, document_id, amount, fx_amount) VALUES ($1, $2, $3, $4)',
@@ -755,7 +773,8 @@ const PAY_COLS = `p.id, p.direction, p.number, p.contact_id AS "contactId", c.na
   p.amount::text, p.account_id AS "accountId", a.name AS "accountName", a.name_ar AS "accountNameAr", p.method, p.reference,
   p.voided_at AS "voidedAt", p.created_at AS "createdAt", p.is_refund AS "isRefund",
   p.currency, p.fx_rate::text AS "fxRate", p.fx_amount::text AS "fxAmount",
-  p.bank_charge::text AS "bankCharge", p.bank_charge_account_id AS "bankChargeAccountId",
+  p.bank_charge::text AS "bankCharge", p.bank_charge_account_id AS "bankChargeAccountId", p.is_advance AS "isAdvance",
+  (SELECT coalesce(sum(r.amount), 0) FROM advance_receipt_applications r WHERE r.payment_id = p.id)::numeric(18,2)::text AS "advanceApplied",
   (p.amount - coalesce((SELECT sum(x.amount) FROM payment_allocations x WHERE x.payment_id = p.id), 0))::numeric(18,2)::text AS unallocated`;
 
 /** Payments of one LEDGER SIDE, named by its ordinary direction: 'received' lists receipts from customers together

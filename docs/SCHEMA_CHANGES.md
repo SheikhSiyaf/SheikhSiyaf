@@ -1350,3 +1350,16 @@ The new table points only at companies, orders, items and warehouses, so Product
 | Account "Bank charges" (5440) | Added to the standard chart for new companies, and by this migration to companies that already have a chart, on the first free code from 5440 to 5499. Skipped for a company that already has an account of that name or has no expense account. No entry is posted. |
 
 The fee is booked in the same entry as the payment: paid out, Dr payables (the payment), Dr bank charges (the fee), Cr bank (payment plus fee); received, Dr bank (receipt less fee), Dr bank charges, Cr receivables (receipt). The invoice or bill is settled by the full payment, and the fee can carry a cost centre. A payment is never edited, so the fee can only be set when the payment is made, and voiding the payment reverses the whole entry including the fee. Row-level security and the audit trigger on `payments` are unchanged and cover the new columns. Reversible: drop the two columns and delete the accounts that have no lines.
+
+## 0164 Advance receipts
+
+| Change | Detail |
+|---|---|
+| Column `payments.is_advance` | `boolean NOT NULL DEFAULT false`. Money received before any invoice, posted Dr bank / Cr 2160 Customer advances. Only a received, non-refund payment in the company's currency without a bank charge (check `payments_advance_is_a_receipt`). Every existing payment keeps false. |
+| Table `advance_receipt_applications` | `id`, `company_id`, `payment_id`, `document_id` (the final invoice), `amount` > 0, `created_at`; one row per invoice and receipt. Row-level security like `advance_deductions`: members read, posting roles insert and delete. Never updated; deleted only while the invoice is a draft. Audited. |
+| Function `advance_receipt_left(payment)` | What is left of an advance receipt to apply. |
+| Triggers | `before_advance_receipt_application` (same customer, draft invoice in the company's currency, not more than is left or than the invoice); `before_advance_receipt_payment` (an advance receipt credits 2160 for its whole amount); `before_advance_receipt_void` (an applied receipt cannot be voided); `before_advance_receipt_allocation` (an advance receipt takes no allocations). |
+| Functions `document_amount_due`, `document_fx_due` | Replaced: the amount due is also lower by the advance receipts applied to the invoice. |
+| Function `before_document_advance` | Replaced: on issue the invoice's entry must clear 2160 for the advance invoices deducted plus the advance receipts applied. |
+
+Posted payments and entries are never changed. The VAT treatment of advances is to be confirmed by a qualified accountant before real use.

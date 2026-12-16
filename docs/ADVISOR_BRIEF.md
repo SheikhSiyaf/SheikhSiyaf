@@ -3,7 +3,7 @@
 Upload this file to a Claude Project as project knowledge. It brings the advisor up to date. The developer
 (Claude Code, working in the repository) keeps it current: the "Where things stand" section changes after each feature.
 
-Last updated: 2026-12-15 (Production P3: scrap and by-products kept in stock; earlier: warehouse space in square metres: area, space per item, occupancy; earlier: ZATCA invoice fixes, import fixes, phone PDF)
+Last updated: 2026-12-16 (advance payment in Payments received; earlier: Production P3: scrap and by-products kept in stock; earlier: warehouse space in square metres: area, space per item, occupancy; earlier: ZATCA invoice fixes, import fixes, phone PDF)
 Last updated: 2026-12-15 (bank charges on a payment: the bank's fee is booked as an expense in the same entry; earlier: warehouse space in square metres: area, space per item, occupancy; earlier: ZATCA invoice fixes, import fixes, phone PDF)
 Last updated: 2026-12-11 (ZATCA invoice fixes: today's date on the form, Arabic filled in by itself on Saudi tax invoices, built-in B2C customer; earlier: the readiness fixes, migration phases A-C and the owner console changes)
 Last updated: 2026-12-14 (Production P2: conversion costs and IAS 2 waste rules; earlier: Production P1: formulas, production orders and completion; earlier: ZATCA invoice fixes: today's date on the form, Arabic filled in by itself on Saudi tax invoices, built-in B2C customer; earlier: the readiness fixes, migration phases A-C and the owner console changes)
@@ -197,6 +197,8 @@ codebase for all customers; per-customer settings, never copies. Code is in GitH
 - **Product direction (owner, 2026-11-22).** (1) Add ownership: owners/partners/shareholders, shares and percentages, capital contributions, drawings, dividends and partner profit split, for sole proprietor, partnership and LLC. (2) Sell direct to businesses, like Zoho Books: one company runs its own finances; firm features are hidden, not deleted. Order: Phase A ownership, then Phase B single-company front door. Nothing built yet.
 
 ## 7. Where things stand and what is next
+
+- **Advance payment in Payments received (2026-12-16, branch claude/advance-receipts, not deployed):** a customer's advance is recorded from Payments received with an "advance (no invoice yet)" option. A VAT-registered Saudi company gets a VAT advance invoice (ZATCA 386) with the receipt recorded against it, as Rooms already did. Any other company gets a plain advance receipt: Dr bank / Cr 2160 Customer advances, no invoice, nothing owed. Both are taken off a draft final invoice from the new "Advances from this customer" card; a plain receipt cannot be voided once applied. Migration 0164. The VAT treatment of advances is still to be confirmed by a qualified accountant.
 
 **Bank charges on a payment (2026-12-15, branch `claude/bank-charges`, migration 0163, not deployed).** A payment made or received has an optional Bank charges amount. It is booked as an expense in the same entry as the payment: paid out, the bank gives up the payment plus the fee; received, the bank gets the receipt less the fee. The bill or invoice is settled by the full payment. The fee goes to the company's "Bank charges" account (5440, added to new and existing charts) or any expense account the person chooses, can carry a cost centre, has no VAT (a fee with recoverable VAT goes through an expense bill), and is undone with the payment when it is voided. Shown on the payment page, hidden from roles that may not see amounts.
 

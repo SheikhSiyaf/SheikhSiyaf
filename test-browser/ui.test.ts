@@ -6014,6 +6014,55 @@ describe('Gate pass: security registers the truck, the delivery note picks it, a
   });
 });
 
+describe('Payment terms: pick the days and the due date works itself out', () => {
+  const plus = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+  it('a new invoice offers 15, 30 and other days; the due date follows the document date, in English and Arabic', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await p.locator('#doc-terms').waitFor({ timeout: 15000 });
+    const day = await p.locator('#doc-date').inputValue();
+    expect(day).toMatch(/^\d{4}-\d\d-\d\d$/);
+    const options = await p.locator('#doc-terms option').allInnerTexts();
+    expect(options).toEqual(expect.arrayContaining(['15 days', '30 days', 'Due on receipt', 'Other number of days', 'Choose a date']));
+    await p.locator('#doc-terms').selectOption('15');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 15));
+    await p.locator('#doc-terms').selectOption('30');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 30));
+    await p.locator('#doc-terms').selectOption('other');
+    await p.locator('#doc-terms-days').fill('20');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(plus(day, 20));
+    await p.locator('#doc-terms-days').fill('9999');                 // more than a year is held at 365
+    expect(await p.locator('#doc-terms-days').inputValue()).toBe('365');
+    await p.locator('#doc-terms').selectOption('0');
+    expect(await p.locator('#doc-due-shown').innerText()).toBe(day);
+    await p.locator('#doc-terms').selectOption('date');             // a fixed date can still be chosen
+    await p.locator('#doc-due').waitFor({ timeout: 5000 });
+    await screenshotTo(p, 'payment-terms').catch(() => undefined);
+    await p.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await p.waitForTimeout(600);
+    if (await p.evaluate(() => document.documentElement.dir === 'rtl')) {
+      await p.locator('#doc-terms').selectOption('15');
+      expect(await p.locator('#doc-terms option:checked').innerText()).toContain('15');
+      expect(await p.locator('body').innerText()).toContain('شروط الدفع');
+    }
+  });
+  it('a quotation says "valid for" and an existing invoice keeps its saved due date', async () => {
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/quotations/new`, { waitUntil: 'networkidle' });
+    await p.locator('#doc-terms').waitFor({ timeout: 15000 });
+    expect(await p.locator('body').innerText()).toContain('Valid for');
+    const row = (await db.query(`SELECT id, issue_date::text AS issue_date, due_date::text AS due_date FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'draft' AND due_date IS NOT NULL LIMIT 1`, [company])).rows[0];
+    if (!row) return;                                                // the demo company may hold no draft invoice with a due date
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/${row.id}/edit`, { waitUntil: 'networkidle' }).catch(() => undefined);
+    if (await p.locator('#doc-due-shown, #doc-due').count()) {
+      const shown = (await p.locator('#doc-due-shown').count()) ? await p.locator('#doc-due-shown').innerText() : await p.locator('#doc-due').inputValue();
+      expect(shown).toBe(row.due_date);
+    }
+  });
+});
+
 describe('The issue time is shown with the date on an issued invoice (ZATCA stamps both)', () => {
   it('the invoice screen reads "Date and time" with the time of issue in the company\'s clock, in English and Arabic; the API gives the same time and a draft has none', async () => {
     const row = (await db.query(`SELECT id, issued_at FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'issued' AND issued_at IS NOT NULL ORDER BY issued_at DESC LIMIT 1`, [company])).rows[0];

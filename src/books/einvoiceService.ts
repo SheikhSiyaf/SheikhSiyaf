@@ -14,6 +14,7 @@ import * as Z from '../einvoice/zatca/crypto.js';
 import * as X from '../einvoice/zatca/xml.js';
 import { demoCertificate } from '../einvoice/zatca/demoCert.js';
 import { ZatcaClient, type Fetch, type Result } from '../einvoice/zatca/api.js';
+import { toMinor, fromMinor, divRoundHalfUp } from '../money.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -244,11 +245,19 @@ export async function finishOnboarding(db: Db, deviceId: string): Promise<{ stat
   const prod = p as { token: string; secret: string };
   // Never switch a device on with a certificate that is not for its own key: every invoice would be rejected.
   // The check results are kept and returned, so the person still sees what ZATCA said about each sample invoice.
-  if (!Z.certMatchesKey(Z.certInfo(prod.token), Z.keyFrom(unbox(dev.private_key_enc)))) return { status: 'cert_mismatch', checks };
+  // The one exception is ZATCA's developer-portal SANDBOX, which hands every device the same sample production certificate (it carries nobody's key): there
+  // the compliance certificate, which does carry the device's key, stamps the invoices and the production login only sends them. Simulation and production
+  // never do this; a certificate for another key is refused there.
+  const devKey = Z.keyFrom(unbox(dev.private_key_enc));
+  let stamp: string | null = null;
+  if (!Z.certMatchesKey(Z.certInfo(prod.token), devKey)) {
+    if (dev.environment !== 'sandbox' || !Z.certMatchesKey(Z.certInfo(dev.compliance_token), devKey)) return { status: 'cert_mismatch', checks };
+    stamp = dev.compliance_token;
+  }
   // Only one active device per company: the earlier one is retired.
   await db.query(`UPDATE einvoice_devices SET status = 'retired' WHERE company_id = $1 AND status = 'active'`, [dev.company_id]);
-  await db.query(`UPDATE einvoice_devices SET status = 'active', production_token = $2, production_secret_enc = $3, cert_valid_to = $4 WHERE id = $1`,
-    [deviceId, prod.token, secret(prod.secret), Z.certInfo(prod.token).validTo]);
+  await db.query(`UPDATE einvoice_devices SET status = 'active', production_token = $2, production_secret_enc = $3, cert_valid_to = $4, stamp_certificate = $5 WHERE id = $1`,
+    [deviceId, prod.token, secret(prod.secret), Z.certInfo(prod.token).validTo, stamp]);
   await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [dev.company_id]);   // from now on every invoice is e-invoiced
   return { status: 'active', checks };
 }
@@ -325,12 +334,12 @@ export async function devices(db: Db, companyId: string) {
 
 /** What issuing an invoice will do for this company, for the warning and the confirmation on the issue screen: nothing (off), go to a test
  *  environment (test) or be reported to ZATCA for real (live, an active Production device). */
-export async function zatcaMode(db: Db, companyId: string): Promise<{ mode: 'off' | 'test' | 'live'; environment: 'sandbox' | 'simulation' | 'production' | null }> {
+export async function zatcaMode(db: Db, companyId: string): Promise<{ mode: 'off' | 'test' | 'live'; environment: 'sandbox' | 'simulation' | 'production' | null; sends: boolean }> {
   const r = (await db.query(
     `SELECT d.environment FROM einvoice_settings s JOIN einvoice_devices d ON d.company_id = s.company_id AND d.status = 'active'
      WHERE s.company_id = $1 AND s.enabled`, [companyId])).rows[0];
-  if (!r) return { mode: 'off', environment: null };
-  return { mode: r.environment === 'production' ? 'live' : 'test', environment: r.environment };
+  if (!r) return { mode: 'off', environment: null, sends: false };
+  return { mode: r.environment === 'production' ? 'live' : 'test', environment: r.environment, sends: r.environment !== 'simulation' };
 }
 
 // ------------------------------------------------------------------ the e-invoice for an issued document
@@ -340,6 +349,10 @@ export async function afterIssue(db: Db, documentId: string): Promise<string | n
   if (!doc || !['invoice', 'credit_note', 'debit_note'].includes(doc.type)) return null;
   const s = await getSettings(db, doc.company_id);
   if (!s.enabled) return null;
+  // While the company's device is in ZATCA's SIMULATION stage the company is rehearsing: its real invoices are not sent there (nothing a rehearsal sends may
+  // be counted); the Administrator sends test invoices from Settings > ZATCA integration instead, and none of them is a document.
+  const dev = (await db.query(`SELECT environment FROM einvoice_devices WHERE company_id = $1 AND status = 'active'`, [doc.company_id])).rows[0];
+  if (dev?.environment === 'simulation') return null;
   return makeEInvoice(db, documentId);
 }
 
@@ -352,7 +365,7 @@ export async function makeEInvoice(db: Db, documentId: string): Promise<string |
   const missing = buyerAddressMissing(data.buyer);
   if (missing.length) bad('The customer\'s national address is needed for a tax invoice: building number, street, district, city and postal code.', 'err.buyerAddress', missing);
   const at = localParts(clock(), 'SA');
-  const st = X.stampInvoice(data, { icv: Number(dev.icv) + 1, pih: dev.last_hash }, Z.keyFrom(unbox(dev.private_key_enc)), Z.certInfo(dev.production_token), `${at.date}T${at.time}`);
+  const st = X.stampInvoice(data, { icv: Number(dev.icv) + 1, pih: dev.last_hash }, Z.keyFrom(unbox(dev.private_key_enc)), Z.certInfo(dev.stamp_certificate ?? dev.production_token), `${at.date}T${at.time}`);
   return (await db.query(
     `INSERT INTO einvoices (company_id, document_id, scheme, device_id, kind, uuid, icv, pih, invoice_hash, xml, qr, status, created_by)
      VALUES ($1, $2, 'zatca', $3, $4, $5, $6, $7, $8, $9, $10, 'pending', app_user_id()) RETURNING id`,
@@ -465,4 +478,79 @@ export async function overview(db: Db, companyId: string) {
   const counts = (await db.query(`SELECT status, count(*)::int AS n FROM einvoices WHERE company_id = $1 GROUP BY status`, [companyId])).rows;
   return { country: co.country, vatStatus: co.vatStatus, settings: await getSettings(db, companyId), devices: await devices(db, companyId),
     counts: Object.fromEntries(counts.map((r) => [r.status, r.n])) as Record<string, number>, productionAllowed: await productionAllowedFor(db, companyId), certWarnDays: CERT_WARN_DAYS };
+}
+
+// ------------------------------------------------------------------ test invoices (the simulation rehearsal)
+/** A TEST invoice is signed with the company's real seller details and sent to ZATCA's test stage, so the Administrator can see what ZATCA says about each kind
+ *  of invoice. It is not a document: nothing is posted, numbered in the books, owed or reported. Only a private log row (what was sent, ZATCA's answer) is kept,
+ *  on a chain of its own so the device's real counter is never moved. */
+export interface TestInvoiceInput {
+  kind?: string; type?: string; refersTo?: string; reason?: string;
+  buyerName?: string; buyerVatNumber?: string; buyerStreet?: string; buyerBuilding?: string; buyerDistrict?: string; buyerCity?: string; buyerPostalCode?: string;
+  lines?: { description?: string; quantity?: string; unitPrice?: string; vatCode?: string }[];
+}
+const TEST_VAT: Record<VatCode, string> = { standard: '15.00', zero: '0.00', exempt: '0.00', out_of_scope: '0.00' };
+export interface TestRun { id: string; number: string; kind: string; docType: string; environment: string; outcome: string; httpStatus: number | null; warnings: string[]; errors: string[]; summary: string; createdAt: string; createdBy?: string | null }
+
+export async function sendTestInvoice(db: Db, companyId: string, b: TestInvoiceInput): Promise<TestRun> {
+  if (!(await db.query('SELECT app_is_company_admin($1) AS ok', [companyId])).rows[0]?.ok) throw new HttpError(403, 'Only the company Administrator can manage the ZATCA integration.', 'err.zatcaAdminOnly');
+  const dev = (await db.query(`SELECT * FROM einvoice_devices WHERE company_id = $1 AND status = 'active' FOR UPDATE`, [companyId])).rows[0];
+  if (!dev) bad('Connect a device to ZATCA\'s Simulation first (Settings > ZATCA integration).', 'err.einvTestNoDevice');
+  if (dev.environment === 'production') bad('Test invoices are only for a device in Simulation. A Production device sends real invoices only.', 'err.einvTestProduction');
+  const kind = b.kind === 'standard' || b.kind === 'simplified' ? b.kind : bad('Choose a business (B2B) or a consumer (B2C) invoice.', 'err.format');
+  const type = (['invoice', 'credit_note', 'debit_note'] as const).find((t) => t === b.type) ?? bad('Choose an invoice, a credit note or a debit note.', 'err.format');
+  if (kind === 'simplified' && dev.invoice_types[1] !== '1' || kind === 'standard' && dev.invoice_types[0] !== '1') bad('This device is not set up for that kind of invoice.', 'err.einvTestKind');
+  const raw = Array.isArray(b.lines) ? b.lines : [];
+  if (raw.length < 1 || raw.length > 20) bad('Add between 1 and 20 lines.', 'err.einvTestLines');
+  const lines: EInvoiceData['lines'] = []; let net = 0n, vat = 0n;
+  for (const [i, l] of raw.entries()) {
+    const description = text(l.description, 200) ?? bad('Every line needs a description.', 'err.einvTestLines');
+    if (!/^\d{1,7}(\.\d{1,3})?$/.test(String(l.quantity ?? '')) || Number(l.quantity) <= 0) bad('Every quantity is a number above zero, with up to 3 decimals.', 'err.einvTestLines');
+    if (!/^\d{1,9}(\.\d{1,2})?$/.test(String(l.unitPrice ?? ''))) bad('Every price is a number with up to 2 decimals.', 'err.einvTestLines');
+    const code = (['standard', 'zero', 'exempt', 'out_of_scope'] as const).find((c) => c === l.vatCode) ?? bad('Choose the VAT treatment of every line.', 'err.einvTestLines');
+    const [qi, qf = ''] = String(l.quantity).split('.');
+    const milli = BigInt(qi!) * 1000n + BigInt(qf.padEnd(3, '0'));
+    const lineNet = divRoundHalfUp(milli * toMinor(String(l.unitPrice)), 1000n);
+    const lineVat = divRoundHalfUp(lineNet * BigInt(Math.round(Number(TEST_VAT[code]) * 100)), 10000n);
+    net += lineNet; vat += lineVat;
+    lines.push({ no: i + 1, description, quantity: String(l.quantity), unitPrice: fromMinor(toMinor(String(l.unitPrice))), net: fromMinor(lineNet), vat: fromMinor(lineVat), vatCode: code, vatRate: TEST_VAT[code] });
+  }
+  const co = await company(db, companyId);
+  if (co.country !== 'SA') bad('ZATCA e-invoicing is for Saudi companies.', 'err.einvCountry');
+  const s = await getSettings(db, companyId);
+  const buyer: EParty | null = kind === 'simplified' ? null : { name: text(b.buyerName, 100) ?? bad('Enter the buyer\'s name.', 'err.einvTestBuyer'),
+    vatNumber: /^3\d{13}3$/.test(String(b.buyerVatNumber ?? '').trim()) ? String(b.buyerVatNumber).trim() : bad('The buyer\'s VAT number has 15 digits, starting and ending with 3.', 'err.einvTestBuyer'),
+    street: text(b.buyerStreet, 100), building: text(b.buyerBuilding, 10), district: text(b.buyerDistrict, 100), city: text(b.buyerCity, 100), postalCode: text(b.buyerPostalCode, 10), country: 'SA' };
+  const missing = buyerAddressMissing(buyer);
+  if (missing.length) bad('The buyer\'s national address is needed on a business invoice: building number, street, district, city and postal code.', 'err.buyerAddress', missing);
+  const refersTo = type === 'invoice' ? null : text(b.refersTo, 60) ?? bad('Enter the number of the invoice this note refers to.', 'err.einvTestRefers');
+  const at = localParts(clock(), 'SA');
+  const last = (await db.query(`SELECT icv, invoice_hash FROM einvoice_test_runs WHERE device_id = $1 ORDER BY icv DESC LIMIT 1`, [dev.id])).rows[0];
+  const icv = last ? Number(last.icv) + 1 : 1;
+  const number = `TEST-${icv}`;
+  const data: EInvoiceData = {
+    number, uuid: randomUUID(), type, issueDate: at.date, issueTime: at.time, supplyDate: at.date, currency: co.currency, seller: { name: co.name, nameAr: co.nameAr, vatNumber: co.vatNumber, crNumber: co.crNumber,
+      street: s.street ?? co.address, building: s.buildingNumber, district: s.district, city: co.city, postalCode: s.postalCode, country: co.country, email: co.email }, buyer, lines,
+    netTotal: fromMinor(net), vatTotal: fromMinor(vat), grossTotal: fromMinor(net + vat), original: refersTo ? { number: refersTo, issueDate: at.date } : null,
+    reason: type === 'invoice' ? null : (text(b.reason, 300) ?? 'Test'), paymentMeans: '10',
+    exemption: { zero: { code: s.zeroReasonCode, text: s.zeroReason }, exempt: { code: s.exemptReasonCode, text: s.exemptReason }, out_of_scope: { code: 'VATEX-SA-OOS', text: s.oosReason } },
+  };
+  const st = X.stampInvoice(data, { icv, pih: last ? last.invoice_hash : X.FIRST_PIH }, Z.keyFrom(unbox(dev.private_key_enc)), Z.certInfo(dev.stamp_certificate ?? dev.production_token), `${at.date}T${at.time}`);
+  const creds = { token: dev.production_token, secret: unbox(dev.production_secret_enc) };
+  const c = client(dev.environment);
+  const sub = { invoiceHash: st.hash, uuid: data.uuid, xml: st.xml };
+  let r: Result = st.kind === 'standard' ? await c.clearance(creds, sub) : await c.reporting(creds, sub);
+  if (r.outcome === 'clearance_off') r = await c.reporting(creds, sub);
+  const summary = `${type.replace('_', ' ')}, ${st.kind === 'standard' ? `to ${buyer!.name}` : 'to a consumer'}, ${lines.length} line${lines.length === 1 ? '' : 's'}, total ${data.grossTotal} ${co.currency}`;
+  const row = (await db.query(
+    `INSERT INTO einvoice_test_runs (company_id, device_id, environment, kind, doc_type, number, icv, invoice_hash, outcome, http_status, warnings, errors, summary)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, created_at::text AS "createdAt"`,
+    [companyId, dev.id, dev.environment, st.kind, type, number, icv, st.hash, r.outcome, r.httpStatus || null, JSON.stringify(r.warnings), JSON.stringify(r.errors), summary])).rows[0];
+  return { id: row.id, number, kind: st.kind, docType: type, environment: dev.environment, outcome: r.outcome, httpStatus: r.httpStatus || null, warnings: r.warnings, errors: r.errors, summary, createdAt: row.createdAt };
+}
+
+export async function testRuns(db: Db, companyId: string): Promise<TestRun[]> {
+  return (await db.query(
+    `SELECT t.id, t.number, t.kind, t.doc_type AS "docType", t.environment, t.outcome, t.http_status AS "httpStatus", t.warnings, t.errors, t.summary, t.created_at::text AS "createdAt", person_name(t.created_by) AS "createdBy"
+     FROM einvoice_test_runs t WHERE t.company_id = $1 ORDER BY t.created_at DESC LIMIT 100`, [companyId])).rows;
 }

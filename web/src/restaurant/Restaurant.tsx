@@ -240,7 +240,7 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
               </label>
             </div>
             {zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
-            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{zatca.data!.environment === 'simulation' ? t('zatca.simBanner') : t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
             {confirmSale && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmIssue', { total: fmt(fromMinor(totals.net + totals.vat)), cur: books.company.currency })} busy={busy} onYes={() => { setConfirmSale(false); void sell(); }} onNo={() => setConfirmSale(false)} /></div>}
             {books.canPost && <button id="fs-sell" className="b p wide" disabled={busy || !canSell} onClick={() => (zatcaMode === 'live' ? setConfirmSale(true) : void sell())}>{t('rest.sell', { total: fmt(fromMinor(totals.net + totals.vat)) })}</button>}
             <p className="small mut">{t('rest.sellNote')}</p>

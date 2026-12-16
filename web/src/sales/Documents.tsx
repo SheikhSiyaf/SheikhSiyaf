@@ -501,7 +501,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
         <ul className="bad small" style={{ margin: '0 0 10px', paddingInlineStart: 18 }}>{problems.map((p) => <li key={p}>{p}</li>)}</ul>
       )}
       {zatcaDoc && zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
-      {zatcaDoc && zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+      {zatcaDoc && zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{zatca.data!.environment === 'simulation' ? t('zatca.simBanner') : t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
       {confirmIssue && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmIssue', { total: fmt(fromMinor(totals.gross)), cur: docCur || cur })} busy={busy}
         onYes={() => { setConfirmIssue(false); void save(true); }} onNo={() => setConfirmIssue(false)} /></div>}
       {confirmDelete && <ConfirmBar message={t('doc.deleteConfirm')} busy={busy} onYes={() => void remove()} onNo={() => setConfirmDelete(false)} />}

@@ -41,6 +41,8 @@ export function registerEInvoiceRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing/support', async (req) => inAdmin(req, req.params.id, (db, c) => OE.supportStatus(db, c)));
   app.post<{ Params: Id; Body: { hours?: unknown } }>('/api/companies/:id/einvoicing/support', async (req) => inAdmin(req, req.params.id, (db, c) => OE.grantSupport(db, c, req.body?.hours)));
   app.post<{ Params: Id }>('/api/companies/:id/einvoicing/support/stop', async (req) => inAdmin(req, req.params.id, (db, c) => OE.revokeSupport(db, c)));
+  app.get<{ Params: Id }>('/api/companies/:id/einvoicing/test-invoices', async (req) => inAdmin(req, req.params.id, (db, c) => E.testRuns(db, c)));
+  app.post<{ Params: Id; Body: E.TestInvoiceInput }>('/api/companies/:id/einvoicing/test-invoices', async (req) => inAdmin(req, req.params.id, (db, c) => E.sendTestInvoice(db, c, req.body ?? {})));
   app.get<{ Params: Id }>('/api/companies/:id/einvoicing/monitor', async (req) => inAdmin(req, req.params.id, (db, c) => monitor(db, c)));
   app.post<{ Params: Id; Body: Partial<E.Settings> }>('/api/companies/:id/einvoicing/settings', async (req) => inAdmin(req, req.params.id, async (db, c) => { await E.saveSettings(db, c, req.body ?? {}); return { ok: true }; }));
   app.post<{ Params: Id; Body: E.OnboardInput }>('/api/companies/:id/einvoicing/devices', async (req) => inAdmin(req, req.params.id, async (db, c) => ({ id: await E.onboard(db, c, req.body ?? {}) })));

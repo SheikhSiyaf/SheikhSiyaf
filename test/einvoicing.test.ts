@@ -35,7 +35,7 @@ const fakeZatca: Fetch = async (url, init) => {
   const body = init.body ? JSON.parse(init.body) : {};
   calls.push({ url, headers: init.headers, body });
   if (mode === 'down') throw new Error('connect ETIMEDOUT');
-  const p = new URL(url).pathname.replace('/e-invoicing/developer-portal', '');
+  const p = new URL(url).pathname.replace('/e-invoicing/developer-portal', '').replace('/e-invoicing/simulation', '');
   if (p === '/compliance') {
     if (init.headers.OTP !== '123345') return reply(400, { errors: ['Invalid-OTP'] });
     issued = issueFor(body.csr);
@@ -95,7 +95,7 @@ describe('Settings and onboarding', () => {
   });
 
   it('a production certificate for a different key is refused: the device is not switched on', async () => {
-    const id = await as(f.staff, (db) => E.onboard(db, f.a.id, { environment: 'sandbox', otp: '123345', name: 'EGS-Mismatch' }));
+    const id = await as(f.staff, (db) => E.onboard(db, f.a.id, { environment: 'simulation', otp: '123345', name: 'EGS-Mismatch' }));
     mode = 'otherKey';
     try {
       const r = await as(f.staff, (db) => E.finishOnboarding(db, id));
@@ -458,5 +458,80 @@ describe('Production is allowed per company', () => {
     await as(f.platformOwner, (db) => E.setProductionAllowed(db, f.a.id, false));
     const n = (await owner.query(`SELECT count(*)::int AS n FROM audit_log WHERE company_id = $1 AND table_name = 'einvoice_settings'`, [f.a.id])).rows[0].n;
     expect(n).toBeGreaterThan(1);
+  });
+});
+
+describe('ZATCA sandbox stamping and the simulation rehearsal (0170)', () => {
+  const counts = async () => ({
+    docs: (await owner.query('SELECT count(*)::int AS n FROM documents WHERE company_id = $1', [f.a.id])).rows[0].n,
+    entries: (await owner.query('SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1', [f.a.id])).rows[0].n,
+    einvoices: (await owner.query('SELECT count(*)::int AS n FROM einvoices WHERE company_id = $1', [f.a.id])).rows[0].n,
+    deviceIcv: (await owner.query(`SELECT icv::int FROM einvoice_devices WHERE company_id = $1 AND status = 'active'`, [f.a.id])).rows[0].icv,
+  });
+  const line = { description: 'Test item', quantity: '2', unitPrice: '50.00', vatCode: 'standard' };
+  const buyerB2b = { buyerName: 'Gulf Steel', buyerVatNumber: '300075588700003', buyerStreet: 'King Fahd Road', buyerBuilding: '1234', buyerDistrict: 'Al Olaya', buyerCity: 'Riyadh', buyerPostalCode: '12345' };
+  const send = (who: string, body: E.TestInvoiceInput) => as(who, (db) => E.sendTestInvoice(db, f.a.id, body));
+
+  it('in the sandbox, whose production certificate is for no key of ours, invoices are stamped with the compliance certificate and a B2C invoice is reported', async () => {
+    const id = await as(f.staff, (db) => E.onboard(db, f.a.id, { environment: 'sandbox', otp: '123345', name: 'EGS-SandboxStamp' }));
+    mode = 'otherKey';
+    try { expect((await as(f.staff, (db) => E.finishOnboarding(db, id))).status).toBe('active'); } finally { mode = 'ok'; }
+    const d = (await owner.query('SELECT stamp_certificate, compliance_token, production_token FROM einvoice_devices WHERE id = $1', [id])).rows[0];
+    expect(d.stamp_certificate).toBe(d.compliance_token);
+    expect(d.production_token).toBe(token);                                  // ZATCA's sample certificate, kept only to log in
+    const doc = await invoice(f.a, b2c);
+    const e = await einvoiceOf(doc);
+    expect(e.kind).toBe('simplified');
+    expect(X.readQr(e.qr)[8]).toEqual(Z.certInfo(d.stamp_certificate).publicKeyDer);   // the QR names the device's own key, so ZATCA can check it
+    expect((await as(f.staff, (db) => E.submit(db, e.id))).status).toBe('reported');
+  });
+
+  it('simulation: a real invoice is issued in the books but never sent to ZATCA, and the company is told so', async () => {
+    const id = await as(f.staff, (db) => E.onboard(db, f.a.id, { environment: 'simulation', otp: '123345', name: 'EGS-Rehearsal' }));
+    expect((await as(f.staff, (db) => E.finishOnboarding(db, id))).status).toBe('active');
+    expect(await as(f.staff, (db) => E.zatcaMode(db, f.a.id))).toEqual({ mode: 'test', environment: 'simulation', sends: false });
+    const before = calls.length;
+    const doc = await invoice(f.a, b2b);
+    expect(await einvoiceOf(doc)).toBeUndefined();
+    expect(calls.length).toBe(before);                                       // not a single call to ZATCA
+    expect((await owner.query('SELECT status::text FROM documents WHERE id = $1', [doc])).rows[0].status).toBe('issued');
+  });
+
+  it('a test invoice goes to the simulation stage and leaves no trace in the books: no document, entry, e-invoice or counter', async () => {
+    const before = await counts();
+    const sent = calls.length;
+    const c2 = await send(f.partner, { kind: 'simplified', type: 'invoice', lines: [line] });
+    expect(c2).toMatchObject({ number: 'TEST-1', kind: 'simplified', environment: 'simulation', outcome: 'accepted' });
+    expect(c2.summary).toContain('115.00');
+    const b2bRun = await send(f.partner, { kind: 'standard', type: 'invoice', ...buyerB2b, lines: [line, { ...line, description: 'Export freight', vatCode: 'zero' }] });
+    expect(b2bRun).toMatchObject({ number: 'TEST-2', kind: 'standard', outcome: 'accepted' });
+    expect(b2bRun.summary).toContain('215.00');                              // 100 + 15 VAT, and 100 at zero
+    const note = await send(f.partner, { kind: 'simplified', type: 'credit_note', refersTo: 'INV-1', reason: 'Returned goods', lines: [line] });
+    expect(note).toMatchObject({ number: 'TEST-3', docType: 'credit_note', outcome: 'accepted' });
+    const urls = calls.slice(sent).map((c) => new URL(c.url).pathname);
+    expect(urls).toEqual(['/e-invoicing/simulation/invoices/reporting/single', '/e-invoicing/simulation/invoices/clearance/single', '/e-invoicing/simulation/invoices/reporting/single']);
+    expect(await counts()).toEqual(before);                                  // nothing was saved or counted
+    const log = await as(f.partner, (db) => E.testRuns(db, f.a.id));
+    expect(log.map((r) => r.number)).toEqual(['TEST-3', 'TEST-2', 'TEST-1']);
+    expect(log.every((r) => r.environment === 'simulation')).toBe(true);
+  });
+
+  it('what ZATCA rejects is shown and logged; a note needs the invoice it refers to; a business invoice needs a full buyer', async () => {
+    const r = await send(f.partner, { kind: 'simplified', type: 'invoice', lines: [{ ...line, description: 'Reject Me' }] });
+    expect(r.outcome).toBe('rejected');
+    expect(r.errors.join(' ')).toContain('BR-KSA-63');
+    await expect(send(f.partner, { kind: 'simplified', type: 'debit_note', lines: [line] })).rejects.toThrow(/invoice this note refers to/);
+    await expect(send(f.partner, { kind: 'standard', type: 'invoice', buyerName: 'No VAT Co', buyerVatNumber: '12', lines: [line] })).rejects.toThrow(/15 digits/);
+    await expect(send(f.partner, { kind: 'standard', type: 'invoice', ...buyerB2b, buyerPostalCode: '', lines: [line] })).rejects.toThrow(/national address/);
+    await expect(send(f.partner, { kind: 'simplified', type: 'invoice', lines: [{ ...line, quantity: '0' }] })).rejects.toThrow(/quantity/);
+    await expect(send(f.partner, { kind: 'simplified', type: 'invoice', lines: [] })).rejects.toThrow(/between 1 and 20 lines/);
+  });
+
+  it('only the company Administrator sends test invoices, and another company sees none of them', async () => {
+    await expect(send(f.staff, { kind: 'simplified', type: 'invoice', lines: [line] })).rejects.toThrow(/Administrator/);
+    expect(await as(f.partner, (db) => E.testRuns(db, f.b.id))).toEqual([]);
+    await expect(as(f.a.clientViewer, (db) => db.query(`INSERT INTO einvoice_test_runs (company_id, device_id, environment, kind, doc_type, number, icv, invoice_hash, outcome, summary)
+      SELECT company_id, id, environment, 'simplified', 'invoice', 'TEST-X', 99, 'x', 'accepted', 'x' FROM einvoice_devices WHERE company_id = $1 AND status = 'active'`, [f.a.id]))).rejects.toThrow();
+    await expect(owner.query(`UPDATE einvoice_test_runs SET outcome = 'rejected' WHERE company_id = $1`, [f.a.id])).rejects.toThrow();   // a log row is never changed
   });
 });

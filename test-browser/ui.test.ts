@@ -5880,6 +5880,53 @@ it('the customer switches the permission on, the owner can then connect, and wha
     expect(await op.locator('#oz-board').innerText()).toContain('روابط هيئة الزكاة');
     await screenshotTo(op, 'owner-zatca-board-ar');
   });
+
+  it('a company testing in Simulation sends a test invoice from Settings > ZATCA integration: ZATCA\'s answer is shown and nothing reaches the books', async () => {
+    const admin = (await db.query(`SELECT id FROM users WHERE email = $1`, [partner])).rows[0].id as string;
+    await db.query(`UPDATE einvoice_devices SET status = 'retired' WHERE company_id = $1 AND status = 'active'`, [company]);
+    const dev = (await db.query(`INSERT INTO einvoice_devices (company_id, environment, name, serial, branch, private_key_enc, csr, created_by) VALUES ($1, 'simulation', 'EGS-Browser', 's', 'Riyadh', 'x', 'x', $2) RETURNING id`, [company, admin])).rows[0].id as string;
+    await db.query(`UPDATE einvoice_devices SET status = 'active', production_token = 'x', production_secret_enc = 'x' WHERE id = $1`, [dev]);
+    const books = async () => ((await db.query(`SELECT (SELECT count(*) FROM documents WHERE company_id = $1) + (SELECT count(*) FROM journal_entries WHERE company_id = $1) + (SELECT count(*) FROM einvoices WHERE company_id = $1) AS n`, [company])).rows[0].n as string);
+    const before = await books();
+    let posted: { kind?: string; type?: string; lines?: { description: string }[] } | null = null;
+    const ap = await adminPage();
+    // ZATCA is not reached from a test: the answer is made here
+    await ap.route('**/einvoicing/test-invoices', async (r) => {
+      if (r.request().method() !== 'POST') return r.fallback();
+      posted = JSON.parse(r.request().postData() ?? '{}');
+      return r.fulfill({ json: { id: 'x1', number: 'TEST-1', kind: 'simplified', docType: 'invoice', environment: 'simulation', outcome: 'accepted', httpStatus: 202, warnings: ['BR-KSA-08: check'], errors: [],
+        summary: 'invoice, to a consumer, 1 line, total 115.00 SAR', createdAt: '2026-12-16T10:00:00', createdBy: 'Partner' } });
+    });
+    await ap.goto(`${BASE}/c/${company}/Settings/zatca-integration`, { waitUntil: 'networkidle' });
+    await ap.locator('#einv-test').waitFor({ timeout: 15000 });
+    expect(await ap.locator('#einv-test').innerText()).toContain('never saved in your books');
+    expect(await ap.locator('#etest-buyer').count()).toBe(0);                    // a consumer invoice has no buyer form
+    await ap.locator('#etest-desc-0').fill('Browser test item');
+    await ap.locator('#etest-send').click();
+    await ap.locator('#etest-result').waitFor({ timeout: 10000 });
+    expect(await ap.locator('#etest-result').innerText()).toContain('Accepted');
+    expect(await ap.locator('#etest-result').innerText()).toContain('BR-KSA-08');
+    expect(posted).toMatchObject({ kind: 'simplified', type: 'invoice' });
+    expect(posted!.lines![0]!.description).toBe('Browser test item');
+    await ap.locator('#etest-kind').selectOption('standard');
+    await ap.locator('#etest-type').selectOption('credit_note');
+    await ap.locator('#etest-buyer').waitFor();
+    await ap.locator('#etest-refers').waitFor();
+    await screenshotTo(ap, 'zatca-test-invoice');
+    expect(await books()).toBe(before);                                          // not a document, entry or e-invoice
+    await ap.unroute('**/einvoicing/test-invoices');
+    // Arabic, on a phone
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, partner);
+    await ph.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await ph.goto(`${BASE}/c/${company}/Settings/zatca-integration`, { waitUntil: 'networkidle' });
+    await ph.locator('#einv-test').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#einv-test').innerText()).toContain('إرسال فاتورة تجريبية');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'zatca-test-invoice-ar');
+    await db.query(`UPDATE einvoice_devices SET status = 'retired' WHERE id = $1`, [dev]);
+  });
 });
 
 describe('Gate pass: security registers the truck, the delivery note picks it, and it leaves only after the note is issued', () => {

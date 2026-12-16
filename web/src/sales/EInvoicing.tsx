@@ -121,8 +121,87 @@ function Saudi({ books, o, reload }: { books: CompanyBooks; o: Overview; reload:
                 <td data-label={t('einv.devStatus')}><span className={`badge ${d.status === 'active' ? 'good' : d.status === 'checks_failed' ? 'bad' : d.status === 'retired' ? '' : 'warn'}`}>{t(`einv.dev.${d.status}` as Key)}</span></td>
                 <td data-label={t('einv.counter')} className="ltr">{d.icv}</td><td data-label={t('einv.certUntil')} className="ltr">{d.certValidTo?.slice(0, 10) ?? '—'}</td></tr>))}</tbody></table>
         </div>)}
+      {active?.environment === 'simulation' && <TestInvoices books={books} />}
       {active && <EInvoiceList books={books} reload={reload} />}
     </>
+  );
+}
+
+// ------------------------------------------------------------------ test invoices (the simulation rehearsal)
+// Signed with the company's own seller details and sent to ZATCA's Simulation, but never a document: nothing here reaches the books or any count.
+interface TestRun { id: string; number: string; kind: string; docType: string; environment: string; outcome: string; httpStatus: number | null; warnings: string[]; errors: string[]; summary: string; createdAt: string; createdBy?: string | null }
+const TEST_VAT = ['standard', 'zero', 'exempt', 'out_of_scope'] as const;
+function TestInvoices({ books }: { books: CompanyBooks }) {
+  const { t, has } = useI18n();
+  const base = `/api/companies/${books.company.id}/einvoicing/test-invoices`;
+  const log = useApi<TestRun[]>(base);
+  const [f, setF] = useState({ kind: 'simplified', type: 'invoice', refersTo: '', reason: '', buyerName: 'Test buyer', buyerVatNumber: '399999999800003', buyerStreet: 'King Fahd Road',
+    buyerBuilding: '1234', buyerDistrict: 'Al Olaya', buyerCity: 'Riyadh', buyerPostalCode: '12345' });
+  const [lines, setLines] = useState([{ description: 'Test item', quantity: '1', unitPrice: '100.00', vatCode: 'standard' }]);
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<TestRun | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const setLine = (i: number, k: 'description' | 'quantity' | 'unitPrice' | 'vatCode', v: string) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const tone = (o: string) => (o === 'accepted' ? 'good' : o === 'rejected' ? 'bad' : 'warn');
+  const send = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null); setRes(null);
+    try { setRes(await api<TestRun>(base, { body: { ...f, lines } })); log.reload(); } catch (x) { setErr(errorText(t, has, x)); } finally { setBusy(false); }
+  };
+  const b2b = f.kind === 'standard', note = f.type !== 'invoice';
+  return (
+    <div className="card" id="einv-test">
+      <h2 style={{ marginTop: 0 }}>{t('einvTest.title')}</h2>
+      <p className="small mut">{t('einvTest.hint')}</p>
+      <form onSubmit={(e) => void send(e)}>
+        <div className="row">
+          <label className="f">{t('einvTest.kind')}<select id="etest-kind" value={f.kind} onChange={(e) => set('kind', e.target.value)}>
+            <option value="simplified">{t('einvTest.b2c')}</option><option value="standard">{t('einvTest.b2b')}</option></select></label>
+          <label className="f">{t('einvTest.type')}<select id="etest-type" value={f.type} onChange={(e) => set('type', e.target.value)}>
+            {(['invoice', 'credit_note', 'debit_note'] as const).map((x) => <option key={x} value={x}>{t(`einvTest.t.${x}` as Key)}</option>)}</select></label>
+          {note && <label className="f">{t('einvTest.refersTo')}<input id="etest-refers" dir="ltr" maxLength={60} value={f.refersTo} onChange={(e) => set('refersTo', e.target.value)} /></label>}
+          {note && <label className="f" style={{ flex: '2 1 200px' }}>{t('einvTest.reason')}<input id="etest-reason" maxLength={300} value={f.reason} onChange={(e) => set('reason', e.target.value)} /></label>}
+        </div>
+        {b2b && (
+          <div className="row" id="etest-buyer">
+            <label className="f" style={{ flex: '2 1 200px' }}>{t('einvTest.buyerName')}<input id="etest-buyer-name" maxLength={100} value={f.buyerName} onChange={(e) => set('buyerName', e.target.value)} /></label>
+            <label className="f">{t('einvTest.buyerVat')}<input id="etest-buyer-vat" dir="ltr" inputMode="numeric" maxLength={15} value={f.buyerVatNumber} onChange={(e) => set('buyerVatNumber', e.target.value)} /></label>
+            <label className="f" style={{ flex: '2 1 200px' }}>{t('einv.street')}<input id="etest-buyer-street" maxLength={100} value={f.buyerStreet} onChange={(e) => set('buyerStreet', e.target.value)} /></label>
+            <label className="f">{t('einv.building')}<input id="etest-buyer-building" dir="ltr" inputMode="numeric" maxLength={4} value={f.buyerBuilding} onChange={(e) => set('buyerBuilding', e.target.value)} /></label>
+            <label className="f">{t('einv.district')}<input id="etest-buyer-district" maxLength={100} value={f.buyerDistrict} onChange={(e) => set('buyerDistrict', e.target.value)} /></label>
+            <label className="f">{t('einvTest.buyerCity')}<input id="etest-buyer-city" maxLength={100} value={f.buyerCity} onChange={(e) => set('buyerCity', e.target.value)} /></label>
+            <label className="f">{t('einv.postal')}<input id="etest-buyer-postal" dir="ltr" inputMode="numeric" maxLength={5} value={f.buyerPostalCode} onChange={(e) => set('buyerPostalCode', e.target.value)} /></label>
+          </div>)}
+        <h3 style={{ marginBottom: 4 }}>{t('einvTest.lines')}</h3>
+        {lines.map((l, i) => (
+          <div className="row" key={i}>
+            <label className="f" style={{ flex: '3 1 220px' }}>{t('einvTest.desc')}<input id={`etest-desc-${i}`} maxLength={200} value={l.description} onChange={(e) => setLine(i, 'description', e.target.value)} /></label>
+            <label className="f">{t('einvTest.qty')}<input id={`etest-qty-${i}`} dir="ltr" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, 'quantity', e.target.value)} /></label>
+            <label className="f">{t('einvTest.price')}<input id={`etest-price-${i}`} dir="ltr" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(i, 'unitPrice', e.target.value)} /></label>
+            <label className="f">{t('einvTest.vat')}<select id={`etest-vat-${i}`} value={l.vatCode} onChange={(e) => setLine(i, 'vatCode', e.target.value)}>
+              {TEST_VAT.map((c) => <option key={c} value={c}>{t(`einvTest.vat.${c}` as Key)}</option>)}</select></label>
+            {lines.length > 1 && <button type="button" className="b small" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>{t('einvTest.removeLine')}</button>}
+          </div>))}
+        <div className="actions" style={{ marginTop: 8 }}>
+          {lines.length < 20 && <button type="button" className="b" id="etest-add" onClick={() => setLines((ls) => [...ls, { description: '', quantity: '1', unitPrice: '100.00', vatCode: 'standard' }])}>{t('einvTest.addLine')}</button>}
+          <button className="b p" id="etest-send" disabled={busy}>{busy ? t('einvTest.sending') : t('einvTest.send')}</button>
+        </div>
+      </form>
+      {err && <div className="notice bad" id="etest-error" role="alert" style={{ marginTop: 8 }}>{err}</div>}
+      {res && (
+        <div className={`notice ${res.outcome === 'accepted' ? '' : res.outcome === 'rejected' ? 'bad' : 'warn'}`} id="etest-result" style={{ marginTop: 8 }}>
+          <b>{t('einvTest.result')}:</b> <span className={`badge ${tone(res.outcome)}`}>{t(`einvTest.o.${res.outcome}` as Key)}</span> <span className="ltr">{res.number}</span> · {res.summary}
+          {res.errors.length > 0 && <div className="small"><b>{t('einvTest.errors')}</b><ul className="ltr" style={{ margin: '2px 0' }}>{res.errors.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+          {res.warnings.length > 0 && <div className="small"><b>{t('einvTest.warnings')}</b><ul className="ltr" style={{ margin: '2px 0' }}>{res.warnings.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+        </div>)}
+      <h3 style={{ marginBottom: 4 }}>{t('einvTest.log')}</h3>
+      {log.error ? <ErrorNote error={log.error} onRetry={log.reload} /> : !log.data ? <Loading /> : log.data.length === 0 ? <p className="mut small" id="etest-empty">{t('einvTest.empty')}</p> : (
+        <table className="stack" id="etest-log"><thead><tr><th>{t('einvTest.col.number')}</th><th>{t('einvTest.col.what')}</th><th>{t('einvTest.col.answer')}</th><th>{t('einvTest.col.when')}</th><th>{t('einvTest.col.by')}</th></tr></thead>
+          <tbody>{log.data.map((r) => (
+            <tr key={r.id}><td data-label={t('einvTest.col.number')} className="ltr">{r.number}</td><td data-label={t('einvTest.col.what')}>{r.summary}</td>
+              <td data-label={t('einvTest.col.answer')}><span className={`badge ${tone(r.outcome)}`}>{t(`einvTest.o.${r.outcome}` as Key)}</span>{r.errors[0] && <div className="small mut ltr">{r.errors[0]}</div>}</td>
+              <td data-label={t('einvTest.col.when')} className="ltr">{r.createdAt.slice(0, 16)}</td><td data-label={t('einvTest.col.by')}>{r.createdBy ?? '—'}</td></tr>))}</tbody></table>)}
+    </div>
   );
 }
 

@@ -159,7 +159,7 @@ export function PosImport({ books }: { books: CompanyBooks }) {
           {shown.length > 300 && <p className="small mut">{t('imp.more', { n: shown.length - 300 })}</p>}
           <div className="actions" style={{ marginTop: 10 }}>
             {zatcaMode === 'live' && <div className="notice warn" id="zatca-live" role="note">{t('zatca.liveBanner')}</div>}
-            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
+            {zatcaMode === 'test' && <div className="notice" id="zatca-test" role="note">{zatca.data!.environment === 'simulation' ? t('zatca.simBanner') : t('zatca.testBanner', { env: t(`zatca.env.${zatca.data!.environment}` as Key) })}</div>}
             {confirmRun && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmImport', { n: p.counts.new })} busy={busy} onYes={() => { setConfirmRun(false); void run(); }} onNo={() => setConfirmRun(false)} /></div>}
             <button className="b p" id="pos-run" disabled={busy || !books.canPost || p.counts.new === 0} onClick={() => (zatcaMode === 'live' ? setConfirmRun(true) : void run())}>{t('imp.run', { n: p.counts.new })}</button>
             <span className="small mut">{p.counts.error > 0 ? t('pos.runHintErrors') : t('pos.runHint')}</span>

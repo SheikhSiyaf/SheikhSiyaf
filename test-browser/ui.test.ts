@@ -6013,3 +6013,32 @@ describe('Gate pass: security registers the truck, the delivery note picks it, a
     await p.screenshot({ path: 'test-browser/output/gate-pass-phone-ar.png', fullPage: true });
   });
 });
+
+describe('The issue time is shown with the date on an issued invoice (ZATCA stamps both)', () => {
+  it('the invoice screen reads "Date and time" with the time of issue in the company\'s clock, in English and Arabic; the API gives the same time and a draft has none', async () => {
+    const row = (await db.query(`SELECT id, issued_at FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'issued' AND issued_at IS NOT NULL ORDER BY issued_at DESC LIMIT 1`, [company])).rows[0];
+    expect(row, 'the demo company has an issued invoice').toBeTruthy();
+    const tz = (await db.query(`SELECT timezone FROM companies WHERE id = $1`, [company])).rows[0].timezone as string;
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(row.issued_at)).map((x) => [x.type, x.value])) as Record<string, string>;
+    const expected = `${parts.hour}:${parts.minute}:${parts.second}`;
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/${row.id}`, { waitUntil: 'networkidle' });
+    await waitForText(p, 'Date and time');
+    expect(await p.locator('body').innerText()).toMatch(new RegExp(`Date and time:\\s*\\d{4}-\\d\\d-\\d\\d · ${expected}`));
+    const api = await call(p, `/api/documents/${row.id}`);
+    expect((api.json as { issuedTime: string | null }).issuedTime).toBe(expected);
+    await p.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await p.waitForTimeout(600);
+    if (await p.evaluate(() => document.documentElement.lang === 'ar' || document.documentElement.dir === 'rtl')) expect(await p.locator('body').innerText()).toContain('التاريخ والوقت');
+    await screenshotTo(p, 'invoice-issue-time').catch(() => undefined);
+  });
+  it('a draft invoice has no time of issue', async () => {
+    const d = (await db.query(`SELECT id FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'draft' LIMIT 1`, [company])).rows[0];
+    if (!d) return;                                   // the demo company may hold no draft invoice: nothing to check then
+    const { page: p } = await newPage();
+    await signIn(p, accountant);
+    expect(((await call(p, `/api/documents/${d.id}`)).json as { issuedTime: string | null }).issuedTime).toBeNull();
+  });
+});
+

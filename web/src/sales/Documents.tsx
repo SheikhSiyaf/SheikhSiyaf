@@ -715,7 +715,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
             ) : <b>{local(x.seller.name, x.seller.nameAr)}</b>}
           </div>
           <div className="small">
-            <div>{t('doc.date')}: <b>{x.issueDate}</b></div>
+            <div>{t(x.issuedTime ? 'doc.dateTime' : 'doc.date')}: <b className={x.issuedTime ? 'ltr' : undefined}>{x.issueDate}{x.issuedTime ? ` · ${x.issuedTime}` : ''}</b></div>
             {(x.supplyFrom || x.supplyDate) && <div>{t('dr.supplyDate')}: <b>{x.supplyFrom ?? x.supplyDate}{x.supplyTo ? ` → ${x.supplyTo}` : ''}</b></div>}
             {x.dueDate && <div>{t(x.type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}: <b>{x.dueDate}</b></div>}
             {x.reference && <div>{t(side === 'sales' ? 'doc.referenceSales' : 'doc.referencePurchases')}: <b className="ltr">{x.reference}</b></div>}

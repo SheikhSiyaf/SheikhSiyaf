@@ -34,6 +34,8 @@ export interface DocLine {
 }
 export interface DocDetail extends DocRow {
   lines: DocLine[];
+  /** The time of issue on the company's clock (HH:MM:SS); null on a draft. ZATCA stamps it beside the date. */
+  issuedTime?: string | null;
   /** An advance-payment invoice (ZATCA 386), and the advances deducted on a final invoice (0046). */
   dateRules?: { issueDateBySystem: boolean; today: string; late?: { late: boolean; supplyMonthEnd: string | null; days: number } };
   isAdvance?: boolean; advances?: { advanceId: string; number: string; issueDate: string; total: string }[];

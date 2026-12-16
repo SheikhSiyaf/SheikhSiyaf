@@ -183,7 +183,7 @@ export async function status(db: Db, companyId: string) {
     auto('submit', 'signoff', submitted, null),
     auto('signoff', 'signoff', live, null, 'reviewer'),
   ];
-  if (facts.country === 'SA') steps.push(auto('zatca', 'golive', Boolean(facts.zatca), ['Sales', 'e-invoicing']));
+  if (facts.country === 'SA') steps.push(auto('zatca', 'golive', Boolean(facts.zatca), ['Settings', 'zatca-integration']));
   const required = steps.filter((x) => !x.optional);
   const progress = { done: required.filter((x) => x.done).length, total: required.length };
   const target = day(g?.target_date);

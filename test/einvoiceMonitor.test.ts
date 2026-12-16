@@ -53,7 +53,7 @@ beforeAll(async () => {
     await owner.query('INSERT INTO accounts (company_id, code, name, type) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [f.a.id, code, name, type]);
   walkIn = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Walk-in guest' }));
   const hash = await hashPassword('pw-123456');
-  await owner.query('UPDATE users SET password_hash = $1 WHERE id = ANY ($2)', [hash, [f.staff, f.b.clientAccountant]]);
+  await owner.query('UPDATE users SET password_hash = $1 WHERE id = ANY ($2)', [hash, [f.staff, f.partner, f.b.clientAccountant]]);
   server = buildServer({ pool: app, sessionSecret: 'test-secret' });
 });
 afterAll(async () => { await server.close(); });
@@ -143,8 +143,11 @@ async function signIn(userId: string): Promise<string> {
 
 describe('through the API: who may see it', () => {
   it('the company\'s own staff can; another company\'s user is told the company does not exist; a signed-out request is refused', async () => {
-    const own = await server.inject({ method: 'GET', url: `/api/companies/${f.a.id}/einvoicing/monitor`, headers: { cookie: await signIn(f.staff) } });
+    // the company Administrator (its firm's partner) can; the firm's staff accountant is refused plainly
+    const own = await server.inject({ method: 'GET', url: `/api/companies/${f.a.id}/einvoicing/monitor`, headers: { cookie: await signIn(f.partner) } });
     expect(own.statusCode).toBe(200);
+    const staff = await server.inject({ method: 'GET', url: `/api/companies/${f.a.id}/einvoicing/monitor`, headers: { cookie: await signIn(f.staff) } });
+    expect(staff.statusCode).toBe(403);
     expect(own.json()).toMatchObject({ country: 'SA', state: expect.any(String) });
 
     const other = await server.inject({ method: 'GET', url: `/api/companies/${f.a.id}/einvoicing/monitor`, headers: { cookie: await signIn(f.b.clientAccountant) } });

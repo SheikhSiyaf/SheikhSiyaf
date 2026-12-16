@@ -14,6 +14,7 @@ import { OwnerStaff, StaffHome } from './OwnerStaff.tsx';
 import { OwnerReview } from './OwnerReview.tsx';
 import { OwnerCustomer } from './OwnerCustomer.tsx';
 import { OwnerHealth } from './OwnerHealth.tsx';
+import { OwnerEInvoicing } from './OwnerEInvoicing.tsx';
 import { NewCompanyCustomer } from './NewCompany.tsx';
 import { OwnerSupport, useOwnerSupportUnread } from '../support/Support.tsx';
 import { ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
@@ -27,10 +28,10 @@ export function openTenant(t: { id: string; name: string; kind: string }, to = '
   navigate(to);
 }
 
-const ICON_OF: Record<string, string> = { dashboard: 'Dashboard', customers: 'Customers', support: 'Support', billing: 'Billing', trials: 'Trials', health: 'Health', website: 'Website', review: 'Review', payments: 'Payments', users: 'Users', staff: 'Users', settings: 'Settings' };
+const ICON_OF: Record<string, string> = { dashboard: 'Dashboard', customers: 'Customers', support: 'Support', billing: 'Billing', trials: 'Trials', health: 'Health', einvoicing: 'Health', website: 'Website', review: 'Review', payments: 'Payments', users: 'Users', staff: 'Users', settings: 'Settings' };
 /** The one-line explanation each page shows under its banner title (the design boards put it there, not in the page body). */
-const SUB_OF: Record<string, Key | undefined> = { billing: 'bill.hint', trials: 'trials.hint', health: 'sh.note', support: 'sup.ownerHint', staff: 'staff.hint' };
-const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
+const SUB_OF: Record<string, Key | undefined> = { billing: 'bill.hint', trials: 'trials.hint', health: 'sh.note', support: 'sup.ownerHint', staff: 'staff.hint', einvoicing: 'oz.sub' };
+const OWNER_TABS = [['dashboard', '/owner/dashboard'], ['customers', '/owner'], ['support', '/owner/support'], ['billing', '/owner/billing'], ['trials', '/owner/trials'], ['health', '/owner/health'], ['einvoicing', '/owner/einvoicing'], ['website', '/owner/website'], ['review', '/owner/review'], ['staff', '/owner/staff'], ['settings', '/owner/settings']] as const;
 
 export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; onSignOut: () => void }) {
   const { t, has } = useI18n();
@@ -44,7 +45,7 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
       if (w) { w.opener = null; w.location.replace(r.url); } else window.location.assign(r.url);
     } catch (e) { w?.close(); setDemoMsg(errorText(t, has, e)); }
   };
-  const tab = path.startsWith('/owner/dashboard') ? 'dashboard' : path.startsWith('/owner/billing') ? 'billing' : path.startsWith('/owner/trials') ? 'trials' : path.startsWith('/owner/health') ? 'health' : path.startsWith('/owner/website') ? 'website' : path.startsWith('/owner/review') ? 'review' : path.startsWith('/owner/payments') || path.startsWith('/owner/plans') ? 'settings' : path.startsWith('/owner/staff') ? 'staff' : path.startsWith('/owner/settings') ? 'settings' : path.startsWith('/owner/support') ? 'support' : 'customers';
+  const tab = path.startsWith('/owner/dashboard') ? 'dashboard' : path.startsWith('/owner/billing') ? 'billing' : path.startsWith('/owner/trials') ? 'trials' : path.startsWith('/owner/health') ? 'health' : path.startsWith('/owner/einvoicing') ? 'einvoicing' : path.startsWith('/owner/website') ? 'website' : path.startsWith('/owner/review') ? 'review' : path.startsWith('/owner/payments') || path.startsWith('/owner/plans') ? 'settings' : path.startsWith('/owner/staff') ? 'staff' : path.startsWith('/owner/settings') ? 'settings' : path.startsWith('/owner/support') ? 'support' : 'customers';
   const custId = /^\/owner\/customers\/([^/]+)/.exec(path)?.[1];
   const unread = useOwnerSupportUnread();
   const full = me.access ? me.access.full : true;   // staff without the Owner role open only what their role allows (nothing else answers them)
@@ -67,7 +68,7 @@ export function OwnerConsole({ me, path, onSignOut }: { me: Me; path: string; on
             ? <div className="top"><div className="top-head"><h1>{title}</h1><p className="top-sub">{t(SUB_OF[tab])}</p></div><div id="banner-slot" className="banner-slot" /><TopControls /></div>
             : <div className="top"><h1>{title}</h1><div id="banner-slot" className="banner-slot" /><TopControls /></div>}
         {demoMsg && <div className="notice bad" role="alert" id="demo-msg">{demoMsg}</div>}
-        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : (custId ? <OwnerCustomer id={custId} onOpen={(x) => openTenant(x)} /> : <Customers />)}
+        {!full && me.access ? (mayReview && tab === 'review' ? <OwnerReview canApprove={false} canReview={perms.includes('payments.review')} /> : <StaffHome role={me.access.role} permissions={me.access.permissions} />) : tab === 'dashboard' ? <OwnerDashboard /> : tab === 'review' ? <OwnerReview canApprove canReview /> : tab === 'staff' ? <OwnerStaff /> : tab === 'billing' ? <OwnerBilling /> : tab === 'trials' ? <OwnerTrials /> : tab === 'health' ? <OwnerHealth /> : tab === 'einvoicing' ? <OwnerEInvoicing /> : tab === 'website' ? <OwnerWebsite /> : tab === 'settings' ? <OwnerSettings /> : tab === 'support' ? <OwnerSupport /> : (custId ? <OwnerCustomer id={custId} onOpen={(x) => openTenant(x)} /> : <Customers />)}
       </main>
     </div>
   );

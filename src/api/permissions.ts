@@ -211,10 +211,13 @@ const RULES: Rule[] = [
   }],
   // The audit log is read by the Administrator and the titles with Reports access, whatever modules the title has; the service decides.
   ['GET', new RegExp(`^/api/companies/${UUID}/audit-trail$`), c([])],
-  // e-invoicing belongs to Sales
+  // The ZATCA integration (Settings > ZATCA integration) is the company Administrator's, whatever modules the role has; the route itself checks the Administrator.
+  // What an invoice screen asks (the mode) and each document's own e-invoice stay with Sales and Restaurant.
+  ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing(?!/mode$)(/.*)?|einvoices(/send-pending)?)$`), c([])],
+  ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, [])],
+  // e-invoicing on a document belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],
-  ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, ['Sales'])],
   // rooms (billing and checking out make a sales invoice, so they need Sales too)
   ['POST', new RegExp(`^/api/bookings/${UUID}/(bill|check-out|deposit/apply|advance)$`), async (db, m) => { const n = await companyOf(db, 'bookings', m[1]!, ['Rooms']); return n && { ...n, also: ['Sales'] }; }],
   ['*', new RegExp(`^/api/companies/${UUID}/(rooms|room-types|room-rates|room-settings|room-charges|bookings)(/.*)?$`), c(['Rooms'])],

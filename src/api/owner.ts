@@ -14,6 +14,7 @@ import { sendQueued } from '../email/mailer.js';
 import { testEmail } from '../email/templates.js';
 import * as OD from '../books/ownerDashboard.js';
 import * as EI from '../books/einvoiceService.js';
+import * as OE from '../books/ownerEinvoiceService.js';
 
 /** The job titles every customer starts with (db/migrations/0062_department_roles.sql); a new company's people are given one. */
 /** The one kind of person in a company's people list who is not a job title: the separate Administrator login. */
@@ -39,6 +40,14 @@ export function registerOwnerRoutes(app: FastifyInstance, { as, opts, pool }: Ct
     await EI.setProductionAllowed(db, uuidParam(String(req.body.companyId)), req.body.allowed);
     return { changed: 1 };
   }));
+  // The owner's ZATCA board (db/migrations/0166): statuses, counts and times for every Saudi company, and connecting a device with the customer's
+  // consent and the one-time code from their own Fatoora account. The customer sees every step in their own log.
+  const ownerId = async (db: Db) => (await db.query('SELECT app_user_id() AS u')).rows[0].u as string;
+  app.get('/api/owner/einvoicing', async (req) => owner(req, (db) => OE.board(db)));
+  app.post<{ Params: { id: string }; Body: EI.OnboardInput }>('/api/owner/einvoicing/:id/connect', async (req) =>
+    owner(req, async (db) => OE.assistConnect(pool, await ownerId(db), uuidParam(req.params.id), req.body ?? {})));
+  app.post<{ Params: { id: string; device: string } }>('/api/owner/einvoicing/:id/devices/:device/finish', async (req) =>
+    owner(req, async (db) => OE.assistFinish(pool, await ownerId(db), uuidParam(req.params.id), uuidParam(req.params.device))));
   app.get('/api/owner/dashboard', async (req) => owner(req, (db) => OD.overview(db)));
   /** The dashboard's charts and customer table (counts and totals only). */
   app.get('/api/owner/dashboard/charts', async (req) => owner(req, (db) => OD.charts(db)));

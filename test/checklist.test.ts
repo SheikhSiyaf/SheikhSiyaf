@@ -64,8 +64,9 @@ describe('The rules', () => {
   });
 
   it('shows e-invoicing only for a VAT-registered company, inventory only when the module is on, approvals only to approvers', () => {
-    expect(keys(inputs())).toContain('einvoicing');
-    expect(keys(inputs({ facts: { ...baseFacts, vatStatus: 'unregistered' } }))).not.toContain('einvoicing');
+    expect(keys(inputs({ isAdmin: true }))).toContain('einvoicing');
+    expect(keys(inputs({ isAdmin: false }))).not.toContain('einvoicing');     // the ZATCA integration is the Administrator's
+    expect(keys(inputs({ isAdmin: true, facts: { ...baseFacts, vatStatus: 'unregistered' } }))).not.toContain('einvoicing');
     expect(keys(inputs())).not.toContain('items');
     expect(keys(inputs({ facts: { ...baseFacts, modules: ['Inventory'] } }))).toContain('items');
     expect(keys(inputs({ role: role({ Sales: 'edit' }) }))).not.toContain('approvals');

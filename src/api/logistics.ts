@@ -5,6 +5,8 @@ import type { FastifyInstance } from 'fastify';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import * as L from '../books/logisticsService.js';
 import * as I from '../books/logisticsInvoicing.js';
+import * as ST from '../books/logisticsStorage.js';
+import { tripSheetPdf } from '../books/documentPdf.js';
 
 type P = { id: string };
 export function registerLogisticsRoutes(app: FastifyInstance, { as }: Ctx) {
@@ -45,6 +47,19 @@ export function registerLogisticsRoutes(app: FastifyInstance, { as }: Ctx) {
 
   app.get<{ Params: P }>('/api/companies/:id/logistics/ready-to-invoice', async (req) => as(req, (db) => I.readyToInvoice(db, co(req))));
   app.post<{ Params: P; Body: { jobIds?: string[] } }>('/api/companies/:id/logistics/invoice-jobs', async (req) => as(req, (db) => I.createInvoiceFromJobs(db, co(req), req.body?.jobIds)));
+  // storage billing by the square metre (3PL): contracts, the months that are due, and one draft invoice for the months chosen
+  app.get<{ Params: P }>('/api/companies/:id/logistics/storage/contracts', async (req) => as(req, (db) => ST.listContracts(db, co(req))));
+  app.post<{ Params: P; Body: ST.ContractInput & { id?: string } }>('/api/companies/:id/logistics/storage/contracts', async (req) =>
+    as(req, async (db) => ({ id: await ST.saveContract(db, co(req), await L.uid(db), req.body ?? {}, req.body?.id ? uuidParam(req.body.id) : undefined) })));
+  app.get<{ Params: P; Querystring: { asOf?: string } }>('/api/companies/:id/logistics/storage/due', async (req) => as(req, (db) => ST.storageDue(db, co(req), dateParam(req.query.asOf, today()))));
+  app.post<{ Params: P; Body: { items?: unknown } }>('/api/companies/:id/logistics/storage/invoice', async (req) =>
+    as(req, async (db) => ST.createStorageInvoice(db, co(req), await L.uid(db), req.body?.items, today())));
+  // the trip sheet the driver carries and the receiver signs (no prices)
+  app.get<{ Params: P }>('/api/logistics-jobs/:id/trip-sheet.pdf', async (req, reply) => {
+    const f = await as(req, (db) => tripSheetPdf(db, uuidParam(req.params.id)));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.get<{ Params: P; Querystring: { from?: string; to?: string } }>('/api/companies/:id/logistics/trip-profit', async (req) => as(req, (db) => I.tripProfit(db, co(req), req.query)));
   app.get<{ Params: P }>('/api/companies/:id/logistics/linkable-bills', async (req) => as(req, (db) => I.linkableBills(db, co(req))));
   app.get<{ Params: P }>('/api/logistics-jobs/:id/bills', async (req) => as(req, (db) => I.jobBills(db, uuidParam(req.params.id))));

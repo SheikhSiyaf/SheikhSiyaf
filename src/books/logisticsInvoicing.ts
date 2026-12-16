@@ -19,20 +19,20 @@ interface JobRow {
   id: string; number: string; customerId: string; status: string; documentId: string | null; rateId: string | null; agreedAmount: string | null;
   weightKg: string | null; quantity: string | null; distanceKm: string | null; waitingHours: string; extraStops: number; customerReference: string | null;
   fromName: string | null; fromNameAr: string | null; toName: string | null; toNameAr: string | null; costCentreId: string | null;
-  basis: string | null; unitPrice: string | null; waitingHourRate: string | null; extraStopRate: string | null; fuelSurchargeRatePct: string | null; vatCode: string | null; customerName: string; completedAt: string | null;
+  basis: string | null; unitPrice: string | null; waitingHourRate: string | null; extraStopRate: string | null; fuelSurchargeRatePct: string | null; vatCode: string | null; international: boolean; transportDocNo: string | null; customerName: string; completedAt: string | null;
 }
 const JOB_SQL = `SELECT j.id, j.number, j.customer_id AS "customerId", j.status, j.document_id AS "documentId", j.rate_id AS "rateId", j.agreed_amount::text AS "agreedAmount",
     j.weight_kg::text AS "weightKg", j.quantity::text AS quantity, j.distance_km::text AS "distanceKm", j.waiting_hours::text AS "waitingHours", j.extra_stops AS "extraStops",
     j.customer_reference AS "customerReference", coalesce(pl.name, j.pickup_text) AS "fromName", pl.name_ar AS "fromNameAr", coalesce(dl.name, j.delivery_text) AS "toName", dl.name_ar AS "toNameAr",
     v.cost_centre_id AS "costCentreId", r.basis, r.unit_price::text AS "unitPrice", r.waiting_hour_rate::text AS "waitingHourRate", r.extra_stop_rate::text AS "extraStopRate",
-    r.fuel_surcharge_rate_pct::text AS "fuelSurchargeRatePct", r.vat_code AS "vatCode", cu.name AS "customerName", j.completed_at AS "completedAt"
+    r.fuel_surcharge_rate_pct::text AS "fuelSurchargeRatePct", r.vat_code AS "vatCode", j.international, j.transport_doc_no AS "transportDocNo", cu.name AS "customerName", j.completed_at AS "completedAt"
   FROM logistics_jobs j JOIN contacts cu ON cu.id = j.customer_id LEFT JOIN logistics_locations pl ON pl.id = j.pickup_location_id LEFT JOIN logistics_locations dl ON dl.id = j.delivery_location_id
   LEFT JOIN logistics_vehicles v ON v.id = j.vehicle_id LEFT JOIN logistics_rates r ON r.id = j.rate_id`;
 
 /** What a job is billed as, before VAT: the agreed amount when the job has one, otherwise the price list; or what is still missing. */
 function billOf(j: JobRow): { lines: { en: string; ar: string; amount: string }[]; total: string; vatCode: string } | { missing: string } {
   const route = `${j.fromName ?? '—'} → ${j.toName ?? '—'}`, routeAr = `${j.fromNameAr ?? j.fromName ?? '—'} ← ${j.toNameAr ?? j.toName ?? '—'}`;
-  const vatCode = j.vatCode ?? 'standard';
+  const vatCode = j.international ? 'zero' : (j.vatCode ?? 'standard');   // international transport: zero-rated, on the accountant's choice (the job is marked so)
   if (j.agreedAmount !== null && j.agreedAmount !== '') {
     return { lines: [{ en: `Transport ${j.number}: ${route} (agreed price)`, ar: `نقل ${j.number}: ${routeAr} (سعر متفق عليه)`, amount: j.agreedAmount }], total: j.agreedAmount, vatCode };
   }
@@ -53,7 +53,7 @@ export async function readyToInvoice(db: Db, companyId: string) {
   return rows.map((j) => {
     const b = billOf(j);
     return { id: j.id, number: j.number, customerId: j.customerId, customerName: j.customerName, route: `${j.fromName ?? '—'} → ${j.toName ?? '—'}`, completedAt: j.completedAt,
-      customerReference: j.customerReference, source: j.agreedAmount ? 'agreed' : j.rateId ? 'rate' : null, missing: 'missing' in b ? b.missing : null, netAmount: 'missing' in b ? null : b.total };
+      customerReference: j.customerReference, international: j.international, source: j.agreedAmount ? 'agreed' : j.rateId ? 'rate' : null, missing: 'missing' in b ? b.missing : null, netAmount: 'missing' in b ? null : b.total };
   });
 }
 
@@ -69,6 +69,11 @@ export async function createInvoiceFromJobs(db: Db, companyId: string, jobIds: u
   const notReady = rows.filter((j) => j.status !== 'delivered' || j.documentId);
   if (notReady.length) bad(`Only delivered jobs that are not invoiced yet can be billed: ${notReady.map((j) => j.number).join(', ')}.`, 'err.lgJobsNotReady');
   if (new Set(rows.map((j) => j.customerId)).size > 1) bad('Bill one customer at a time. Choose jobs of the same customer.', 'err.lgOneCustomer');
+  // International transport is zero-rated with its own reason on the invoice, so it is billed apart from domestic jobs, and only with the transport document recorded.
+  const intl = rows.filter((j) => j.international);
+  if (intl.length && intl.length !== rows.length) bad('International and domestic jobs are billed on separate invoices. Choose one kind.', 'err.lgIntlMixed');
+  const noEvidence = intl.filter((j) => !j.transportDocNo?.trim());
+  if (noEvidence.length) bad(`Enter the transport document number (bill of lading, waybill or similar) on: ${noEvidence.map((j) => j.number).join(', ')}.`, 'err.lgIntlEvidence');
   const bills = rows.map((j) => ({ j, b: billOf(j) }));
   const unpriced = bills.filter((x) => 'missing' in x.b);
   if (unpriced.length) bad(`These jobs have no price yet: ${unpriced.map((x) => x.j.number).join(', ')}. Choose a price list (and fill in the weight, distance or quantity it needs) or enter an agreed amount.`, 'err.lgJobNoPrice');
@@ -86,6 +91,7 @@ export async function createInvoiceFromJobs(db: Db, companyId: string, jobIds: u
   const refs = [...new Set(rows.map((j) => j.customerReference).filter(Boolean))] as string[];
   const documentId = await saveDraft(db, companyId, { type: 'invoice', contactId: rows[0]!.customerId, issueDate: day, dueDate: due, reference: (refs.length ? refs.join(', ') : numbers.join(', ')).slice(0, 100),
     notes: `Jobs: ${numbers.join(', ')}`, lines: lines as never });
+  if (intl.length) await db.query(`UPDATE documents SET zero_reason_code = 'VATEX-SA-34-1', zero_reason = 'The international transport of Goods' WHERE id = $1 AND status = 'draft'`, [documentId]);
   let net = 0n;
   for (const { j, b } of bills) {
     if ('missing' in b) continue;

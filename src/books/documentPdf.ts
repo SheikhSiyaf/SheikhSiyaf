@@ -11,6 +11,7 @@ import { toCents, fromCents } from '../einvoice/invoiceData.js';
 import { renderTaxDocument, TITLES, type TaxKind } from '../pdf/taxDocument.js';
 import type { StampImage } from '../pdf/design.js';
 import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
+import { renderTripSheet } from '../pdf/tripSheet.js';
 import { toPdfA3 } from '../pdf/pdfa.js';
 import { getPayment } from './documentsService.js';
 import { statement } from './toolsService.js';
@@ -131,4 +132,27 @@ export async function statementPdf(db: Db, companyId: string, contactId: string,
 async function printedFields(db: Db, documentId: string) {
   const { fields, values } = await F.documentFields(db, documentId);
   return fields.filter((f) => values[f.id]).map((f) => ({ label: f.label, labelAr: f.labelAr, value: values[f.id]! }));
+}
+
+/** The trip sheet of a Logistics job: what the driver carries and the receiver signs. No prices. */
+export async function tripSheetPdf(db: Db, jobId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const j = (await db.query(
+    `SELECT j.company_id AS "companyId", j.number, j.customer_reference AS "customerReference", j.transport_doc_no AS "transportDocNo", j.international, j.cargo_description AS cargo,
+            j.weight_kg::text AS "weightKg", j.quantity::text AS quantity, j.distance_km::text AS "distanceKm", j.extra_stops AS "extraStops", j.notes,
+            to_char(j.pickup_at AT TIME ZONE co.timezone, 'YYYY-MM-DD"T"HH24:MI') AS "pickupAt", j.delivery_due::text AS "deliveryDue",
+            coalesce(pl.name, j.pickup_text, '—') AS pickup, pl.name_ar AS "pickupAr", coalesce(dl.name, j.delivery_text, '—') AS delivery, dl.name_ar AS "deliveryAr",
+            cu.name AS "customerName", cu.name_ar AS "customerNameAr", v.plate_no AS "plateNo", v.vehicle_type AS "vehicleType",
+            dr.name AS "driverName", dr.id_number AS "driverId", dr.licence_no AS "driverLicence", dr.phone AS "driverPhone"
+     FROM logistics_jobs j JOIN companies co ON co.id = j.company_id JOIN contacts cu ON cu.id = j.customer_id LEFT JOIN logistics_locations pl ON pl.id = j.pickup_location_id
+       LEFT JOIN logistics_locations dl ON dl.id = j.delivery_location_id LEFT JOIN logistics_vehicles v ON v.id = j.vehicle_id LEFT JOIN logistics_drivers dr ON dr.id = j.driver_id
+     WHERE j.id = $1`, [jobId])).rows[0];
+  if (!j) throw new HttpError(404, 'Not found.', 'err.notFound');
+  const { brand: b } = await brand(db, j.companyId, 'statement');
+  const bytes = await renderTripSheet({ sellerName: b.sellerName, sellerNameAr: b.sellerNameAr, vatNumber: b.vatNumber, accent: b.accent, logo: b.logo, showMadeWith: b.showMadeWith,
+    number: j.number, printedOn: new Date().toISOString().slice(0, 10), customer: { name: j.customerName, nameAr: j.customerNameAr }, customerReference: j.customerReference, transportDocNo: j.transportDocNo, international: j.international,
+    pickup: j.pickup, pickupAr: j.pickupAr, delivery: j.delivery, deliveryAr: j.deliveryAr, pickupAt: j.pickupAt, deliveryDue: j.deliveryDue, cargo: j.cargo, weightKg: j.weightKg, quantity: j.quantity, distanceKm: j.distanceKm,
+    extraStops: j.extraStops, vehicle: j.plateNo ? { plateNo: j.plateNo, type: j.vehicleType } : null,
+    driver: j.driverName ? { name: j.driverName, idNumber: j.driverId, licenceNo: j.driverLicence, phone: j.driverPhone } : null, notes: j.notes });
+  const archived = await toPdfA3(bytes, { title: `Trip sheet ${j.number}`, author: b.sellerName, subject: 'Trip sheet', lang: 'en', created: new Date() });
+  return { fileName: `trip-sheet-${String(j.number).replace(/[^\w.-]/g, '_')}.pdf`, bytes: archived };
 }

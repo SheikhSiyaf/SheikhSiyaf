@@ -105,7 +105,7 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
   const d = (await db.query(
     `SELECT d.id, d.company_id, d.type, d.status, d.number, d.issue_date::text AS issue_date, d.due_date::text AS due_date, d.issued_at, d.notes,
             d.supply_date::text AS supply_date, d.supply_from::text AS supply_from, d.supply_to::text AS supply_to, d.net_total::text AS net, d.vat_total::text AS vat, d.gross_total::text AS gross, o.number AS orig_number, o.issue_date::text AS orig_date, d.is_advance,
-            d.currency AS doc_currency, d.fx_net_total::text AS fx_net, d.fx_vat_total::text AS fx_vat, d.fx_gross_total::text AS fx_gross,
+            d.zero_reason_code AS zero_reason_code, d.zero_reason AS zero_reason_text, d.currency AS doc_currency, d.fx_net_total::text AS fx_net, d.fx_vat_total::text AS fx_vat, d.fx_gross_total::text AS fx_gross,
             c.name, c.name_ar, c.is_walk_in, c.vat_number, c.cr_number, c.address, c.city, c.country, c.email, c.building_number, c.district, c.postal_code,
             EXISTS (SELECT 1 FROM payment_allocations a WHERE a.document_id = d.id) AS paid
      FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN documents o ON o.id = d.original_id WHERE d.id = $1`, [documentId])).rows[0] ?? notFound();
@@ -139,7 +139,8 @@ export async function invoiceData(db: Db, documentId: string, uuid: string): Pro
     grossTotal: d.doc_currency ? d.fx_gross : d.gross, advance: Boolean(d.is_advance), prepayments,
     original: d.orig_number ? { number: d.orig_number, issueDate: d.orig_date } : null, reason: d.type === 'credit_note' ? (text(d.notes, 300) ?? 'Correction of the invoice') : d.type === 'debit_note' ? (text(d.notes, 300) ?? 'Additional charge on the invoice') : null,
     paymentMeans: d.paid ? '10' : '30',
-    exemption: { zero: { code: s.zeroReasonCode, text: s.zeroReason }, exempt: { code: s.exemptReasonCode, text: s.exemptReason }, out_of_scope: { code: 'VATEX-SA-OOS', text: s.oosReason } },
+    // a document may carry its own reason for zero rating (international transport, 0168); otherwise the company's default
+    exemption: { zero: d.zero_reason_code ? { code: d.zero_reason_code, text: d.zero_reason_text } : { code: s.zeroReasonCode, text: s.zeroReason }, exempt: { code: s.exemptReasonCode, text: s.exemptReason }, out_of_scope: { code: 'VATEX-SA-OOS', text: s.oosReason } },
   };
   return { data, companyId: d.company_id, country: co.country };
 }

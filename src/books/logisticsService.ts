@@ -61,7 +61,10 @@ export async function pickLists(db: Db, companyId: string) {
   const bankAccounts = (await db.query(`SELECT id, code, name, name_ar AS "nameAr" FROM accounts WHERE company_id = $1 AND is_bank ORDER BY code`, [companyId])).rows;
   const expenseAccounts = (await db.query(`SELECT id, code, name, name_ar AS "nameAr" FROM accounts WHERE company_id = $1 AND type = 'expense' ORDER BY code`, [companyId])).rows;
   const jobs = (await db.query(`SELECT id, number FROM logistics_jobs WHERE company_id = $1 AND status IN ('assigned','in_transit','delivered') ORDER BY number DESC LIMIT 200`, [companyId])).rows;
-  return { customers, locations, drivers, vehicles, suppliers, bankAccounts, expenseAccounts, jobs, bases: BASES, costKinds: COST_KINDS };
+  // employees of the company, only to link a driver to one (empty unless the company keeps employees in Human resources)
+  const hrm = (await db.query('SELECT permissions FROM app_client_role($1)', [companyId])).rows[0]?.permissions?.HRM;   // a title without Human resources does not see the people
+  const employees = hrm !== undefined && hrm !== 'view' && hrm !== 'edit' ? [] : (await db.query(`SELECT c.id, c.name, c.name_ar AS "nameAr" FROM contacts c JOIN employee_profiles p ON p.contact_id = c.id WHERE c.company_id = $1 AND c.status = 'active' AND p.leaving_date IS NULL ORDER BY c.name`, [companyId])).rows;
+  return { customers, locations, drivers, vehicles, suppliers, bankAccounts, expenseAccounts, jobs, employees, bases: BASES, costKinds: COST_KINDS };
 }
 
 // ------------------------------------------------------------------ locations
@@ -83,18 +86,23 @@ export async function saveLocation(db: Db, companyId: string, userId: string, i:
 }
 
 // ------------------------------------------------------------------ drivers
-export interface DriverInput { name?: string; nameAr?: string | null; phone?: string | null; idNumber?: string | null; licenceNo?: string | null; licenceExpiry?: string | null; status?: string; notes?: string | null }
-const DRV_COLS = `id, name, name_ar AS "nameAr", phone, id_number AS "idNumber", licence_no AS "licenceNo", licence_expiry::text AS "licenceExpiry", status, notes`;
+export interface DriverInput { name?: string; nameAr?: string | null; phone?: string | null; idNumber?: string | null; licenceNo?: string | null; licenceExpiry?: string | null; status?: string; notes?: string | null; employeeContactId?: string | null }
+const DRV_COLS = `id, name, name_ar AS "nameAr", phone, id_number AS "idNumber", licence_no AS "licenceNo", licence_expiry::text AS "licenceExpiry", status, notes, employee_contact_id AS "employeeContactId"`;
 export async function listDrivers(db: Db, companyId: string) {
   await requireModule(db, companyId);
   return (await db.query(`SELECT ${DRV_COLS} FROM logistics_drivers WHERE company_id = $1 ORDER BY status, name`, [companyId])).rows;
 }
 export async function saveDriver(db: Db, companyId: string, userId: string, i: DriverInput, id?: string): Promise<string> {
   await requireModule(db, companyId);
-  const v = [need(i.name, 'driver name'), txt(i.nameAr), txt(i.phone, 30), txt(i.idNumber, 30), txt(i.licenceNo, 40), optDate(i.licenceExpiry, 'licence expiry'), pick(i.status, ['active', 'inactive'] as const, 'active'), txt(i.notes, 1000)];
+  // Linked to an employee: the name and the Iqama or ID number come from the employee when they are left blank, so the person is not typed twice. Pay stays in payroll.
+  const emp = optId(i.employeeContactId);
+  const fromEmp = emp ? (await db.query(`SELECT c.name, c.name_ar AS "nameAr", p.id_number AS "idNumber" FROM contacts c JOIN employee_profiles p ON p.contact_id = c.id WHERE c.id = $1 AND c.company_id = $2`, [emp, companyId])).rows[0] : null;
+  if (emp && !fromEmp) bad('Choose an employee of this company.', 'err.lgEmployee');
+  if (emp && (await db.query(`SELECT 1 FROM logistics_drivers WHERE company_id = $1 AND employee_contact_id = $2 AND ($3::uuid IS NULL OR id <> $3)`, [companyId, emp, id ?? null])).rows[0]) bad('This employee is already a driver.', 'err.lgEmployeeLinked');
+  const v = [need(txt(i.name) ?? fromEmp?.name, 'driver name'), txt(i.nameAr) ?? fromEmp?.nameAr ?? null, txt(i.phone, 30), txt(i.idNumber, 30) ?? fromEmp?.idNumber ?? null, txt(i.licenceNo, 40), optDate(i.licenceExpiry, 'licence expiry'), pick(i.status, ['active', 'inactive'] as const, 'active'), txt(i.notes, 1000), emp];
   try {
-    if (!id) return (await db.query(`INSERT INTO logistics_drivers (company_id, name, name_ar, phone, id_number, licence_no, licence_expiry, status, notes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [companyId, ...v, userId])).rows[0].id;
-    const r = await db.query(`UPDATE logistics_drivers SET name = $3, name_ar = $4, phone = $5, id_number = $6, licence_no = $7, licence_expiry = $8, status = $9, notes = $10 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
+    if (!id) return (await db.query(`INSERT INTO logistics_drivers (company_id, name, name_ar, phone, id_number, licence_no, licence_expiry, status, notes, employee_contact_id, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`, [companyId, ...v, userId])).rows[0].id;
+    const r = await db.query(`UPDATE logistics_drivers SET name = $3, name_ar = $4, phone = $5, id_number = $6, licence_no = $7, licence_expiry = $8, status = $9, notes = $10, employee_contact_id = $11 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
     return r.rows[0]?.id ?? notFound();
   } catch (e) { return unique(e, 'err.lgLicenceExists', 'Another driver has this licence number.'); }
 }
@@ -247,12 +255,12 @@ export async function saveRate(db: Db, companyId: string, userId: string, i: Rat
 export interface JobInput { customerId?: string; pickupLocationId?: string | null; pickupText?: string | null; deliveryLocationId?: string | null; deliveryText?: string | null;
   pickupAt?: string | null; deliveryDue?: string | null; cargoDescription?: string | null; weightKg?: string | number | null; quantity?: string | number | null; distanceKm?: string | number | null;
   waitingHours?: string | number | null; extraStops?: number | string | null; vehicleId?: string | null; driverId?: string | null; rateId?: string | null; agreedAmount?: string | number | null;
-  transportDocNo?: string | null; customerReference?: string | null; notes?: string | null }
+  transportDocNo?: string | null; customerReference?: string | null; notes?: string | null; international?: boolean }
 const JOB_COLS = `j.id, j.number, j.customer_id AS "customerId", cu.name AS "customerName", cu.name_ar AS "customerNameAr", j.status, j.pickup_location_id AS "pickupLocationId", pl.name AS "pickupName",
   j.pickup_text AS "pickupText", j.delivery_location_id AS "deliveryLocationId", dl.name AS "deliveryName", j.delivery_text AS "deliveryText", j.pickup_at AS "pickupAt", j.delivery_due::text AS "deliveryDue",
   j.cargo_description AS "cargoDescription", j.weight_kg::text AS "weightKg", j.quantity::text AS "quantity", j.distance_km::text AS "distanceKm", j.waiting_hours::text AS "waitingHours",
   j.extra_stops AS "extraStops", j.vehicle_id AS "vehicleId", v.plate_no AS "plateNo", j.driver_id AS "driverId", dr.name AS "driverName", j.rate_id AS "rateId", j.agreed_amount::text AS "agreedAmount",
-  j.transport_doc_no AS "transportDocNo", j.customer_reference AS "customerReference", j.notes, j.completed_at AS "completedAt", j.document_id AS "documentId", j.company_id AS "companyId"`;
+  j.international, j.transport_doc_no AS "transportDocNo", j.customer_reference AS "customerReference", j.notes, j.completed_at AS "completedAt", j.document_id AS "documentId", j.company_id AS "companyId"`;
 const JOB_FROM = `FROM logistics_jobs j JOIN contacts cu ON cu.id = j.customer_id LEFT JOIN logistics_locations pl ON pl.id = j.pickup_location_id LEFT JOIN logistics_locations dl ON dl.id = j.delivery_location_id
   LEFT JOIN logistics_vehicles v ON v.id = j.vehicle_id LEFT JOIN logistics_drivers dr ON dr.id = j.driver_id`;
 export async function listJobs(db: Db, companyId: string, q: { status?: string; q?: string } = {}) {
@@ -288,19 +296,19 @@ export async function saveJob(db: Db, companyId: string, userId: string, i: JobI
   const v = [optId(i.customerId) ?? bad('Choose the customer.', 'err.lgRequired'), optId(i.pickupLocationId), txt(i.pickupText, 300), optId(i.deliveryLocationId), txt(i.deliveryText, 300), pickupAt,
     optDate(i.deliveryDue, 'delivery date'), txt(i.cargoDescription, 500), num(i.weightKg, 'weight in kg', 2, 1e8), num(i.quantity, 'quantity', 3, 1e9), num(i.distanceKm, 'distance in km', 1, 1e6),
     num(i.waitingHours, 'waiting hours', 2, 1000) ?? '0', stops, optId(i.vehicleId), optId(i.driverId), optId(i.rateId), i.agreedAmount === undefined || i.agreedAmount === null || i.agreedAmount === '' ? null : money(i.agreedAmount, 'agreed amount'),
-    txt(i.transportDocNo, 60), txt(i.customerReference, 100), txt(i.notes, 1000)];
+    txt(i.transportDocNo, 60), txt(i.customerReference, 100), txt(i.notes, 1000), i.international === true];
   try {
     if (!id) {
       const number = await nextNumber(db, companyId);
       return (await db.query(`INSERT INTO logistics_jobs (company_id, number, customer_id, pickup_location_id, pickup_text, delivery_location_id, delivery_text, pickup_at, delivery_due, cargo_description, weight_kg, quantity,
-        distance_km, waiting_hours, extra_stops, vehicle_id, driver_id, rate_id, agreed_amount, transport_doc_no, customer_reference, notes, created_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING id`, [companyId, number, ...v, userId])).rows[0].id;
+        distance_km, waiting_hours, extra_stops, vehicle_id, driver_id, rate_id, agreed_amount, transport_doc_no, customer_reference, notes, international, created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id`, [companyId, number, ...v, userId])).rows[0].id;
     }
     const cur = (await db.query(`SELECT status FROM logistics_jobs WHERE id = $1 AND company_id = $2`, [id, companyId])).rows[0] ?? notFound();
     if (!['draft', 'assigned', 'in_transit'].includes(cur.status)) bad('A job that is delivered, invoiced or cancelled can no longer be edited.', 'err.lgJobLocked');
     const r = await db.query(`UPDATE logistics_jobs SET customer_id = $3, pickup_location_id = $4, pickup_text = $5, delivery_location_id = $6, delivery_text = $7, pickup_at = $8, delivery_due = $9, cargo_description = $10,
       weight_kg = $11, quantity = $12, distance_km = $13, waiting_hours = $14, extra_stops = $15, vehicle_id = $16, driver_id = $17, rate_id = $18, agreed_amount = $19, transport_doc_no = $20,
-      customer_reference = $21, notes = $22 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
+      customer_reference = $21, notes = $22, international = $23 WHERE id = $1 AND company_id = $2 RETURNING id`, [id, companyId, ...v]);
     return r.rows[0]?.id ?? notFound();
   } catch (e) {
     const code = (e as { code?: string })?.code;

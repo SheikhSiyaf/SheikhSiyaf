@@ -45,7 +45,7 @@ export function unitCost(finishedValue: string, goodQty: string): string | null 
 // The database function production_figures() does this arithmetic for real; these are the same rules written once more so a test can compare the two.
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 export const FIXED_KINDS = ['fixed_overhead', 'depreciation'] as const;
-export const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation'] as const;
+export const COST_KINDS = ['labour', 'variable_overhead', 'fixed_overhead', 'depreciation', 'outside_processing'] as const;
 export type CostKind = (typeof COST_KINDS)[number];
 
 /** The overhead a run takes on. Labour and variable overhead are what the run really used; a fixed overhead pool is shared out on normal capacity (or on the units made when those are more). */
@@ -96,4 +96,18 @@ export function runFigures(i: { lines: { value: string; actualQty: string; allow
     material: fromMinor(m), excess: fromMinor(e), conversion: fromMinor(c), abnormalScrap: fromMinor(abnormalScrap), lossGross: fromMinor(lossGross),
     recovered: fromMinor(v), recoveredToLoss: fromMinor(toLoss), recoveredToGood: fromMinor(toGood), loss: fromMinor(lossGross - toLoss), finished: fromMinor(finished),
   };
+}
+
+/** The most units a stock position can make: the smallest whole-thousandth quantity that every material allows, rounded down. Nothing is invented: a formula with no materials makes none. */
+export function maxMakeable(lines: { quantity: string; wastagePct: string; available: string }[], batchQty: string): string {
+  const b = scaled(batchQty, 3);
+  if (b === 0n || lines.length === 0) return '0.000';
+  let best: bigint | null = null;
+  for (const l of lines) {
+    const q = scaled(l.quantity, 3), w = scaled(l.wastagePct, 2), a = scaled(l.available, 3);
+    if (q === 0n) continue;                                            // a material that takes none limits nothing
+    const n = (a * b * 10_000n) / (q * (10_000n + w));                 // floor
+    if (best === null || n < best) best = n;
+  }
+  return milliToString(best ?? 0n);
 }

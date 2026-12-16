@@ -1385,3 +1385,23 @@ No row-level security was weakened. The grant never opens the books: the assist 
 | Function `app_can_gate(company)` | True for the company Administrator, the firm's own staff (no client title) and a title whose limits say `gateOnly`. |
 | Trigger `gate_visits_steps` | Registering and changing a visit needs `app_can_gate`. A truck leaves only when it has at least one delivery note and all its delivery notes are issued; the time and person are stamped. Cancelling needs a reason and is refused once a note is issued (draft notes are freed). A truck that has left or was cancelled cannot change. |
 | Standard title "Security" | Added to `add_default_client_roles` (Inventory edit, limits `{"gateOnly":true,"hideAmounts":["Inventory"]}`, requires Inventory) and inserted for firms that already have the standard titles. |
+## 0164 Production P4: outside processors, lots and expiry
+
+| Change | Detail |
+|---|---|
+| Columns `boms.track_lots`, `boms.shelf_life_days` | Whether the formula's output gets a lot number and expiry date, and the shelf life in days (whole days above 0, only with lots on). Existing formulas keep lots off. |
+| Columns `production_orders.processor_id`, `track_lots`, `shelf_life_days` | The outside processor (a supplier of the same company, checked by trigger `production_orders_processor`) and a copy of the formula's lot setting taken when the order is saved. A completed order stays final, as before. |
+| Cost kind `outside_processing` and column `production_order_costs.bill_id` | The processor's charge, taken from one of its issued bills. Trigger `before_production_cost_bill` requires an issued bill of this company from the processor named on the order, and refuses to move more of the bill into stock than its net total across all non-cancelled orders. The charge is absorbed like any conversion cost (IAS 2.10-12). |
+| Table `production_lots` | One lot per completed order with lot tracking: item, warehouse, lot number (unique per item), quantity made, quantity used by production, production and expiry dates. Never deleted; only `used_qty` may rise, never above the quantity made. Row-level security, audit trigger. |
+| Table `production_lot_uses` | Which lots an order used as material (first expiry first), insert-only. Row-level security, audit trigger. |
+
+Lots are production traceability only: sales, transfers and stock adjustments do not change them.
+
+## 0165 Production P5: planning
+
+| Change | Detail |
+|---|---|
+| Columns `production_orders.planned_start`, `planned_end` | Optional planned dates of a draft order. An end needs a start and cannot be before it (check `production_orders_plan_dates`). Completed and cancelled orders keep theirs; the order trigger already makes them final. Existing orders have none. |
+| Index `production_orders_planned_start` | For the calendar and the date window of the requirements list. |
+
+The stock check ("can I make N?"), the combined requirements list and the calendar are read-only: they add nothing to the ledger or to stock.

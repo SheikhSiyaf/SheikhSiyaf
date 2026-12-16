@@ -24,7 +24,7 @@ export const NAV: Module[] = [
   { key: 'Expenses', subs: [s('overview'), s('expenses'), h('recurring'), h('categories'), s('claims'), h('approvals')] },
   { key: 'Bank', subs: [s('accounts'), s('import'), s('reconcile'), h('rules')] },
   // Warehouses, transfers, counts and price lists need the live database; the browser demo keeps the simple stock pages.
-  { key: 'Inventory', subs: [s('items'), h('warehouse-desk'), s('grn'), s('gdn'), ...(DEMO ? [] : [s('stock-transfers'), s('stock-counts'), h('warehouses'), h('price-lists')]), s('stock-value')] },
+  { key: 'Inventory', subs: [s('items'), h('warehouse-desk'), s('grn'), s('gdn'), ...(DEMO ? [] : [s('gate-pass'), s('stock-transfers'), s('stock-counts'), h('warehouses'), h('price-lists')]), s('stock-value')] },
   { key: 'Restaurant', subs: [s('food-sales'), s('menu'), s('materials'), h('pos-import'), h('stock-desk'), h('materials-in'), h('wastage'), s('material-value')] },
   { key: 'Assets', subs: [s('register'), s('depreciation')] },
   { key: 'Rooms', subs: [s('front-desk'), s('room-calendar'), s('bookings'), s('room-contracts'), h('room-setup')] },

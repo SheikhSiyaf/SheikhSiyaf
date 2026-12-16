@@ -1350,3 +1350,14 @@ The new table points only at companies, orders, items and warehouses, so Product
 | Account "Bank charges" (5440) | Added to the standard chart for new companies, and by this migration to companies that already have a chart, on the first free code from 5440 to 5499. Skipped for a company that already has an account of that name or has no expense account. No entry is posted. |
 
 The fee is booked in the same entry as the payment: paid out, Dr payables (the payment), Dr bank charges (the fee), Cr bank (payment plus fee); received, Dr bank (receipt less fee), Dr bank charges, Cr receivables (receipt). The invoice or bill is settled by the full payment, and the fee can carry a cost centre. A payment is never edited, so the fee can only be set when the payment is made, and voiding the payment reverses the whole entry including the fee. Row-level security and the audit trigger on `payments` are unchanged and cover the new columns. Reversible: drop the two columns and delete the accounts that have no lines.
+
+## 0167 Gate pass (Inventory)
+
+| Change | Detail |
+|---|---|
+| Table `gate_visits` | One row per truck visit: company, number (GP-0001 per company, set by trigger), truck number and type, driver name and Iqama/ID number, phone, transport company, notes, status (inside, left, cancelled), who entered and when, who released it and when, cancel reason. Audited, row-level security (members read their company's rows; posting roles write). Never deleted. |
+| Unique index `gate_visits_one_inside` | A truck number (ignoring case and spaces) is inside once at a time per company. |
+| Column `stock_notes.gate_visit_id` | The truck a delivery note carries, with a foreign key on (company, visit). Only a delivery note may carry one, and only while the truck is inside; the truck must still be inside when the note is issued (trigger `stock_notes_gate`). |
+| Function `app_can_gate(company)` | True for the company Administrator, the firm's own staff (no client title) and a title whose limits say `gateOnly`. |
+| Trigger `gate_visits_steps` | Registering and changing a visit needs `app_can_gate`. A truck leaves only when it has at least one delivery note and all its delivery notes are issued; the time and person are stamped. Cancelling needs a reason and is refused once a note is issued (draft notes are freed). A truck that has left or was cancelled cannot change. |
+| Standard title "Security" | Added to `add_default_client_roles` (Inventory edit, limits `{"gateOnly":true,"hideAmounts":["Inventory"]}`, requires Inventory) and inserted for firms that already have the standard titles. |

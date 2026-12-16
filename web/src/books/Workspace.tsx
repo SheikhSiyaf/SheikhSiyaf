@@ -45,6 +45,7 @@ import { Review } from '../review/Review.tsx';
 import { Attendance, EndOfService, HrDocuments, HrOverview, Leave, Loans, Payroll } from '../hrm/Hrm.tsx';
 import { BankAccountForm, BankAccountList, BankAccountPage, ImportStatement, Reconcile, Rules } from '../bank/Bank.tsx';
 import { ItemList, ItemPage, NoteEditor, NoteList, StockValue } from '../inventory/Inventory.tsx';
+import { GatePass } from '../inventory/GatePass.tsx';
 import { CountEditor, CountList, PriceListEditor, PriceLists, TransferEditor, TransferList, Warehouses } from '../inventory/StockDepth.tsx';
 import { AssetPage, AssetRegister, Depreciation } from '../assets/Assets.tsx';
 import { FoodSale, FoodSales, MenuList, RecipePage } from '../restaurant/Restaurant.tsx';
@@ -275,6 +276,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'pos-import') return <PosImport books={books} />;
       if (sub === 'menu') return item ? <RecipePage key={item} books={books} id={item} /> : <MenuList books={books} />;
       if (module === 'Inventory') {
+        if (sub === 'gate-pass') return <GatePass books={books} />;
         if (sub === 'warehouses') return <Warehouses books={books} />;
         if (sub === 'stock-transfers') return item ? <TransferEditor key={item} books={books} id={item === 'new' ? undefined : item} /> : <TransferList books={books} />;
         if (sub === 'stock-counts') return item ? <CountEditor key={item} books={books} id={item === 'new' ? undefined : item} /> : <CountList books={books} />;

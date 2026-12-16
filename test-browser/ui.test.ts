@@ -5243,3 +5243,88 @@ describe('Bank charges on a payment', () => {
     await p.screenshot({ path: 'test-browser/output/bank-charge-phone-ar.png', fullPage: true });
   });
 });
+
+describe('Gate pass: security registers the truck, the delivery note picks it, and it leaves only after the note is issued', () => {
+  it('Security sees only the gate pass; registers a truck; it is Inside, then Ready once the note is issued, then Left after the exit is approved', async () => {
+    const stamp = Date.now();
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    const firm = (await db.query(`SELECT firm_id FROM companies WHERE id = $1`, [company])).rows[0].firm_id as string;
+    await db.query(`SELECT add_default_client_roles($1)`, [firm]);
+    const role = (await db.query(`SELECT id FROM client_roles WHERE firm_id = $1 AND name = 'Security'`, [firm])).rows[0]?.id as string;
+    expect(role, 'the Security title exists').toBeTruthy();
+    const email = `gate.sec.${stamp}@example.com`;
+    const hash = (await db.query(`SELECT password_hash FROM users WHERE email = $1`, [accountant])).rows[0].password_hash as string;
+    const user = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash, status) VALUES ($1, 'client', 'Gate Guard', $2, $3, 'active') RETURNING id`, [firm, email, hash])).rows[0].id as string;
+    await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_accountant', $3)`, [user, company, role]);
+
+    const { page: s } = await newPage();
+    await signIn(s, email);
+    await s.goto(`${BASE}/c/${company}/Inventory/gate-pass`, { waitUntil: 'networkidle' });
+    await s.locator('#gate-new').waitFor({ timeout: 15000 });
+    expect((await call(s, `/api/companies/${company}/stock-notes`)).status).toBe(403);   // the gate title reaches nothing else in Inventory
+    const truckNo = `GT-${stamp}`;
+    await s.locator('#gate-new').click();
+    await s.locator('#gate-truck').fill(truckNo);
+    await s.locator('#gate-type').fill('Flatbed');
+    await s.locator('#gate-driver').fill('Imran Khan');
+    await s.locator('#gate-driver-id').fill('2412345678');
+    await s.locator('#gate-save').click();
+    const row = s.locator(`.gate-row[data-truck="${truckNo}"]`);
+    await row.waitFor({ timeout: 15000 });
+    expect(await row.innerText()).toMatch(/Inside/);
+    expect(await row.innerText()).toContain('2412345678');
+    expect(await row.locator('.gate-approve').isDisabled()).toBe(true);                    // nothing to approve before a note is issued
+    const visit = (await db.query(`SELECT id FROM gate_visits WHERE company_id = $1 AND truck_number = $2`, [company, truckNo])).rows[0].id as string;
+
+    // operations: a stock item, some stock, a delivery note that carries the truck
+    const item = (await call(page, `/api/companies/${company}/items`, { sku: `GP-${stamp}`, name: `Gate item ${stamp}`, unit: 'pcs', salePrice: '10.00' })).json.id as string;
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id as string;
+    expect((await call(page, `/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-03', otherAccountId: other, lines: [{ itemId: item, quantity: '10', unitCost: '5.00' }] })).status).toBe(200);
+    const made = await call(page, `/api/companies/${company}/stock-notes`, { type: 'gdn', date: '2026-11-05', gateVisitId: visit, lines: [{ itemId: item, quantity: '2' }] });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    const noteId = made.json.id as string;
+    await page.goto(`${BASE}/c/${company}/Inventory/gdn/${noteId}`, { waitUntil: 'networkidle' });
+    await page.locator('#nt-truck').waitFor({ timeout: 15000 });                          // the form offers the trucks inside, and shows this one
+    expect(await page.locator('#nt-truck').inputValue()).toBe(visit);
+
+    await s.reload({ waitUntil: 'networkidle' });
+    const row2 = s.locator(`.gate-row[data-truck="${truckNo}"]`);
+    await row2.waitFor({ timeout: 15000 });
+    expect(await row2.innerText()).toMatch(/Inside/);
+    expect(await row2.locator('.gate-approve').isDisabled()).toBe(true);                    // the note is only a draft
+
+    expect((await call(page, `/api/stock-notes/${noteId}/post`, {})).status).toBe(200);
+    await s.reload({ waitUntil: 'networkidle' });
+    const row3 = s.locator(`.gate-row[data-truck="${truckNo}"]`);
+    await row3.waitFor({ timeout: 15000 });
+    expect(await row3.innerText()).toMatch(/Ready to leave/);
+    expect(await row3.locator('.gate-approve').isDisabled()).toBe(false);
+    await screenshotTo(s, 'gate-pass-ready');
+    await row3.locator('.gate-approve').click();
+    await expect.poll(async () => (await db.query(`SELECT status FROM gate_visits WHERE id = $1`, [visit])).rows[0].status, { timeout: 15000 }).toBe('left');
+    expect((await db.query(`SELECT released_by FROM gate_visits WHERE id = $1`, [visit])).rows[0].released_by).toBe(user);
+    await s.locator('#gate-f-left').click();
+    await s.locator(`.gate-row[data-truck="${truckNo}"]`).waitFor({ timeout: 15000 });
+    expect(await s.locator(`.gate-row[data-truck="${truckNo}"]`).innerText()).toMatch(/Left/);
+
+    // the issued delivery note shows the truck
+    await page.goto(`${BASE}/c/${company}/Inventory/gdn/${noteId}`, { waitUntil: 'networkidle' });
+    await page.locator('#note-truck').waitFor({ timeout: 15000 });
+    expect(await page.locator('#note-truck').innerText()).toContain(truckNo);
+  });
+
+  it('the gate pass reads in Arabic on a phone without sideways scrolling', async () => {
+    const email = (await db.query(`SELECT email FROM users WHERE full_name = 'Gate Guard' ORDER BY created_at DESC LIMIT 1`)).rows[0].email as string;
+    const { page: p } = await newPage(390, true);
+    await signIn(p, email);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.goto(`${BASE}/c/${company}/Inventory/gate-pass`, { waitUntil: 'networkidle' });
+    await p.locator('#gate-new').waitFor({ timeout: 15000 });
+    await p.locator('#gate-f-all').click();
+    await p.locator('#gate-table').waitFor({ timeout: 15000 });
+    expect(await p.locator('body').innerText()).toContain('تصريح البوابة');
+    expect(await p.locator('body').innerText()).toContain('غادرت');
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/gate-pass-phone-ar.png', fullPage: true });
+  });
+});

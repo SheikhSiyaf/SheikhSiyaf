@@ -126,6 +126,8 @@ const RULES: Rule[] = [
   // the counter's invoice needs Sales too, its supplier bill (and open purchase orders) Purchases
   ['POST', new RegExp(`^/api/companies/${UUID}/counter/sale$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/counter/(receive|orders)$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Purchases'] })],
+  ['*', new RegExp(`^/api/companies/${UUID}/gate-visits(/.*)?$`), c(['Inventory'])],
+  ['*', new RegExp(`^/api/gate-visits/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'gate_visits', m[1]!, ['Inventory'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(items|stock-notes|stock-value)(/.*)?$`), c(['Inventory', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(items-priced|warehouses|warehouse-occupancy|stock-by-warehouse|stock-transfers|stock-counts|price-lists)(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/warehouses/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'warehouses', m[1]!, ['Inventory'])],
@@ -309,6 +311,8 @@ export function registerPermissionCheck(app: FastifyInstance, { as }: Ctx) {
       if (!r) return;   // no client role: full access for the person's role (the database still applies it)
       const wanted = req.method === 'GET' ? 'view' : 'edit';
       const limits = ((await db.query('SELECT app_client_limits($1) AS l', [need.companyId])).rows[0]?.l ?? {}) as Limits;
+      // The gate-pass title reaches the gate pass routes and nothing else that a rule covers.
+      if (limits.gateOnly && !/\/gate-visits(\/|$)/.test(path)) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
       const level = (m: string): number => (m === 'Sales' && need.salesAsInvoicing && !mayInvoice(limits) ? 0 : rank[accessTo(r.permissions, m)]);
       if (need.maskUnless && !need.maskUnless.some((m) => level(m) >= 1)) masked.add(req);
       if (!need.modules.length) return;

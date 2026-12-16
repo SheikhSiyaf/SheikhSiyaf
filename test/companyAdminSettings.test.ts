@@ -56,9 +56,9 @@ describe("A company's own Administrator and its settings", () => {
   });
 
   it('cannot reach another customer\'s company, and an accounting firm\'s Administrator cannot use these pages', async () => {
-    const r = await call(hamad, 'POST', `/api/companies/${f.company}/document-settings/tax_invoice`, { paymentTermsDays: '5' });
+    const r = await call(hamad, 'POST', `/api/companies/${f.a.id}/document-settings/tax_invoice`, { paymentTermsDays: '5' });
     expect([403, 404]).toContain(r.statusCode);
-    const n = await call(hamad, 'GET', `/api/admin/companies/${f.company}/numbering`);
+    const n = await call(hamad, 'GET', `/api/admin/companies/${f.a.id}/numbering`);
     expect([403, 404]).toContain(n.statusCode);
     const fa = await call(firmAdmin, 'GET', `/api/admin/companies/${companyId}/numbering`);
     expect([403, 404]).toContain(fa.statusCode);

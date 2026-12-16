@@ -39,6 +39,8 @@ import { registerOwnerRoutes } from './owner.js';
 import { registerReportRoutes } from './reports.js';
 import { registerPortalRoutes } from './portal.js';
 import { registerEInvoiceRoutes } from './einvoice.js';
+import { registerAuditTrailRoutes } from './auditTrail.js';
+import { canSeeAudit } from '../books/auditTrailService.js';
 import { registerApprovalRoutes, registerImportRoutes, registerSearchRoutes } from './approvals.js';
 import { registerChecklistRoutes } from './checklist.js';
 import { registerDashboardRoutes } from './dashboard.js';
@@ -165,7 +167,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       // Firm staff on this client (the portal's firm side), whether this person keeps the calendar, and the customer's kind.
       portal: (await db.query('SELECT portal_is_firm($1) AS firm, app_has_role($1, calendar_roles()) AS "calendarEdit", app_firm_kind() AS "tenantKind"', [id])).rows[0],
       canPost: POSTING_ROLES.includes(role), canLock: role === 'partner',
-      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits)], unfinishedShown: showUnfinished(),
+      hiddenPages: [...(await hiddenPages(db, id)), ...pagesHiddenBy(access?.limits), ...((await canSeeAudit(db, id)) ? [] : ['Settings/audit-log'])], unfinishedShown: showUnfinished(),
       hiddenModules: (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [id])).rows[0]?.h ?? [],
       docDefaults: (await db.query(`SELECT doc_type AS "docType", default_account_id AS "accountId", default_cost_centre_id AS "costCentreId", default_vat_code AS "vatCode" FROM company_document_settings WHERE company_id = $1 AND (default_account_id IS NOT NULL OR default_cost_centre_id IS NOT NULL OR default_vat_code IS NOT NULL)`, [id])).rows,
       accounts: accounts.rows, costCentres: costCentres.rows, periods: periods.rows,
@@ -328,6 +330,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerReportRoutes(app, ctx);
   registerPortalRoutes(app, ctx);
   registerEInvoiceRoutes(app, ctx);
+  registerAuditTrailRoutes(app, ctx);
   registerApprovalRoutes(app, ctx);
   registerImportRoutes(app, ctx);
   registerGuidedSetupRoutes(app, ctx);

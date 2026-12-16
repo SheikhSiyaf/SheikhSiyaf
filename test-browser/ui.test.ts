@@ -5243,3 +5243,59 @@ describe('Bank charges on a payment', () => {
     await p.screenshot({ path: 'test-browser/output/bank-charge-phone-ar.png', fullPage: true });
   });
 });
+
+describe('Audit log: who issued what, in Settings, without amounts', () => {
+  it('an issued invoice shows in the log with the person who issued it and no amount; a title without Reports access does not see the page or the data', async () => {
+    const stamp = Date.now();
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.waitForTimeout(1200);
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, `Audit check ${stamp}`, '1', '777.00');
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    const mine = () => db.query(`SELECT d.id FROM documents d JOIN document_lines l ON l.document_id = d.id WHERE d.company_id = $1 AND l.description = $2 LIMIT 1`, [company, `Audit check ${stamp}`]);
+    await expect.poll(async () => (await mine()).rows.length, { timeout: 15000 }).toBe(1);
+    const id = (await mine()).rows[0].id as string;
+    const issued = await call(page, `/api/documents/${id}/issue`, {});
+    expect(issued.status, JSON.stringify(issued.json ?? issued.text)).toBe(200);
+    const num = (await db.query(`SELECT number FROM documents WHERE id = $1`, [id])).rows[0].number as string;
+
+    await page.goto(`${BASE}/c/${company}/Settings/audit-log`, { waitUntil: 'networkidle' });
+    await page.locator('#audit-list').waitFor({ timeout: 15000 });
+    const text = await page.locator('#audit-list').innerText();
+    expect(text).toContain(num);
+    expect(text).toMatch(/issued/i);
+    expect(text).not.toContain('777');                                       // never an amount
+    await page.locator('#audit-filters select').nth(1).selectOption('payments'); // area: payments only
+    await expect.poll(async () => (await page.locator('#audit-list').innerText().catch(() => '')).includes(num), { timeout: 10000 }).toBe(false);   // the filter took the invoice out
+    await screenshotTo(page, 'audit-log');
+
+    // A title that has no Reports access: no menu entry, no page content, and the server refuses.
+    const firm = (await db.query(`SELECT firm_id FROM companies WHERE id = $1`, [company])).rows[0].firm_id as string;
+    const role = (await db.query(`INSERT INTO client_roles (firm_id, name, permissions) VALUES ($1, $2, $3) RETURNING id`, [firm, `Store hand ${stamp}`, JSON.stringify({ Inventory: 'edit' })])).rows[0].id as string;
+    const email = `audit.low.${stamp}@example.com`;
+    const hash = (await db.query(`SELECT password_hash FROM users WHERE email = $1`, [accountant])).rows[0].password_hash as string;
+    const user = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash, status) VALUES ($1, 'client', 'Store hand', $2, $3, 'active') RETURNING id`, [firm, email, hash])).rows[0].id as string;
+    await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_viewer', $3)`, [user, company, role]);
+    const { page: p } = await newPage();
+    await signIn(p, email);
+    await p.goto(`${BASE}/c/${company}/Settings`, { waitUntil: 'networkidle' });
+    await p.waitForTimeout(800);
+    expect(await p.locator('body').innerText()).not.toContain('Audit log');
+    expect((await call(p, `/api/companies/${company}/audit-trail`)).status).toBe(403);
+    await p.goto(`${BASE}/c/${company}/Settings/audit-log`, { waitUntil: 'networkidle' });
+    await p.waitForTimeout(800);
+    expect(await p.locator('#audit-list').count()).toBe(0);
+  });
+
+  it('reads in Arabic and fits a phone', async () => {
+    const { page: p } = await newPage(390, true);
+    await signIn(p, accountant);
+    await p.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await p.goto(`${BASE}/c/${company}/Settings/audit-log`, { waitUntil: 'networkidle' });
+    await p.locator('#audit-list').waitFor({ timeout: 15000 });
+    expect(await p.locator('#audit-intro').innerText()).toContain('لا تظهر المبالغ');
+    expect(await p.locator('body').innerText()).toContain('أصدر');
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await p.screenshot({ path: 'test-browser/output/audit-log-phone-ar.png', fullPage: true });
+  });
+});

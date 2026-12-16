@@ -51,6 +51,7 @@ import { FoodSale, FoodSales, MenuList, RecipePage } from '../restaurant/Restaur
 import { PosImport } from '../restaurant/PosImport.tsx';
 import { WarehouseDesk } from '../inventory/Warehouse.tsx';
 import { EmailsSent } from '../sales/DocEmail.tsx';
+import { AuditLog } from '../settings/AuditLog.tsx';
 import { OnlinePayments } from '../sales/OnlinePayments.tsx';
 import { Rentals } from '../rentals/Rentals.tsx';
 import { Rooms } from '../rooms/Rooms.tsx';
@@ -293,7 +294,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       return item ? <AssetPage key={item} books={books} id={item} /> : <AssetRegister books={books} />;
     case 'Rentals': return <Rentals books={books} sub={sub} item={item} />;
     case 'Rooms': return <Rooms books={books} sub={sub} item={item} />;
-    case 'Settings': return sub === 'email-log' ? <EmailsSent books={books} /> : <Settings books={books} sub={sub} onChanged={reloadBooks} />;
+    case 'Settings': return sub === 'audit-log' ? <AuditLog books={books} /> : sub === 'email-log' ? <EmailsSent books={books} /> : <Settings books={books} sub={sub} onChanged={reloadBooks} />;
     case 'Ownership': return <Ownership books={books} sub={sub} />;
     case 'Review': return <Review books={books} sub={sub} item={item} />;
     case 'Portal': return <Portal books={books} sub={sub} item={item} extra={extra} />;

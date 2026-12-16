@@ -207,6 +207,8 @@ const RULES: Rule[] = [
     const r = (await db.query('SELECT company_id, kind FROM import_runs WHERE id = $1', [m[1]])).rows[0];
     return r ? { companyId: r.company_id, modules: IMPORT_MODULES[r.kind as string] ?? ['Ledger'] } : null;
   }],
+  // The audit log is read by the Administrator and the titles with Reports access, whatever modules the title has; the service decides.
+  ['GET', new RegExp(`^/api/companies/${UUID}/audit-trail$`), c([])],
   // e-invoicing belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],

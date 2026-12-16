@@ -46,7 +46,7 @@ export const NAV: Module[] = [
   { key: 'Reports', subs: [own('owner-summary'), own('profit-and-loss'), own('balance-sheet'), own('cash-flow'), h('cash-forecast'), h('budgets'), s('trial-balance'), h('cost-centres'), h('expenses-by-category'),
     h('expenses-by-payee'), s('aged-receivables'), s('aged-payables'), h('customer-statements'), h('supplier-statements'), { ...h('manpower-reports'), needs: 'Manpower' }, h('vat-summary'), s('vat-return'), h('tax-summary')] },
   { key: 'Review', subs: [s('overview'), s('checks'), s('queries'), s('checklist'), s('sign-off')] },
-  { key: 'Settings', subs: [s('company-settings'), h('email-log')] },
+  { key: 'Settings', subs: [s('company-settings'), s('audit-log'), h('email-log')] },
 ];
 
 /** Menu sections: what you do today, money in and out, operations, people, and the books. */

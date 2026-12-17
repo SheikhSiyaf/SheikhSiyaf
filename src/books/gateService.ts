@@ -11,18 +11,18 @@ const text = (v: unknown, max = 200): string | null => (typeof v === 'string' &&
 const need = (v: unknown, key: string, what: string): string => text(v) ?? ((): never => { throw new HttpError(400, `Enter ${what}.`, key); })();
 
 const COLS = `v.id, v.number, v.truck_number AS "truckNumber", v.truck_type AS "truckType", v.driver_name AS "driverName", v.driver_id_number AS "driverIdNumber",
-  v.driver_phone AS "driverPhone", v.transporter, v.notes, v.status, v.entered_at AS "enteredAt", v.left_at AS "leftAt", v.cancel_reason AS "cancelReason",
+  v.driver_phone AS "driverPhone", v.transporter, v.notes, v.status, v.entered_at AS "enteredAt", v.left_at AS "leftAt", v.cancel_reason AS "cancelReason", v.release_reason AS "releaseReason",
   (SELECT u.full_name FROM users u WHERE u.id = v.entered_by) AS "enteredByName", (SELECT u.full_name FROM users u WHERE u.id = v.released_by) AS "releasedByName",
   (SELECT count(*) FROM stock_notes n WHERE n.gate_visit_id = v.id AND n.status = 'posted')::int AS "notesIssued",
   (SELECT count(*) FROM stock_notes n WHERE n.gate_visit_id = v.id AND n.status = 'draft')::int AS "notesDraft"`;
 
-/** inside + at least one delivery note + every delivery note issued. */
+/** inside + at least one goods note (received or delivered) + every goods note issued. A truck with no goods leaves with a reason instead (approveExit). */
 const withReady = <T extends { status: string; notesIssued: number; notesDraft: number }>(r: T) => ({ ...r, ready: r.status === 'inside' && r.notesIssued > 0 && r.notesDraft === 0 });
 
 async function must(db: Db, id: string) {
   const r = (await db.query(`SELECT ${COLS}, v.company_id AS "companyId" FROM gate_visits v WHERE v.id = $1`, [id])).rows[0];
   if (!r) throw new HttpError(404, 'Not found.', 'err.notFound');
-  return r as { status: string; notesIssued: number; notesDraft: number; companyId: string; number: string; truckNumber: string; driverName: string; enteredByName: string | null; releasedByName: string | null; leftAt: string | null; cancelReason: string | null; [k: string]: unknown };
+  return r as { status: string; notesIssued: number; notesDraft: number; companyId: string; number: string; truckNumber: string; driverName: string; enteredByName: string | null; releasedByName: string | null; releaseReason: string | null; leftAt: string | null; cancelReason: string | null; [k: string]: unknown };
 }
 
 /** The trucks of a company, newest first. `status` narrows to inside, left or cancelled. */
@@ -76,12 +76,14 @@ export async function updateVisit(db: Db, id: string, i: VisitInput) {
     [id, truck, text(i.truckType, 60), name, idn, text(i.driverPhone, 40), text(i.transporter, 120), text(i.notes, 500)]);
 }
 
-/** The exit approval: only when the truck is Ready. */
-export async function approveExit(db: Db, id: string) {
+/** The exit approval: only when the truck is Ready (every goods note on it issued). A truck that carries no goods at all leaves with a stated reason, recorded. */
+export async function approveExit(db: Db, id: string, reason?: unknown) {
   const v = withReady(await must(db, id));
   if (v.status !== 'inside') throw new HttpError(400, 'A truck that has left or was cancelled cannot be changed.', 'err.gateClosed');
-  if (!v.ready) throw new HttpError(400, 'The truck is not ready: every delivery note for it must be issued first.', 'err.gateNotReady');
-  await db.query(`UPDATE gate_visits SET status = 'left' WHERE id = $1`, [id]);
+  const noGoods = v.notesIssued === 0 && v.notesDraft === 0;
+  const why = noGoods ? text(reason, 300) : null;
+  if (!v.ready && !(noGoods && why)) throw new HttpError(400, 'The truck is not ready: every goods note on it must be issued first, or give a reason when it carries no goods.', 'err.gateNotReady');
+  await db.query(`UPDATE gate_visits SET status = 'left', release_reason = $2 WHERE id = $1`, [id, why]);
 }
 
 export async function cancelVisit(db: Db, id: string, reason: unknown) {
@@ -89,6 +91,6 @@ export async function cancelVisit(db: Db, id: string, reason: unknown) {
   if (v.status !== 'inside') throw new HttpError(400, 'A truck that has left or was cancelled cannot be changed.', 'err.gateClosed');
   const why = text(reason, 300);
   if (!why) throw new HttpError(400, 'Give a reason for cancelling.', 'err.gateReason');
-  if (v.notesIssued > 0) throw new HttpError(400, 'A delivery note was already issued for this truck, so the visit cannot be cancelled.', 'err.gateHasNote');
+  if (v.notesIssued > 0) throw new HttpError(400, 'A goods note was already issued for this truck, so the visit cannot be cancelled.', 'err.gateHasNote');
   await db.query(`UPDATE gate_visits SET status = 'cancelled', cancel_reason = $2 WHERE id = $1`, [id, why]);
 }

@@ -158,10 +158,10 @@ export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?
     return { itemId: l.itemId!, qty: q, cost, costCentreId: l.costCentreId || null };
   });
   const warehouseId = n.warehouseId || (await db.query('SELECT default_warehouse($1) AS id', [companyId])).rows[0].id as string;
-  // a delivery note may carry the truck that is inside (gate pass); left out of the request, an existing note keeps its truck
+  // a goods note (received or delivered) may carry the truck that is inside (gate pass); left out of the request, an existing note keeps its truck
   const gateRaw = n.gateVisitId === undefined ? existing?.gateVisitId ?? null : n.gateVisitId || null;
   if (gateRaw && !/^[0-9a-f-]{36}$/i.test(String(gateRaw))) bad('Choose a truck from the list.', 'err.format');
-  const gate = type === 'gdn' ? gateRaw : null;
+  const gate = gateRaw;
   const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other, warehouseId, gate];
   let noteId = id;
   if (existing) {

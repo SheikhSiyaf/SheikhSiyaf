@@ -42,7 +42,7 @@ const RAISED: [RegExp, string][] = [
   [/Give a reason for cancelling/, 'err.gateReason'],
   [/not inside the gate/, 'err.gateNotInside'],
   [/A truck that has/, 'err.gateClosed'],
-  [/Only a delivery note carries a truck/, 'err.gateOnlyGdn'],
+  [/A stock adjustment does not carry a truck/, 'err.gateAdjustment'],
   [/period is locked/, 'err.periodLocked'],
   [/You can save at most \d+ testimonials/, 'err.tmFull'],
   [/You have \d+ testimonials saved/, 'err.tmLimitLow'],

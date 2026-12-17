@@ -133,6 +133,16 @@ const RULES: Rule[] = [
   }],
   // advances from customers: taking one is sales work; taking one off a draft invoice follows the invoice (the documents rule)
   ['*', new RegExp(`^/api/companies/${UUID}/advances(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Sales'], invoicing: true, rights: req.method === 'POST' ? ['payment.receive'] : undefined })],
+  // bad debts: writing off a customer's debt is sales work (it takes invoices off a customer's balance), so it follows Sales and invoicing, and the finer right "writeoff.make" for anything that changes the books
+  ['*', new RegExp(`^/api/companies/${UUID}/write-offs(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Sales'], invoicing: true, rights: req.method === 'POST' ? ['writeoff.make'] : undefined })],
+  ['*', new RegExp(`^/api/write-offs/${UUID}(/.*)?$`), async (db, m, req) => {
+    const n = await companyOf(db, 'write_offs', m[1]!, ['Sales']);
+    return n ? { ...n, invoicing: true, rights: req.method === 'POST' ? ['writeoff.make'] : undefined } : null;
+  }],
+  ['POST', new RegExp(`^/api/write-off-recoveries/${UUID}/void$`), async (db, m) => {
+    const n = await companyOf(db, 'write_off_recoveries', m[1]!, ['Sales']);
+    return n ? { ...n, invoicing: true, rights: ['writeoff.make'] } : null;
+  }],
   ['GET', new RegExp(`^/api/companies/${UUID}/refundable$`), c(['Sales', 'Purchases', 'Expenses'])],
   ['GET', new RegExp(`^/api/companies/${UUID}/overview$`), (_db, m, req) => ({ companyId: m[1]!, modules: [query(req).side === 'purchases' ? 'Purchases' : 'Sales'], invoicing: query(req).side !== 'purchases' })],
   // expenses

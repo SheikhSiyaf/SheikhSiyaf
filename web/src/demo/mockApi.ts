@@ -10,6 +10,7 @@ import * as Pay from '../../../src/books/payroll.ts';
 import { periodsFor, pct as rpct } from '../../../src/books/reportsService.ts';
 import { CHART_TEMPLATE, SYSTEM_ACCOUNTS } from '../../../src/books/chartTemplate.ts';
 import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
+import { logisticsRoutes, seedLogistics } from './logisticsDemo.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import {
@@ -67,10 +68,15 @@ const rolesDb: ClientRole[] = [];
 // A staffing company for the Manpower rental module (demo only; the shared demo data of the server stays as it is).
 const GULF = { key: 'gulfstaff', name: 'Gulf Staffing Services', nameAr: 'الخليج لتوريد العمالة', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010998877', vatNumber: '310555666700003',
   legalForm: 'LLC', address: 'Second Industrial City, Riyadh', city: 'Riyadh', invoicePrefix: 'GSS-', industry: 'services' as const };
-const ALL_COMPANIES = [...DEMO_COMPANIES, GULF] as typeof DEMO_COMPANIES;
-const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff'] } : u)),
+// A freight and storage company for the Logistics module (demo only).
+const FREIGHT = { key: 'gulffreight', name: 'Gulf Freight Co', nameAr: 'الخليج للنقل والشحن', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010556677', vatNumber: '310777888900003',
+  legalForm: 'LLC', address: 'Dry Port Road, Riyadh', city: 'Riyadh', invoicePrefix: 'GF-', industry: 'logistics' as const };
+const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT] as typeof DEMO_COMPANIES;
+const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight'] } : u)),
   { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
-  { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' }] as typeof DEMO_USERS;
+  { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
+  { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', companies: ['gulffreight'], company: 'Gulf Freight Co' },
+  { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' }] as typeof DEMO_USERS;
 
 const defaultRole = (base: Role, firmId: string) => rolesDb.find((r) => r.firmId === firmId && r.status === 'active' && roleBase(r.permissions) === base) ?? null;
 const roleBase = (p: Record<string, AccessLevel>): Role => (Object.values(p).includes('edit') ? 'client_accountant' : 'client_viewer');
@@ -2324,6 +2330,7 @@ const PATH_MODULES: [RegExp, string[]][] = [
   [/^(recipes|restaurant)/, ['Restaurant']],
   [/^(assets|asset-summary|depreciation)/, ['Assets']],
   [/^projects/, ['Projects']],
+  [/^logistics/, ['Logistics']],
 ];
 const RANK: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 function checkAccess(method: string, path: string, body: Body, q: URLSearchParams) {
@@ -5235,6 +5242,11 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
   };
   seedManpower(mpH, gulf.id);
   routes.push(...manpowerRoutes(mpH));
+  // Logistics: Gulf Freight Co's jobs, fleet, price lists, storage and trip profit.
+  const freight = db.companies.find((c) => c.name === FREIGHT.name)!;
+  const lgH: Parameters<typeof seedLogistics>[0] = { fail, inCo, today, uid, addCustomer: mpH.addCustomer, contactName: mpH.contactName };
+  seedLogistics(lgH, freight.id);
+  routes.push(...logisticsRoutes(lgH));
 }
 
 // Ownership (sample data held in the page, per company). Mirrors src/books/ownershipService.ts without the ledger:

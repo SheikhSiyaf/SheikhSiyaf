@@ -1,5 +1,6 @@
 // The frame of the sign-in, sign-up and e-mail-confirmation pages: the form on one side and a brand panel on the other
 // (the panel follows the reading direction, so it flips in Arabic). On a phone the panel is replaced by a row of short trust points.
+import { Icon as LIcon } from '../icons.tsx';
 import type { ReactNode } from 'react';
 import { useI18n, type Key } from '../i18n.tsx';
 import { toggleTheme } from '../theme.ts';
@@ -59,7 +60,7 @@ export function AuthShell({ variant, wide, children }: { variant: 'login' | 'sig
           <span className="auth-brand"><NusuhMark size={36} /><b>{t('app.name')}</b></span>
           <span className="actions">
             <button className="b" onClick={() => setLang(lang === 'en' ? 'ar' : 'en')}>{t('lang.toggle')}</button>
-            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}>◐</button>
+            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}><LIcon name="Contrast" size={18} /></button>
           </span>
         </header>
         <div className={`login ${wide ? 'signup' : ''}`}>

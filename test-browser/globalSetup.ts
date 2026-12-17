@@ -53,7 +53,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     google: { clientId: GOOGLE_CLIENT_ID, fetchKeys: async () => googleKeys },
     publicUrl: `http://127.0.0.1:${PORT}`,
     cookieSecure: false,
-    demoLogins: true,
+    demoLogins: false,   // the demo launcher (a list of demo people) would replace the sign-in form; its own check fakes the two answers
     staticDir: WEB_DIST,
     lockCacheMs: 0,   // the trial checks change a customer's dates in the database and look at once
   });

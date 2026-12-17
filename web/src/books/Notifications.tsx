@@ -1,5 +1,6 @@
 // The bell in the top bar: what needs attention in this company (worked out live on the server), newest first.
 // Opening an item marks it seen for this person.
+import { Icon } from '../icons.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
@@ -32,7 +33,7 @@ export function Bell({ books }: { books: CompanyBooks }) {
   return (
     <div className="bell" ref={box}>
       <button className="b bell-btn" id="bell" aria-haspopup="menu" aria-expanded={open} aria-label={t('note.title', { n: unread })} title={t('note.title', { n: unread })} onClick={() => setOpen(!open)}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <Icon name="Bell" size={18} />
         {unread > 0 && <span className="bell-n">{unread}</span>}
       </button>
       {open && (

@@ -44,7 +44,7 @@ export function TopControls({ children, keep }: { children?: ReactNode; keep?: R
     <>
       <div className={`top-tools${open ? ' open' : ''}`} ref={box}>
         <button className="b top-more" id="top-more" aria-expanded={open} aria-haspopup="true" aria-label={t('top.more')} onClick={() => setOpen(!open)}>
-          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5.5" cy="12" r="1.9" fill="currentColor" /><circle cx="12" cy="12" r="1.9" fill="currentColor" /><circle cx="18.5" cy="12" r="1.9" fill="currentColor" /></svg>
+          <Icon name="More" size={22} />
         </button>
         {open && <div className="tool-scrim" onClick={() => setOpen(false)} />}
         <div className="top-tools-list" data-title={t('top.more')} role={open ? 'dialog' : undefined} aria-label={t('top.more')}>
@@ -53,7 +53,7 @@ export function TopControls({ children, keep }: { children?: ReactNode; keep?: R
             <span className="tool-short">{t('lang.toggle')}</span><span className="tool-label"><b className="tool-ico" aria-hidden="true">{lang === 'en' ? 'ع' : 'A'}</b>{lang === 'en' ? 'العربية' : 'English'}</span>
           </button>
           <button className="b" id="tool-theme" onClick={() => { toggleTheme(); setOpen(false); }} title={t('theme.toggle')} aria-label={t('theme.toggle')}>
-            <span className="tool-short">◐</span><span className="tool-label"><b className="tool-ico" aria-hidden="true">◐</b>{t('theme.toggle')}</span>
+            <span className="tool-short"><Icon name="Contrast" size={20} /></span><span className="tool-label"><b className="tool-ico" aria-hidden="true"><Icon name="Contrast" size={18} /></b>{t('theme.toggle')}</span>
           </button>
         </div>
       </div>
@@ -96,7 +96,7 @@ export function PhoneNav({ items, onSignOut }: { items: PNavItem[]; onSignOut: (
           <div className="pnav-chips">
             <button className="b" aria-pressed={lang === 'en'} onClick={() => setLang('en')}>English</button>
             <button className="b" aria-pressed={lang === 'ar'} onClick={() => setLang('ar')}>العربية</button>
-            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}>◐ {t('theme.toggle')}</button>
+            <button className="b" onClick={toggleTheme} aria-label={t('theme.toggle')}><Icon name="Contrast" size={18} /> {t('theme.toggle')}</button>
           </div>
         </div>
       )}
@@ -113,8 +113,13 @@ export function PhoneNav({ items, onSignOut }: { items: PNavItem[]; onSignOut: (
 }
 
 /** Left sidebar: brand at the top, navigation, and the signed-in person with Sign out at the bottom. */
-export function Sidebar({ subtitle, user, roleLabel, onSignOut, children }: {
-  subtitle: string; user: { name: string; email: string; twoFactor?: boolean; kind?: string }; roleLabel?: string; onSignOut: () => void; children: ReactNode;
+export function Sidebar({ subtitle, company, search, user, roleLabel, onSignOut, children }: {
+  subtitle: string;
+  /** The company being worked in: shown as its own card under the brand (its logo when it has one), so the top bar does not need a small pill for it. */
+  company?: { name: string; currency: string; logoUrl?: string | null };
+  /** The search button: kept outside the scrolling menu, in its own container, so menu items never slide under it. */
+  search?: ReactNode;
+  user: { name: string; email: string; twoFactor?: boolean; kind?: string }; roleLabel?: string; onSignOut: () => void; children: ReactNode;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -151,7 +156,14 @@ export function Sidebar({ subtitle, user, roleLabel, onSignOut, children }: {
   const initials = user.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
   return (
     <nav className="side" aria-label={t('app.name')}>
-      <BrandMark name={t('app.name')} subtitle={subtitle} />
+      <BrandMark name={t('app.name')} subtitle={company ? '' : subtitle} />
+      {company && (
+        <div className="side-company" id="side-company">
+          <span className="side-company-mark" aria-hidden="true">{company.logoUrl ? <img id="company-logo" alt={company.name} src={company.logoUrl} /> : <Icon name="Building" size={18} />}</span>
+          <span className="side-company-words"><b title={company.name}>{company.name}</b><span>{company.currency}</span></span>
+        </div>
+      )}
+      {search && <div className="side-search">{search}</div>}
       <div className="side-items" ref={items}>
         <span className="tab-slide" aria-hidden="true" ref={slide} />
         {children}
@@ -172,7 +184,7 @@ export function Sidebar({ subtitle, user, roleLabel, onSignOut, children }: {
             <span className="who"><b>{user.name}</b>{roleLabel && <span>{roleLabel}</span>}</span>
           </button>
           <button className="signout" aria-label={t('signOut')} title={t('signOut')} onClick={onSignOut}>
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <Icon name="SignOut" size={18} />
           </button>
         </div>
       </div>

@@ -73,18 +73,14 @@ import { GuideButton, SetupGate } from '../setup/Setup.tsx';
 
 export const MODULES = NAV.map((m) => m.key);
 
-/** The company at the top of the app: its logo when it has one (the name is then its alternative text), else its name as text. */
-function CompanyBadge({ books, name }: { books: CompanyBooks; name: string }) {
-  const br = useApi<{ logo: { sha256: string } | null }>(`/api/companies/${books.company.id}/branding`);
-  const logo = br.data?.logo;
-  useEffect(() => { const f = () => br.reload(); window.addEventListener('nb-branding', f); return () => window.removeEventListener('nb-branding', f); }, [br.reload]);   // Settings > Company changed the logo
-  return <span className="badge cs-badge" id="company-badge">{logo ? <img id="company-logo" alt={name} height={22} src={`/api/companies/${books.company.id}/logo?v=${logo.sha256.slice(0, 12)}`} /> : name} · {books.company.currency}</span>;
-}
-
 export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyId: string; path: string; onSignOut: () => void }) {
   const { t, setTaxName } = useI18n();
   const local = useLocalName();
   const books = useApi<CompanyBooks>(`/api/companies/${companyId}`);
+  // The company's logo (when it has one) goes on the company card in the sidebar; Settings > Company tells us when it changes.
+  const branding = useApi<{ logo: { sha256: string } | null }>(`/api/companies/${companyId}/branding`);
+  useEffect(() => { const f = () => branding.reload(); window.addEventListener('nb-branding', f); return () => window.removeEventListener('nb-branding', f); }, [branding.reload]);
+  const logoUrl = branding.data?.logo ? `/api/companies/${companyId}/logo?v=${branding.data.logo.sha256.slice(0, 12)}` : null;
   // A company outside Saudi Arabia names its own tax (GST, sales tax ...): every screen and printout of this company says that name instead of VAT.
   const taxName = books.data?.company.taxName;
   useEffect(() => { setTaxName(taxName ?? 'VAT'); return () => setTaxName('VAT'); }, [taxName]);
@@ -147,8 +143,7 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
   return (
     <div className={`app has-tabbar${sheet ? ' sheet-open' : ''}`}>
       {b && me.user.kind !== 'owner' && <SetupGate books={b} onChanged={books.reload} />}
-      <Sidebar subtitle={b ? local(b.company.name, b.company.nameAr) : ''} user={me.user} roleLabel={b ? (b.access ? local(b.access.name, b.access.nameAr ?? null) : t(`role.${b.role}`)) : undefined} onSignOut={onSignOut}>
-        {b && <QuickSearch books={b} />}
+      <Sidebar subtitle={b ? local(b.company.name, b.company.nameAr) : ''} company={b ? { name: local(b.company.name, b.company.nameAr), currency: b.company.currency, logoUrl: logoUrl } : undefined} search={b && <QuickSearch books={b} />} user={me.user} roleLabel={b ? (b.access ? local(b.access.name, b.access.nameAr ?? null) : t(`role.${b.role}`)) : undefined} onSignOut={onSignOut}>
         {(b ? withPages(navFor(b.company.modules, b.access?.permissions, [...hiddenFor(b.portal?.tenantKind), ...(b.hiddenModules ?? [])])) : NAV.filter((m) => m.key === 'Home')).map((m, i, all) => (
           <div key={m.key}>
             {(i === 0 || groupOf(all[i - 1]!.key) !== groupOf(m.key)) && <div className="side-group">{t(`navg.${groupOf(m.key)}` as Key)}</div>}
@@ -170,7 +165,6 @@ export function Workspace({ me, companyId, path, onSignOut }: { me: Me; companyI
             {me.user.kind === 'firm_staff' && <button className="b" onClick={() => navigate('/')}>{t('clients.back')}</button>}
             {b && me.user.kind !== 'owner' && <GuideButton guide={mod.key} />}
             {b && me.user.kind !== 'owner' && <ChecklistButton books={b} />}
-            {b && <CompanyBadge books={b} name={local(b.company.name, b.company.nameAr)} />}
           </TopControls>
         </div>
         {subMenu(mod, 'top')}

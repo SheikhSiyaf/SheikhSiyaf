@@ -3,6 +3,8 @@
 // which items a person receives and which tick themselves from the books; this file only shows them. The company's Administrator
 // edits the list in ChecklistEditor (here for an Administrator who also uses the books, and on the Administrator's client page).
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Icon } from '../icons.tsx';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
@@ -59,41 +61,56 @@ export function ChecklistButton({ books }: { books: CompanyBooks }) {
     if (!open) return;
     list.reload();
     panel.current?.focus();
-    // a click outside closes the popover (on a phone the panel covers the page, so only its Close button and Escape apply)
-    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
+    // a click on the blurred backdrop, the Close button or Escape closes it
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc);
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+    document.addEventListener('keydown', esc);
+    document.body.classList.add('ckd-lock');   // the page behind does not scroll while the dialog is open
+    return () => { document.removeEventListener('keydown', esc); document.body.classList.remove('ckd-lock'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => { const h = setInterval(list.reload, 300_000); return () => clearInterval(h); }, [list.reload]);
   const p = list.data?.progress;
   const label = p ? t('ck.btn', { done: p.done, total: p.total, open: p.open }) : t('ck.title');
+  const pct = p && p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
   return (
     <div className="check" ref={box}>
       <button ref={btn} className="b check-btn" id="checklist-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}>
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M3.5 6l1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        <span className="check-ico"><Icon name="Checklist" size={20} /></span>
         {p && p.total > 0 && <span className="check-prog" id="checklist-progress">{p.done}/{p.total}</span>}
         {p && p.open > 0 && <span className="check-n" id="checklist-open" aria-hidden="true">{p.open}</span>}
         <span className="tool-label">{t('ck.title')}</span>
       </button>
-      {open && (
-        <div className="check-menu" id="checklist-panel" role="dialog" aria-label={t('ck.title')} tabIndex={-1} ref={panel}>
-          <div className="check-head">
-            <b>{t('ck.title')}</b>
-            {p && <span className="small mut">{t('ck.progress', { done: p.done, total: p.total })}</span>}
-            <span className="spacer" />
-            {list.data?.isAdmin && <button className="link small" id="checklist-edit" onClick={() => setEditing(!editing)}>{editing ? t('ck.editDone') : t('ck.edit')}</button>}
-            <button className="b small" id="checklist-close" onClick={close}>{t('ck.close')}</button>
+      {open && createPortal(
+        <div className="ckd-back" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+          <div className="ckd" id="checklist-panel" role="dialog" aria-modal="true" aria-labelledby="ckd-title" tabIndex={-1} ref={panel}>
+            <header className="ckd-head">
+              <span className="ckd-badge" aria-hidden="true"><Icon name="Checklist" size={22} /></span>
+              <div className="ckd-titles"><h2 id="ckd-title">{t('ck.title')}</h2><p>{t('ck.sub')}</p></div>
+              <button className="ckd-x" id="checklist-close" aria-label={t('ck.close')} title={t('ck.close')} onClick={close}><Icon name="Close" size={20} /></button>
+            </header>
+            {p && p.total > 0 && (
+              <div className="ckd-progress" role="group" aria-label={t('ck.progress', { done: p.done, total: p.total })}>
+                <div className="ckd-progress-text"><b>{t('ck.progress', { done: p.done, total: p.total })}</b><span>{p.open > 0 ? t('ck.left', { n: p.open }) : t('ck.pct', { n: pct })}</span></div>
+                <div className="ckd-bar" aria-hidden="true"><span style={{ width: `${pct}%` }} /></div>
+              </div>
+            )}
+            <div className="ckd-body">
+              {list.error ? <ErrorNote error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : editing
+                ? <ChecklistEditor companyId={id} onChanged={list.reload} bare />
+                : <Groups companyId={id} data={list.data} reload={list.reload} onGo={() => setOpen(false)} />}
+            </div>
+            {list.data?.isAdmin && (
+              <footer className="ckd-foot">
+                <button className="link small" id="checklist-edit" onClick={() => setEditing(!editing)}>{editing ? t('ck.editDone') : t('ck.edit')}</button>
+              </footer>
+            )}
           </div>
-          {list.error ? <ErrorNote error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : editing
-            ? <ChecklistEditor companyId={id} onChanged={list.reload} bare />
-            : <Groups companyId={id} data={list.data} reload={list.reload} onGo={() => setOpen(false)} />}
-        </div>
-      )}
+        </div>, document.body)}
     </div>
   );
 }
+
+const AREA_ICON: Record<Area, string> = { setup: 'Rocket', daily: 'CalendarCheck', month_end: 'Flag' };
 
 function Groups({ companyId, data, reload, onGo }: { companyId: string; data: Checklist; reload: () => void; onGo: () => void }) {
   const { t, has } = useI18n();
@@ -101,6 +118,7 @@ function Groups({ companyId, data, reload, onGo }: { companyId: string; data: Ch
   const monthName = useMonthName();
   const goTo = useGoTo(companyId);
   const [error, setError] = useState<string>();
+  const [tab, setTab] = useState<'todo' | 'done' | 'hidden'>('todo');
   const base = `/api/companies/${companyId}/checklist`;
   const act = async (path: string, body: unknown) => {
     setError(undefined);
@@ -108,43 +126,68 @@ function Groups({ companyId, data, reload, onGo }: { companyId: string; data: Ch
   };
   const mine = data.items.filter((x) => !x.hiddenByMe && !x.hiddenForCompany);
   const hidden = data.items.filter((x) => x.hiddenByMe && !x.hiddenForCompany);
+  const open = mine.filter((x) => !x.done), done = mine.filter((x) => x.done);
+  // The one thing to do next: the first open item in the order Set up, Daily, Month end.
+  const next = AREAS.flatMap((a) => open.filter((x) => x.area === a))[0];
   const row = (x: Item, extra?: 'hidden') => (
-    <li key={x.key} className={`check-item ${x.done ? 'done' : ''}`} data-key={x.key}>
+    <li key={x.key} className={`check-item ckr ${x.done ? 'done' : ''}`} data-key={x.key}>
       <input type="checkbox" id={`ck-${x.key}`} checked={x.done} disabled={x.how === 'auto' || !!extra} aria-label={text.title(x)}
         onChange={(e) => void act('tick', { key: x.key, done: e.target.checked })} />
       <span className="check-text">
-        <label htmlFor={`ck-${x.key}`}><b>{text.title(x)}</b>{x.forMonth && <span className="small mut"> · {t('ck.forMonth', { month: monthName(x.forMonth) })}</span>}</label>
-        {text.help(x) && <span className="small mut">{text.help(x)}</span>}
-        {x.how === 'auto' && <span className="small mut">{t('ck.auto')}</span>}
+        <label htmlFor={`ck-${x.key}`}><b>{text.title(x)}</b>{x.forMonth && <em className="ckr-chip">{t('ck.forMonth', { month: monthName(x.forMonth) })}</em>}</label>
+        {text.help(x) && <span className="ckr-help">{text.help(x)}</span>}
+        {x.how === 'auto' && <span className="ckr-auto" title={t('ck.auto')}>{t('ck.autoTag')}</span>}
       </span>
       <span className="check-actions">
-        {!x.done && x.go && !extra && <button className="b small" onClick={() => { onGo(); goTo(x.go); }}>{text.go(x)}</button>}
+        {!x.done && x.go && !extra && <button className="b small ckr-go" onClick={() => { onGo(); goTo(x.go); }}>{text.go(x)}<Icon name="ArrowRight" size={14} className="ckr-arrow" /></button>}
         {extra ? <button className="link small" onClick={() => void act('hide', { key: x.key, hidden: false })}>{t('ck.unhide')}</button>
           : <button className="link small" onClick={() => void act('hide', { key: x.key, hidden: true })}>{t('ck.hide')}</button>}
       </span>
     </li>
   );
+  const areas = (list: Item[], empty: string) => {
+    const shown = AREAS.filter((a) => list.some((x) => x.area === a));
+    if (!shown.length) return <p className="ckd-empty">{empty}</p>;
+    return <>{shown.map((a) => {
+      const all = mine.filter((x) => x.area === a);
+      return (
+        <section key={a} className="check-group ckd-area" data-area={a}>
+          <header>
+            <span className="ckd-area-ico" aria-hidden="true"><Icon name={AREA_ICON[a]} size={17} /></span>
+            <div><h3>{t(`ck.area.${a}` as Key)}</h3><p>{t(`ck.areaHelp.${a}` as Key)}</p></div>
+            <span className="ckd-area-count">{t('ck.areaCount', { done: all.filter((x) => x.done).length, total: all.length })}</span>
+          </header>
+          <ul>{list.filter((x) => x.area === a).map((x) => row(x))}</ul>
+        </section>
+      );
+    })}</>;
+  };
   return (
     <div className="check-body">
       {error && <div className="notice bad" role="alert">{error}</div>}
-      {mine.length === 0 && hidden.length === 0 && <p className="small mut">{t('ck.empty')}</p>}
-      {mine.length > 0 && mine.every((x) => x.done) && <p className="small" id="checklist-alldone">{t('ck.allDone')}</p>}
-      {AREAS.map((a) => {
-        const inArea = mine.filter((x) => x.area === a);
-        if (!inArea.length) return null;
-        const open = inArea.filter((x) => !x.done), done = inArea.filter((x) => x.done);
-        return (
-          <section key={a} className="check-group" data-area={a}>
-            <h3>{t(`ck.area.${a}` as Key)}</h3>
-            {open.length > 0 && <ul>{open.map((x) => row(x))}</ul>}
-            {done.length > 0 && (
-              <details className="check-done"><summary>{t('ck.done', { n: done.length })}</summary><ul>{done.map((x) => row(x))}</ul></details>
-            )}
-          </section>
-        );
-      })}
+      {mine.length === 0 && hidden.length === 0 && <p className="ckd-empty">{t('ck.empty')}</p>}
+      {(mine.length > 0 || hidden.length > 0) && (
+        <div className="ckd-tabs" role="tablist" aria-label={t('ck.title')}>
+          <button role="tab" id="ckd-tab-todo" aria-selected={tab === 'todo'} className={tab === 'todo' ? 'on' : ''} onClick={() => setTab('todo')}>{t('ck.todo', { n: open.length })}</button>
+          <button role="tab" id="ckd-tab-done" aria-selected={tab === 'done'} className={tab === 'done' ? 'on' : ''} onClick={() => setTab('done')}>{t('ck.done', { n: done.length })}</button>
+          {hidden.length > 0 && <button role="tab" id="ckd-tab-hidden" aria-selected={tab === 'hidden'} className={tab === 'hidden' ? 'on' : ''} onClick={() => setTab('hidden')}>{t('ck.hidden', { n: hidden.length })}</button>}
+        </div>
+      )}
+      <div role="tabpanel" hidden={tab !== 'todo'} className="ckd-pane">
+        {mine.length > 0 && open.length === 0 && <p className="ckd-alldone" id="checklist-alldone"><Icon name="PartyPopper" size={20} />{t('ck.allDone')}</p>}
+        {next && (
+          <div className="ckd-next" id="checklist-next">
+            <span className="ckd-next-label">{t('ck.next')}</span>
+            <b>{text.title(next)}</b>
+            {text.help(next) && <span>{text.help(next)}</span>}
+            {next.go && <button className="b p small" onClick={() => { onGo(); goTo(next.go); }}>{text.go(next)}<Icon name="ArrowRight" size={14} className="ckr-arrow" /></button>}
+          </div>
+        )}
+        {areas(open, t('ck.todoEmpty'))}
+      </div>
+      <div role="tabpanel" hidden={tab !== 'done'} className="ckd-pane">{areas(done, t('ck.doneEmpty'))}</div>
       {hidden.length > 0 && (
-        <details className="check-done" id="checklist-hidden"><summary>{t('ck.hidden', { n: hidden.length })}</summary><ul>{hidden.map((x) => row(x, 'hidden'))}</ul></details>
+        <div role="tabpanel" hidden={tab !== 'hidden'} className="ckd-pane" id="checklist-hidden"><ul className="ckd-hidden-list">{hidden.map((x) => row(x, 'hidden'))}</ul></div>
       )}
     </div>
   );

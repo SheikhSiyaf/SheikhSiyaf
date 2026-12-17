@@ -1,8 +1,9 @@
+import { DemoLauncher } from './DemoLauncher.tsx';
 import { useState, type FormEvent } from 'react';
 import { ApiError, api, useApi } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { navigate } from '../router.ts';
-import { ErrorNote, PasswordInput } from '../ui.tsx';
+import { ErrorNote, PasswordInput, errorText } from '../ui.tsx';
 import { AuthShell } from './AuthShell.tsx';
 import { GoogleButton, pendingGoogle } from './GoogleButton.tsx';
 
@@ -28,7 +29,7 @@ function ForgotPassword({ initial }: { initial: string }) {
 }
 
 export function Login({ onSignedIn }: { onSignedIn: () => void }) {
-  const { t } = useI18n();
+  const { t, has } = useI18n();
   const cfg = useApi<{ demoLogins: boolean; demoPassword?: string; googleClientId?: string }>('/api/config');
   const demo = useApi<DemoUser[]>(cfg.data?.demoLogins ? '/api/demo-users' : null);
   const [email, setEmail] = useState('');
@@ -36,6 +37,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [error, setError] = useState<unknown>();
   const [forgot, setForgot] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(false);
 
   const [ticket, setTicket] = useState<string | undefined>(() => { const p = pendingGoogle.current; if (p && 'twoFactor' in p) { pendingGoogle.current = undefined; return p.ticket; } return undefined; });
   const [code, setCode] = useState('');
@@ -82,8 +84,10 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
     }
   };
   const submit = (ev: FormEvent) => { ev.preventDefault(); void signIn(email, password); };
-  const groups: [string, string][] = [['owner', 'own.role'], ['admin', 'role.admin'], ['firm_staff', 'admin.staffTitle'], ['client', 'col.client']];
 
+  if (!ticket && !showForm && demo.data && cfg.data?.demoPassword) {
+    return <DemoLauncher users={demo.data} busy={busy} error={error ? errorText(t, has, error) : undefined} onPick={(e) => void signIn(e, cfg.data!.demoPassword!)} onUseForm={() => setShowForm(true)} />;
+  }
   return (
     <AuthShell variant="login">
       <div className="card auth-card">
@@ -122,22 +126,6 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
         {forgot !== undefined && !ticket && <ForgotPassword initial={forgot} />}
         {!ticket && <p className="small auth-foot auth-switch">{t('login.newHere')} <button className="link" id="login-signup" onClick={() => navigate('/signup')}>{t('login.startTrial')}</button></p>}
       </div>
-      {!ticket && demo.data && cfg.data?.demoPassword && (
-        <div className="card demo">
-          <h2>{t('login.demo')}</h2>
-          <div className="mut small">{t('login.demoHint', { password: cfg.data.demoPassword })}</div>
-          {groups.map(([kind, label]) => (
-            <div key={kind} style={{ marginTop: 10 }}>
-              <b className="small">{t(label as 'role.admin')}</b>
-              {demo.data!.filter((u) => u.kind === kind).map((u) => (
-                <button key={u.email} className="b" disabled={busy} onClick={() => void signIn(u.email, cfg.data!.demoPassword!)}>
-                  {u.name} <span className="mut">· {u.clientRole ?? t(`role.${u.role}` as 'role.admin')}{u.company ? ` · ${u.company}` : ''}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
     </AuthShell>
   );
 }

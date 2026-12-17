@@ -1,5 +1,6 @@
 // Review: one month at a glance, automated checks, queries between the firm and the client, the monthly
 // checklist and sign-off. Firm staff review; partners and reviewers sign off; client users read and answer.
+import { Icon } from '../icons.tsx';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
@@ -399,9 +400,9 @@ export function ReviewedBadge({ books, go }: { books: CompanyBooks; go: (m: stri
   const waiting = q.data?.length ?? 0;
   if (!r && !waiting) return null;
   return (
-    <div className="actions" style={{ marginBottom: 10 }}>
-      {r && <span className="badge good" id="reviewed-badge">✓ {t('rv.reviewedUpTo', { month: monthName(r.periodEnd), name: r.signedBy })}</span>}
-      {waiting > 0 && <button className="b small" onClick={() => go('Review', 'queries')}>{t(firm ? 'rv.answersWaiting' : 'rv.questionsWaiting', { n: waiting })}</button>}
+    <div className="rv-strip" style={{ marginBottom: 10 }}>
+      {r && <span className="rv-pill good" id="reviewed-badge"><Icon name="CircleCheck" size={16} /><span>{t('rv.reviewedUpTo', { month: monthName(r.periodEnd), name: r.signedBy })}</span></span>}
+      {waiting > 0 && <button className="rv-pill ask" onClick={() => go('Review', 'queries')}><Icon name="Help" size={16} /><span>{t(firm ? 'rv.answersWaiting' : 'rv.questionsWaiting', { n: waiting })}</span><Icon name="Chevron" size={14} className="rv-go" /></button>}
     </div>
   );
 }

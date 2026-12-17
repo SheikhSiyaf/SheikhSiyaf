@@ -549,6 +549,44 @@ describe('A company that runs its own books', () => {
   });
 });
 
+describe('The demo picker (the first screen of the demo)', () => {
+  it('lists the modules, then the people of the one chosen, and signs in with one click', async () => {
+    const { page: p, errors } = await newPage(1280);
+    const people = [
+      { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', company: 'Gulf Freight Co' },
+      { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', company: 'Gulf Freight Co' },
+      { name: 'Sara Nasser', email: 'sara@alnoor.example', kind: 'client', role: 'client_accountant', company: 'Al Noor Trading' },
+    ];
+    await p.route('**/api/config', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, json: { ...(await res.json()), demoLogins: true, demoPassword: 'demo-password' } }); });
+    await p.route('**/api/demo-users', (r) => r.fulfill({ json: people }));
+    await p.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await p.locator('#demo-launcher').waitFor({ timeout: 15000 });
+    // Step 1: every module is a card; the ones with no demo people say so and cannot be opened.
+    expect(await p.locator('.dl-card').count()).toBe(16);
+    expect(await p.locator('#demo-topic-logistics').isEnabled()).toBe(true);
+    expect(await p.locator('#demo-topic-manpower').isEnabled()).toBe(false);   // no Gulf Staffing people in this fake list
+    expect(await p.locator('#demo-topic-production').innerText()).toContain('not in the demo yet');
+    const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    // Step 2: the people of the module, with their roles.
+    await p.locator('#demo-topic-logistics').click();
+    await p.locator('.dl-person').first().waitFor({ timeout: 10000 });
+    expect(await p.locator('.dl-person').count()).toBe(2);
+    const text = await p.locator('.dl-people').innerText();
+    expect(text).toContain('Majed Al Shammari');
+    expect(text).toContain('Client management (view only)');
+    expect(text).not.toContain('Sara Nasser');
+    await screenshotTo(p, 'demo-picker-people');
+    await p.locator('#demo-back').click();
+    await p.locator('#demo-topic-sales').waitFor({ timeout: 10000 });
+    // The plain sign-in form is one click away.
+    await p.locator('#demo-use-form').click();
+    await p.locator('input[type=email]').waitFor({ timeout: 10000 });
+    expect(errors.filter((e) => !/Failed to load resource|status of 40/.test(e))).toEqual([]);
+    await p.context().close();
+  }, 120000);
+});
+
 describe('Demo mode in the platform owner\'s account', () => {
   it('shows a Demo mode button in the side menu, and says plainly when the demo site is not set up', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
@@ -2007,9 +2045,11 @@ describe('The checklist beside the bell', () => {
     const text = await p.locator('#checklist-panel').innerText();
     expect(text).toContain('Set up');
     expect(text).toContain('Daily');
+    const doneBefore = Number(/Done \((\d+)\)/.exec(text)?.[1] ?? -1);   // the Done tab counts the automatic items that are already done too
+    expect(doneBefore).toBeGreaterThanOrEqual(0);
     await p.locator('#ck-daily_record').click();
     await p.waitForTimeout(900);
-    expect(await p.locator('#checklist-panel').innerText()).toContain('Done (1)');
+    expect(await p.locator('#checklist-panel').innerText()).toContain(`Done (${doneBefore + 1})`);
     const tick = (await db.query(`SELECT t.period, t.done_by, u.email FROM checklist_ticks t JOIN users u ON u.id = t.done_by WHERE t.company_id = $1 AND t.item_key = 'daily_record'`, [company])).rows;
     expect(tick).toHaveLength(1);
     expect(tick[0].email).toBe(accountant);
@@ -2020,7 +2060,7 @@ describe('The checklist beside the bell', () => {
     await p.reload({ waitUntil: 'networkidle' });
     await p.locator('#checklist-btn').click();
     await p.locator('#checklist-panel').waitFor({ timeout: 10000 });
-    expect(await p.locator('#checklist-panel').innerText()).toContain('Done (1)');
+    expect(await p.locator('#checklist-panel').innerText()).toContain(`Done (${doneBefore + 1})`);
   });
 
   it('hiding an item hides it for this person only, and Escape closes the panel', async () => {
@@ -2037,7 +2077,7 @@ describe('The checklist beside the bell', () => {
     expect(await p.locator('#checklist-panel').count()).toBe(0);
   });
 
-  it('is a full-screen sheet on a phone with no sideways scrolling', async () => {
+  it('is a bottom sheet on a phone that fills the width, leaves the top of the page visible and has no sideways scrolling', async () => {
     const { page: ph } = await newPage(390);
     await signIn(ph, accountant);
     await open(ph);
@@ -2045,8 +2085,10 @@ describe('The checklist beside the bell', () => {
       const r = document.querySelector('#checklist-panel')!.getBoundingClientRect();
       return { width: Math.round(r.width), height: Math.round(r.height), inner: window.innerWidth, innerH: window.innerHeight, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
     });
-    expect(m.width).toBe(m.inner);
-    expect(m.height).toBeGreaterThanOrEqual(m.innerH - 2);
+    expect(m.width).toBeGreaterThanOrEqual(m.inner - 16);
+    expect(m.width).toBeLessThanOrEqual(m.inner);
+    expect(m.height).toBeGreaterThanOrEqual(m.innerH * 0.6);
+    expect(m.height).toBeLessThanOrEqual(m.innerH);
     expect(m.overflow).toBeLessThanOrEqual(2);
   });
 
@@ -6171,8 +6213,9 @@ describe('The notifications bell and the checklist panel read in light mode as w
         for (const el of [...panel.querySelectorAll(a.pick)] as HTMLElement[]) {
           const text = (el.innerText || '').trim();
           if (!text) continue;
-          const own = rgba(getComputedStyle(el).backgroundColor);
-          const bg = own.a > 0.9 ? own : card;        // a button with its own solid background is measured against that
+          // the nearest solid background behind the text (its own, or a card or banner around it), up to the panel itself
+          let bg = card;
+          for (let n: HTMLElement | null = el; n && n !== panel; n = n.parentElement) { const c = rgba(getComputedStyle(n).backgroundColor); if (c.a > 0.9) { bg = c; break; } }
           out.push({ text: text.slice(0, 30), ratio: ratio(rgba(getComputedStyle(el).color), bg) });
         }
         return { theme: document.documentElement.dataset.theme, out };

@@ -154,6 +154,19 @@ export async function tripProfit(db: Db, companyId: string, q: ProfitFilter = {}
     { id: string; number: string; customerName: string; plateNo: string | null; vehicleId: string | null; invoiceNumber: string; invoiceDate: string; revenue: string; vehicleCost: string; supplierCost: string }[];
   const out = rows.map((r) => ({ ...r, profit: fromMinor(toMinor(r.revenue) - toMinor(r.vehicleCost) - toMinor(r.supplierCost)) }));
   const sum = (pick: (r: (typeof out)[number]) => string) => fromMinor(out.reduce((s, r) => s + toMinor(pick(r)), 0n));
+  // Jobs on the road or delivered but not yet invoiced, with the cost already booked on them (issued vehicle costs and linked supplier bills, up to the end date
+  // when one is given). They have no revenue yet, so they are NOT in the rows, the totals or the vehicle lines above: they are the cost waiting for its invoice.
+  const open = (await db.query(
+    `SELECT j.id, j.number, cu.name AS "customerName", v.plate_no AS "plateNo", j.status::text AS status, j.completed_at::date::text AS "deliveredOn", c.vc::numeric(18,2)::text AS "vehicleCost", c.sc::numeric(18,2)::text AS "supplierCost"
+     FROM logistics_jobs j JOIN contacts cu ON cu.id = j.customer_id LEFT JOIN logistics_vehicles v ON v.id = j.vehicle_id
+     CROSS JOIN LATERAL (SELECT
+       coalesce((SELECT sum(x.net_total) FROM logistics_vehicle_costs k JOIN documents x ON x.id = k.document_id WHERE k.job_id = j.id AND x.status = 'issued' AND ($2::date IS NULL OR x.issue_date <= $2)), 0) AS vc,
+       coalesce((SELECT sum(x.net_total) FROM logistics_job_bills b JOIN documents x ON x.id = b.document_id WHERE b.job_id = j.id AND x.status = 'issued' AND ($2::date IS NULL OR x.issue_date <= $2)), 0) AS sc) c
+     WHERE j.company_id = $1 AND j.status IN ('in_transit', 'delivered') AND c.vc + c.sc > 0
+     ORDER BY j.completed_at DESC NULLS FIRST, j.number DESC LIMIT 1000`, [companyId, to])).rows as
+    { id: string; number: string; customerName: string; plateNo: string | null; status: string; deliveredOn: string | null; vehicleCost: string; supplierCost: string }[];
+  const unbilledRows = open.map((r) => ({ ...r, cost: fromMinor(toMinor(r.vehicleCost) + toMinor(r.supplierCost)) }));
+  const unbilledSum = (pick: (r: (typeof unbilledRows)[number]) => string) => fromMinor(unbilledRows.reduce((s, r) => s + toMinor(pick(r)), 0n));
   const byVehicle = new Map<string, { vehicleId: string | null; plateNo: string | null; jobs: number; revenue: bigint; vehicleCost: bigint; supplierCost: bigint }>();
   for (const r of out) {
     const k = r.vehicleId ?? 'none';
@@ -166,6 +179,7 @@ export async function tripProfit(db: Db, companyId: string, q: ProfitFilter = {}
     byVehicle: [...byVehicle.values()].map((a) => ({ vehicleId: a.vehicleId, plateNo: a.plateNo, jobs: a.jobs, revenue: fromMinor(a.revenue), vehicleCost: fromMinor(a.vehicleCost), supplierCost: fromMinor(a.supplierCost),
       profit: fromMinor(a.revenue - a.vehicleCost - a.supplierCost) })),
     totals: { jobs: out.length, revenue: sum((r) => r.revenue), vehicleCost: sum((r) => r.vehicleCost), supplierCost: sum((r) => r.supplierCost), profit: sum((r) => r.profit) },
+    unbilled: { rows: unbilledRows, totals: { jobs: unbilledRows.length, vehicleCost: unbilledSum((r) => r.vehicleCost), supplierCost: unbilledSum((r) => r.supplierCost), cost: unbilledSum((r) => r.cost) } },
   };
 }
 

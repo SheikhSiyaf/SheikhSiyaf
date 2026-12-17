@@ -170,7 +170,11 @@ export function logisticsRoutes(h: LH): Route[] {
       for (const r of rows) { const a = by.get(r._v) ?? { jobs: 0, r: 0, vc: 0, sc: 0 }; a.jobs++; a.r += r._r; a.vc += r._vc; a.sc += r._sc; by.set(r._v, a); }
       const T = rows.reduce((a, r) => ({ r: a.r + r._r, vc: a.vc + r._vc, sc: a.sc + r._sc }), { r: 0, vc: 0, sc: 0 });
       return { rows: rows.map(({ _v, _r, _vc, _sc, ...x }) => x), byVehicle: [...by].map(([vid, a]) => ({ vehicleId: vid, plateNo: vehOf(vid)?.plateNo ?? null, jobs: a.jobs, revenue: money(a.r), vehicleCost: money(a.vc), supplierCost: money(a.sc), profit: money(a.r - a.vc - a.sc) })),
-        totals: { jobs: rows.length, revenue: money(T.r), vehicleCost: money(T.vc), supplierCost: money(T.sc), profit: money(T.r - T.vc - T.sc) } }; }],
+        totals: { jobs: rows.length, revenue: money(T.r), vehicleCost: money(T.vc), supplierCost: money(T.sc), profit: money(T.r - T.vc - T.sc) },
+        unbilled: (() => { const u = st.jobs.filter((j) => (j.status === 'delivered' || j.status === 'in_transit') && costOf(j.id) + Number(j.supplierCost ?? 0) > 0).map((j) => { const vc = costOf(j.id), sc = Number(j.supplierCost ?? 0);
+          return { id: j.id, number: j.number, customerName: cname(j.customerId), plateNo: vehOf(j.vehicleId)?.plateNo ?? null, status: j.status, deliveredOn: j.completedAt ? j.completedAt.slice(0, 10) : null, vehicleCost: money(vc), supplierCost: money(sc), cost: money(vc + sc), _vc: vc, _sc: sc }; });
+          const V = u.reduce((x, r) => x + r._vc, 0), Sx = u.reduce((x, r) => x + r._sc, 0);
+          return { rows: u.map(({ _vc, _sc, ...x }) => x), totals: { jobs: u.length, vehicleCost: money(V), supplierCost: money(Sx), cost: money(V + Sx) } }; })() }; }],
     ['GET', R('\\/storage\\/contracts'), (m) => { co(m); return st.contracts.map((c) => ({ ...c, customerName: cname(c.customerId) })); }],
     ['POST', R('\\/storage\\/contracts'), (m, b) => { co(m); const c = upsert(st.contracts, b?.id, () => ({ id: h.uid(), customerId: '', name: '', nameAr: null, sqm: '0', ratePerSqm: '0',
       vatCode: 'standard', startDate: h.today(), endDate: null, status: 'active', notes: null, monthsBilled: 0, billedTo: null })); merge(c, b, ['customerId', 'name', 'nameAr', 'sqm', 'ratePerSqm', 'vatCode', 'startDate', 'endDate', 'status', 'notes']); return { id: c.id }; }],

@@ -228,6 +228,35 @@ describe('trip profit', () => {
     expect((await staff((db) => I.tripProfit(db, f.a.id, { from: '2999-01-01' }))).rows).toEqual([]);   // a date range with no invoices
     expect((await staff((db) => I.tripProfit(db, f.a.id, { to: '2000-01-01' }))).rows).toEqual([]);
   });
+  it('costs on jobs that are delivered or on the road but not invoiced yet are listed apart, and are not in the margin, until the job is invoiced', async () => {
+    const delivered1 = await delivered();
+    const onRoad = await staff(async (db) => L.saveJob(db, f.a.id, await L.uid(db), { customerId: customer, vehicleId: truck, driverId: driver, rateId: tripRate }));
+    await staff((db) => L.moveJob(db, onRoad, 'assign')); await staff((db) => L.moveJob(db, onRoad, 'start'));
+    const draftJob = await staff(async (db) => L.saveJob(db, f.a.id, await L.uid(db), { customerId: customer, rateId: tripRate }));
+    await staff(async (db) => I.linkBill(db, delivered1, await L.uid(db), await bill('250.00')));
+    await staff(async (db) => I.linkBill(db, onRoad, await L.uid(db), await bill('90.00')));
+    await staff(async (db) => I.linkBill(db, draftJob, await L.uid(db), await bill('999.00')).catch(() => undefined));   // a draft job may not take a bill: it must never show
+    await staff(async (db) => I.linkBill(db, delivered1, await L.uid(db), await bill('70.00', 'draft')).catch(() => undefined));   // a draft bill does not count
+    const before = await staff((db) => I.tripProfit(db, f.a.id));
+    const u = before.unbilled.rows;
+    expect(u.find((x) => x.id === delivered1)).toMatchObject({ status: 'delivered', supplierCost: '250.00', vehicleCost: '0.00', cost: '250.00', customerName: 'Najd Steel Trading' });
+    expect(u.find((x) => x.id === onRoad)).toMatchObject({ status: 'in_transit', supplierCost: '90.00', cost: '90.00' });
+    expect(u.find((x) => x.id === draftJob)).toBeUndefined();
+    expect(before.rows.find((x) => x.id === delivered1)).toBeUndefined();            // no revenue yet: not in the margin rows
+    const sum = (k: 'vehicleCost' | 'supplierCost' | 'cost') => (u.reduce((n, x) => n + Math.round(Number(x[k]) * 100), 0) / 100).toFixed(2);
+    expect(before.unbilled.totals).toMatchObject({ jobs: u.length, vehicleCost: sum('vehicleCost'), supplierCost: sum('supplierCost'), cost: sum('cost') });
+    const costBefore = Number(before.totals.supplierCost);
+    // an end date counts only the costs issued up to it
+    const early = await staff((db) => I.tripProfit(db, f.a.id, { to: '2000-01-01' }));
+    expect(early.unbilled.rows).toEqual([]);
+    // once the job is invoiced and the invoice issued, its cost moves into the margin and out of the unbilled list
+    const { documentId } = await staff((db) => I.createInvoiceFromJobs(db, f.a.id, [delivered1]));
+    await staff((db) => S.issueDocument(db, documentId));
+    const after = await staff((db) => I.tripProfit(db, f.a.id));
+    expect(after.unbilled.rows.find((x) => x.id === delivered1)).toBeUndefined();
+    expect(after.rows.find((x) => x.id === delivered1)).toMatchObject({ supplierCost: '250.00' });
+    expect(Number(after.totals.supplierCost)).toBe(costBefore + 250);
+  });
   it('a cost whose expense was voided no longer counts', async () => {
     const j = await delivered();
     const { documentId } = await staff((db) => I.createInvoiceFromJobs(db, f.a.id, [j]));

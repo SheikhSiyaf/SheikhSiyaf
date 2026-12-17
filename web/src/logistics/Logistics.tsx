@@ -473,7 +473,9 @@ function JobBills({ jobId, books }: { jobId: string; books: CompanyBooks }) {
 // ------------------------------------------------------------------ L3: trip profit
 interface ProfitRow { id: string; number: string; customerName: string; plateNo: string | null; invoiceNumber: string; invoiceDate: string; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null }
 interface ProfitVehicle { vehicleId: string | null; plateNo: string | null; jobs: number; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null }
-interface Profit { rows: ProfitRow[]; byVehicle: ProfitVehicle[]; totals: { jobs: number; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null } }
+interface UnbilledRow { id: string; number: string; customerName: string; plateNo: string | null; status: string; deliveredOn: string | null; vehicleCost: string; supplierCost: string; cost: string }
+interface Profit { rows: ProfitRow[]; byVehicle: ProfitVehicle[]; totals: { jobs: number; revenue: string | null; vehicleCost: string | null; supplierCost: string | null; profit: string | null };
+  unbilled?: { rows: UnbilledRow[]; totals: { jobs: number; vehicleCost: string; supplierCost: string; cost: string } } }
 function TripProfit({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const [from, setFrom] = useState(''), [to, setTo] = useState('');
@@ -499,6 +501,17 @@ function TripProfit({ books }: { books: CompanyBooks }) {
           <tbody>{r.data.byVehicle.map((v) => (<tr key={v.vehicleId ?? 'none'}><td data-label={t('lg.vehicle')}>{dash(v.plateNo)}</td><td data-label={t('lg.jobsCount')}>{v.jobs}</td><td data-label={t('lg.billed')} dir="ltr">{n(v.revenue)}</td>
             <td data-label={t('lg.vehicleCosts')} dir="ltr">{n(v.vehicleCost)}</td><td data-label={t('lg.supplierCosts')} dir="ltr">{n(v.supplierCost)}</td><td data-label={t('lg.profit')} dir="ltr"><b>{n(v.profit)}</b></td></tr>))}</tbody></table></div>
       </>)}
+      {r.data.unbilled && r.data.unbilled.rows.length > 0 && (
+        <div id="lg-unbilled" style={{ marginTop: 18 }}>
+          <h3>{t('lg.unbilledTitle')}</h3>
+          <p className="small mut">{t('lg.unbilledHint')}{to ? ` ${t('lg.unbilledAsOf', { date: to })}` : ''}</p>
+          <div className="wrap"><table className="stack" id="lg-unbilled-table"><thead><tr><th>{t('lg.number')}</th><th>{t('lg.customer')}</th><th>{t('lg.vehicle')}</th><th>{t('lg.status')}</th><th>{t('lg.vehicleCosts')}</th><th>{t('lg.supplierCosts')}</th><th>{t('lg.unbilledCost')}</th></tr></thead>
+            <tbody>{r.data.unbilled.rows.map((x) => (<tr key={x.id}><td data-label={t('lg.number')}>{x.number}</td><td data-label={t('lg.customer')}>{x.customerName}</td><td data-label={t('lg.vehicle')}>{dash(x.plateNo)}</td>
+              <td data-label={t('lg.status')}>{x.status === 'delivered' ? t('lg.notInvoicedDelivered') : t('lg.notInvoicedOnRoad')}</td>
+              <td data-label={t('lg.vehicleCosts')} dir="ltr">{fmt(x.vehicleCost)}</td><td data-label={t('lg.supplierCosts')} dir="ltr">{fmt(x.supplierCost)}</td><td data-label={t('lg.unbilledCost')} dir="ltr"><b>{fmt(x.cost)}</b></td></tr>))}
+            <tr><td colSpan={4}><b>{t('lg.total')}</b></td><td data-label={t('lg.vehicleCosts')} dir="ltr"><b>{fmt(r.data.unbilled.totals.vehicleCost)}</b></td><td data-label={t('lg.supplierCosts')} dir="ltr"><b>{fmt(r.data.unbilled.totals.supplierCost)}</b></td><td data-label={t('lg.unbilledCost')} dir="ltr"><b>{fmt(r.data.unbilled.totals.cost)}</b></td></tr></tbody></table></div>
+        </div>
+      )}
     </div>
   );
 }

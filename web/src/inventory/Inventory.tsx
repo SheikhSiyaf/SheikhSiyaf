@@ -14,6 +14,7 @@ import { issueCost, quantityToMilli, receivedValue } from '../../../src/books/in
 import { badCheckDigit, cleanBarcode, validBarcode } from '../../../src/books/barcode.ts';
 import { BarcodeSvg, usePrintLabels } from './Barcode.tsx';
 import { useWarehouses } from './StockDepth.tsx';
+import { TruckBlock, truckBody, truckPartial, type TruckValue } from './TruckBlock.tsx';
 import { mayDo } from '../may.ts';
 
 const DEMO = import.meta.env.VITE_DEMO === '1';
@@ -29,6 +30,7 @@ interface NoteRow {
   totalValue: string; journalEntryId: string | null; lineCount: number;
   warehouseId?: string; warehouseName?: string | null; warehouseNameAr?: string | null; adjustment?: boolean; countId?: string | null;
   gateVisitId?: string | null; gateNumber?: string | null; gateTruck?: string | null; gateDriver?: string | null;
+  vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null;
 }
 interface NoteLine { id: string; itemId: string; sku: string; name: string; nameAr: string | null; unit: string; quantity: string; unitCost: string | null; value: string;
   costCentreId: string | null; costCentre: string | null; costCentreAr: string | null }
@@ -265,8 +267,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const blankLine = (itemId = ''): FormLine => ({ itemId, quantity: '', unitCost: '', costCentreId: '' });
   const whs = useWarehouses(books, DEMO || mod !== 'Inventory');
   const stockBy = useApi<{ itemId: string; warehouseId: string; qty: string }[]>(DEMO || mod !== 'Inventory' || type !== 'gdn' ? null : `/api/companies/${books.company.id}/stock-by-warehouse`);
-  const [f, setF] = useState<{ date: string; contactId: string; reference: string; notes: string; otherAccountId: string; warehouseId: string; gateVisitId: string; lines: FormLine[] }>();
-  const trucks = useApi<{ id: string; number: string; truckNumber: string; driverName: string }[]>(DEMO || mod !== 'Inventory' || type !== 'gdn' ? null : `/api/companies/${books.company.id}/gate-visits/inside`);
+  const [f, setF] = useState<{ date: string; contactId: string; reference: string; notes: string; otherAccountId: string; warehouseId: string; truck: TruckValue; lines: FormLine[] }>();
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -274,7 +275,8 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const defaultOther = others.find((a) => a.code === (type === 'grn' ? '2050' : '5000'))?.id ?? others[0]?.id ?? '';
   if (!f && (!id || note.data)) {
     const n = note.data;
-    setF({ date: n?.date ?? today(), contactId: n?.contactId ?? '', reference: n?.reference ?? '', notes: n?.notes ?? '', otherAccountId: n?.otherAccountId ?? defaultOther, warehouseId: n?.warehouseId ?? '', gateVisitId: n?.gateVisitId ?? '',
+    setF({ date: n?.date ?? today(), contactId: n?.contactId ?? '', reference: n?.reference ?? '', notes: n?.notes ?? '', otherAccountId: n?.otherAccountId ?? defaultOther, warehouseId: n?.warehouseId ?? '',
+      truck: { gateVisitId: n?.gateVisitId ?? '', vehicleNumber: n?.gateVisitId ? '' : n?.vehicleNumber ?? '', driverName: n?.gateVisitId ? '' : n?.driverName ?? '', driverIdNumber: n?.gateVisitId ? '' : n?.driverIdNumber ?? '' },
       lines: n ? n.lines.map((l) => ({ itemId: l.itemId, quantity: qty(l.quantity), unitCost: l.unitCost ?? '', costCentreId: l.costCentreId ?? '' })) : [blankLine(presetItemId), blankLine()] });
   }
   if (note.error) return <ErrorNote error={note.error} onRetry={note.reload} />;
@@ -309,12 +311,13 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const used = priced.filter((p) => !p.empty);
   const total = used.reduce((s, p) => s + (p.value ?? 0n), 0n);
   const locked = isLocked(books, f.date);
-  const canSave = books.canPost && used.length > 0 && used.every((p) => !p.problem) && !locked;
+  const canSave = books.canPost && used.length > 0 && used.every((p) => !p.problem) && !locked && !(mod === 'Inventory' && !DEMO && truckPartial(f.truck));
 
   const save = async (andPost: boolean) => {
     setBusy(true); setErr(undefined);
     try {
-      const body = { type, ...f, warehouseId: f.warehouseId || null, gateVisitId: f.gateVisitId || null, contactId: f.contactId || null, lines: f.lines.filter((l) => l.itemId).map((l) => ({ ...l, unitCost: type === 'grn' ? normalise(l.unitCost) : null, costCentreId: l.costCentreId || null })) };
+      const { truck, ...rest } = f;
+      const body = { type, ...rest, ...(mod === 'Inventory' && !DEMO ? truckBody(truck) : {}), warehouseId: f.warehouseId || null, contactId: f.contactId || null, lines: f.lines.filter((l) => l.itemId).map((l) => ({ ...l, unitCost: type === 'grn' ? normalise(l.unitCost) : null, costCentreId: l.costCentreId || null })) };
       const r = await api<{ id: string }>(id ? `/api/stock-notes/${id}` : `/api/companies/${books.company.id}/stock-notes`, { body });
       if (andPost) await api(`/api/stock-notes/${r.id}/post`, { body: {} });
       go(mod, subOf(type, mod), r.id);
@@ -347,15 +350,9 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
             <select id="nt-warehouse" value={chosenWh} onChange={(e) => setF({ ...f, warehouseId: e.target.value })}>
               {activeWh.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}</select></label>}
         </div>
-        {type === 'gdn' && mod === 'Inventory' && !DEMO && ((trucks.data?.length ?? 0) > 0 || f.gateVisitId) && (
-          <label className="f">{t('gate.pick')}
-            <select id="nt-truck" value={f.gateVisitId} onChange={(e) => setF({ ...f, gateVisitId: e.target.value })}>
-              <option value="">{t('gate.pickNone')}</option>
-              {(trucks.data ?? []).map((x) => <option key={x.id} value={x.id}>{x.truckNumber} · {x.driverName} ({x.number})</option>)}
-              {f.gateVisitId && !(trucks.data ?? []).some((x) => x.id === f.gateVisitId) && <option value={f.gateVisitId}>{note.data?.gateTruck ?? ''} · {note.data?.gateDriver ?? ''} ({note.data?.gateNumber ?? ''})</option>}
-            </select>
-            <span className="small mut">{t('gate.pickHint')}</span>
-          </label>
+        {mod === 'Inventory' && !DEMO && (
+          <TruckBlock books={books} idPrefix="nt" value={f.truck} onChange={(truck) => setF({ ...f, truck })}
+            current={note.data?.gateVisitId ? { id: note.data.gateVisitId, truckNumber: note.data.gateTruck ?? null, driverName: note.data.gateDriver ?? null, number: note.data.gateNumber ?? null } : undefined} />
         )}
         <label className="f">{w(type === 'grn' ? 'inv.creditTo' : 'inv.chargeTo')}
           <select id="nt-other" value={f.otherAccountId} onChange={(e) => setF({ ...f, otherAccountId: e.target.value })}>
@@ -441,6 +438,7 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
           {note.contactName && <div>{t(type === 'grn' ? 'contact.supplier' : 'contact.customer')}: <b>{local(note.contactName, note.contactNameAr)}</b></div>}
           {note.reference && <div>{w('inv.reference')}: <b>{note.reference}</b></div>}
           {note.gateVisitId && <div id="note-truck">{t('gate.noteTruck')}: <b className="ltr">{note.gateTruck}</b> · {note.gateDriver} <span className="mut small ltr">({note.gateNumber})</span></div>}
+          {note.vehicleNumber && !DEMO && <div id="note-vehicle">{t('truck.title')}: <b className="ltr">{note.vehicleNumber}</b> · {note.driverName} · <span className="ltr">{note.driverIdNumber}</span></div>}
           {note.warehouseName && !DEMO && <div>{t('sd.warehouse')}: <b>{local(note.warehouseName, note.warehouseNameAr ?? null)}</b></div>}
           {note.adjustment && note.countId && <div><button className="link" onClick={() => go('Inventory', 'stock-counts', note.countId!)}>{t('sd.adjustmentNote', { n: note.reference ?? '' })}</button></div>}
         </div>

@@ -17,7 +17,9 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
   const local = useLocalName();
   const mods = books.company.modules ?? [];
   const perms = books.access?.permissions;
-  const stockMod = mods.includes('Restaurant') ? 'Restaurant' as const : 'Inventory' as const;
+  // The warehouse desk is the restaurant's materials desk when the role has that, otherwise the Inventory desk: a storekeeper with Inventory only
+  // in a company that has both modules gets the Inventory desk, not a Restaurant desk they have no access to.
+  const stockMod = (['Restaurant', 'Inventory'] as const).find((m) => mods.includes(m) && accessTo(perms, m) !== 'none') ?? (mods.includes('Restaurant') ? 'Restaurant' as const : 'Inventory' as const);
   const tabs: Tab[] = [];
   if (accessTo(perms, stockMod) !== 'none' && (mods.includes(stockMod))) tabs.push('desk');
   if (mods.includes('Restaurant') && accessTo(perms, 'Restaurant') !== 'none') tabs.push('orders');

@@ -155,10 +155,10 @@ describe('cancelling, and what a delivery note may carry', () => {
     await expect(gate((db) => G.cancelVisit(db, v2, 'too late'))).rejects.toMatchObject({ key: 'err.gateHasNote' });
     await gate((db) => G.approveExit(db, v2));
   });
-  it('a goods-received note does not carry a truck, and a missing truck on an old note is left alone', async () => {
+  it('a goods-received note carries the truck too, and a missing truck on an old note is left alone', async () => {
     const v = await gate((db) => G.registerVisit(db, f.a.id, { ...truck, truckNumber: 'GRN 1' }));
     const grn = await as(f.a.clientAccountant, (db) => I.saveNoteDraft(db, f.a.id, { type: 'grn', date: '2026-03-12', contactId: supplier, gateVisitId: v, lines: [{ itemId: steel, quantity: '1', unitCost: '400.00' }] }));
-    expect((await as(f.a.clientAccountant, (db) => I.getNote(db, grn))).gateVisitId).toBeNull();
+    expect((await as(f.a.clientAccountant, (db) => I.getNote(db, grn))).gateVisitId).toBe(v);
     const d = await gdnDraft(v);
     await as(f.a.clientAccountant, (db) => I.saveNoteDraft(db, f.a.id, { type: 'gdn', date: '2026-03-11', contactId: customer, lines: [{ itemId: steel, quantity: '2' }] }, d));   // the form left the truck out
     expect((await as(f.a.clientAccountant, (db) => I.getNote(db, d))).gateVisitId).toBe(v);

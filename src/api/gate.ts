@@ -23,6 +23,6 @@ export function registerGateRoutes(app: FastifyInstance, { as }: Ctx) {
     inCompany(req, req.params.id, async (db, c) => ({ id: await G.registerVisit(db, c, req.body ?? {}) })));
   app.get<{ Params: P }>('/api/gate-visits/:id', async (req) => as(req, (db) => G.getVisit(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: G.VisitInput }>('/api/gate-visits/:id', async (req) => as(req, async (db) => { await G.updateVisit(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
-  app.post<{ Params: P }>('/api/gate-visits/:id/approve-exit', async (req) => as(req, async (db) => { await G.approveExit(db, uuidParam(req.params.id)); return ok; }));
+  app.post<{ Params: P; Body: { reason?: string } }>('/api/gate-visits/:id/approve-exit', async (req) => as(req, async (db) => { await G.approveExit(db, uuidParam(req.params.id), req.body?.reason); return ok; }));
   app.post<{ Params: P; Body: { reason?: string } }>('/api/gate-visits/:id/cancel', async (req) => as(req, async (db) => { await G.cancelVisit(db, uuidParam(req.params.id), req.body?.reason); return ok; }));
 }

@@ -33,6 +33,8 @@ export interface CounterSaleInput {
   lines?: { itemId?: string; quantity?: string; unitPrice?: string | null }[];
   /** The customer paid at the counter: the cash or bank account the money went to, and how. */
   paidToAccountId?: string | null; method?: string;
+  /** A truck from the gate, or the vehicle and driver typed (see NoteInput). */
+  gateVisitId?: string | null; vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null;
 }
 
 /** Goods out with the customer's invoice (and payment). */
@@ -49,6 +51,7 @@ export async function counterSale(db: Db, companyId: string, x: CounterSaleInput
     return { ...l, it, price };
   });
   const note = await quickNote(db, companyId, { type: 'gdn', date: x.date, contactId: x.contactId, reference: x.reference, warehouseId: x.warehouseId,
+    gateVisitId: x.gateVisitId, vehicleNumber: x.vehicleNumber, driverName: x.driverName, driverIdNumber: x.driverIdNumber,
     lines: priced.map((l) => ({ itemId: l.itemId!, quantity: String(l.quantity ?? '') })) });
   const date = x.date!;
   const sales = await accountByCode(db, companyId, SYSTEM_ACCOUNTS.sales);
@@ -74,6 +77,7 @@ export interface CounterReceiveInput {
   lines?: { itemId?: string; quantity?: string; unitCost?: string | null }[];
   /** The purchase order these goods were ordered on (sent or received, same supplier): it is marked billed. */
   purchaseOrderId?: string | null;
+  gateVisitId?: string | null; vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null;
 }
 
 /** Goods in with the supplier's bill as a draft. */
@@ -86,6 +90,7 @@ export async function counterReceive(db: Db, companyId: string, x: CounterReceiv
   }
   const lines = listOf<NonNullable<CounterReceiveInput['lines']>[number]>(x.lines, 'lines').filter((l) => l.itemId);
   const note = await quickNote(db, companyId, { type: 'grn', date: x.date, contactId: x.contactId, reference: x.reference, warehouseId: x.warehouseId,
+    gateVisitId: x.gateVisitId, vehicleNumber: x.vehicleNumber, driverName: x.driverName, driverIdNumber: x.driverIdNumber,
     lines: lines.map((l) => ({ itemId: l.itemId!, quantity: String(l.quantity ?? ''), unitCost: l.unitCost ?? null })) });
   const info = await items(db, companyId, lines.map((l) => l.itemId!));
   const grni = await accountByCode(db, companyId, SYSTEM_ACCOUNTS.goodsReceived);

@@ -283,6 +283,8 @@ export function PurchasePdf({ d, attachments }: { d: PurchaseDoc; attachments: A
 export interface NotePrint {
   type: 'grn' | 'gdn'; status: string; number: string | null; date: string; reference: string | null; notes: string | null; contactName: string | null; contactNameAr: string | null;
   otherAccountCode: string; otherAccountName: string; totalValue: string;
+  /** The vehicle and driver (from the gate pass, or typed on the note). */
+  vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null; gateNumber?: string | null;
   lines: { lineNo?: number; sku: string; name: string; nameAr: string | null; unit: string; quantity: string; unitCost: string | null; value: string; costCentre: string | null }[];
 }
 
@@ -295,7 +297,9 @@ export function NotePdf({ n, seller, attachments, restaurant }: { n: NotePrint; 
         <div className="pdf-row">
           <Party label={n.type === 'grn' ? 'pdf.receivedFrom' : 'pdf.deliveredTo'} name={n.contactName ?? `${n.otherAccountCode} ${n.otherAccountName}`} nameAr={n.contactNameAr} lines={[]} />
           <Meta rows={[['pdf.noteNo', <b>{n.number ?? en('pdf.draft')}</b>], ['pdf.date', n.date], ['pdf.reference', n.reference],
-            ['pdf.account', `${n.otherAccountCode} ${n.otherAccountName}`], ['pdf.currency', seller.currency]]} />
+            ['pdf.account', `${n.otherAccountCode} ${n.otherAccountName}`], ['pdf.currency', seller.currency],
+            ['pdf.vehicleNo', n.vehicleNumber && <span className="ltr">{n.vehicleNumber}</span>], ['pdf.driverName', n.driverName], ['pdf.driverId', n.driverIdNumber && <span className="ltr">{n.driverIdNumber}</span>],
+            ['pdf.gatePassNo', n.gateNumber && <span className="ltr">{n.gateNumber}</span>]]} />
         </div>
       </Head>
       <table className="pdf-lines">
@@ -326,6 +330,42 @@ export function NotePdf({ n, seller, attachments, restaurant }: { n: NotePrint; 
           <img src={fileUrl(a)} alt={a.fileName} />
         </div>
       ))}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ gate pass
+export interface GatePassPrint {
+  number: string; truckNumber: string; truckType: string | null; driverName: string; driverIdNumber: string; driverPhone: string | null; transporter: string | null; notes: string | null;
+  status: 'inside' | 'left' | 'cancelled'; enteredAt: string; leftAt: string | null; enteredByName: string | null; releasedByName: string | null; releaseReason: string | null; cancelReason: string | null;
+  noteList: { id: string; number: string | null; status: string; type: string }[];
+}
+const stamp = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '');
+
+export function GatePassPdf({ v, seller }: { v: GatePassPrint; seller: Seller }) {
+  const state: Key = v.status === 'left' ? 'pdf.gateLeft' : v.status === 'cancelled' ? 'pdf.gateCancelled' : 'pdf.gateInside';
+  return (
+    <div className="pdf" dir="ltr">
+      <Head seller={seller} title="pdf.gatePass" number={v.number}>
+        <div className="pdf-row">
+          <Party label="pdf.truckDriver" name={v.truckNumber} lines={[['pdf.truckType', v.truckType], ['pdf.driverName', v.driverName], ['pdf.driverId', v.driverIdNumber], ['pdf.driverPhone', v.driverPhone], ['pdf.transporter', v.transporter]]} />
+          <Meta rows={[['pdf.gateNo', <b>{v.number}</b>], ['pdf.status', <Bi k={state} />], ['pdf.arrived', stamp(v.enteredAt)], ['pdf.registeredBy', v.enteredByName],
+            ['pdf.leftAt', stamp(v.leftAt)], ['pdf.releasedBy', v.releasedByName], ['pdf.releaseReason', v.releaseReason], ['pdf.cancelReason', v.cancelReason]]} />
+        </div>
+      </Head>
+      <table className="pdf-lines">
+        <thead><tr><th>#</th><th className="desc"><Bi k="pdf.goodsNotes" /></th><th className="desc"><Bi k="pdf.noteNo" /></th><th><Bi k="pdf.status" /></th></tr></thead>
+        <tbody>{v.noteList.length === 0 ? <tr><td colSpan={4} className="desc pdf-small"><Bi k="pdf.noGoods" /></td></tr> : v.noteList.map((n, i) => (
+          <tr key={n.id}><td>{i + 1}</td><td className="desc"><Bi k={n.type === 'grn' ? 'pdf.grn' : 'pdf.gdn'} /></td><td className="desc">{n.number ?? en('pdf.draft')}</td><td><Bi k={n.status === 'posted' ? 'pdf.issued' : 'pdf.draft'} /></td></tr>
+        ))}</tbody>
+      </table>
+      {v.notes && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{v.notes}</div></div>}
+      <div className="pdf-signs">
+        <div><Bi k="pdf.securityOfficer" /><span /></div>
+        <div><Bi k="pdf.driverSign" /><span /></div>
+        <div><Bi k="pdf.storekeeperSign" /><span /></div>
+      </div>
+      <Footer number={v.number} />
     </div>
   );
 }

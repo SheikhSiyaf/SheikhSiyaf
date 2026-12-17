@@ -15,12 +15,14 @@ import { accessTo } from '../../../src/books/modules.ts';
 import { CameraScan, canScanWithCamera, usePrintLabels, type LabelItem } from './Barcode.tsx';
 import { qty, type Item, type StockModule } from './Inventory.tsx';
 import { useWarehouses } from './StockDepth.tsx';
+import { TruckBlock, noTruck, truckBody, truckPartial, type TruckValue } from './TruckBlock.tsx';
+import { printGatePass, printNote } from '../print/Attachments.tsx';
 
 const DEMO = import.meta.env.VITE_DEMO === '1';
 
 type Way = 'in' | 'out';
 interface Line { itemId: string; quantity: string; unitCost: string; price: string }
-interface Done { id: string; number: string; totalValue: string; way: Way; labels: { item: LabelItem; copies: number }[]; doc?: { id: string; number: string | null; total?: string; paid?: boolean } }
+interface Done { id: string; number: string; totalValue: string; way: Way; labels: { item: LabelItem; copies: number }[]; doc?: { id: string; number: string | null; total?: string; paid?: boolean }; gateVisitId?: string | null }
 
 const milli = (q: string): bigint | null => { try { return quantityToMilli(q.trim()); } catch { return null; } };
 const stockMilli = (q: string) => { const [w, f = ''] = q.split('.'); return BigInt(w!) * 1000n + BigInt(f.padEnd(3, '0').slice(0, 3)); };
@@ -58,6 +60,10 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const [paidTo, setPaidTo] = useState('');
   const [method, setMethod] = useState<'cash' | 'card'>('cash');
   const [poId, setPoId] = useState('');
+  const [truck, setTruck] = useState<TruckValue>(noTruck);
+  const [printing, setPrinting] = useState(false);
+  // A title whose amounts are hidden (a storekeeper) gets quantities only: the server nulls every money field, so the desk never reads one.
+  const hidden = Boolean(books.access?.limits?.hideAmounts?.includes(mod));
   const canLink = mod === 'Inventory' && accessTo(books.access?.permissions, way === 'out' ? 'Sales' : 'Purchases') === 'edit';
   const linked = link && canLink;
   const orders = useApi<{ id: string; number: string; date: string; total: string }[]>(linked && way === 'in' && contactId ? `/api/companies/${books.company.id}/counter/orders?contactId=${contactId}` : null);
@@ -67,7 +73,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
 
   const active = useMemo(() => (items.data ?? []).filter((i) => i.status === 'active'), [items.data]);
   const byId = useMemo(() => new Map(active.map((i) => [i.id, i])), [active]);
-  const unitCostOf = (i: Item) => (toMinor(i.averageCost) > 0n ? i.averageCost : '');
+  const unitCostOf = (i: Item) => (i.averageCost && toMinor(i.averageCost) > 0n ? i.averageCost : '');
 
   const add = (i: Item, n = 1) => {
     setDone(undefined);
@@ -113,7 +119,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
     const i = byId.get(l.itemId);
     const q = milli(l.quantity);
     const costOk = way === 'out' || isAmount(l.unitCost);
-    const value = !i || q === null ? null : way === 'in' ? (costOk ? receivedValue(q, toMinor(normalise(l.unitCost))) : null) : (q <= stockMilli(i.qtyOnHand) ? issueCost(stockMilli(i.qtyOnHand), toMinor(i.valueOnHand), q) : null);
+    const value = !i || q === null ? null : way === 'in' ? (costOk ? receivedValue(q, toMinor(normalise(l.unitCost))) : null) : (q <= stockMilli(i.qtyOnHand) ? (i.valueOnHand ? issueCost(stockMilli(i.qtyOnHand), toMinor(i.valueOnHand), q) : null) : null);
     const short = way === 'out' && i !== undefined && q !== null && q > stockMilli(i.qtyOnHand);
     const priceOk = !(linked && way === 'out') || (isAmount(l.price) && toMinor(normalise(l.price)) > 0n);
     const saleValue = linked && way === 'out' && q !== null && priceOk ? receivedValue(q, toMinor(normalise(l.price))) : null;
@@ -122,7 +128,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const total = rows.reduce((s, r) => s + (r.value ?? 0n), 0n);
   const locked = isLocked(books, date);
   const saleTotal = rows.reduce((s, r) => s + (r.saleValue ?? 0n), 0n);
-  const problems = rows.some((r) => r.q === null || !r.costOk || r.short || !r.priceOk) || (linked && !contactId);
+  const showTruck = mod === 'Inventory' && !DEMO;
+  const problems = rows.some((r) => r.q === null || !r.costOk || r.short || !r.priceOk) || (linked && !contactId) || (showTruck && truckPartial(truck));
   const canPost = books.canPost && rows.length > 0 && !problems && !locked && !busy;
 
   const post = async () => {
@@ -130,23 +137,24 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
     setBusy(true); setMsg({});
     try {
       const labels = rows.map((x) => ({ item: x.i as LabelItem, copies: Math.ceil(Number(x.l.quantity)) }));
-      const base = { date, contactId: contactId || null, reference: reference.trim() || undefined, warehouseId: whId || undefined };
+      const gateVisitId = showTruck && truck.gateVisitId ? truck.gateVisitId : null;
+      const base = { date, contactId: contactId || null, reference: reference.trim() || undefined, warehouseId: whId || undefined, ...(showTruck ? truckBody(truck) : {}) };
       if (linked && way === 'out') {
         const r = await api<{ note: { id: string; number: string; totalValue: string }; invoice: { id: string; number: string; total: string }; paymentId: string | null }>(
           `/api/companies/${books.company.id}/counter/sale`, { body: { ...base, paidToAccountId: paidTo || null, method,
             lines: rows.map((x) => ({ itemId: x.l.itemId, quantity: x.l.quantity.trim(), unitPrice: normalise(x.l.price) })) } });
-        setDone({ ...r.note, way, labels, doc: { id: r.invoice.id, number: r.invoice.number, total: r.invoice.total, paid: Boolean(r.paymentId) } });
+        setDone({ ...r.note, way, labels, gateVisitId, doc: { id: r.invoice.id, number: r.invoice.number, total: r.invoice.total, paid: Boolean(r.paymentId) } });
       } else if (linked && way === 'in') {
         const r = await api<{ note: { id: string; number: string; totalValue: string }; bill: { id: string } }>(`/api/companies/${books.company.id}/counter/receive`, { body: {
           ...base, purchaseOrderId: poId || null, lines: rows.map((x) => ({ itemId: x.l.itemId, quantity: x.l.quantity.trim(), unitCost: normalise(x.l.unitCost) })) } });
-        setDone({ ...r.note, way, labels, doc: { id: r.bill.id, number: null } });
+        setDone({ ...r.note, way, labels, gateVisitId, doc: { id: r.bill.id, number: null } });
       } else {
         const r = await api<{ id: string; number: string; totalValue: string }>(`/api/companies/${books.company.id}/stock-notes/quick`, { body: {
           type: way === 'in' ? 'grn' : 'gdn', ...base,
           lines: rows.map((x) => ({ itemId: x.l.itemId, quantity: x.l.quantity.trim(), unitCost: way === 'in' ? normalise(x.l.unitCost) : null })) } });
-        setDone({ ...r, way, labels });
+        setDone({ ...r, way, labels, gateVisitId });
       }
-      setBasket([]); setReference(''); setPoId(''); items.reload(); orders.reload();
+      setBasket([]); setReference(''); setPoId(''); setTruck(noTruck); items.reload(); orders.reload();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); scanBox.current?.focus(); }
   };
 
@@ -161,19 +169,21 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
       <div className="wh-way chips" role="radiogroup" aria-label={t('wh.way')}>
         {(['in', 'out'] as Way[]).map((w) => (
           <button key={w} id={`wh-${w}`} role="radio" aria-checked={way === w} className={`b ${way === w ? 'p' : ''}`}
-            onClick={() => { if (w !== way) { setWay(w); setBasket([]); setContactId(''); setPoId(''); setMsg({}); setDone(undefined); } }}>
+            onClick={() => { if (w !== way) { setWay(w); setBasket([]); setContactId(''); setPoId(''); setTruck(noTruck); setMsg({}); setDone(undefined); } }}>
             {t(`wh.way.${w}` as never)}
           </button>
         ))}
       </div>
       {done && (
         <div className="notice actions" id="wh-done" role="status">
-          <span style={{ flex: 1 }}>{t(done.way === 'in' ? 'wh.doneIn' : 'wh.doneOut', { number: done.number, value: fmt(done.totalValue) })}</span>
+          <span style={{ flex: 1 }}>{hidden || !done.totalValue ? t(done.way === 'in' ? 'wh.doneInPlain' : 'wh.doneOutPlain', { number: done.number }) : t(done.way === 'in' ? 'wh.doneIn' : 'wh.doneOut', { number: done.number, value: fmt(done.totalValue) })}</span>
           {done.doc && <span style={{ flexBasis: '100%' }}>{done.way === 'out'
             ? t(done.doc.paid ? 'wh.invoicedPaid' : 'wh.invoiced', { number: done.doc.number ?? '', total: fmt(done.doc.total ?? '') })
             : t('wh.billDrafted')}</span>}
           {done.doc && !books.access?.posMode && <button className="b small" id="wh-open-doc" onClick={() => go(done.way === 'out' ? 'Sales' : 'Purchases', done.way === 'out' ? 'invoices' : 'bills', done.doc!.id)}>
             {t(done.way === 'out' ? 'wh.openInvoice' : 'wh.openBill')}</button>}
+          <button className="b small" id="wh-print-note" disabled={printing} onClick={() => { setPrinting(true); printNote(books, done.id, mod === 'Restaurant').catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t(done.way === 'in' ? 'wh.printGrn' : 'wh.printGdn')}</button>
+          {done.gateVisitId && <button className="b small" id="wh-print-gate" disabled={printing} onClick={() => { setPrinting(true); printGatePass(books, done.gateVisitId!).catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t('wh.printGate')}</button>}
           {done.way === 'in' && <button className="b small" id="wh-labels" onClick={() => printLabels(done.labels)}>{t('wh.printLabels')}</button>}
           {!books.access?.posMode && <button className="b small" onClick={() => go(mod, mod === 'Restaurant' ? (done.way === 'in' ? 'materials-in' : 'wastage') : done.way === 'in' ? 'grn' : 'gdn', done.id)}>{t('wh.openNote')}</button>}
         </div>
@@ -249,7 +259,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
                         <input inputMode="decimal" className="num ltr" value={l.price} placeholder="0.00" onChange={(e) => setLine(l.itemId, { price: e.target.value })} aria-invalid={!priceOk} />
                       </label>
                     )}
-                    <b className="num ltr wh-value">{linked && way === 'out' ? (saleValue === null ? '—' : fmt(fromMinor(saleValue))) : value === null ? '—' : fmt(fromMinor(value))}</b>
+                    {!hidden && <b className="num ltr wh-value">{linked && way === 'out' ? (saleValue === null ? '—' : fmt(fromMinor(saleValue))) : value === null ? '—' : fmt(fromMinor(value))}</b>}
                   </div>
                   {way === 'in' && !l.unitCost.trim() && <div className="small mut">{t('wh.enterCost')}</div>}
                   {linked && way === 'out' && !priceOk && <div className="small bad">{t('wh.enterPrice')}</div>}
@@ -257,16 +267,17 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
               ))}
             </div>
           )}
-          <table className="totals"><tbody>
+          {!hidden && <table className="totals"><tbody>
             <tr className={linked && way === 'out' ? '' : 'total'}><td>{word('total')} ({books.company.currency})</td><td className="num ltr" id="wh-total">{fmt(fromMinor(total))}</td></tr>
             {linked && way === 'out' && <tr className="total"><td>{t('wh.saleTotal', { cur: books.company.currency })}</td><td className="num ltr" id="wh-sale-total">{fmt(fromMinor(saleTotal))}</td></tr>}
-          </tbody></table>
+          </tbody></table>}
           <label className="f">{t(way === 'in' ? 'contact.supplier' : 'contact.customer')}
             <select id="wh-contact" value={contactId} onChange={(e) => setContactId(e.target.value)}>
               <option value="">{t('wh.noContact')}</option>
               {contacts.filter((c) => c.status === 'active').map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}
             </select>
           </label>
+          {showTruck && <TruckBlock books={books} idPrefix="wh" value={truck} onChange={setTruck} />}
           {canLink && (
             <label className="check" style={{ marginBottom: 8 }}>
               <input type="checkbox" id="wh-link" checked={link} onChange={(e) => setLink(e.target.checked)} />

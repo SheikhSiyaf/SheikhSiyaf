@@ -6277,7 +6277,13 @@ describe('Payment terms: pick the days and the due date works itself out', () =>
     await p.goto(`${BASE}/c/${company}/Sales/invoices/${row.id}/edit`, { waitUntil: 'networkidle' }).catch(() => undefined);
     if (await p.locator('#doc-due-shown, #doc-due').count()) {
       const shown = (await p.locator('#doc-due-shown').count()) ? await p.locator('#doc-due-shown').innerText() : await p.locator('#doc-due').inputValue();
-      expect(shown).toBe(row.due_date);
+      // A tax invoice shows the date the system will stamp when it is issued, which is today on the company's clock, so a draft saved on an earlier day shows
+      // today plus the same number of days. Only a draft made today keeps its saved due date as it stands (this used to fail between 21:00 and midnight UTC,
+      // when it is already tomorrow in Riyadh).
+      const stamped = (await p.locator('#doc-date').count()) ? await p.locator('#doc-date').inputValue() : null;
+      const gap = Math.round((Date.parse(`${row.due_date}T00:00:00Z`) - Date.parse(`${row.issue_date}T00:00:00Z`)) / 86_400_000);
+      const plusDays = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+      expect(shown).toBe(stamped ? plusDays(stamped, gap) : row.due_date);
     }
   });
 });

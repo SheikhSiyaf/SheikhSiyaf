@@ -26,10 +26,26 @@ export function createPool(connectionString: string, o: { ca?: string; max?: num
   return pool;
 }
 
+/** A connection that is checked out of the pool is NOT covered by the pool's own 'error' listener (that one is for idle connections). When the
+ *  database cuts a connection in the middle of a request (a restart, a failover, a host resetting a link) it reports the loss as an 'error'
+ *  on that connection; with no listener Node treats it as an uncaught exception and the whole server stops (src/api/main.ts exits), so one
+ *  dropped connection failed every other request until the host restarted the server. This keeps the loss with the request that owned the
+ *  connection (it fails on its own), and gives the dead connection back to the pool as broken so it is thrown away, never reused. */
+function guarded(client: pg.PoolClient) {
+  let broken: Error | undefined;
+  const onError = (e: Error) => { broken = e; };
+  client.on('error', onError);
+  return {
+    broke: (e: unknown) => { broken = e instanceof Error ? e : new Error(String(e)); },
+    release: () => { client.removeListener('error', onError); client.release(broken); },
+  };
+}
+
 /** actingFirm: the tenant the platform owner is working in on this request (ignored for everyone else by the database).
  *  sessionVersion: the sign-in cookie's version; the request is refused unless it is the person's current one (0053). */
 export async function withUser<T>(pool: pg.Pool, userId: string, fn: (db: Db) => Promise<T>, actingFirm?: string | null, sessionVersion?: number): Promise<T> {
   const client = await pool.connect();
+  const g = guarded(client);
   try {
     await client.query('BEGIN');
     const ok = (await client.query("SELECT set_config('app.user_id', $1, true), CASE WHEN $2::int IS NULL THEN true ELSE session_ok($1::uuid, $2::int) END AS ok",
@@ -40,10 +56,10 @@ export async function withUser<T>(pool: pg.Pool, userId: string, fn: (db: Db) =>
     await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    await client.query('ROLLBACK').catch((e) => g.broke(e));   // a rollback that cannot run means the connection is gone
     throw err;
   } finally {
-    client.release();
+    g.release();
   }
 }
 
@@ -53,6 +69,7 @@ export type SystemJob = 'einvoice' | 'einvoice_assist' | 'online_payment' | 'rec
 /** Runs `fn` as the built-in automatic sender, for one company and one job. The database allows nothing else. */
 export async function withSystem<T>(pool: pg.Pool, companyId: string, job: SystemJob, fn: (db: Db) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  const g = guarded(client);
   try {
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', (SELECT system_user_id())::text, true), set_config('app.system_company', $1, true), set_config('app.system_job', $2, true)`,
@@ -61,9 +78,9 @@ export async function withSystem<T>(pool: pg.Pool, companyId: string, job: Syste
     await client.query('COMMIT');
     return result;
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    await client.query('ROLLBACK').catch((e) => g.broke(e));   // a rollback that cannot run means the connection is gone
     throw err;
   } finally {
-    client.release();
+    g.release();
   }
 }

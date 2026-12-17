@@ -6197,3 +6197,25 @@ describe('The notifications bell and the checklist panel read in light mode as w
     });
   }
 });
+
+// A person who uses two devices: signing out on one ends the sign-in of the other (db/migrations/0053), and that device keeps its old cookie for
+// 30 days. The sign-in page of that device used to be dead (every request refused with "Please sign in.", the Google button "could not load")
+// until the browser's site data was cleared by hand, which a phone cannot do.
+describe('A device that still holds a cookie from a sign-in that was ended', () => {
+  it('shows a working sign-in page: the Google button loads and the password signs in, with no clearing of site data', async () => {
+    const { page: phone, errors } = await newPage(390, true);
+    await signIn(phone, accountant);
+    await call(page, '/api/logout', {}, 'POST');   // the other device signs out: every sign-in of this person ends
+    await phone.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await phone.locator('input[type=email]').waitFor({ timeout: 20_000 });
+    await phone.locator('#google-button[data-state="ready"]').waitFor({ timeout: 20_000 });
+    expect(await phone.locator('#google-failed').count()).toBe(0);
+    await phone.locator('input[type=email]').fill(accountant);
+    await phone.locator('input[type=password]').fill('demo1234');
+    await phone.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await phone.locator('.nav-tabs, .side').first().waitFor({ state: 'attached', timeout: 30_000 });
+    expect(errors.filter((e) => !/401|Failed to load resource/.test(e))).toEqual([]);
+    await phone.context().close();
+    await signIn(page, accountant);   // the main page is signed in again for any check that follows
+  });
+});

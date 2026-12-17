@@ -17,6 +17,10 @@ import { myIntent } from '../books/orderIntent.js';
 type Allow = [method: string, path: RegExp];
 const UUID = '[0-9a-f-]{36}';
 const ALWAYS: Allow[] = [['GET', /^\/api\/config$/], ['POST', /^\/api\/logout$/]];
+/** Routes that work without signing in. The lock is about a signed-in customer's data, so it never applies to these: a person whose old sign-in cookie
+ *  no longer works (they signed out on another device, or changed the password) must still be able to sign in, ask Google for a one-time value,
+ *  sign up, reset a password or open an invitation. Before this they were all refused with "Please sign in." until the browser's site data was cleared. */
+const PUBLIC = /^\/api\/(config|demo-users|demo\/|login(\/|$)|google\/|signup(\/|$)|password-reset(\/|$)|invite\/|email-change\/|public\/|two-factor\/off$)/;
 const EXPORT: Allow = ['GET', new RegExp(`^/api/companies/${UUID}/export$`)];
 const ABOUT_ME: Allow[] = [['GET', /^\/api\/me$/], ['GET', /^\/api\/trial$/]];
 /** What a customer can still reach while its trial has ended and it is waiting to buy. */
@@ -51,7 +55,7 @@ export function registerTrialRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   app.addHook('preHandler', async (req) => {
     if (!req.userId) return;   // signed out: the route answers "please sign in"
     const path = routePath(req);
-    if (!path.startsWith('/api/') || allowed(ALWAYS, req.method, path)) return;
+    if (!path.startsWith('/api/') || PUBLIC.test(path) || allowed(ALWAYS, req.method, path)) return;
     const a = accessOf(await stateFor(req), now());
     if (a.level === 'full') return;
     if (a.level === 'locked' && allowed(WHEN_LOCKED, req.method, path)) return;

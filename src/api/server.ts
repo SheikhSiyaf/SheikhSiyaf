@@ -15,7 +15,7 @@ const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
 import { reverseFromJournal } from '../books/ledgerService.js';
 import { checkEntry, postEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
-import { SESSION_COOKIE, readCookie, verifySession } from '../auth/session.js';
+import { SESSION_COOKIE, clearedCookie, readCookie, verifySession } from '../auth/session.js';
 import { SYSTEM_ACCOUNTS } from '../books/chartTemplate.js';
 import { HttpError, toHttpError } from './errors.js';
 import { dateParam, today, uuidParam, type Ctx, type ServerOptions, encryptionKeyOf } from './context.js';
@@ -96,10 +96,14 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   app.decorateRequest('sessionVersion', null);
   registerHardening(app, { pool, https: Boolean(opts.cookieSecure || opts.production), publicUrl: opts.publicUrl, redirectOldAddress: opts.redirectOldAddress, google: googleAvailable(opts.google), turnstile: turnstileOn(opts.turnstile) });
 
-  app.addHook('onRequest', async (req) => {
-    const s = verifySession(opts.sessionSecret, readCookie(req.headers.cookie, SESSION_COOKIE));
+  const secureCookie = Boolean(opts.cookieSecure);
+  app.addHook('onRequest', async (req, reply) => {
+    const raw = readCookie(req.headers.cookie, SESSION_COOKIE);
+    const s = verifySession(opts.sessionSecret, raw);
     req.userId = s?.userId ?? null;
     req.sessionVersion = s?.version ?? null;
+    // A cookie this server cannot read (damaged, expired, or signed with another secret) is thrown away, so the browser does not keep sending it.
+    if (raw && !s) reply.header('set-cookie', clearedCookie(secureCookie));
   });
 
   app.setErrorHandler((err, req, reply) => {
@@ -114,6 +118,9 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       req.log.error(err);
       void reportError({ where: 'request', message: (err as Error).message ?? String(err), stack: (err as Error).stack, method: req.method, url: req.url, status: e.status });
     }
+    // The sign-in cookie was readable but is no longer valid (the person signed out elsewhere, or changed the password): clear it, so the next request
+    // starts clean instead of every one being refused until the browser's site data is cleared by hand.
+    if (e.key === 'err.signIn' && readCookie(req.headers.cookie, SESSION_COOKIE) && !reply.hasHeader('set-cookie')) reply.header('set-cookie', clearedCookie(secureCookie));
     reply.status(e.status).send({ error: e.message, key: e.key, details: e.details });
   });
 

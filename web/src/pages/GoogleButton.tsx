@@ -71,7 +71,11 @@ export function GoogleButton({ clientId, onCredential, text = 'continue_with' }:
     <div className="google-wrap">
       <div id="google-button" ref={box} className="google-btn" dir="ltr" data-state={state} />
       {state === 'loading' && <p className="small mut auth-soon" role="status">{t('google.loading')}</p>}
-      {state === 'failed' && <p className="small bad auth-soon" role="alert" id="google-failed">{t('google.failed')}</p>}
+      {state === 'failed' && <>
+        <p className="small bad auth-soon" role="alert" id="google-failed">{t('google.failed')}</p>
+        {/* Never a dead end: a phone cannot clear the browser's site data, so the button can be set up again from here. */}
+        <p className="auth-soon"><button type="button" className="btn ghost sm" id="google-retry" onClick={() => { tries.current = 0; setState('loading'); setRound((n) => n + 1); }}>{t('retry')}</button></p>
+      </>}
     </div>
   );
 }

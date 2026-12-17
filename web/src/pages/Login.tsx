@@ -46,7 +46,9 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
     setBusy(true);
     setError(undefined);
     try {
-      const r = await api<{ ok?: boolean; twoFactor?: boolean; ticket?: string }>('/api/login', { body: { email: e, password: p } });
+      const attempt = () => api<{ ok?: boolean; twoFactor?: boolean; ticket?: string }>('/api/login', { body: { email: e, password: p } });
+      // An old sign-in cookie is thrown away by the server on the first refusal; trying once more then goes through.
+      const r = await attempt().catch((err: unknown) => { if (err instanceof ApiError && err.key === 'err.signIn') return attempt(); throw err; });
       if (r.twoFactor && r.ticket) { setTicket(r.ticket); setCode(''); }
       else onSignedIn();
     } catch (err) {

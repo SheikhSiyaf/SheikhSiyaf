@@ -6,7 +6,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
 import { mayDo } from '../may.ts';
-import { today } from '../router.ts';
+import { todayIn } from '../router.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { bankAccounts, useGo } from './common.tsx';
 
@@ -83,7 +83,7 @@ function WriteOffForm({ books, presetContactId, presetDocId }: { books: CompanyB
   const [mode, setMode] = useState<'invoices' | 'amount'>('invoices');
   const [picked, setPicked] = useState<Record<string, string> | null>(null);
   const [total, setTotal] = useState('');
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState(todayIn(books.company.timezone));
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [ccId, setCcId] = useState('');
@@ -185,7 +185,7 @@ function WriteOffForm({ books, presetContactId, presetDocId }: { books: CompanyB
             <textarea id="wo-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
           </label>
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-            <label className="f">{t('wo.f.date')}<input id="wo-date" type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+            <label className="f">{t('wo.f.date')}<input id="wo-date" type="date" max={todayIn(books.company.timezone)} value={date} onChange={(e) => setDate(e.target.value)} /></label>
             <label className="f" style={{ minWidth: 200 }}>{t('wo.f.costCentre')}
               <select id="wo-cc" value={ccId} onChange={(e) => setCcId(e.target.value)}>
                 <option value="">{t('wo.ccDefault')}</option>
@@ -213,7 +213,7 @@ function WriteOffView({ books, id }: { books: CompanyBooks; id: string }) {
   const w = useApi<Detail>(`/api/write-offs/${id}`);
   const banks = bankAccounts(books);
   const [mode, setMode] = useState<'' | 'reverse' | 'recover'>('');
-  const [date, setDate] = useState(today());
+  const [date, setDate] = useState(todayIn(books.company.timezone));
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState(banks[0]?.id ?? '');
@@ -248,7 +248,7 @@ function WriteOffView({ books, id }: { books: CompanyBooks; id: string }) {
         <div className="card" id="wo-reverse-form">
           <p className="small">{t('wo.reverseHint')}</p>
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-            <label className="f">{t('wo.f.date')}<input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+            <label className="f">{t('wo.f.date')}<input type="date" max={todayIn(books.company.timezone)} value={date} onChange={(e) => setDate(e.target.value)} /></label>
             <label className="f" style={{ flex: 1, minWidth: 220 }}>{t('wo.f.reverseWhy')}<input id="wo-reverse-why" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
           </div>
           <button className="b p" id="wo-reverse-go" disabled={busy || !reason.trim()} onClick={() => void run(() => api(`/api/write-offs/${id}/reverse`, { body: { date, reason } }))}>{t('wo.reverse')}</button>
@@ -258,7 +258,7 @@ function WriteOffView({ books, id }: { books: CompanyBooks; id: string }) {
         <div className="card" id="wo-recover-form">
           <p className="small">{t('wo.recoverHint', { left: fromMinor(left), cur })}</p>
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-            <label className="f">{t('wo.f.date')}<input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+            <label className="f">{t('wo.f.date')}<input type="date" max={todayIn(books.company.timezone)} value={date} onChange={(e) => setDate(e.target.value)} /></label>
             <label className="f">{t('wo.f.amount')} ({cur})<input id="wo-recover-amount" className="num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={fromMinor(left)} /></label>
             <label className="f">{t('wo.f.bank')}
               <select id="wo-recover-bank" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
@@ -292,7 +292,7 @@ function WriteOffView({ books, id }: { books: CompanyBooks; id: string }) {
                 {x.recoveries.map((r) => (
                   <tr key={r.id} style={r.voided ? { opacity: 0.6 } : undefined}>
                     <td>{r.number}</td><td>{r.date}</td><td>{r.reference ?? ''}</td><td className="num">{money(r.amount)}</td>
-                    <td>{r.voided ? <span className="tag">{t('wo.voided')}</span> : may && <button className="link" disabled={busy} onClick={() => void run(() => api(`/api/write-off-recoveries/${r.id}/void`, { body: { date: today() } }))}>{t('wo.void')}</button>}</td>
+                    <td>{r.voided ? <span className="tag">{t('wo.voided')}</span> : may && <button className="link" disabled={busy} onClick={() => void run(() => api(`/api/write-off-recoveries/${r.id}/void`, { body: { date: todayIn(books.company.timezone) } }))}>{t('wo.void')}</button>}</td>
                   </tr>
                 ))}
               </tbody>

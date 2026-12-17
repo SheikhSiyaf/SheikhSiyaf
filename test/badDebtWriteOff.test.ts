@@ -173,6 +173,26 @@ describe('What can be written off', () => {
   });
 });
 
+describe('Dates follow the company\'s own day, not the server\'s', () => {
+  it('lets an invoice issued today in the company\'s timezone be written off today, and still refuses a date after it', async () => {
+    // Kiritimati is UTC+14: for most of the day it is already "tomorrow" there. The server's own UTC day would call a write-off dated that day a future date,
+    // or one dated before the invoice (which is issued on the company's day). In Riyadh the same happens between midnight and 3 am.
+    const was = (await owner.query('SELECT timezone FROM companies WHERE id = $1', [f.a.id])).rows[0].timezone as string | null;
+    await owner.query(`UPDATE companies SET timezone = 'Pacific/Kiritimati' WHERE id = $1`, [f.a.id]);
+    try {
+      const day = (await owner.query(`SELECT (now() AT TIME ZONE 'Pacific/Kiritimati')::date::text AS d`)).rows[0].d as string;
+      const nextDay = (await owner.query(`SELECT ((now() AT TIME ZONE 'Pacific/Kiritimati')::date + 1)::text AS d`)).rows[0].d as string;
+      const inv = await invoice(customer, '10.00', day, day);
+      const id = await writeOff({ date: day, allocations: [{ documentId: inv, amount: '11.50' }] });
+      expect((await as(f.partner, (db) => W.getWriteOff(db, id))).date).toBe(day);
+      const inv2 = await invoice(customer, '10.00', day, day);
+      await expect(writeOff({ date: nextDay, allocations: [{ documentId: inv2, amount: '11.50' }] })).rejects.toThrow(/future/i);
+    } finally {
+      await owner.query('UPDATE companies SET timezone = $2 WHERE id = $1', [f.a.id, was]);
+    }
+  });
+});
+
 describe('Reversing a write-off', () => {
   it('brings the invoice back and posts the reverse entry, once', async () => {
     const inv = await invoice(customer, '500.00');

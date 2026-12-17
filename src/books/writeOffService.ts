@@ -28,10 +28,13 @@ const amountOf = (v: unknown): bigint => {
   try { const m = toMinor(String(v ?? '').replace(/,/g, '').trim()); if (m > 0n) return m; } catch { /* below */ }
   return bad('Enter the amount in numbers, above 0, with at most 2 decimals.', 'err.amount');
 };
-const dateOf = (v: unknown): string => {
+/** Today in the company's own timezone: after 21:00 UTC it is already tomorrow in Riyadh, and an invoice issued "today" there must be writable-off today. */
+const companyToday = async (db: Db, companyId: string): Promise<string> =>
+  (await db.query(`SELECT (now() AT TIME ZONE coalesce(nullif(timezone, ''), 'Asia/Riyadh'))::date::text AS d FROM companies WHERE id = $1`, [companyId])).rows[0]?.d ?? today();
+const dateOf = (v: unknown, todayIs: string): string => {
   const d = String(v ?? '').trim();
   if (!DATE.test(d) || Number.isNaN(Date.parse(`${d}T00:00:00Z`))) bad('Enter the date.', 'err.date');
-  if (d > today()) bad('A write-off cannot be dated in the future.', 'err.writeOffFuture');
+  if (d > todayIs) bad('A write-off cannot be dated in the future.', 'err.writeOffFuture');
   return d;
 };
 
@@ -74,7 +77,7 @@ function vatShare(amount: bigint, due: bigint, grossTotal: bigint, vatTotal: big
 }
 
 export async function recordWriteOff(db: Db, companyId: string, x: WriteOffInput): Promise<string> {
-  const date = dateOf(x.date);
+  const date = dateOf(x.date, await companyToday(db, companyId));
   const reason = String(x.reason ?? '').trim() as WriteOffReason;
   if (!WRITE_OFF_REASONS.includes(reason)) bad('Choose the reason for the write-off.', 'err.writeOffReason');
   const note = String(x.note ?? '').trim();
@@ -207,11 +210,11 @@ export async function writeOffsOfDocument(db: Db, documentId: string) {
 }
 
 export async function reverseWriteOff(db: Db, id: string, date: string, reason: string): Promise<void> {
-  const w = (await db.query('SELECT id, journal_entry_id, reversed_at, write_off_date::text AS d FROM write_offs WHERE id = $1 FOR UPDATE', [id])).rows[0] ?? notFound();
+  const w = (await db.query('SELECT id, company_id, journal_entry_id, reversed_at, write_off_date::text AS d FROM write_offs WHERE id = $1 FOR UPDATE', [id])).rows[0] ?? notFound();
   if (w.reversed_at) bad('This write-off has already been reversed.', 'err.writeOffReversed');
   const why = String(reason ?? '').trim();
   if (!why) bad('Say why the write-off is reversed.', 'err.writeOffReverseWhy');
-  const day = DATE.test(String(date ?? '')) ? String(date) : today();
+  const day = DATE.test(String(date ?? '')) ? String(date) : await companyToday(db, w.company_id);
   if (day < w.d) bad('The reversal cannot be dated before the write-off.', 'err.writeOffBeforeWriteOff');
   if ((await db.query('SELECT 1 FROM write_off_recoveries WHERE write_off_id = $1 AND voided_at IS NULL LIMIT 1', [id])).rows.length)
     bad('Void the money recovered against this write-off before reversing it.', 'err.writeOffRecovered');
@@ -228,7 +231,7 @@ export async function recordRecovery(db: Db, writeOffId: string, x: RecoveryInpu
             coalesce((SELECT sum(r.amount) FROM write_off_recoveries r WHERE r.write_off_id = o.id AND r.voided_at IS NULL), 0)::text AS recovered
      FROM write_offs o WHERE o.id = $1 FOR UPDATE`, [writeOffId])).rows[0] ?? notFound();
   if (w.reversed_at) bad('This write-off has been reversed, so nothing is recovered against it.', 'err.writeOffReversed');
-  const day = dateOf(x.date);
+  const day = dateOf(x.date, await companyToday(db, w.company_id));
   if (day < w.d) bad('A recovery cannot be dated before the write-off.', 'err.writeOffBeforeWriteOff');
   const amount = amountOf(x.amount);
   const left = toMinor(w.amount) - toMinor(w.recovered);
@@ -248,9 +251,9 @@ export async function recordRecovery(db: Db, writeOffId: string, x: RecoveryInpu
 }
 
 export async function voidRecovery(db: Db, recoveryId: string, date: string): Promise<void> {
-  const r = (await db.query('SELECT id, journal_entry_id, voided_at, recovery_date::text AS d FROM write_off_recoveries WHERE id = $1 FOR UPDATE', [recoveryId])).rows[0] ?? notFound();
+  const r = (await db.query('SELECT id, company_id, journal_entry_id, voided_at, recovery_date::text AS d FROM write_off_recoveries WHERE id = $1 FOR UPDATE', [recoveryId])).rows[0] ?? notFound();
   if (r.voided_at) bad('This recovery has already been voided.', 'err.writeOffVoided');
-  const day = DATE.test(String(date ?? '')) ? String(date) : today();
+  const day = DATE.test(String(date ?? '')) ? String(date) : await companyToday(db, r.company_id);
   if (day < r.d) bad('The void cannot be dated before the recovery.', 'err.writeOffBeforeWriteOff');
   const rev = await reverseEntry(db, r.journal_entry_id, day, 'Void of a recovery');
   await db.query('UPDATE write_off_recoveries SET voided_at = now(), void_entry_id = $2 WHERE id = $1', [recoveryId, rev]);

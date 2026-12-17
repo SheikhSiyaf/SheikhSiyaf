@@ -309,7 +309,7 @@ describe('Sub-accounts in reports', () => {
 
 describe('Owner dashboard and system health', () => {
   it('the owner lands on the dashboard, System health sits below it, it fits a phone, reads right to left, and shows no customer data', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.waitForTimeout(800);
@@ -589,7 +589,7 @@ describe('The demo picker (the first screen of the demo)', () => {
 
 describe('Demo mode in the platform owner\'s account', () => {
   it('shows a Demo mode button in the side menu, and says plainly when the demo site is not set up', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
@@ -610,7 +610,7 @@ describe('Demo mode in the platform owner\'s account', () => {
 
 describe('Add customer: Company own accounts', () => {
   it('is one flow (details, users, review): it never shows an add-companies screen and lands on the customer\'s page with the sign-in links', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p, errors: errs } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
@@ -683,7 +683,7 @@ describe('Add customer: Company own accounts', () => {
     // The company's Administrator (a separate login from its Owner): the admin area is only the users, their roles and
     // permissions, and a way to raise an issue. No books, no Activity, E-invoices, Billing or Settings.
     const adminEmail = `flow.admin.${stamp}@example.com`;
-    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [adminEmail]);
+    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' ORDER BY created_at LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [adminEmail]);
     const { page: q, errors: qerrs } = await newPage(1280);
     await signIn(q, adminEmail);
     await q.goto(`${BASE}/admin/clients`, { waitUntil: 'networkidle' });
@@ -736,7 +736,7 @@ describe('Add customer: Company own accounts', () => {
 
     // The company's Owner is not the Administrator: they use the books and have no way into the admin area.
     const ownerEmail = `flow.owner.${stamp}@example.com`;
-    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [ownerEmail]);
+    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' ORDER BY created_at LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [ownerEmail]);
     const { page: r } = await newPage(1280);
     await signIn(r, ownerEmail);
     await r.waitForTimeout(1500);
@@ -748,7 +748,7 @@ describe('Add customer: Company own accounts', () => {
   });
 
   it('keeps the accounting firm flow as it was: name, kind and first Administrator, then the firm adds its client companies', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
@@ -763,7 +763,7 @@ describe('Add customer: Company own accounts', () => {
 
 describe('Arabic text for the built-in roles', () => {
   it('shows the built-in role descriptions in Arabic in the owner and firm consoles, and a custom one as typed', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
@@ -783,7 +783,7 @@ describe('Arabic text for the built-in roles', () => {
 // Multi-country, step M5: the platform owner adds a client in another country through the Add client form.
 describe('Multi-country: Add client', () => {
   it("the owner's Add client form takes another country, currency, tax name and timezone, the client is saved with them", async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     const firmId = (await db.query(`SELECT id FROM firms WHERE kind = 'firm' ORDER BY name LIMIT 1`)).rows[0].id as string;
     await signIn(p, platform);
@@ -818,7 +818,7 @@ describe('Multi-country: Add client', () => {
 
 describe('Owner customer detail', () => {
   it('opens one customer from the list and shows its five tabs', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const tenant = (await db.query(`SELECT f.id, f.name FROM firms f WHERE f.kind = 'company' AND f.removed_at IS NULL ORDER BY f.created_at DESC LIMIT 1`)).rows[0] as { id: string; name: string };
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
@@ -840,7 +840,7 @@ describe('Owner customer detail', () => {
 
 describe('Remove a customer and see a password', () => {
   it('the owner removes a customer (it is hidden, nobody there can sign in), then restores it', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const tenant = (await db.query(`SELECT f.id, f.name FROM firms f WHERE f.kind = 'company' AND f.name LIKE 'Flow Test Trading %' ORDER BY f.created_at DESC LIMIT 1`)).rows[0] as { id: string; name: string };
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
@@ -865,7 +865,7 @@ describe('Remove a customer and see a password', () => {
   });
 
   it('the owner deletes a removed customer that never used the books for good: only after typing its name, nothing else is touched', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     const stamp = Date.now().toString(36), digits = (n: number) => String(Math.floor(Math.random() * 9 * 10 ** (n - 1) + 10 ** (n - 1)));
@@ -907,7 +907,7 @@ describe('Remove a customer and see a password', () => {
     const tenant = (await db.query(`SELECT f.id, f.name FROM firms f WHERE f.kind = 'company' AND f.name LIKE 'Flow Test Trading %' ORDER BY f.created_at DESC LIMIT 1`)).rows[0] as { id: string; name: string };
     const adminEmail = (await db.query(`SELECT email FROM users WHERE firm_id = $1 AND kind = 'admin' LIMIT 1`, [tenant.id])).rows[0].email as string;
     const seller = (await db.query(`SELECT u.id, u.email FROM users u WHERE u.firm_id = $1 AND u.kind = 'client' AND u.full_name = 'Flow Sales'`, [tenant.id])).rows[0] as { id: string; email: string };
-    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [adminEmail]);
+    await db.query(`UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE kind = 'owner' ORDER BY created_at LIMIT 1), password_set_at = now() WHERE lower(email) = lower($1)`, [adminEmail]);
     const { page: p } = await newPage(1280);
     await signIn(p, adminEmail);
     await p.goto(`${BASE}/admin/clients`, { waitUntil: 'networkidle' });
@@ -946,7 +946,7 @@ describe('Remove a customer and see a password', () => {
 
 describe('The new pricing in the owner console', () => {
   it('the Plans page shows the one plan on sale with the one-time software price, the yearly membership, the module price and the optional implementation', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/plans`, { waitUntil: 'networkidle' });
@@ -1000,7 +1000,7 @@ describe('The billing invoice sent to a customer', () => {
     await db.query(`UPDATE billing_settings SET seller_name_ar = $1, seller_vat = $2, seller_cr = $3, seller_address = $4, seller_address_ar = $5`,
       [saved.seller_name_ar ?? null, saved.seller_vat ?? null, saved.seller_cr ?? null, saved.seller_address ?? null, saved.seller_address_ar ?? null]);
   });
-  const platform = async () => (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+  const platform = async () => (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
   const open = async (width: number) => {
     const { page: p } = await newPage(width);
     await signIn(p, await platform());
@@ -1069,7 +1069,7 @@ describe('The billing invoice sent to a customer', () => {
 
 describe('Owner Settings', () => {
   it('shows the sign-in email, an empty backup email, the email service without a key, and a test button that reports what happened', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
@@ -1100,7 +1100,7 @@ describe('Owner Settings', () => {
 
 describe('Owner Settings: profile, password, notifications, change history', () => {
   it('saves the name, checks the new password, switches an alert and lists the change history', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
@@ -1273,7 +1273,7 @@ describe('Trusted devices (Security page)', () => {
 
 describe('The platform owner\'s Payment settings and Website tab', () => {
   it('changes a price with a reason after a confirm step, adds a testimonial, and both appear in what the website reads', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     const site = async () => p.evaluate(async () => (await (await fetch('/api/public/site-data', { cache: 'no-store' })).json()) as { lines: { key: string; amount: number | string }[]; testimonials: { items: { name: string; quote: string }[] } });
@@ -1323,7 +1323,7 @@ describe('The platform owner\'s Payment settings and Website tab', () => {
 
 describe('The bank account for customers lives in one place', () => {
   it('Owner > Settings no longer has its own copy; the account is set under Payments only', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
@@ -1335,7 +1335,7 @@ describe('The bank account for customers lives in one place', () => {
 
 describe('Payment settings and the Website tab: Arabic and a phone', () => {
   it('read right to left in Arabic, show Arabic text, and fit a phone with no sideways scrolling', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p, errors } = await newPage(390);
     await signIn(p, platform);
     for (const path of ['/owner/settings', '/owner/website']) {
@@ -1508,7 +1508,7 @@ describe('The free trial on screen', () => {
     await c.locator('#buy-done-title').waitFor({ timeout: 15000 });
     expect(await text(c, '#buy-done-body')).toContain('BROWSER-TRF-1');
     // the owner sees the order in Trials and marks it paid
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: o } = await newPage();
     await signIn(o, platform);
     await o.goto(`${BASE}/owner/trials`, { waitUntil: 'networkidle' });
@@ -1549,7 +1549,7 @@ describe('The free trial on screen', () => {
     expect(await text(page, '#buy-panel h2')).toBe('اختر ما تريد شراءه');
     await page.getByRole('button', { name: 'EN | AR' }).click();
     await page.waitForTimeout(500);
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: ph } = await newPage(390);
     await signIn(ph, platform);
     await ph.goto(`${BASE}/owner/trials`, { waitUntil: 'networkidle' });
@@ -1685,7 +1685,7 @@ describe('The free trial on screen', () => {
     expect(await ph.locator('#pay-c-timeline li').count()).toBeGreaterThanOrEqual(2);
     expect((await db.query(`SELECT status FROM subpay.orders WHERE firm_id = $1 ORDER BY created_at DESC LIMIT 1`, [firm])).rows[0].status).toBe('under_review');
     // the review desk: the Owner sees it in the queue, side by side, and decides
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const ref = await text(ph, '#pay-c-ref').catch(() => '');
     const { page: rv } = await newPage(1280);
     await signIn(rv, platform);
@@ -1914,7 +1914,7 @@ describe('Signing up from the website\'s "Start free trial" link', () => {
     await p.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await p.locator('#login-signup').click();
     await p.locator('#signup').waitFor({ timeout: 15000 });
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: o } = await newPage(1280);
     await signIn(o, platform);
     await o.goto(`${BASE}/owner/trials`, { waitUntil: 'networkidle' });
@@ -2359,7 +2359,7 @@ describe('The sign-in and sign-up pages', () => {
     }
   });
   it('Internal users: the owner adds a person, changes their role, suspends and restores them; a person without the Owner role sees only their own access', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/staff`, { waitUntil: 'networkidle' });
@@ -2424,7 +2424,7 @@ describe('The sign-in and sign-up pages', () => {
     await p.locator('button.lang, #lang').first().click().catch(() => undefined);
   });
   it('Payments screen: the Owner switches payments on and off, sets the rules, enters the bank details, and a changed account waits (and can be cancelled)', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     // a clean start for this check: no bank details, payments off, nothing pending
     await db.query(`UPDATE subpay.bank_live SET account_name = NULL, bank = NULL, iban = NULL, swift = NULL, first_entry = true`);
     await db.query(`UPDATE subpay.bank_changes SET state = 'cancelled', decided_at = now() WHERE state = 'pending'`);
@@ -3780,7 +3780,7 @@ describe('Company customisation: extra document fields', () => {
 // ZATCA Production for all companies (db/migrations/0115): the platform owner's card in Owner Settings. Allowing is only the second gate; nothing calls ZATCA.
 describe('Owner Settings: ZATCA Production for all companies', () => {
   it('the owner allows Production for all Saudi companies after a confirmation, sees the count, then stops it again; Arabic and phone fit', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/settings`, { waitUntil: 'networkidle' });
@@ -4941,7 +4941,7 @@ describe('Logistics L5', () => {
 // outside Saudi Arabia does not get the Saudi-only pages.
 describe('Multi-country', () => {
   it('Add customer takes a country, currency, tax rate and timezone; the review shows them and the database keeps them', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage(1280);
     await signIn(p, platform);
     await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
@@ -4980,7 +4980,7 @@ describe('Multi-country', () => {
   }, 180000);
 
   it('the registration form reads right to left in Arabic and fits a phone, with the other-country fields', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: ph } = await newPage(390);
     await signIn(ph, platform);
     await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
@@ -5879,7 +5879,7 @@ describe('Advance payment in Payments received', () => {
 
 describe('Owner ZATCA board and consent to connect', () => {
   it('the owner sees every Saudi company\'s connection, and Connect stays off until the customer allows it', async () => {
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: p } = await newPage();
     await signIn(p, platform);
     await p.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
@@ -5930,7 +5930,7 @@ it('the customer switches the permission on, the owner can then connect, and wha
     const grant = (await db.query(`SELECT expires_at - granted_at AS span FROM einvoice_support_grants WHERE company_id = $1 AND revoked_at IS NULL ORDER BY granted_at DESC LIMIT 1`, [company])).rows[0];
     expect(grant, 'a grant row was written').toBeTruthy();
     // the owner's board now offers Connect for that company only
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: o } = await newPage();
     await signIn(o, platform);
     await o.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });
@@ -5967,7 +5967,7 @@ it('the customer switches the permission on, the owner can then connect, and wha
     expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
     expect(await ph.locator('#einv-support').innerText()).toContain('السماح لنسّوح بوكس');
     await screenshotTo(ph, 'einvoicing-support-ar');
-    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' LIMIT 1`)).rows[0].email as string;
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
     const { page: op } = await newPage(390, true);
     await signIn(op, platform);
     await op.goto(`${BASE}/owner/einvoicing`, { waitUntil: 'networkidle' });

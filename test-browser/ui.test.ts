@@ -6262,3 +6262,75 @@ describe('A device that still holds a cookie from a sign-in that was ended', () 
     await signIn(page, accountant);   // the main page is signed in again for any check that follows
   });
 });
+
+// Bad debts, phase 1 (db/migrations/0175): write off what a customer will not pay, from the invoice, in two short steps; reverse it; Arabic fits a phone.
+describe('Writing off a customer debt', () => {
+  it('is done from the invoice in two steps, books Dr Bad debts / Cr Receivables, shows on the invoice, and can be reversed', async () => {
+    // an earlier test leaves e-invoicing switched on for this company, and a device is needed to issue then: this test is about the debt, so it is off here and put back after
+    const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
+    if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
+    try {
+    if (!(await db.query(`SELECT 1 FROM accounts WHERE company_id = $1 AND name = 'Bad debts'`, [company])).rows[0]) {
+      await db.query(`INSERT INTO accounts (company_id, code, name, name_ar, type) VALUES ($1, '5450', 'Bad debts', 'ديون معدومة', 'expense') ON CONFLICT DO NOTHING`, [company]);
+    }
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.locator('#doc-contact').selectOption(customer);
+    await fillLine(page, 'Steel plate, write-off check', '1', '200.00');   // 200.00 before VAT, 230.00 with it
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    await page.waitForTimeout(2000);
+    const id = await newestDoc('invoice');
+    const issued = await call(page, `/api/documents/${id}/issue`, {});
+    expect(issued.status, JSON.stringify(issued.json)).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await page.locator('#invoice-write-off').waitFor({ timeout: 15000 });
+    await page.locator('#invoice-write-off').click();
+    await page.locator('#write-off-form').waitFor({ timeout: 15000 });
+    await page.locator('#wo-invoices').waitFor({ timeout: 15000 });
+    expect(await page.locator('#wo-total').innerText()).toBe('230.00');            // the invoice we came from is already chosen, for all it still owes
+    expect(await page.locator('#wo-next').isEnabled()).toBe(true);
+    await page.locator('#wo-next').click();
+    expect(await page.locator('#wo-post').isDisabled()).toBe(true);                  // a reason is needed
+    await page.locator('#wo-reason').selectOption('other');
+    expect(await page.locator('#wo-post').isDisabled()).toBe(true);                  // and "other" needs a note
+    await page.locator('#wo-note').fill('Customer closed down');
+    expect(await page.locator('#wo-post').isEnabled()).toBe(true);
+    await page.locator('#wo-post').click();
+    await page.locator('#write-off-view').waitFor({ timeout: 15000 });
+    expect(await page.locator('#write-off-view').innerText()).toContain('WO-');
+    const wo = (await db.query(`SELECT id, amount::text AS amount, vat_amount::text AS vat, journal_entry_id FROM write_offs WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`, [company])).rows[0];
+    expect(wo).toMatchObject({ amount: '230.00', vat: '30.00' });
+    const ls = (await db.query(`SELECT a.name, l.debit::text AS d, l.credit::text AS c, l.contact_id AS contact FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.entry_id = $1 ORDER BY l.debit DESC`, [wo.journal_entry_id])).rows;
+    expect(ls).toEqual([{ name: 'Bad debts', d: '230.00', c: '0.00', contact: null }, { name: expect.stringMatching(/receivable/i), d: '0.00', c: '230.00', contact: customer }]);
+    expect((await db.query(`SELECT document_amount_due($1)::numeric(18,2)::text AS d`, [id])).rows[0].d).toBe('0.00');
+    await screenshotTo(page, 'write-off-view');
+    // the invoice shows it, and no longer offers to write anything off
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/${id}`, { waitUntil: 'networkidle' });
+    await page.locator('#write-off-card').waitFor({ timeout: 15000 });
+    expect(await page.locator('#write-off-card').innerText()).toContain('WO-');
+    expect(await page.locator('#invoice-write-off').count()).toBe(0);
+    // the write-offs page lists it
+    await page.goto(`${BASE}/c/${company}/Sales/write-offs`, { waitUntil: 'networkidle' });
+    await page.locator('#write-offs-table').waitFor({ timeout: 15000 });
+    // reversing it brings the debt back
+    await page.goto(`${BASE}/c/${company}/Sales/write-offs/${wo.id}`, { waitUntil: 'networkidle' });
+    await page.locator('#wo-reverse').click();
+    await page.locator('#wo-reverse-why').fill('Written off by mistake');
+    await page.locator('#wo-reverse-go').click();
+    await page.locator('#wo-reversed-note').waitFor({ timeout: 15000 });
+    expect((await db.query(`SELECT document_amount_due($1)::numeric(18,2)::text AS d`, [id])).rows[0].d).toBe('230.00');
+    // Arabic, right to left, phone width: the form and the page
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Sales/write-offs/new/${customer}/${id}`, { waitUntil: 'networkidle' });
+    await ph.locator('#write-off-form').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#write-off-form').innerText()).toContain('إعدام');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'write-off-form-ar-phone');
+    await ph.context().close();
+    } finally {
+      if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    }
+  }, 180000);
+});

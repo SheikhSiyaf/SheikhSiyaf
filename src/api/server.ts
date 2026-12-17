@@ -54,6 +54,7 @@ import { registerSubpayRoutes } from './subpay.js';
 import { registerOrderIntentRoutes } from './orderIntent.js';
 import { registerPaymentRoutes } from './payments.js';
 import { registerAdvanceRoutes } from './advances.js';
+import { registerWriteOffRoutes } from './writeOffs.js';
 import { registerRentalRoutes } from './rentals.js';
 import { registerManpowerRoutes } from './manpower.js';
 import { registerLogisticsRoutes } from './logistics.js';
@@ -355,6 +356,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerSubpayRoutes(app, ctx);
   registerWebsiteRoutes(app, ctx);
   registerAdvanceRoutes(app, ctx);
+  registerWriteOffRoutes(app, ctx);
   registerPaymentRoutes(app, ctx);
   registerRentalRoutes(app, ctx);
   registerManpowerRoutes(app, ctx);

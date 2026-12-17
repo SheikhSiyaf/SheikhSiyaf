@@ -36,6 +36,7 @@ const PROBES: Record<string, () => { url: string; payload?: object; method?: 'GE
   'customer.edit': () => ({ url: `/api/contacts/${customer}`, payload: { isCustomer: true } }),
   'payment.receive': () => ({ url: `${co()}/payments`, payload: { direction: 'received' } }),
   'payment.void': () => ({ url: `/api/payments/${paymentId}/void`, payload: {} }),
+  'writeoff.make': () => ({ url: `${co()}/write-offs`, payload: {} }),
   'purchase.make': () => ({ url: `${co()}/documents`, payload: { type: 'bill' } }),
   'purchase.issue': () => ({ url: `/api/documents/${bill}/issue`, payload: {} }),
   'supplier.create': () => ({ url: `${co()}/contacts`, payload: { isSupplier: true } }),

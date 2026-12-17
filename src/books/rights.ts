@@ -29,6 +29,7 @@ export const RIGHTS: readonly RightDef[] = [
   { key: 'payment.receive', group: 'Sales', modules: ['Sales'], docTypes: ['invoice'] },
   { key: 'discount.give', group: 'Sales', modules: ['Sales'], docTypes: ['quotation', 'invoice'] },
   { key: 'payment.void', group: 'Sales', modules: ['Sales', 'Purchases', 'Expenses'] },
+  { key: 'writeoff.make', group: 'Sales', modules: ['Sales'], docTypes: ['invoice'] },
   { key: 'purchase.make', group: 'Purchases', modules: ['Purchases'], docTypes: ['bill', 'supplier_credit', 'purchase_order'] },
   { key: 'purchase.issue', group: 'Purchases', modules: ['Purchases'], docTypes: ['bill', 'supplier_credit', 'purchase_order'] },
   { key: 'supplier.create', group: 'Purchases', modules: ['Purchases', 'Expenses'] },

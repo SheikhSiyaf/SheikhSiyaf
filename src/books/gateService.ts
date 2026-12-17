@@ -30,7 +30,7 @@ export async function listVisits(db: Db, companyId: string, status?: string, q =
   const st = status && ['inside', 'left', 'cancelled'].includes(status) ? status : null;
   const { rows } = await db.query(
     `SELECT ${COLS},
-       (SELECT coalesce(json_agg(json_build_object('id', n.id, 'number', n.number, 'status', n.status) ORDER BY n.created_at), '[]'::json) FROM stock_notes n WHERE n.gate_visit_id = v.id) AS "noteList"
+       (SELECT coalesce(json_agg(json_build_object('id', n.id, 'number', n.number, 'status', n.status, 'type', n.type) ORDER BY n.created_at), '[]'::json) FROM stock_notes n WHERE n.gate_visit_id = v.id) AS "noteList"
      FROM gate_visits v WHERE v.company_id = $1 AND ($2::text IS NULL OR v.status = $2)
        AND ($3 = '' OR v.truck_number ILIKE '%' || $3 || '%' OR v.driver_name ILIKE '%' || $3 || '%' OR v.number ILIKE '%' || $3 || '%')
      ORDER BY (v.status = 'inside') DESC, v.entered_at DESC LIMIT 300`, [companyId, st, q.trim().slice(0, 60)]);
@@ -45,7 +45,11 @@ export async function insideTrucks(db: Db, companyId: string) {
   return rows;
 }
 
-export async function getVisit(db: Db, id: string) { return withReady(await must(db, id)); }
+export async function getVisit(db: Db, id: string) {
+  const v = withReady(await must(db, id));
+  const noteList = (await db.query(`SELECT n.id, n.number, n.status, n.type FROM stock_notes n WHERE n.gate_visit_id = $1 ORDER BY n.created_at`, [id])).rows as { id: string; number: string | null; status: string; type: string }[];
+  return { ...v, noteList };
+}
 
 export async function registerVisit(db: Db, companyId: string, i: VisitInput) {
   const truck = need(i.truckNumber, 'err.gateTruck', 'the truck number');

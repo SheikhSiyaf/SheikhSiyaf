@@ -6,7 +6,7 @@ import { useI18n } from '../i18n.tsx';
 import { errorText } from '../ui.tsx';
 import { zatcaQrPayload, zatcaTimestamp } from '../../../src/einvoice/zatcaQr.ts';
 import { downloadServerPdf, isPhone, printPdf } from './Print.tsx';
-import { NotePdf, PurchasePdf, SalePdf, fileUrl, type Attachment, type NotePrint, type PurchaseDoc, type SaleDoc } from './Pdf.tsx';
+import { GatePassPdf, NotePdf, PurchasePdf, SalePdf, fileUrl, type Attachment, type GatePassPrint, type NotePrint, type PurchaseDoc, type SaleDoc } from './Pdf.tsx';
 
 export const MAX = 10 * 1024 * 1024;
 export const ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp';
@@ -99,6 +99,12 @@ export async function printNote(books: CompanyBooks, id: string, restaurant: boo
   const [n, attachments, seller] = await Promise.all([
     api<NotePrint>(`/api/stock-notes/${id}`), api<Attachment[]>(`/api/stock-notes/${id}/attachments`), api<{ seller: SaleDoc['seller'] }>(`/api/companies/${books.company.id}/print-header`)]);
   return printPdf(`${n.number ?? 'Draft'} ${n.contactName ?? ''}`.trim(), () => <NotePdf n={n} seller={seller.seller} attachments={attachments} restaurant={restaurant} />);
+}
+
+/** The gate pass of one truck visit: who and what came in, the goods notes on it, when it left and who let it. */
+export async function printGatePass(books: CompanyBooks, id: string) {
+  const [v, seller] = await Promise.all([api<GatePassPrint>(`/api/gate-visits/${id}`), api<{ seller: SaleDoc['seller'] }>(`/api/companies/${books.company.id}/print-header`)]);
+  return printPdf(`${v.number} ${v.truckNumber}`, () => <GatePassPdf v={v} seller={seller.seller} />);
 }
 
 export function PdfButton({ onPrint, id }: { onPrint: () => Promise<unknown>; id?: string }) {

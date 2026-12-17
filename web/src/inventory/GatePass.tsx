@@ -5,11 +5,12 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n } from '../i18n.tsx';
 import { useGo } from '../sales/common.tsx';
 import { BannerAction, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { printGatePass } from '../print/Attachments.tsx';
 
 interface Visit {
   id: string; number: string; truckNumber: string; truckType: string | null; driverName: string; driverIdNumber: string; driverPhone: string | null; transporter: string | null;
   notes: string | null; status: 'inside' | 'left' | 'cancelled'; enteredAt: string; leftAt: string | null; cancelReason: string | null; enteredByName: string | null; releasedByName: string | null;
-  notesIssued: number; notesDraft: number; ready: boolean; noteList: { id: string; number: string | null; status: string }[];
+  notesIssued: number; notesDraft: number; ready: boolean; noteList: { id: string; number: string | null; status: string; type: 'grn' | 'gdn' }[];
 }
 interface Form { id?: string; truckNumber: string; truckType: string; driverName: string; driverIdNumber: string; driverPhone: string; transporter: string; notes: string }
 const blank: Form = { truckNumber: '', truckType: '', driverName: '', driverIdNumber: '', driverPhone: '', transporter: '', notes: '' };
@@ -92,7 +93,7 @@ export function GatePass({ books }: { books: CompanyBooks }) {
                   <td data-label={t('gate.col.driver')}>{v.driverName}<div className="mut small ltr">{v.driverIdNumber}{v.driverPhone ? ` · ${v.driverPhone}` : ''}</div></td>
                   <td data-label={t('gate.col.in')} className="ltr">{when(v.enteredAt)}{v.enteredByName && <div className="mut small">{v.enteredByName}</div>}</td>
                   <td data-label={t('gate.col.notes')}>{v.noteList.length === 0 ? <span className="mut small">{t('gate.noNote')}</span> : v.noteList.map((n) => (
-                    <div key={n.id}><button className="link" onClick={() => go('Inventory', 'gdn', n.id)}>{n.number ?? t('gate.draftNote')}</button> <span className="mut small">{n.status === 'draft' ? t('gate.noteDraft') : t('gate.noteIssued')}</span></div>
+                    <div key={n.id}><button className="link" onClick={() => go('Inventory', n.type === 'grn' ? 'grn' : 'gdn', n.id)}>{n.number ?? t('gate.draftNote')}</button> <span className="mut small">{n.status === 'draft' ? t('gate.noteDraft') : t('gate.noteIssued')}</span></div>
                   ))}</td>
                   <td data-label={t('journal.status')}>
                     <span className={`badge ${st === 'ready' ? 'good' : st === 'inside' ? 'warn' : ''} gate-status`}>{t(`gate.s.${st}` as never)}</span>
@@ -112,7 +113,9 @@ export function GatePass({ books }: { books: CompanyBooks }) {
                         <button className="b small gate-edit" disabled={busy} onClick={() => setForm({ id: v.id, truckNumber: v.truckNumber, truckType: v.truckType ?? '', driverName: v.driverName, driverIdNumber: v.driverIdNumber, driverPhone: v.driverPhone ?? '', transporter: v.transporter ?? '', notes: v.notes ?? '' })}>{t('staff.edit')}</button>
                         <button className="b small gate-cancel" disabled={busy || v.notesIssued > 0} title={v.notesIssued > 0 ? t('gate.hasNoteHint') : undefined} onClick={() => setCancelling({ id: v.id, reason: '' })}>{t('gate.cancelVisit')}</button>
                       </>
-                    ))}</td>
+                    ))}
+                    <button className="b small gate-print" disabled={busy} onClick={() => void run(() => printGatePass(books, v.id))}>{t('gate.print')}</button>
+                  </td>
                 </tr>
               );
             })}</tbody>

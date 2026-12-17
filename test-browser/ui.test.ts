@@ -6113,6 +6113,126 @@ describe('Gate pass: security registers the truck, the delivery note picks it, a
   });
 });
 
+describe('Warehouse desk: goods in and out with the vehicle and driver, and both printed', () => {
+  const stamp = Date.now();
+  let sku = '', itemId = '';
+  const post = async (p: Page) => { await p.locator('#wh-post').click(); await p.locator('#wh-done').waitFor({ timeout: 15000 }); };
+  const addByCode = async (p: Page, code: string) => { await p.locator('#wh-scan').fill(code); await p.locator('#wh-scan').press('Enter'); await p.locator('.wh-line').first().waitFor({ timeout: 15000 }); };
+
+  it('goods in with the three details typed (all three or none), then printed; goods out on a truck from the gate, with the gate pass printed', async () => {
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    sku = `WD-${stamp}`;
+    itemId = (await call(page, `/api/companies/${company}/items`, { sku, name: `Desk item ${stamp}`, unit: 'pcs', salePrice: '10.00' })).json.id as string;
+    const { page: p, errors } = await newPage();
+    await signIn(p, accountant);
+    await p.addInitScript(() => { window.print = () => undefined; });             // the print sheet stays on the page so it can be read
+    await p.goto(`${BASE}/c/${company}/Inventory/warehouse-desk`, { waitUntil: 'networkidle' });
+    await p.locator('#wh-scan').waitFor({ timeout: 15000 });
+
+    // goods in: typing one or two of the three details blocks posting; all three post
+    await addByCode(p, sku);
+    await p.locator('.wh-qty').first().fill('10');
+    await p.locator('.wh-cost input').first().fill('4.00');
+    await p.locator('#wh-vehicle-no').fill(`TRK-${stamp}`);
+    expect(await p.locator('#wh-post').isDisabled()).toBe(true);
+    expect(await p.locator('#wh-vehicle-hint').innerText()).toMatch(/all|three/i);
+    await p.locator('#wh-driver').fill('Imran Khan');
+    expect(await p.locator('#wh-post').isDisabled()).toBe(true);
+    await p.locator('#wh-driver-id').fill('2412345678');
+    expect(await p.locator('#wh-post').isDisabled()).toBe(false);
+    await post(p);
+    const grn = (await db.query(`SELECT id, number, vehicle_number, driver_name, driver_id_number, status FROM stock_notes WHERE company_id = $1 AND type = 'grn' ORDER BY created_at DESC LIMIT 1`, [company])).rows[0];
+    expect(grn).toMatchObject({ vehicle_number: `TRK-${stamp}`, driver_name: 'Imran Khan', driver_id_number: '2412345678', status: 'posted' });
+    expect(await p.locator('#wh-vehicle-no').inputValue()).toBe('');              // the next note starts clean
+    await p.locator('#wh-print-note').click();
+    await p.locator('#print-root').waitFor({ state: 'attached', timeout: 15000 });
+    const grnSheet = (await p.locator('#print-root').textContent()) ?? '';
+    expect(grnSheet).toContain(grn.number);
+    expect(grnSheet).toContain(`TRK-${stamp}`);
+    expect(grnSheet).toContain('Imran Khan');
+    expect(grnSheet).toContain('2412345678');
+    await screenshotTo(p, 'warehouse-desk-grn-print');
+
+    // goods out on a truck the gate has registered: the details come from the gate pass, and it can be printed too
+    const { page: g } = await newPage();
+    await signIn(g, partner);
+    const made = await call(g, `/api/companies/${company}/gate-visits`, { truckNumber: `GT-${stamp}`, truckType: 'Flatbed', driverName: 'Sami Ali', driverIdNumber: '2599887766' });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    await p.goto(`${BASE}/c/${company}/Inventory/warehouse-desk`, { waitUntil: 'networkidle' });
+    await p.locator('#wh-out').click();
+    await addByCode(p, sku);
+    const visitId = (await db.query(`SELECT id FROM gate_visits WHERE company_id = $1 AND truck_number = $2`, [company, `GT-${stamp}`])).rows[0].id as string;
+    await p.locator('#wh-truck').waitFor({ timeout: 15000 });
+    await p.locator('#wh-truck').selectOption(visitId);
+    expect(await p.locator('#wh-vehicle-no').count()).toBe(0);                    // the gate pass supplies them, so they are not typed again
+    await post(p);
+    const gdn = (await db.query(`SELECT n.id, n.number, n.vehicle_number, n.driver_name, n.driver_id_number, n.gate_visit_id, v.truck_number FROM stock_notes n JOIN gate_visits v ON v.id = n.gate_visit_id WHERE n.company_id = $1 AND n.type = 'gdn' ORDER BY n.created_at DESC LIMIT 1`, [company])).rows[0];
+    expect(gdn).toMatchObject({ truck_number: `GT-${stamp}`, vehicle_number: `GT-${stamp}`, driver_name: 'Sami Ali', driver_id_number: '2599887766' });
+    await p.locator('#wh-print-gate').click();
+    await p.locator('#print-root').waitFor({ state: 'attached', timeout: 15000 });
+    const passSheet = (await p.locator('#print-root').textContent()) ?? '';
+    expect(passSheet).toContain(`GT-${stamp}`);
+    expect(passSheet).toContain('Sami Ali');
+    expect(passSheet).toContain(gdn.number);
+    await screenshotTo(p, 'warehouse-desk-gate-pass-print');
+    { const bad = errors.filter((e) => !/favicon|manifest|401 \(Unauthorized\)/i.test(e)); expect(bad, `page errors: ${JSON.stringify(bad).slice(0, 1200)}`).toEqual([]); }
+  });
+
+  it('a Storekeeper (amounts hidden) gets the desk with quantities only: no money on the screen, no crash, goods in still posts', async () => {
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Restaurant') WHERE id = $1 AND NOT ('Restaurant' = ANY (modules))`, [company]);   // a company with both modules: the Storekeeper still lands on the Inventory desk
+    const firm = (await db.query(`SELECT firm_id FROM companies WHERE id = $1`, [company])).rows[0].firm_id as string;
+    await db.query(`SELECT add_default_client_roles($1)`, [firm]);
+    const role = (await db.query(`SELECT id, pos_mode FROM client_roles WHERE firm_id = $1 AND name = 'Storekeeper'`, [firm])).rows[0];
+    expect(role, 'the Storekeeper title exists').toBeTruthy();
+    expect(role.pos_mode).toBe(true);
+    const email = `store.keeper.${stamp}@example.com`;
+    const hash = (await db.query(`SELECT password_hash FROM users WHERE email = $1`, [accountant])).rows[0].password_hash as string;
+    const user = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash, status) VALUES ($1, 'client', 'Store Keeper', $2, $3, 'active') RETURNING id`, [firm, email, hash])).rows[0].id as string;
+    await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_accountant', $3)`, [user, company, role.id]);
+
+    const { page: s, errors } = await newPage(820);                                // a tablet
+    await s.goto(`${BASE}/`, { waitUntil: 'networkidle' });                         // a counter-only title has no sidebar, so signIn()'s wait would not end
+    await s.locator('input[type=email]').fill(email);
+    await s.locator('input[type=password]').fill('demo1234');
+    await s.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await s.locator('input[type=password]').waitFor({ state: 'detached', timeout: 30000 });
+    await s.addInitScript(() => { window.print = () => undefined; });
+    await s.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+    await s.locator('#wh-scan').waitFor({ timeout: 20000 }).catch(async (e) => { throw new Error(`${String(e).slice(0, 80)} | url ${s.url()} | errors ${JSON.stringify(errors).slice(0, 900)} | body ${(await s.locator('body').innerText()).slice(0, 500)}`); });   // straight into the desk
+    expect(await s.locator('#wh-total').count()).toBe(0);                          // no money totals
+    await addByCode(s, sku);
+    expect(await s.locator('.wh-value').count()).toBe(0);
+    await s.locator('.wh-qty').first().fill('3');
+    await s.locator('.wh-cost input').first().fill('4.00');                        // receiving: the cost on the paper in their hand can still be typed
+    await s.locator('#wh-vehicle-no').fill(`SK-${stamp}`);
+    await s.locator('#wh-driver').fill('Bilal Raza');
+    await s.locator('#wh-driver-id').fill('2433221100');
+    await post(s);
+    const text = await s.locator('#wh-done').innerText();
+    expect(text).toMatch(/posted: goods received\./);                              // no amount in the message
+    expect(text).not.toMatch(/\d+\.\d\d/);
+    await s.locator('#wh-print-note').click();
+    await s.locator('#print-root').waitFor({ state: 'attached', timeout: 15000 });
+    expect((await s.locator('#print-root').textContent()) ?? '').toContain('Bilal Raza');
+    await screenshotTo(s, 'warehouse-desk-storekeeper');
+    { const bad = errors.filter((e) => !/favicon|manifest|401 \(Unauthorized\)/i.test(e)); expect(bad, `page errors: ${JSON.stringify(bad).slice(0, 1200)}`).toEqual([]); }
+  });
+
+  it('the desk and its truck details read in Arabic on a phone without sideways scrolling', async () => {
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+    await ph.goto(`${BASE}/c/${company}/Inventory/warehouse-desk`, { waitUntil: 'networkidle' });
+    await ph.locator('#wh-scan').waitFor({ timeout: 15000 });
+    await addByCode(ph, sku);
+    await ph.locator('#wh-vehicle-no').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('#wh-vehicle').innerText()).toMatch(/[\u0600-\u06FF]/);
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await ph.screenshot({ path: 'test-browser/output/warehouse-desk-phone-ar.png', fullPage: true });
+  });
+});
+
 describe('Payment terms: pick the days and the due date works itself out', () => {
   const plus = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
   it('a new invoice offers 15, 30 and other days; the due date follows the document date, in English and Arabic', async () => {

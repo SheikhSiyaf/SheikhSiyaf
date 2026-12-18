@@ -6460,3 +6460,73 @@ describe('Writing off a customer debt', () => {
     }
   }, 180000);
 });
+
+describe('Reverse several: pick, check, then reverse, in the Journal', () => {
+  it('lists the entries typed by hand, checks the selection, reverses them all as new entries beside the originals, and never offers a document\'s entry; Arabic fits a phone', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const acct = async (type: string) => (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = $2 AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company, type])).rows[0].id as string;
+    const [asset, income] = [await acct('asset'), await acct('income')];
+    const tag = `RMANY${Date.now().toString(36).slice(-5)}`;
+    const make = async (memo: string) => {
+      const r = await call(page, `/api/companies/${company}/entries`, { entryDate: day, memo, lines: [{ accountId: asset, debit: '40.00' }, { accountId: income, credit: '40.00' }] });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      return (r.json as { id: string }).id;
+    };
+    const made = [await make(`${tag} January sales`), await make(`${tag} February sales`), await make(`${tag} March sales`)];
+    await page.goto(`${BASE}/c/${company}/Journal/entries`, { waitUntil: 'networkidle' });
+    await page.locator('#journal-reverse-many').click();
+    await page.locator('#jrm-q').waitFor({ timeout: 15000 });
+    await page.locator('#jrm-q').fill(tag);
+    await page.locator('#jrm-show').click();
+    const boxes = page.locator('input[id^="jrm-pick-"]');
+    await page.waitForFunction(() => document.querySelectorAll('input[id^="jrm-pick-"]').length === 3, undefined, { timeout: 15000 });   // the list narrows to this test's three
+    expect(await boxes.count()).toBe(3);
+    expect(await page.locator('#jrm-check').count()).toBe(0);                                  // nothing picked, nothing to decide
+    await page.locator('#jrm-all').click();
+    expect(await page.locator('#jrm-count').innerText()).toContain('3 selected');
+    await page.locator('#jrm-reason').waitFor({ timeout: 15000 });
+    expect(await page.locator('#jrm-check').isDisabled()).toBe(true);                           // a reason is needed
+    await page.locator('#jrm-reason').fill('Sales typed as journals, imported as invoices instead');
+    expect(await page.locator('#jrm-run').isDisabled()).toBe(true);                             // and the selection is checked before anything is reversed
+    await page.locator('#jrm-check').click();
+    await page.locator('#jrm-ok').waitFor({ timeout: 15000 });
+    expect(await page.locator('#jrm-run').isEnabled()).toBe(true);
+    expect(await db.query(`SELECT 1 FROM journal_entries WHERE reverses_entry_id = ANY($1::uuid[])`, [made]).then((r) => r.rowCount)).toBe(0);   // the check changed nothing
+    await page.locator('#jrm-reason').fill('Sales typed as journals, imported as invoices');   // any change asks for a new check
+    expect(await page.locator('#jrm-run').isDisabled()).toBe(true);
+    await page.locator('#jrm-check').click();
+    await page.locator('#jrm-ok').waitFor({ timeout: 15000 });
+    await screenshotTo(page, 'reverse-many-checked');
+    await page.locator('#jrm-run').click();
+    await page.locator('#jrm-done').waitFor({ timeout: 30000 });
+    expect(await page.locator('#jrm-done').innerText()).toContain('3');
+    // each is reversed by its own new entry, dated like the original, with the reason in the description; the originals are still there and the books net to zero
+    const back = (await db.query(`SELECT r.entry_date::text AS d, r.memo, o.entry_date::text AS od FROM journal_entries r JOIN journal_entries o ON o.id = r.reverses_entry_id WHERE o.id = ANY($1::uuid[])`, [made])).rows;
+    expect(back).toHaveLength(3);
+    for (const b of back) { expect(b.d).toBe(b.od); expect(b.memo).toContain('Reversal of'); expect(b.memo).toContain('imported as invoices'); }
+    expect((await db.query(`SELECT count(*)::int AS c FROM journal_entries WHERE id = ANY($1::uuid[])`, [made])).rows[0].c).toBe(3);
+    expect((await db.query(`SELECT coalesce(sum(l.debit - l.credit), 0)::text AS n FROM journal_lines l WHERE l.entry_id IN (SELECT id FROM journal_entries WHERE id = ANY($1::uuid[]) OR reverses_entry_id = ANY($1::uuid[]))`, [made])).rows[0].n).toBe('0.00');
+    await page.getByText('No entries that can be reversed match this.').waitFor({ timeout: 15000 });   // they have left the list
+    // an entry that a document made is never offered here
+    const doc = (await db.query(`SELECT memo FROM journal_entries WHERE company_id = $1 AND source_type = 'invoice' AND memo IS NOT NULL LIMIT 1`, [company])).rows[0] as { memo: string } | undefined;
+    if (doc) {
+      await page.locator('#jrm-q').fill(doc.memo);
+      await page.locator('#jrm-show').click();
+      await page.getByText('No entries that can be reversed match this.').waitFor({ timeout: 15000 });
+    }
+    // Arabic, right to left, phone width
+    await make(`${tag}AR sales`);
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Journal/reverse-many`, { waitUntil: 'networkidle' });
+    await ph.locator('#jrm-all').waitFor({ timeout: 15000 });
+    await ph.locator('#jrm-all').click();
+    await ph.locator('#jrm-reason').fill('اختبار');
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('h2').first().innerText()).toContain('عكس عدة قيود');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'reverse-many-ar-phone');
+    await ph.context().close();
+  }, 240000);
+});

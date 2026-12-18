@@ -151,6 +151,7 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/employee-claims$`), c(['Expenses'])],
   ['*', new RegExp(`^/api/employee-claims/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'employee_claim_submissions', m[1]!, ['Expenses'])],
   // journal, ledger, reports
+  ['POST', new RegExp(`^/api/companies/${UUID}/entries/reverse-many$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Journal'], rights: ['journal.reverse'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/(entries|periods)(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Journal'], rights: req.method === 'POST' && /\/entries$/.test(routePath(req)) ? ['journal.post'] : undefined })],
   ['POST', new RegExp(`^/api/entries/${UUID}/reverse$`), async (db, m) => { const n = await companyOf(db, 'journal_entries', m[1]!, ['Journal']); return n && { ...n, rights: ['journal.reverse'] }; }],
   ['GET', new RegExp(`^/api/companies/${UUID}/ledger/cost-centre/.*$`), c(['Ledger', 'Projects'])],

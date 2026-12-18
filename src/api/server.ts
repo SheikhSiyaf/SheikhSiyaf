@@ -14,6 +14,7 @@ const brotli = promisify(brotliCompress), gzip = promisify(gzipCb);
 const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
 import { reverseFromJournal } from '../books/ledgerService.js';
+import { reversibleEntries, reverseMany, type ReverseManyInput } from '../books/journalReverseMany.js';
 import { checkEntry, postEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
 import { SESSION_COOKIE, clearedCookie, readCookie, verifySession } from '../auth/session.js';
 import { SYSTEM_ACCOUNTS } from '../books/chartTemplate.js';
@@ -277,6 +278,18 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const entryId = await as(req, (db) => postEntry(db, input));
     return { id: entryId };
   });
+
+  // "Reverse several": the entries a person can still reverse from the Journal, and reversing a part of them (the screen sends a big selection in parts).
+  app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string; q?: string } }>('/api/companies/:id/entries/reversible', async (req) => as(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    await companyRole(db, id);
+    return reversibleEntries(db, id, { from: req.query.from, to: req.query.to, q: req.query.q });
+  }));
+  app.post<{ Params: { id: string }; Body: ReverseManyInput }>('/api/companies/:id/entries/reverse-many', async (req) => as(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    await companyRole(db, id);
+    return reverseMany(db, id, req.body ?? {});
+  }));
 
   app.post<{ Params: { id: string }; Body: { date?: string } }>('/api/entries/:id/reverse', async (req) => {
     const id = uuidParam(req.params.id);

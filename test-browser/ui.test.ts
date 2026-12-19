@@ -6533,6 +6533,10 @@ describe("A customer's salesman", () => {
     } finally {
       if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
     }
+  }, 240000);
+});
+
+// Reverse several (the Journal tool): pick entries typed by hand, check, then reverse them all with one date and one reason.
 describe('Reverse several: pick, check, then reverse, in the Journal', () => {
   it('lists the entries typed by hand, checks the selection, reverses them all as new entries beside the originals, and never offers a document\'s entry; Arabic fits a phone', async () => {
     const day = new Date().toISOString().slice(0, 10);

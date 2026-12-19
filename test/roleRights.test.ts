@@ -150,6 +150,24 @@ describe('taking one right away', () => {
     expect(r.statusCode).toBe(403);
     expect(r.json().key).toBe('err.roleNoRight');
   });
+  it('reversing many journal entries at once needs the same right as reversing one, and the module', async () => {
+    const lacking = await asTitle(ALL_EDIT, { rights: { 'journal.reverse': false } });
+    const r = await send(lacking, 'POST', `${co()}/entries/reverse-many`, { ids: [entryId], date: '2026-12-11', reason: 'Right taken away' });
+    expect(r.statusCode).toBe(403);
+    expect(r.json().key).toBe('err.roleNoRight');
+    const viewOnly = await asTitle({ Journal: 'view' });
+    const v = await send(viewOnly, 'POST', `${co()}/entries/reverse-many`, { ids: [entryId], date: '2026-12-11', reason: 'View only' });
+    expect(v.statusCode).toBe(403);
+    expect(v.json().key).toBe('err.roleNoAccess');
+    // With the right it reaches the check, which refuses nothing here (the probe entry may be an invoice's, and then the answer is the entry-level refusal, not a 403).
+    const allowed = await asTitle(ALL_EDIT);
+    const ok = await send(allowed, 'POST', `${co()}/entries/reverse-many`, { ids: [entryId], date: '2026-12-11', reason: 'Allowed', check: true });
+    expect(ok.statusCode).toBe(200);
+    expect(Array.isArray(ok.json().problems)).toBe(true);
+    // The list of what can be reversed is a Journal page: a title with no Journal access does not see it.
+    const none = await asTitle({ Sales: 'edit' });
+    expect((await send(none, 'GET', `${co()}/entries/reversible`)).statusCode).toBe(403);
+  });
   it('a right never grants what the module does not: view-only Sales still cannot make an invoice, with nothing denied', async () => {
     const c = await asTitle({ Sales: 'view' });
     const r = await refused(c, 'invoice.make');
@@ -202,7 +220,7 @@ describe('no write route on documents, payments, contacts or journals is left wi
     '/api/companies/:id/contacts': ['customer.create', 'supplier.create'], '/api/companies/:id/contacts/walk-in': 'customer.create',
     '/api/contacts/:id': ['customer.edit', 'supplier.edit'], '/api/contacts/:id/opening-balance': ['customer.edit', 'supplier.edit'],
     '/api/companies/:id/payments': ['payment.receive', 'payment.make'], '/api/payments/:id/void': 'payment.void',
-    '/api/companies/:id/entries': 'journal.post', '/api/entries/:id/reverse': 'journal.reverse',
+    '/api/companies/:id/entries': 'journal.post', '/api/entries/:id/reverse': 'journal.reverse', '/api/companies/:id/entries/reverse-many': 'journal.reverse',
   };
   it('lists the routes in the code and finds each one decided above', () => {
     const files = ['src/api/sales.ts', 'src/api/server.ts'].map((p) => readFileSync(p, 'utf8')).join('\n');

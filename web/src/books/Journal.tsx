@@ -1,5 +1,6 @@
 // Journal: post a manual entry (errors prevented before posting), list and reverse entries, lock periods.
 import { CloseMonth } from './CloseMonth.tsx';
+import { ReverseMany } from './ReverseMany.tsx';
 import { Fragment, useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Entry } from '../api.ts';
 import { mayDo } from '../may.ts';
@@ -27,6 +28,7 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
   if (sub === 'new') {
     return books.canPost && mayDo(books, 'journal.post') ? <NewEntry books={books} onPosted={() => undefined} onShowEntries={() => go('entries')} /> : <div className="notice warn">{t('viewOnly')}</div>;
   }
+  if (sub === 'reverse-many') return <ReverseMany books={books} go={go} />;
   if (sub === 'close-month') return <CloseMonth books={books} onChanged={reloadBooks} />;
   if (sub === 'periods') return <Periods books={books} onChanged={reloadBooks} />;
   if (sub === 'year-end') return <YearEnd books={books} onChanged={reloadBooks} />;
@@ -39,6 +41,7 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
           <input type="search" value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setQuery(''); }} placeholder={t('journal.searchPlaceholder')} aria-label={t('search')} style={{ minWidth: 220 }} />
           <button className="b" type="submit">{t('search')}</button>
         </form>
+        {books.canPost && mayDo(books, 'journal.reverse') && import.meta.env.VITE_DEMO !== '1' && <button id="journal-reverse-many" className="b" onClick={() => go('reverse-many')}>{t('sub.reverse-many')}</button>}
         {books.canPost && mayDo(books, 'journal.post') && <button className="b p" onClick={() => go('new')}>{t('journal.new')}</button>}
       </div>
       <div className="mut small" style={{ marginBottom: 8 }}>{t('journal.neverEdited')}</div>

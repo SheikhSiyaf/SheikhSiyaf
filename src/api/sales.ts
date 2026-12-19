@@ -9,6 +9,7 @@ import { contactFigures } from './permissions.js';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import { DOC_TYPES, type DocType, type Direction } from '../books/documents.js';
 import * as S from '../books/documentsService.js';
+import * as Salesmen from '../books/salesmanService.js';
 
 async function member(db: Db, companyId: string) {
   const { rows } = await db.query('SELECT 1 FROM companies WHERE id = $1', [companyId]);   // RLS: members of active clients only
@@ -29,10 +30,10 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   };
 
   // ---------------------------------------------------------------- contacts
-  app.get<{ Params: P; Querystring: { role?: string; q?: string; country?: string } }>('/api/companies/:id/contacts', async (req) =>
+  app.get<{ Params: P; Querystring: { role?: string; q?: string; country?: string; salesmanId?: string } }>('/api/companies/:id/contacts', async (req) =>
     inCompany(req, req.params.id, async (db, c) => {
       const kind = (['supplier', 'employee', 'payee'] as const).find((r) => r === req.query.role) ?? 'customer';
-      const rows = await S.listContacts(db, c, kind, req.query.q ?? '', req.query.country);
+      const rows = await S.listContacts(db, c, kind, req.query.q ?? '', req.query.country, { salesmanId: req.query.salesmanId });
       // What a person owes or is owed is a figure of the books: a role without that side (or without any books access) gets the names and no balance.
       const may = await contactFigures(db, c);
       return (kind === 'customer' ? may.customers : kind === 'employee' ? may.employees : may.suppliers) ? rows : rows.map((x) => ({ ...x, balanceDue: null, overdue: null }));
@@ -55,9 +56,15 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   }));
 
   // ---------------------------------------------------------------- documents
-  app.get<{ Params: P; Querystring: { type?: string; status?: string; q?: string; contactId?: string } }>('/api/companies/:id/documents', async (req) =>
+  app.get<{ Params: P; Querystring: { type?: string; status?: string; q?: string; contactId?: string; salesmanId?: string } }>('/api/companies/:id/documents', async (req) =>
     inCompany(req, req.params.id, (db, c) => S.listDocuments(db, c, docType(req.query.type), {
-      status: req.query.status, q: req.query.q, contactId: req.query.contactId ? uuidParam(req.query.contactId) : undefined })));
+      status: req.query.status, q: req.query.q, contactId: req.query.contactId ? uuidParam(req.query.contactId) : undefined, salesmanId: req.query.salesmanId })));
+  // A customer's salesman (0176): the staff to choose from, and the record of changes on one customer. Internal: never on a document.
+  app.get<{ Params: P }>('/api/companies/:id/salesmen', async (req) => inCompany(req, req.params.id, (db, c) => Salesmen.listSalesmen(db, c)));
+  app.get<{ Params: P }>('/api/contacts/:id/salesman-changes', async (req) => as(req, async (db) => {
+    const c = await S.getContact(db, uuidParam(req.params.id));
+    return Salesmen.salesmanChanges(db, c.companyId, c.id);
+  }));
   app.post<{ Params: P; Body: S.DocumentInput }>('/api/companies/:id/documents', async (req) =>
     inCompany(req, req.params.id, async (db, c) => {
       const b = req.body ?? {};
@@ -118,6 +125,11 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   // ---------------------------------------------------------------- overview and ageing
   app.get<{ Params: P; Querystring: { side?: string } }>('/api/companies/:id/overview', async (req) =>
     inCompany(req, req.params.id, (db, c) => S.overview(db, c, req.query.side === 'purchases' ? 'purchases' : 'sales')));
-  app.get<{ Params: P; Querystring: { side?: string; asOf?: string } }>('/api/companies/:id/reports/aged', async (req) =>
-    inCompany(req, req.params.id, (db, c) => S.aged(db, c, req.query.side === 'purchases' ? 'purchases' : 'sales', dateParam(req.query.asOf, today()))));
+  // salesmanId: one salesman's customers, or 'none'; groupBy=salesman: every salesman's customers together, each with his total, ready to share.
+  app.get<{ Params: P; Querystring: { side?: string; asOf?: string; salesmanId?: string; groupBy?: string } }>('/api/companies/:id/reports/aged', async (req) =>
+    inCompany(req, req.params.id, async (db, c) => {
+      const purchases = req.query.side === 'purchases', asOf = dateParam(req.query.asOf, today());
+      return !purchases && req.query.groupBy === 'salesman' ? Salesmen.receivablesBySalesman(db, c, asOf)
+        : S.aged(db, c, purchases ? 'purchases' : 'sales', asOf, { salesmanId: req.query.salesmanId });
+    }));
 }

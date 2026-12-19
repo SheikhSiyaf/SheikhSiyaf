@@ -12,11 +12,13 @@ export interface Contact {
   email: string | null; phone: string | null; address: string | null; city: string | null; country: string | null; currency?: string | null;
   buildingNumber?: string | null; district?: string | null; postalCode?: string | null;
   paymentTermsDays: number | null; status: string; balanceDue?: string | null; overdue?: string | null; isEmployee?: boolean;
+  salesmanId?: string | null; salesmanName?: string | null; salesmanNameAr?: string | null;
 }
 export interface DocRow {
   id: string; type: DocType; status: string; state: string; number: string | null; einvoiceFlag?: 'not_cleared' | 'rejected' | null; contactId: string; contactName: string; contactNameAr: string | null;
   issueDate: string; supplyDate?: string | null; supplyFrom?: string | null; supplyTo?: string | null; dueDate: string | null; reference: string | null; notes: string | null; originalId: string | null; journalEntryId: string | null;
   netTotal: string; vatTotal: string; grossTotal: string; amountDue: string;
+  salesmanName?: string | null;
   discountPct?: string | null; discountAmount?: string | null;
   /** Written in another currency (0058): the code, the rate, and the totals as written. The totals above are always
    *  in the company's own currency, which is what the ledger and every report hold. */

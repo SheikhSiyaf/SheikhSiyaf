@@ -139,7 +139,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
                     <td><button className="link" onClick={() => go(m, page, d.id)}>{d.number ?? t('doc.draftNo')}</button>
                       {d.einvoiceFlag && <> <span className={`badge ${d.einvoiceFlag === 'rejected' ? 'bad' : 'warn'}`}>{t(d.einvoiceFlag === 'rejected' ? 'einv.s.rejected' : 'einv.notClearedYet')}</span></>}
                       {d.reference && <div className="mut small ltr">{d.reference}</div>}</td>
-                    <td>{local(d.contactName, d.contactNameAr)}</td>
+                    <td>{local(d.contactName, d.contactNameAr)}{d.salesmanName && <div className="mut small" data-label={t('salesman.title')}>{d.salesmanName}</div>}</td>
                     <td data-label={t('doc.date')}>{d.issueDate}</td>
                     {hasDueCol && <td data-label={t('doc.dueDate')}>{d.dueDate ?? '—'}</td>}
                     <td className="num ltr" data-label={t('doc.total')}>{fmt(d.grossTotal)}</td>

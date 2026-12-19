@@ -61,7 +61,7 @@ const NOT_FIGURES = [/^\/api\/companies\/:id$/, /\/calendar\/settings$/, /\/chec
 const REVIEWED_OPEN = ['/api/companies/:id', '/api/companies/:id/branding', '/api/companies/:id/calendar', '/api/companies/:id/calendar/custom', '/api/companies/:id/calendar/settings', '/api/companies/:id/checklist',
   '/api/companies/:id/checklist/setup', '/api/companies/:id/contacts', '/api/companies/:id/dashboard', '/api/companies/:id/dashboard/defaults', '/api/companies/:id/document-fields', '/api/companies/:id/document-settings',
   '/api/companies/:id/logo', '/api/companies/:id/stamp', '/api/companies/:id/notifications', '/api/companies/:id/portal/letters', '/api/companies/:id/portal/overview', '/api/companies/:id/portal/requests', '/api/companies/:id/portal/uploads',
-  '/api/companies/:id/print-header', '/api/companies/:id/search'];
+  '/api/companies/:id/print-header', '/api/companies/:id/salesmen', '/api/companies/:id/search'];   // salesmen: the staff names a customer's salesman is chosen from (like the contacts list), with a count of customers, never a figure
 
 describe('role audit', () => {
   it('no company route is left without a rule unless it was reviewed', () => {

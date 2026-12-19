@@ -1461,3 +1461,13 @@ No table or column changes. The rights are stored inside the existing `client_ro
 |---|---|
 | `stock_notes.vehicle_number`, `driver_name`, `driver_id_number` (all nullable text), with the check `stock_notes_driver_all_or_none` | The three details a gate needs, kept on the received or delivered note itself, typed by whoever issues it when the company has no Security user. All three or none, so a note never carries half a driver. |
 | `before_stock_note_gate()` replaced (same trigger): blank details become NULL; with a gate truck, the truck's details are copied onto the note when the note is created, when its truck changes, and when the draft is issued | With Security at the gate the details are typed once, at the gate. A correction made at the gate before the note is issued reaches the note; once the note is issued it keeps what it had. Typed details are ignored when a gate truck is picked. A posted note is still never changed (the existing immutability trigger is untouched). |
+
+## A customer's salesman (2026-12-19, migration 0176)
+
+| Change | Why |
+|---|---|
+| `contacts.salesman_id` (nullable, references `contacts`) with trigger `contacts_salesman`: only a customer has one, and it must be an active employee contact of the same company | The salesman is chosen on the customer from the existing staff (owner's decision), not on the invoice, and needs no CRM or HR module |
+| `document_salesmen` (`document_id` primary key, `company_id`, `salesman_id`, `set_by`, `set_at`) with trigger `document_salesmen_before`: invoices, debit notes and credit notes only, the salesman a member of staff of the same company; audited; RLS read for members, insert and update for posting roles | Every sales invoice sits under its customer's salesman at the time. A separate table, because a posted document is never edited. Not read by any PDF, ZATCA file or customer link |
+| `contact_salesman_changes` (customer, from, to, `moved_count`, `changed_by`, `changed_at`), insert only (trigger refuses update and delete); audited; RLS | Each change of a customer's salesman is kept with who made it and how many documents moved |
+| No data is changed for existing customers or documents: a document without a row counts as "No salesman" | Nothing is guessed. Assigning a salesman to an existing customer moves its unpaid documents (drafts; issued invoices and debit notes with an amount due; the credit notes of the invoices that move); paid documents stay as they are |
+

@@ -6460,3 +6460,78 @@ describe('Writing off a customer debt', () => {
     }
   }, 180000);
 });
+
+// A customer's salesman (db/migrations/0176): chosen on the customer from the staff, followed by every invoice, shared per salesman from the ageing,
+// and moved with what is still owed when it changes. It is never a field on the invoice.
+describe("A customer's salesman", () => {
+  it('is picked on the customer, shows in the ageing per salesman, moves what is owed when changed, and reads in Arabic', async () => {
+    const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
+    if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
+    try {
+      const staff = async (name: string, no: string) => (await db.query(
+        `INSERT INTO contacts (company_id, is_employee, name, employee_no) VALUES ($1, true, $2, $3) RETURNING id`, [company, name, no])).rows[0].id as string;
+      const ali = await staff('Browser Ali', `BSM-${Date.now() % 100000}-1`), omar = await staff('Browser Omar', `BSM-${Date.now() % 100000}-2`);
+      const cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, 'Salesman Browser Customer') RETURNING id`, [company])).rows[0].id as string;
+
+      // chosen on the customer
+      await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await page.locator('#ct-salesman').waitFor({ timeout: 15000 });
+      expect(await page.locator('#ct-salesman option').allInnerTexts()).toEqual(expect.arrayContaining(['No salesman', 'Browser Ali', 'Browser Omar']));
+      await page.locator('#ct-salesman').selectOption(ali);
+      await page.locator('form button[type="submit"]').first().click();
+      await waitForText(page, 'Saved');
+      expect((await db.query('SELECT salesman_id FROM contacts WHERE id = $1', [cust])).rows[0].salesman_id).toBe(ali);
+
+      // an invoice for him: no salesman field on the invoice, the list names the salesman
+      await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+      await page.locator('#doc-contact').selectOption(cust);
+      expect(await page.getByText('Salesman', { exact: true }).count()).toBe(0);      // not a field on the invoice
+      await fillLine(page, 'Steel plate, salesman check', '1', '500.00');
+      await page.getByRole('button', { name: /^Save/i }).first().click();
+      await page.waitForTimeout(2000);
+      const inv = await newestDoc('invoice');
+      expect((await call(page, `/api/documents/${inv}/issue`, {})).status).toBe(200);
+      expect((await db.query('SELECT salesman_id FROM document_salesmen WHERE document_id = $1', [inv])).rows[0].salesman_id).toBe(ali);
+      await page.goto(`${BASE}/c/${company}/Sales/invoices/${inv}`, { waitUntil: 'networkidle' });
+      expect(await page.locator('body').innerText()).not.toContain('Browser Ali');          // internal: not on the invoice itself
+
+      // shared per salesman from the ageing
+      await page.goto(`${BASE}/c/${company}/Reports/aged-receivables`, { waitUntil: 'networkidle' });
+      await page.locator('#aged-salesman').waitFor({ timeout: 15000 });
+      await page.locator('#aged-salesman').selectOption(ali);
+      await waitForText(page, 'Salesman Browser Customer');
+      await page.locator('#aged-salesman').selectOption(omar).catch(() => undefined);        // Omar has no customers yet, so he is not offered
+      await page.locator('#aged-salesman').selectOption(ali);
+      await page.locator('#aged-by-salesman').check();
+      await page.locator('.salesman-group').first().waitFor({ timeout: 15000 });
+      expect(await page.locator('.salesman-group h3').allInnerTexts()).toEqual(expect.arrayContaining([expect.stringContaining('Browser Ali')]));
+      await page.locator('#aged-print').waitFor({ timeout: 5000 });
+      await screenshotTo(page, 'salesman-aged').catch(() => undefined);
+
+      // changed: the unpaid invoice moves, and the change is on record
+      await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await page.locator('#ct-salesman').selectOption(omar);
+      await page.locator('#ct-salesman-move').waitFor({ timeout: 5000 });
+      expect(await page.locator('#ct-salesman-move').innerText()).toContain('Browser Omar');
+      await page.locator('form button[type="submit"]').first().click();
+      await waitForText(page, 'Saved');
+      expect((await db.query('SELECT salesman_id FROM document_salesmen WHERE document_id = $1', [inv])).rows[0].salesman_id).toBe(omar);
+      await page.locator('#salesman-changes').waitFor({ timeout: 15000 });
+      expect(await page.locator('#salesman-changes').innerText()).toMatch(/Browser Ali.*Browser Omar/s);
+
+      // Arabic, on a phone, without sideways scrolling
+      const { page: ph } = await newPage(390, true);
+      await signIn(ph, accountant);
+      await ph.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await ph.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+      await ph.waitForTimeout(700);
+      if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
+        expect(await ph.locator('body').innerText()).toContain('مندوب المبيعات');
+        expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      }
+      await ph.close();
+    } finally {
+      if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    }
+  }, 240000);
+});

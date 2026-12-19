@@ -18,6 +18,9 @@ function withCurrent(all: { code: string; name: string }[], current: string, nam
   return current && !all.some((c) => c.code === current) ? [...all, { code: current, name: nameOf(current) }] : all;
 }
 const pageOf = (side: Side) => (side === 'sales' ? 'customers' : 'suppliers');
+const DEMO = import.meta.env.VITE_DEMO === '1';
+type Salesman = { id: string; name: string; nameAr: string | null };
+type SalesmanChange = { id: string; fromName: string | null; fromNameAr: string | null; toName: string | null; toNameAr: string | null; movedCount: number; changedByName: string | null; changedAt: string };
 
 export function ContactList({ books, side }: { books: CompanyBooks; side: Side }) {
   const { t } = useI18n();
@@ -25,14 +28,18 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
   const go = useGo(books.company.id);
   const [q, setQ] = useState('');
   const [country, setCountry] = useState('');
+  const [salesman, setSalesman] = useState('');
   const countryName = useCountryName();
   const role = side === 'sales' ? 'customer' : 'supplier';
   const all = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}`);
   // The country filter and column appear only when the people on this list are from more than one country.
   const present = [...new Set((all.data ?? []).map((c) => c.country).filter((c): c is string => Boolean(c)))].sort((a, b) => countryName(a).localeCompare(countryName(b)));
   const mixed = present.length > 1;
-  const filtered = useApi<Contact[]>(country ? `/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}&country=${country}` : null);
-  const list = country ? filtered : all;
+  // A customer's salesman (0176): the filter and the column appear once at least one customer has one.
+  const salesmen = [...new Map((all.data ?? []).filter((c) => c.salesmanId).map((c) => [c.salesmanId!, c.salesmanName ?? ''])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const hasSalesmen = side === 'sales' && !DEMO && salesmen.length > 0;
+  const filtered = useApi<Contact[]>(country || salesman ? `/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}${country ? `&country=${country}` : ''}${salesman ? `&salesmanId=${salesman}` : ''}` : null);
+  const list = country || salesman ? filtered : all;
   const m = moduleOfSide(side);
   return (
     <>
@@ -42,6 +49,13 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
           <select id="ct-filter-country" value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t('contact.filterCountry')}>
             <option value="">{t('contact.allCountries')}</option>
             {[...new Set([...present, ...(country ? [country] : [])])].map((x) => <option key={x} value={x}>{countryName(x)}</option>)}
+          </select>
+        )}
+        {(hasSalesmen || salesman) && (
+          <select id="ct-filter-salesman" value={salesman} onChange={(e) => setSalesman(e.target.value)} aria-label={t('salesman.filter')}>
+            <option value="">{t('salesman.all')}</option>
+            {salesmen.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            <option value="none">{t('salesman.none')}</option>
           </select>
         )}
         {books.canPost && <button className="b" id="import-contacts" onClick={() => go(m, pageOf(side), 'import')}>{t('imp.fromExcel')}</button>}
@@ -54,7 +68,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
         ) : (
           <div className="wrap">
             <table className="stack">
-              <thead><tr><th>{t('col.name')}</th>{mixed && <th>{t('col.country')}</th>}<th>{t(books.company.country === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}</th><th>{t('contact.phone')}</th><th className="num">{t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}</th></tr></thead>
+              <thead><tr><th>{t('col.name')}</th>{mixed && <th>{t('col.country')}</th>}<th>{t(books.company.country === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}</th><th>{t('contact.phone')}</th>{hasSalesmen && <th>{t('salesman.title')}</th>}<th className="num">{t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}</th></tr></thead>
               <tbody>
                 {list.data.map((c) => (
                   <tr key={c.id} className={c.status !== 'active' ? 'mut' : ''}>
@@ -65,6 +79,7 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
                     {mixed && <td className="small" data-label={t('col.country')}>{c.country ? countryName(c.country) : '—'}</td>}
                     <td className="ltr small" data-label={t(books.company.country === 'SA' ? 'contact.vatNumber' : 'contact.taxNumber')}>{c.vatNumber ?? '—'}</td>
                     <td className="ltr small" data-label={t('contact.phone')}>{c.phone ?? '—'}</td>
+                    {hasSalesmen && <td className="small" data-label={t('salesman.title')}>{c.salesmanName ? local(c.salesmanName, c.salesmanNameAr ?? null) : '—'}</td>}
                     <td className="num ltr" data-label={t(side === 'sales' ? 'contact.theyOwe' : 'contact.weOwe')}>
                       {c.balanceDue === null ? '–' : fmt(c.balanceDue ?? '0')} {toMinor(c.overdue ?? '0') > 0n && <span className="badge bad">{t('state.overdue')} {fmt(c.overdue)}</span>}
                     </td>
@@ -133,6 +148,9 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
   const [f, setF] = useState<Form>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
   const [busy, setBusy] = useState(false);
+  // A customer's salesman (0176): chosen from the company's staff, here and nowhere else. Internal: never on a document.
+  const staff = useApi<Salesman[]>(side === 'sales' && !DEMO ? `/api/companies/${books.company.id}/salesmen` : null);
+  const changes = useApi<SalesmanChange[]>(side === 'sales' && !DEMO && !isNew ? `/api/contacts/${id}/salesman-changes` : null);
 
   if (!isNew && c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!isNew && !c.data) return <Loading />;
@@ -160,7 +178,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
     try {
       const r = await api<{ id: string }>(isNew ? `/api/companies/${books.company.id}/contacts` : `/api/contacts/${id}`, { body: form });
       if (isNew) { go(m, pageOf(side), r.id); return; }
-      setF(undefined); setMsg({ ok: t('admin.saved') }); c.reload();
+      setF(undefined); setMsg({ ok: t('admin.saved') }); c.reload(); changes.reload(); docs.reload();
     } catch (err) { setMsg({ bad: errorText(t, has, err) }); } finally { setBusy(false); }
   };
 
@@ -205,6 +223,20 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
             <label><input type="checkbox" checked={Boolean(form.isCustomer)} onChange={(e) => set('isCustomer', e.target.checked)} />{t('contact.customer')}</label>
             <label><input type="checkbox" checked={Boolean(form.isSupplier)} onChange={(e) => set('isSupplier', e.target.checked)} />{t('contact.supplier')}</label>
           </div>
+          {side === 'sales' && !DEMO && Boolean(form.isCustomer) && (
+            <div className="row">
+              <label className="f">{t('salesman.title')}
+                <select id="ct-salesman" value={v('salesmanId')} onChange={(e) => set('salesmanId', e.target.value)}>
+                  <option value="">{t('salesman.none')}</option>
+                  {(staff.data ?? []).map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}
+                  {v('salesmanId') && !(staff.data ?? []).some((x) => x.id === v('salesmanId')) && <option value={v('salesmanId')}>{v('salesmanName') || '…'}</option>}
+                </select>
+                <small className="mut">{t(isNew ? 'salesman.hintNew' : 'salesman.hint')}</small>
+                {!isNew && v('salesmanId') !== String(c.data?.salesmanId ?? '') && <small className="notice small" id="ct-salesman-move">{t('salesman.willMove', { name: (staff.data ?? []).find((x) => x.id === v('salesmanId'))?.name ?? t('salesman.none') })}</small>}
+              </label>
+              {!isNew && !(staff.data ?? []).length && staff.data && <div className="mut small">{t('salesman.noStaff')}</div>}
+            </div>
+          )}
           <div className="row">
             <label className="f">{t('col.country')}
               <select id="ct-country" value={v('country')} onChange={(e) => set('country', e.target.value)}>
@@ -249,6 +281,25 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
         </fieldset>
       </form>
       {!isNew && !readOnly && <OpeningBalance contactId={id} side={side} onAdded={() => { docs.reload(); c.reload(); }} />}
+      {!isNew && side === 'sales' && (changes.data ?? []).length > 0 && (
+        <div className="card" id="salesman-changes">
+          <h2>{t('salesman.history')}</h2>
+          <div className="wrap">
+            <table className="stack">
+              <tbody>
+                {changes.data!.map((x) => (
+                  <tr key={x.id}>
+                    <td data-label={t('doc.date')}>{x.changedAt.slice(0, 10)}</td>
+                    <td data-label={t('salesman.title')}>{x.fromName ? local(x.fromName, x.fromNameAr) : t('salesman.none')} → {x.toName ? local(x.toName, x.toNameAr) : t('salesman.none')}</td>
+                    <td className="small" data-label={t('salesman.moved')}>{t('salesman.movedCount', { n: x.movedCount })}</td>
+                    <td className="small mut">{x.changedByName ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       {!isNew && (
         <>
           <div className="card">

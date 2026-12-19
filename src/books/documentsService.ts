@@ -12,6 +12,7 @@ import { fromMinor, toMinor } from '../money.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { earnOnIssue } from './commissionService.js';
+import { applySalesmanChange, recordDocumentSalesman, salesmanFilter } from './salesmanService.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
@@ -73,11 +74,14 @@ export interface ContactInput {
   /** Saudi national address (needed on standard e-invoices): 4-digit building number, district, 5-digit postal code. */
   buildingNumber?: string; district?: string; postalCode?: string;
   status?: 'active' | 'archived';
+  /** A customer's salesman: one of the company's staff (0176). Left out: unchanged. Empty or null: none. Internal, never on a document. */
+  salesmanId?: string | null;
 }
 const CONTACT_COLS = `c.id, c.is_customer AS "isCustomer", c.is_supplier AS "isSupplier", c.name, c.name_ar AS "nameAr",
   c.vat_number AS "vatNumber", c.cr_number AS "crNumber", c.email, c.phone, c.address, c.city, c.country,
   c.payment_terms_days AS "paymentTermsDays", c.status, c.is_employee AS "isEmployee", c.employee_no AS "employeeNo",
-  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode", c.currency`;
+  c.job_title AS "jobTitle", c.default_cost_centre_id AS "defaultCostCentreId", c.building_number AS "buildingNumber", c.district, c.postal_code AS "postalCode", c.currency,
+  c.salesman_id AS "salesmanId", (SELECT sm.name FROM contacts sm WHERE sm.id = c.salesman_id) AS "salesmanName", (SELECT sm.name_ar FROM contacts sm WHERE sm.id = c.salesman_id) AS "salesmanNameAr"`;
 
 function contactValues(c: ContactInput) {
   const t = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -103,6 +107,7 @@ function contactValues(c: ContactInput) {
 
 export async function saveContact(db: Db, companyId: string, c: ContactInput, id?: string): Promise<string> {
   const v = contactValues(c);
+  if (c.salesmanId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(c.salesmanId))) bad('Choose the salesman.', 'err.salesman');
   // The company's own currency is the default already: only another currency is kept.
   if (v[20] && v[20] === (await db.query('SELECT currency FROM companies WHERE id = $1', [companyId])).rows[0]?.currency) v[20] = null;
   if (id) {
@@ -111,13 +116,25 @@ export async function saveContact(db: Db, companyId: string, c: ContactInput, id
          address=$10, city=$11, country=$12, payment_terms_days=$13, status=$14, is_employee=$15, employee_no=$16, job_title=$17,
          default_cost_centre_id=$18, building_number=$19, district=$20, postal_code=$21, currency=$22 WHERE id = $1 AND company_id = $23`, [id, ...v, companyId]);
     if (!rowCount) notFound();
+    await setSalesman(db, companyId, id, c);
     return id;
   }
   const { rows } = await db.query(
     `INSERT INTO contacts (company_id, is_customer, is_supplier, name, name_ar, vat_number, cr_number, email, phone, address, city, country,
        payment_terms_days, status, is_employee, employee_no, job_title, default_cost_centre_id, building_number, district, postal_code, currency)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`, [companyId, ...v]);
+  if (c.salesmanId) await db.query('UPDATE contacts SET salesman_id = $2 WHERE id = $1', [rows[0].id, c.salesmanId]);   // the database checks it is this company's staff
   return rows[0].id;
+}
+
+/** A customer's salesman on an existing contact: changed only when the form sent one, and a change moves what is still owed (src/books/salesmanService.ts). */
+async function setSalesman(db: Db, companyId: string, id: string, c: ContactInput): Promise<void> {
+  const before = (await db.query('SELECT salesman_id AS s FROM contacts WHERE id = $1', [id])).rows[0]?.s as string | null | undefined ?? null;
+  const asked = c.salesmanId === undefined ? before : c.salesmanId || null;
+  const next = c.isCustomer ? asked : null;                              // only a customer has a salesman
+  if (next === before) return;
+  await db.query('UPDATE contacts SET salesman_id = $2 WHERE id = $1', [id, next]);
+  await applySalesmanChange(db, companyId, id, before, next);
 }
 
 /** role 'payee' = anyone money can be paid to: suppliers and employees. */
@@ -144,7 +161,8 @@ export async function walkInCustomer(db: Db, companyId: string): Promise<string>
 }
 
 /** `country` (two letters) lists only the customers or suppliers in that country. */
-export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '', country?: string) {
+export async function listContacts(db: Db, companyId: string, role: 'customer' | 'supplier' | 'employee' | 'payee', q = '', country?: string, f: { salesmanId?: string } = {}) {
+  const by = salesmanFilter(f.salesmanId);
   const only = country ? country.trim().toUpperCase() : '';
   if (only && !isCountry(only)) bad('Choose the country.', 'err.country');
   const flag = { customer: 'c.is_customer', supplier: 'c.is_supplier', employee: 'c.is_employee', payee: '(c.is_supplier OR c.is_employee)' }[role];
@@ -160,7 +178,8 @@ export async function listContacts(db: Db, companyId: string, role: 'customer' |
      WHERE c.company_id = $1 AND ${flag}
        AND ($2 = '' OR c.name ILIKE '%' || $2 || '%' OR coalesce(c.name_ar, '') ILIKE '%' || $2 || '%' OR coalesce(c.vat_number, '') LIKE $2 || '%')
        AND ($3 = '' OR c.country = $3)
-     ORDER BY c.status, c.name`, [companyId, q.trim(), only]);
+       AND ($4::text IS NULL OR ($4 = 'none' AND c.salesman_id IS NULL) OR c.salesman_id::text = $4)
+     ORDER BY c.status, c.name`, [companyId, q.trim(), only, by]);
   return rows;
 }
 
@@ -298,6 +317,8 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
        w ? w.unitPrice : null, w ? fromMinor(w.net) : null, w ? fromMinor(w.vat) : null,
        l.discountPct ?? null, fromMinor(l.lineDiscount), fromMinor(l.docDiscount)]);
   }
+  // The salesman is the customer's, recorded here and never typed on the invoice (0176).
+  await recordDocumentSalesman(db, companyId, docId!, String(type), d.contactId || null);
   return docId!;
 }
 
@@ -516,14 +537,18 @@ const DOC_COLS = `d.id, d.company_id AS "companyId", d.type, d.status, d.number,
   d.fx_gross_total::text AS "fxGrossTotal", document_fx_due(d.id)::numeric(18,2)::text AS "fxAmountDue",
   document_amount_due(d.id)::numeric(18,2)::text AS "amountDue", d.created_at AS "createdAt", d.issued_at AS "issuedAt"`;
 
-export async function listDocuments(db: Db, companyId: string, type: DocType, f: { status?: string; q?: string; contactId?: string } = {}) {
+export async function listDocuments(db: Db, companyId: string, type: DocType, f: { status?: string; q?: string; contactId?: string; salesmanId?: string } = {}) {
+  const by = salesmanFilter(f.salesmanId);
   const { rows } = await db.query(
-    `SELECT ${DOC_COLS} FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN accounts pa ON pa.id = d.paid_from_account_id
+    `SELECT ${DOC_COLS}, (SELECT sm.name FROM document_salesmen ds JOIN contacts sm ON sm.id = ds.salesman_id WHERE ds.document_id = d.id) AS "salesmanName"
+     FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN accounts pa ON pa.id = d.paid_from_account_id
      WHERE d.company_id = $1 AND d.type = $2
        AND ($3 = '' OR coalesce(c.name, d.payee, '') ILIKE '%' || $3 || '%' OR coalesce(d.number, '') ILIKE '%' || $3 || '%' OR coalesce(d.reference, '') ILIKE '%' || $3 || '%')
        AND ($4::uuid IS NULL OR d.contact_id = $4)
+       AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM document_salesmen ds WHERE ds.document_id = d.id AND (($5 = 'none' AND ds.salesman_id IS NULL) OR ds.salesman_id::text = $5))
+            OR ($5 = 'none' AND d.type IN ('invoice', 'debit_note', 'credit_note') AND NOT EXISTS (SELECT 1 FROM document_salesmen ds WHERE ds.document_id = d.id)))
      ORDER BY (d.status = 'draft') DESC, d.issue_date DESC, d.created_at DESC LIMIT 500`,
-    [companyId, type, (f.q ?? '').trim(), f.contactId || null]);
+    [companyId, type, (f.q ?? '').trim(), f.contactId || null, by]);
   const t = today();
   // A company the person cannot see has no rows and no country: the list is simply empty (no 'not found').
   const co = (await db.query('SELECT country, timezone FROM companies WHERE id = $1', [companyId])).rows[0] as { country: string; timezone: string } | undefined;
@@ -1009,13 +1034,16 @@ export async function overview(db: Db, companyId: string, side: 'sales' | 'purch
 }
 
 /** Amounts still due, per contact, by days past the due date. */
-export async function aged(db: Db, companyId: string, side: 'sales' | 'purchases', asOf: string) {
+export async function aged(db: Db, companyId: string, side: 'sales' | 'purchases', asOf: string, f: { salesmanId?: string } = {}) {
+  const by = side === 'sales' ? salesmanFilter(f.salesmanId) : null;     // a salesman belongs to sales only
   const { rows } = await db.query(
     `SELECT d.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", coalesce(d.due_date, d.issue_date)::text AS due,
             document_amount_due(d.id)::numeric(18,2)::text AS amount
      FROM documents d LEFT JOIN contacts c ON c.id = d.contact_id LEFT JOIN accounts pa ON pa.id = d.paid_from_account_id
-     WHERE d.company_id = $1 AND d.type = $2 AND d.status = 'issued' AND d.issue_date <= $3`,
-    [companyId, side === 'sales' ? 'invoice' : 'bill', asOf]);
+     WHERE d.company_id = $1 AND d.type = $2 AND d.status = 'issued' AND d.issue_date <= $3
+       AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM document_salesmen ds WHERE ds.document_id = d.id AND (($4 = 'none' AND ds.salesman_id IS NULL) OR ds.salesman_id::text = $4))
+            OR ($4 = 'none' AND NOT EXISTS (SELECT 1 FROM document_salesmen ds WHERE ds.document_id = d.id)))`,
+    [companyId, side === 'sales' ? 'invoice' : 'bill', asOf, by]);
   const byContact = new Map<string, { contactId: string; name: string; nameAr: string | null; buckets: Record<AgeBucket, bigint> }>();
   for (const r of rows) {
     const amt = toMinor(r.amount);

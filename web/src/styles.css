@@ -329,7 +329,12 @@ label.chip.on { border-color: var(--teal); background: var(--tealbg); color: var
   body.printing > *:not(#print-root) { display: none !important; }
   body.printing #print-root { display: block; }
   .no-print { display: none !important; }
+  /* A list printed from a page (the receivables by salesman): only the page's own content, one salesman to a sheet. */
+  body.print-list .app > *:not(main), body.print-list main .top { display: none !important; }
+  .salesman-group + .salesman-group { break-before: page; }
+  .print-only { display: block !important; }
 }
+.print-only { display: none; }
 .pdf { --pc: #0f766e; --pl: #e1f2f0; --pi: #14213d; --pm: #5b6b7b; --pb: #d5dde5;
   color: var(--pi); background: #fff; font: 10pt/1.35 "Segoe UI", Inter, "Helvetica Neue", Arial, "Noto Sans Arabic", "Geeza Pro", Tahoma, sans-serif;
   -webkit-print-color-adjust: exact; print-color-adjust: exact; position: relative; }

@@ -53,6 +53,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '1100', name: 'Accounts receivable', nameAr: 'الذمم المدينة', type: 'asset' },
   { code: '1150', name: 'Employee loans and advances', nameAr: 'سلف وقروض الموظفين', type: 'asset' },
   { code: '1200', name: 'Input VAT', nameAr: 'ضريبة المدخلات', type: 'asset' },
+  { code: '1210', name: 'Prepaid expenses', nameAr: 'مصروفات مدفوعة مقدماً', type: 'asset' },
   { code: '1300', name: 'Inventory', nameAr: 'المخزون', type: 'asset' },
   { code: '1500', name: 'Equipment', nameAr: 'المعدات', type: 'asset' },
   { code: '1510', name: 'Vehicles', nameAr: 'المركبات', type: 'asset' },

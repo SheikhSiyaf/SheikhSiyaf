@@ -159,7 +159,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
 // ------------------------------------------------------------------ editor
 /** The printed-document setting that holds a document type's starting values (db/migrations/0114). */
 const PRINT_TYPE: Partial<Record<DocType, string>> = { invoice: 'tax_invoice', quotation: 'quotation', credit_note: 'credit_note', debit_note: 'debit_note', purchase_order: 'purchase_order' };
-interface EditLine { description: string; descriptionAr: string; unit: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string }
+interface EditLine { description: string; descriptionAr: string; unit: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string; spreadMonths: string; spreadFrom: string }
 /** What a person types in a discount box: "10%" is a percentage, "25" or "25.00" an amount, empty none (0125). */
 const parseDiscount = (s: string): { pct?: string; amount?: string } => { const v = s.trim().replace(/\s+/g, ''); if (!v) return {}; return v.endsWith('%') ? { pct: v.slice(0, -1) } : { amount: v }; };
 /** The stored discount as it is typed: the percentage when one was entered, otherwise the amount, otherwise nothing. */
@@ -173,6 +173,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const m = moduleForType(type);
   const page = pageForType(type);
   const isExpense = type === 'expense';
+  const canSpread = type === 'bill' || type === 'expense' || type === 'supplier_credit';   // a cost can be spread over months (0177)
   const isClaim = type === 'claim';
   const banks = bankAccounts(books);
   const existing = useApi<DocDetail>(id ? `/api/documents/${id}` : null);
@@ -194,7 +195,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const startAccount = mine?.accountId && accounts.some((a) => a.id === mine.accountId) ? mine.accountId : defaultAccount;
   const startCc = mine?.costCentreId && books.costCentres.some((c) => c.id === mine.costCentreId) ? mine.costCentreId : '';
   const startVat = (mine?.vatCode as VatCode | null | undefined) && (registered || mine!.vatCode === 'out_of_scope') ? (mine!.vatCode as VatCode) : registered ? 'standard' : 'out_of_scope';
-  const blankLine = (): EditLine => ({ description: '', descriptionAr: '', unit: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '' });
+  const blankLine = (): EditLine => ({ description: '', descriptionAr: '', unit: '', quantity: '1', unitPrice: '', accountId: startAccount, costCentreId: startCc, vatCode: startVat, discount: '', spreadMonths: '', spreadFrom: '' });
 
   const extra = useDocFields(books.company.id, type, id);
   const [form, setForm] = useState<{ contactId: string; issueDate: string; supplyDate: string; supplyFrom: string; supplyTo: string; dueDate: string; dueTouched: boolean; termsPick: string; termsDays: string; reference: string; notes: string; docDiscount: string; lines: EditLine[]; payee: string; paidFrom: string; currency: string; fxRate: string; rateTouched: boolean }>();
@@ -229,7 +230,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       payee: d.payee ?? '', paidFrom: d.paidFromAccountId ?? banks[0]?.id ?? '',
       currency: d.currency ?? '', fxRate: d.fxRate ?? '', rateTouched: Boolean(d.fxRate),
       // A draft in another currency shows the prices as they were typed, in that currency (0058).
-      lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount) })),
+      lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount), spreadMonths: l.spreadMonths ?? '', spreadFrom: (l.spreadFrom ?? '').slice(0, 7) })),
     } : {
       contactId, issueDate: todayIn(books.company.timezone), supplyDate: todayIn(books.company.timezone), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(todayIn(books.company.timezone), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
       dueTouched: false, ...termsFromDays(contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30), reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
@@ -511,6 +512,19 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
                           : accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}{a.costCentreRequired ? ' *' : ''}</option>)}
                       </select>
                       {side === 'purchases' && acct?.type === 'asset' && <div className="notice warn small" role="note" id={`doc-asset-warn-${i}`}>{t('doc.assetWarn', { account: `${acct.code} ${local(acct.name, acct.nameAr)}` })}</div>}
+                      {canSpread && acct?.type === 'expense' && (
+                        <div className="dl-spread small" id={`doc-spread-${i}`}>
+                          <label><input type="checkbox" checked={Boolean(l.spreadMonths || l.spreadFrom)} aria-label={t('spread.label')}
+                            onChange={(e) => setLine(i, e.target.checked ? { spreadMonths: '3', spreadFrom: form.issueDate.slice(0, 7) } : { spreadMonths: '', spreadFrom: '' })} /> {t('spread.label')}</label>
+                          {Boolean(l.spreadMonths || l.spreadFrom) && (
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
+                              <input inputMode="numeric" className="num ltr" style={{ width: 56 }} value={l.spreadMonths} aria-label={t('spread.months')} onChange={(e) => setLine(i, { spreadMonths: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+                              <span>{t('spread.monthsUnit')}</span>
+                              <input type="month" className="ltr" value={l.spreadFrom} aria-label={t('spread.from')} onChange={(e) => setLine(i, { spreadFrom: e.target.value })} />
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="dl-cc">
                       <select value={l.costCentreId} onChange={(e) => setLine(i, { costCentreId: e.target.value })} aria-label={t('journal.costCentre')}
@@ -528,6 +542,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
           </table>
         </div>
         <button className="b" style={{ marginTop: 8 }} onClick={() => set({ lines: [...form.lines, blankLine()] })}>{t('journal.addLine')}</button>
+        {canSpread && form.lines.some((l) => l.spreadMonths || l.spreadFrom) && <div className="notice small" role="note" id="doc-spread-hint">{t('spread.hint')}</div>}
         {discountOk && <label className="f" style={{ maxWidth: 260, marginTop: 8 }}>{t('doc.discountAll')}<input id="doc-discount" inputMode="decimal" className="num ltr" disabled={!mayDiscount} value={form.docDiscount} onChange={(e) => set({ docDiscount: e.target.value })} placeholder={t('doc.discountHint')} /></label>}
         <Totals net={fromMinor(totals.net)} vat={fromMinor(totals.vat)} gross={fromMinor(totals.gross)} cur={docCur || cur} discount={discountTotal > 0n ? fromMinor(discountTotal) : undefined}
           converted={converted ? { gross: fromMinor(converted.gross), cur } : undefined} />

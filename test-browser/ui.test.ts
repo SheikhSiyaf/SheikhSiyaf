@@ -6606,3 +6606,76 @@ describe('Reverse several: pick, check, then reverse, in the Journal', () => {
     await ph.context().close();
   }, 240000);
 });
+
+// Spreading a bill over months (db/migrations/0177): chosen on the bill line, the later months wait in Prepaid expenses, and Close the month releases them.
+describe('Spreading a bill over months', () => {
+  it('is chosen on the bill line, books the later months to Prepaid expenses, is released from Close the month, and reads in Arabic', async () => {
+    const ym = (back: number) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - back); return d.toISOString().slice(0, 7); };
+    const supplier = (await db.query(`INSERT INTO contacts (company_id, is_supplier, name) VALUES ($1, true, 'Spread Landlord') RETURNING id`, [company])).rows[0].id as string;
+    const expense = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    await db.query(`UPDATE periods SET locked_at = NULL WHERE company_id = $1 AND start_date >= $2::date`, [company, `${ym(1)}-01`]);      // this test needs last month open
+    expect((await db.query(`SELECT count(*)::int AS n FROM accounts WHERE company_id = $1 AND name = 'Prepaid expenses' AND type = 'asset'`, [company])).rows[0].n).toBe(1);
+
+    // only a cost can be spread: an invoice line has no such choice
+    await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
+    await page.locator('.dl-desc input').first().waitFor({ timeout: 15000 });
+    expect(await page.locator('#doc-spread-0').count()).toBe(0);
+
+    await page.goto(`${BASE}/c/${company}/Purchases/bills/new`, { waitUntil: 'networkidle' });
+    await page.locator('#doc-contact').selectOption(supplier);
+    await page.locator('#doc-date').fill(`${ym(1)}-10`);
+    await page.locator('.dl-desc input').first().fill('Quarterly office rent');
+    await page.locator('.dl-qty input').first().fill('1');
+    await page.locator('.dl-price input').first().fill('3000.00');
+    await page.locator('.dl-acct select').first().selectOption(expense);
+    await page.locator('#doc-spread-0').waitFor({ timeout: 5000 });
+    expect(await page.locator('#doc-spread-0 input[type="month"]').count()).toBe(0);          // the months are asked for only once it is switched on
+    await page.locator('#doc-spread-0 input[type="checkbox"]').check();
+    await page.locator('#doc-spread-0 input[inputmode="numeric"]').fill('3');
+    await page.locator('#doc-spread-0 input[type="month"]').fill(ym(1));
+    await page.locator('#doc-spread-hint').waitFor({ timeout: 5000 });
+    await page.getByRole('button', { name: /^Save/i }).first().click();
+    await page.waitForTimeout(2500);
+    const bill = await newestDoc('bill');
+    expect((await db.query(`SELECT spread_months, spread_from::text AS f FROM document_lines WHERE document_id = $1`, [bill])).rows[0]).toEqual({ spread_months: 3, f: `${ym(1)}-01` });
+        const issued = await call(page, `/api/documents/${bill}/issue`, {});
+    expect(issued.status, JSON.stringify(issued.json ?? issued.text)).toBe(200);
+
+    // the bill's own month is a cost now; the other two months wait in Prepaid expenses, and the VAT is the bill's
+    const dr = async (code: string) => (await db.query(
+      `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM documents d JOIN journal_lines l ON l.entry_id = d.journal_entry_id JOIN accounts a ON a.id = l.account_id WHERE d.id = $1 AND a.code = $2`, [bill, code])).rows[0].v as string;
+    const prepaidCode = (await db.query(`SELECT code FROM accounts WHERE company_id = $1 AND name = 'Prepaid expenses'`, [company])).rows[0].code as string;
+    expect(await dr(prepaidCode)).toBe('2000.00');
+    expect(await dr('1200')).toBe('450.00');
+    expect((await db.query(`SELECT month::text AS m, amount::text AS a, released_at IS NOT NULL AS r FROM prepaid_schedule WHERE document_id = $1 ORDER BY month`, [bill])).rows)
+      .toEqual([{ m: `${ym(1)}-01`, a: '1000.00', r: true }, { m: `${ym(0)}-01`, a: '1000.00', r: false }, { m: `${ym(-1)}-01`, a: '1000.00', r: false }]);
+
+    // Close the month, up to this month: this month's share is waiting; next month's is not due yet
+    await page.goto(`${BASE}/c/${company}/Journal/close-month`, { waitUntil: 'networkidle' });
+    await page.locator('#prepaid-release').waitFor({ timeout: 15000 });
+    await page.locator('#mc-month').fill(ym(0));
+    await page.locator('#prepaid-waiting').waitFor({ timeout: 15000 });
+    expect(await page.locator('#prepaid-waiting').innerText()).toMatch(/1,000\.00.*1 share/s);
+    await screenshotTo(page, 'prepaid-release').catch(() => undefined);
+    await page.locator('#prepaid-release-btn').click();
+    await page.locator('#prepaid-done').waitFor({ timeout: 15000 });
+    expect(await page.locator('#prepaid-done').innerText()).toContain('1,000.00');
+    const rel = (await db.query(`SELECT e.entry_date::text AS d, sum(l.debit)::text AS dr FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id WHERE e.company_id = $1 AND e.source_type = 'prepaid_release' GROUP BY e.id, e.entry_date`, [company])).rows;
+    expect(rel).toEqual([{ d: expect.stringMatching(new RegExp(`^${ym(0)}-`)), dr: '1000.00' }]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM prepaid_schedule WHERE document_id = $1 AND released_at IS NOT NULL`, [bill])).rows[0].n).toBe(2);
+    await page.locator('#prepaid-release-btn').waitFor({ state: 'detached', timeout: 15000 });      // nothing more is due for that month
+
+    // Arabic on a phone, without sideways scrolling
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, accountant);
+    await ph.goto(`${BASE}/c/${company}/Journal/close-month`, { waitUntil: 'networkidle' });
+    await ph.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await ph.waitForTimeout(700);
+    await ph.locator('#prepaid-release').waitFor({ timeout: 15000 });
+    if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
+      expect(await ph.locator('#prepaid-release').innerText()).toContain('المصروفات المدفوعة مقدماً');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    }
+    await ph.close();
+  }, 240000);
+});

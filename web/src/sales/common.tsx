@@ -33,6 +33,8 @@ export interface DocLine {
   fxUnitPrice?: string | null; fxNet?: string | null; fxVat?: string | null;
   /** Discounts (0125): the line's own (a percentage when one was typed, and its amount) and its share of the document discount. */
   discountPct?: string | null; discountAmount?: string | null; docDiscount?: string | null;
+  /** Spread over months (0177): how many, and the first month (the first of it). */
+  spreadMonths?: string | null; spreadFrom?: string | null;
 }
 export interface DocDetail extends DocRow {
   lines: DocLine[];

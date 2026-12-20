@@ -1471,3 +1471,13 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | `contact_salesman_changes` (customer, from, to, `moved_count`, `changed_by`, `changed_at`), insert only (trigger refuses update and delete); audited; RLS | Each change of a customer's salesman is kept with who made it and how many documents moved |
 | No data is changed for existing customers or documents: a document without a row counts as "No salesman" | Nothing is guessed. Assigning a salesman to an existing customer moves its unpaid documents (drafts; issued invoices and debit notes with an amount due; the credit notes of the invoices that move); paid documents stay as they are |
 
+
+## Spread a cost over months (2026-12-20, migration 0177)
+
+| Change | Why |
+|---|---|
+| The account "Prepaid expenses" (asset; the first free code from 1210) is added to every company that has a chart, and to the standard chart | The cost of a quarterly rent or an annual insurance waits here until its month is released |
+| `document_lines.spread_months` (2 to 60) and `spread_from` (the first of a month), both or neither, with trigger `document_lines_spread`: bills, expenses and supplier credits only, never an opening or imported document, and only a line on an expense account | A line can say "spread over N months from month M" |
+| `prepaid_schedule` (company, document, line, month, signed `amount` in the company's currency, expense and prepaid accounts, cost centre, `released_at`, `released_by`, `released_entry_id`), unique per line and month; trigger `before_prepaid_schedule`: written once when the document is issued, never edited or deleted, a row is released once, and the shares of up to the bill's own month are expensed in the bill's own entry; deferred trigger `prepaid_schedule_sums`: the shares of a line add up to its net (negative on a supplier credit); audited; RLS read for members, insert and update for posting roles | The record of each month's share, so the reports and the month-end release agree with the bill |
+| No data is changed for existing bills: a line with no spread posts as before | Nothing is guessed |
+| Posting: Dr the expense account only for the bill's own month and any earlier month; Dr Prepaid expenses for the rest; the VAT and payable lines are unchanged. A release is one entry per month (`source_type = 'prepaid_release'`), Dr expense / Cr Prepaid expenses | VAT reads the bill's own lines and date, so it never moves |

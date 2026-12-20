@@ -10,7 +10,7 @@ const bad = (message: string, key?: string, details?: string[]): never => { thro
 const t = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
 /** The questions the accountant answers before closing. A question only applies when the company uses the module. */
-export const CLOSE_QUESTIONS = ['payroll_posted', 'depreciation_run', 'bank_reconciled', 'drafts_cleared', 'vat_reviewed', 'stock_counted'] as const;
+export const CLOSE_QUESTIONS = ['payroll_posted', 'depreciation_run', 'prepaid_released', 'bank_reconciled', 'drafts_cleared', 'vat_reviewed', 'stock_counted'] as const;
 export type CloseQuestion = (typeof CLOSE_QUESTIONS)[number];
 export interface CloseAnswer { key: string; answer: 'yes' | 'no' | 'na'; note?: string | null; found?: boolean | null }
 

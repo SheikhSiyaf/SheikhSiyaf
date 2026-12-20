@@ -5743,7 +5743,7 @@ describe('Audit log: who issued what, in Settings, without amounts', () => {
     const text = await page.locator('#audit-list').innerText();
     expect(text).toContain(num);
     expect(text).toMatch(/issued/i);
-    expect(text).not.toContain('777');                                       // never an amount
+    expect(text).not.toMatch(/777\.\d\d|893\.55/);                          // never an amount (a bare '777' can be part of a document number or a time)
     await page.locator('#audit-filters select').nth(1).selectOption('payments'); // area: payments only
     await expect.poll(async () => (await page.locator('#audit-list').innerText().catch(() => '')).includes(num), { timeout: 10000 }).toBe(false);   // the filter took the invoice out
     await screenshotTo(page, 'audit-log');

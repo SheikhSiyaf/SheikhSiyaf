@@ -16,6 +16,7 @@ beforeAll(() => {
   writeFileSync(join(dir, 'heal.js'), '/* heal */');
   writeFileSync(join(dir, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
   writeFileSync(join(dir, 'assets', 'index-abc123.js'), 'console.log(1)');
+  writeFileSync(join(dir, 'assets', 'pdf.worker.min-abc123.mjs'), 'export {}');
   server = buildServer({ pool: appPool, sessionSecret: 'test-secret', staticDir: dir });
 });
 afterAll(async () => { await server.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -31,6 +32,12 @@ describe('static files and caching', () => {
   it('keeps built files for a year and other files for an hour', async () => {
     expect((await server.inject({ method: 'GET', url: '/assets/index-abc123.js' })).headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect((await server.inject({ method: 'GET', url: '/favicon.svg' })).headers['cache-control']).toBe('public, max-age=3600');
+  });
+  it('serves a module file (.mjs, such as the PDF reader\'s worker) as JavaScript, because a browser refuses a worker that arrives as a download', async () => {
+    const r = await server.inject({ method: 'GET', url: '/assets/pdf.worker.min-abc123.mjs', headers: { 'accept-encoding': 'identity' } });
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-type']).toBe('text/javascript');
+    expect(r.body).toBe('export {}');
   });
   it('answers a missing script, style or font with "not found", never with the front page', async () => {
     for (const url of ['/assets/index-OLD999.js', '/assets/index-OLD999.css', '/fonts/missing.woff2', '/nothing.png']) {

@@ -10,6 +10,7 @@ import { base32Decode, totpCode } from '../src/auth/totp.js';
 import { DEV_ENCRYPTION_KEY } from '../src/config.js';
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import pg from 'pg';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { zipStored } from '../src/export/xlsx.ts';
 import { readZatcaQr } from '../src/einvoice/zatcaQr.ts';
 import { BASE, call, closeBrowser, newPage, screenshotTo, signIn, waitForText, type Page } from './harness.js';
@@ -5743,7 +5744,7 @@ describe('Audit log: who issued what, in Settings, without amounts', () => {
     const text = await page.locator('#audit-list').innerText();
     expect(text).toContain(num);
     expect(text).toMatch(/issued/i);
-    expect(text).not.toContain('777');                                       // never an amount
+    expect(text).not.toMatch(/777\.00|893\.55/);                             // never an amount (the net and the total with VAT; a bare '777' can turn up in a timestamp)
     await page.locator('#audit-filters select').nth(1).selectOption('payments'); // area: payments only
     await expect.poll(async () => (await page.locator('#audit-list').innerText().catch(() => '')).includes(num), { timeout: 10000 }).toBe(false);   // the filter took the invoice out
     await screenshotTo(page, 'audit-log');
@@ -6674,6 +6675,60 @@ describe('Spreading a bill over months', () => {
     await ph.locator('#prepaid-release').waitFor({ timeout: 15000 });
     if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
       expect(await ph.locator('#prepaid-release').innerText()).toContain('المصروفات المدفوعة مقدماً');
+// A bank statement PDF: the text is read in the browser (src/bank/pdfStatement.ts), the preview shows every line, and importing is the same as for Excel.
+describe('Importing a bank statement from a PDF', () => {
+  const statementPdf = async (iban: string) => {
+    const doc = await PDFDocument.create(); const font = await doc.embedFont(StandardFonts.Helvetica);
+    const p = doc.addPage([595, 842]);
+    const at = (t: string, x: number, y: number, right = false) => p.drawText(t, { x: right ? x - font.widthOfTextAtSize(t, 9) : x, y: 842 - y, size: 9, font });
+    at('Account Statement', 40, 60); at(`IBAN ${iban}`, 40, 76);
+    at('Date', 40, 110); at('Description', 110, 110); at('Debit', 380, 110, true); at('Credit', 455, 110, true); at('Balance', 545, 110, true);
+    const rows = [['', 'Opening balance', '', '', '10,000.00'], ['05/11/2026', 'Transfer Pdf Customer INV-7001', '', '11,500.00', '21,500.00'],
+      ['06/11/2026', 'STC monthly bill', '345.00', '', '21,155.00'], ['08/11/2026', 'Office rent November', '10,000.00', '', '11,155.00']];
+    rows.forEach((r, i) => { const y = 135 + i * 18; if (r[0]) at(r[0], 40, y); at(r[1]!, 110, y); if (r[2]) at(r[2], 380, y, true); if (r[3]) at(r[3], 455, y, true); at(r[4]!, 545, y, true); });
+    return Buffer.from(await doc.save());
+  };
+
+  it('is chosen like an Excel file, shows its lines to check first, imports them, and explains a file it cannot read', async () => {
+    const bban = `80${String(Date.now()).padStart(18, '0').slice(-18)}`;          // a valid Saudi IBAN nobody else in the test data has
+    const iban = `SA${String(98n - (BigInt(`${bban}281000`) % 97n)).padStart(2, '0')}${bban}`;
+    const acct = (await call(page, `/api/companies/${company}/bank-accounts`, { kind: 'bank', name: 'PDF Browser Bank', iban })) as { status: number; json: { id: string } };
+    expect(acct.status, JSON.stringify(acct.json)).toBe(200);
+    const bank = acct.json.id;
+
+    await page.goto(`${BASE}/c/${company}/Bank/import`, { waitUntil: 'networkidle' });
+    await page.locator('#st-file').setInputFiles({ name: 'statement-november.pdf', mimeType: 'application/pdf', buffer: await statementPdf(iban) });
+    await page.locator('#st-from-pdf').waitFor({ timeout: 30000 });               // read in the browser: the PDF reader and its worker loaded under the real server's rules
+    expect(await page.locator('#st-account').inputValue()).toBe(bank);              // the IBAN printed on the statement chose the account
+    const text = await page.locator('body').innerText();
+    for (const want of ['Transfer Pdf Customer INV-7001', 'STC monthly bill', 'Office rent November', '11,500.00']) expect(text, want).toContain(want);
+    expect(text).toContain('1 rows without a date or amount');                      // the opening balance line is left out, and said so
+    await screenshotTo(page, 'bank-import-pdf').catch(() => undefined);
+    await page.locator('#st-import').click();
+    await waitForText(page, '3 lines imported');
+    const lines = (await db.query(`SELECT txn_date::text AS d, description, amount::text AS a, balance::text AS b FROM bank_statement_lines WHERE bank_account_id = $1 ORDER BY txn_date`, [bank])).rows;
+    expect(lines).toEqual([
+      { d: '2026-11-05', description: 'Transfer Pdf Customer INV-7001', a: '11500.00', b: '21500.00' },
+      { d: '2026-11-06', description: 'STC monthly bill', a: '-345.00', b: '21155.00' },
+      { d: '2026-11-08', description: 'Office rent November', a: '-10000.00', b: '11155.00' }]);
+    expect((await db.query(`SELECT file_name FROM bank_imports WHERE bank_account_id = $1`, [bank])).rows[0].file_name).toBe('statement-november.pdf');
+
+    // a PDF that is only a picture is refused in plain words, and nothing is saved
+    const blank = await PDFDocument.create(); blank.addPage([595, 842]);
+    await page.goto(`${BASE}/c/${company}/Bank/import`, { waitUntil: 'networkidle' });
+    await page.locator('#st-file').setInputFiles({ name: 'scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await blank.save()) });
+    await page.locator('[role="alert"]').waitFor({ timeout: 30000 });
+    expect(await page.locator('[role="alert"]').innerText()).toContain('no text');
+    expect((await db.query(`SELECT count(*)::int AS n FROM bank_imports WHERE bank_account_id = $1`, [bank])).rows[0].n).toBe(1);
+
+    // Arabic, on a phone, without sideways scrolling
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, accountant);
+    await ph.goto(`${BASE}/c/${company}/Bank/import`, { waitUntil: 'networkidle' });
+    await ph.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await ph.waitForTimeout(700);
+    if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
+      expect(await ph.locator('body').innerText()).toContain('PDF');
       expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     }
     await ph.close();

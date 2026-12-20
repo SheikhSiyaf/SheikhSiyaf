@@ -3,6 +3,7 @@
 import type { Db } from '../db/session.js';
 import { HttpError } from '../api/errors.js';
 import { monthEnd } from './assets.js';
+import { allReleasedThrough, hasSchedule } from './prepaidService.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -190,7 +191,7 @@ export async function setQueryStatus(db: Db, id: string, status: string) {
 }
 
 // ------------------------------------------------------------------ checklist
-export const CHECKLIST = ['bank_reconciled', 'sales_complete', 'purchases_complete', 'drafts_cleared', 'vat_reviewed', 'payroll_posted', 'depreciation_run',
+export const CHECKLIST = ['bank_reconciled', 'sales_complete', 'purchases_complete', 'drafts_cleared', 'vat_reviewed', 'payroll_posted', 'depreciation_run', 'prepaid_released',
   'stock_counted', 'receivables_reviewed', 'payables_reviewed', 'accruals', 'queries_closed'] as const;
 type Item = (typeof CHECKLIST)[number];
 
@@ -200,6 +201,7 @@ export async function checklist(db: Db, companyId: string, periodEnd: string) {
   const co = await company(db, companyId);
   const mods: string[] = co.modules ?? [];
   const from = monthStartOf(periodEnd);
+  const spreads = await hasSchedule(db, companyId);    // costs spread over months (0177): the question is asked only for a company that does it
   const one = async (sql: string) => (await db.query(sql, [companyId, from, periodEnd])).rows[0].v as boolean;
   const auto: Partial<Record<Item, boolean>> = {
     bank_reconciled: await one(`SELECT NOT EXISTS (SELECT 1 FROM bank_statement_lines WHERE company_id = $1 AND status = 'open' AND txn_date <= $3 AND $2::date IS NOT NULL) AS v`),
@@ -209,8 +211,9 @@ export async function checklist(db: Db, companyId: string, periodEnd: string) {
       OR NOT EXISTS (SELECT 1 FROM employee_profiles WHERE company_id = $1 AND join_date <= $3) AS v`) } : {}),
     ...(mods.includes('Assets') ? { depreciation_run: await one(`SELECT EXISTS (SELECT 1 FROM depreciation_runs WHERE company_id = $1 AND period_end = $3 AND $2::date IS NOT NULL)
       OR NOT EXISTS (SELECT 1 FROM fixed_assets WHERE company_id = $1 AND status = 'active') AS v`) } : {}),
+    ...(spreads ? { prepaid_released: await allReleasedThrough(db, companyId, periodEnd) } : {}),
   };
-  const applies = (i: Item) => (i === 'payroll_posted' ? mods.includes('HRM') && co.country === 'SA' : i === 'depreciation_run' ? mods.includes('Assets')
+  const applies = (i: Item) => (i === 'payroll_posted' ? mods.includes('HRM') && co.country === 'SA' : i === 'depreciation_run' ? mods.includes('Assets') : i === 'prepaid_released' ? spreads
     : i === 'stock_counted' ? mods.includes('Inventory') || mods.includes('Restaurant') : i === 'vat_reviewed' ? co.vatStatus === 'registered' : true);
   const ticks = new Map((await db.query(`SELECT item, done, note, person_name(done_by) AS by, done_at AS at FROM review_checklist WHERE company_id = $1 AND period_end = $2`,
     [companyId, periodEnd])).rows.map((r) => [r.item, r]));

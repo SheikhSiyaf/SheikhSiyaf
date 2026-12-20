@@ -5,6 +5,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { today } from '../router.ts';
 import { ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
+import { PrepaidRelease } from './PrepaidRelease.tsx';
 
 interface Answer { key: string; answer: 'yes' | 'no' | 'na'; note?: string | null; found?: boolean | null }
 interface Closing { id: string; answers: Answer[]; note: string | null; closedBy: string | null; closedAt: string; reopenedBy: string | null; reopenedAt: string | null; reopenReason: string | null }
@@ -50,6 +51,7 @@ export function CloseMonth({ books, onChanged }: { books: CompanyBooks; onChange
         <input id="mc-month" type="month" value={pe.slice(0, 7)} max={today().slice(0, 7)} onChange={(e) => e.target.value && setPe(monthEndOf(e.target.value))} />
       </label>
       {error !== undefined && <div className="notice bad" role="alert">{errorText(t, has, error)}</div>}
+      {!closing && <PrepaidRelease books={books} periodEnd={pe} onChanged={() => { ov.reload(); onChanged(); }} />}
 
       {closing ? (
         <div id="mc-closed">

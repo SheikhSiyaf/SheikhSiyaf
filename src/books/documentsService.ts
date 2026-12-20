@@ -13,6 +13,7 @@ import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { earnOnIssue } from './commissionService.js';
 import { applySalesmanChange, recordDocumentSalesman, salesmanFilter } from './salesmanService.js';
+import { normaliseSpread, planDocument, recordSchedule } from './prepaidService.js';
 import { isZatcaType, historicalDatesAllowed, localNow, shiftDue, lateIssue } from './dateRules.js';
 import {
   addDays, applyDocumentDiscount, documentDiscountPct, ageBucket, AGE_BUCKETS, convertLine, convertMinor, documentTotals, foreignCurrency, formatNumber, isCredit,
@@ -43,8 +44,9 @@ async function companyInfo(db: Db, companyId: string) {
 }
 
 export async function systemAccounts(db: Db, companyId: string) {
-  const { rows } = await db.query('SELECT code, id FROM accounts WHERE company_id = $1', [companyId]);
+  const { rows } = await db.query('SELECT code, id, name, type FROM accounts WHERE company_id = $1 ORDER BY code', [companyId]);
   const byCode = new Map(rows.map((r) => [r.code, r.id]));
+  const prepaid = rows.find((r) => r.name === 'Prepaid expenses' && r.type === 'asset')?.id as string | undefined;   // 0177: by name, so a company whose 1210 was taken still has it
   const need = (code: string) => byCode.get(code) ?? bad(`This client's chart of accounts has no account ${code}.`, 'err.chart');
   return {
     receivables: need(SYSTEM_ACCOUNTS.receivables), payables: need(SYSTEM_ACCOUNTS.payables),
@@ -52,6 +54,7 @@ export async function systemAccounts(db: Db, companyId: string) {
     claimsPayable: byCode.get(SYSTEM_ACCOUNTS.claimsPayable) as string | undefined,
     // Only a payment in another currency needs it, so it is looked up but not demanded here (0058).
     fxGainLoss: byCode.get(SYSTEM_ACCOUNTS.realisedFx) as string | undefined,
+    prepaid,
   };
 }
 
@@ -274,6 +277,7 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
   } catch {
     bad('The discount on the document must be between 0 and the value of the document, as a percentage or an amount, not both.', 'err.docDiscount');
   }
+  priced = await normaliseSpread(db, priced, type);   // "spread over months" (0177): both fields or neither, bills / expenses / supplier credits, expense accounts only
   const docDiscountTotal = priced.reduce((a, l) => a + l.docDiscount, 0n);
   const hasDiscount = docDiscountTotal > 0n || priced.some((l) => l.lineDiscount > 0n);
   if (currency && hasDiscount) bad('Discounts are not available on a document in another currency yet.', 'err.discountFx');
@@ -312,10 +316,11 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
     const w = currency ? written[i]! : null;
     await db.query(
       `INSERT INTO document_lines (document_id, line_no, description, description_ar, unit, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate,
-         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount, discount_pct, discount_amount, doc_discount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+         net_amount, vat_amount, fx_unit_price, fx_net_amount, fx_vat_amount, discount_pct, discount_amount, doc_discount, spread_months, spread_from)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
       [docId, n++, l.description, l.descriptionAr ?? null, l.unit ?? null, l.quantity, l.unitPrice, l.accountId, l.costCentreId || null, l.vatCode, l.vatRate, fromMinor(l.net), fromMinor(l.vat),
        w ? w.unitPrice : null, w ? fromMinor(w.net) : null, w ? fromMinor(w.vat) : null,
-       l.discountPct ?? null, fromMinor(l.lineDiscount), fromMinor(l.docDiscount)]);
+       l.discountPct ?? null, fromMinor(l.lineDiscount), fromMinor(l.docDiscount), l.spreadMonths ?? null, l.spreadFrom ?? null]);
   }
   // The salesman is the customer's, recorded here and never typed on the invoice (0176).
   await recordDocumentSalesman(db, companyId, docId!, String(type), d.contactId || null);
@@ -331,7 +336,7 @@ async function lockDoc(db: Db, id: string) {
 /** A stored line as the input for a copy of its document: the same prices AND the same line discount (the percentage when one was typed). */
 function copyLine(l: PricedLine): LineInput {
   const { description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode } = l;
-  return { description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode,
+  return { description, descriptionAr, unit, quantity, unitPrice, accountId, costCentreId, vatCode, spreadMonths: l.spreadMonths ?? null, spreadFrom: l.spreadFrom ?? null,
     discountPct: l.discountPct && Number(l.discountPct) > 0 ? l.discountPct : null, discountAmount: l.discountPct && Number(l.discountPct) > 0 ? null : fromMinor(l.lineDiscount) };
 }
 /** The discount on a whole document, as input for a copy of it. */
@@ -342,7 +347,8 @@ async function storedLines(db: Db, docId: string): Promise<PricedLine[]> {
   const { rows } = await db.query(
     `SELECT description, description_ar AS "descriptionAr", unit, quantity::text, unit_price::text AS "unitPrice", account_id AS "accountId", cost_centre_id AS "costCentreId",
             vat_code AS "vatCode", vat_rate::text AS "vatRate", net_amount::text AS net, vat_amount::text AS vat,
-            discount_pct::text AS "discountPct", discount_amount::text AS "discountAmount", doc_discount::text AS "docDiscount"
+            discount_pct::text AS "discountPct", discount_amount::text AS "discountAmount", doc_discount::text AS "docDiscount",
+            spread_months::text AS "spreadMonths", spread_from::text AS "spreadFrom"
      FROM document_lines WHERE document_id = $1 ORDER BY line_no`, [docId]);
   return rows.map((r) => {
     const net = toMinor(r.net), lineDiscount = toMinor(r.discountAmount), docDiscount = toMinor(r.docDiscount);
@@ -438,12 +444,17 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
     }
   }
   const number = await nextNumber(db, d.company_id, d.type, numberPrefix(d.type, company.invoicePrefix));
+  // A line spread over months (0177): its net goes to Prepaid expenses except the share of this month and any earlier one, which is expensed now.
+  const sys = await systemAccounts(db, d.company_id);
+  const spreads = planDocument(lines, d.issue_day);
+  if (spreads.size && !sys.prepaid) bad(`This client's chart of accounts has no Prepaid expenses account.`, 'err.chart');
   const entryId = await postEntry(db, {
     companyId: d.company_id, entryDate: d.issue_day,
     memo: `${number} · ${d.contact_name}`, sourceType: d.type, sourceId: d.id,
-    lines: [...postingFor(d.type, lines, await systemAccounts(db, d.company_id), d.paid_from_account_id ?? undefined), ...(await advancePosting(db, d.company_id, id))],
+    lines: [...postingFor(d.type, lines, sys, d.paid_from_account_id ?? undefined, new Map([...spreads].map(([i, p]) => [i, p.immediate]))), ...(await advancePosting(db, d.company_id, id))],
   });
   await db.query(`UPDATE documents SET status = 'issued', number = $2, journal_entry_id = $3 WHERE id = $1`, [id, number, entryId]);
+  if (spreads.size) await recordSchedule(db, { companyId: d.company_id, documentId: id, entryId, type: d.type, issueDate: d.issue_day, lines, plans: spreads, prepaidAccountId: sys.prepaid! });
   if (d.type === 'invoice') await earnOnIssue(db, id);   // a commission set on the draft is booked now (Dr 5230 / Cr 2260); it is internal, never in the PDF or ZATCA data
   await afterIssue(db, id);   // e-invoicing (ZATCA) when the company has it on
 }
@@ -577,7 +588,7 @@ export async function getDocument(db: Db, id: string) {
             cc.name AS "costCentre", cc.name_ar AS "costCentreAr", l.vat_code AS "vatCode", l.vat_rate::text AS "vatRate",
             l.net_amount::text AS net, l.vat_amount::text AS vat, l.fx_unit_price::text AS "fxUnitPrice",
             l.discount_pct::text AS "discountPct", l.discount_amount::text AS "discountAmount", l.doc_discount::text AS "docDiscount",
-            l.fx_net_amount::text AS "fxNet", l.fx_vat_amount::text AS "fxVat"
+            l.fx_net_amount::text AS "fxNet", l.fx_vat_amount::text AS "fxVat", l.spread_months::text AS "spreadMonths", l.spread_from::text AS "spreadFrom"
      FROM document_lines l JOIN accounts a ON a.id = l.account_id LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
      WHERE l.document_id = $1 ORDER BY l.line_no`, [id]);
   const payments = await db.query(

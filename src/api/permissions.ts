@@ -208,6 +208,8 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/companies/${UUID}/fx(/.*)?$`), c(['Ledger'])],
   ['*', new RegExp(`^/api/companies/${UUID}/year-end(/.*)?$`), c(['Journal'])],
   ['*', new RegExp(`^/api/companies/${UUID}/month-close$`), c(['Journal'])],
+  // costs spread over months (0177): the list is month-end work in the Journal; releasing a month posts a journal entry
+  ['*', new RegExp(`^/api/companies/${UUID}/prepaid(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Journal'], rights: req.method === 'POST' ? ['journal.post'] : undefined })],
   // Commissions on invoices are internal money: the same right as invoicing customers (a role limited to quotations is refused).
   ['GET', new RegExp(`^/api/companies/${UUID}/(commissions|commission-payees)$`), inv(['Sales'])],
   ['POST', new RegExp(`^/api/companies/${UUID}/commissions/catch-up$`), inv(['Sales'])],

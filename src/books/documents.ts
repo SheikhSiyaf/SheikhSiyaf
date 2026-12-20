@@ -46,6 +46,9 @@ export interface LineInput {
   /** A discount on this line, either a percentage of it ("10") or an amount ("25.00"), never both (0125). */
   discountPct?: string | null;
   discountAmount?: string | null;
+  /** Spread this line's cost over this many months (2 to 60) from the first of `spreadFrom` (0177): bills, expenses and supplier credits only. Both or neither. */
+  spreadMonths?: string | number | null;
+  spreadFrom?: string | null;
 }
 
 export interface PricedLine extends LineInput {
@@ -220,7 +223,7 @@ export function documentTotals(lines: { net: Minor; vat: Minor }[]) {
   return { net, vat, gross: net + vat };
 }
 
-export interface SystemAccounts { receivables: string; payables: string; outputVat: string; inputVat: string; claimsPayable?: string; fxGainLoss?: string }
+export interface SystemAccounts { receivables: string; payables: string; outputVat: string; inputVat: string; claimsPayable?: string; fxGainLoss?: string; prepaid?: string }
 export interface PostingLine { accountId: string; costCentreId?: string | null; debit?: string; credit?: string }
 
 /**
@@ -231,8 +234,9 @@ export interface PostingLine { accountId: string; costCentreId?: string | null; 
  *   Supplier credit:  the bill entry, reversed
  *   Expense:          Dr expense lines (net)  Dr input VAT  Cr the bank or cash account it was paid from (gross)
  *   Claim (approved): Dr expense lines (net)  Dr input VAT  Cr employee claims payable (gross)
+ *   A line spread over months (0177) posts only `spread.get(lineIndex)` to its expense account and the rest of its net to Prepaid expenses.
  */
-export function postingFor(type: DocType, lines: PricedLine[], sys: SystemAccounts, paidFromAccountId?: string): PostingLine[] {
+export function postingFor(type: DocType, lines: PricedLine[], sys: SystemAccounts, paidFromAccountId?: string, spread?: ReadonlyMap<number, Minor>): PostingLine[] {
   if (!posts(type)) return [];
   const { vat, gross } = documentTotals(lines);
   const sales = sideOf(type) === 'sales';
@@ -246,7 +250,14 @@ export function postingFor(type: DocType, lines: PricedLine[], sys: SystemAccoun
   if (type === 'expense' && !paidFromAccountId) throw new Error('paid from');
   if (type === 'claim' && !sys.claimsPayable) throw new Error('claims payable');
   out.push({ accountId: sales ? sys.receivables : type === 'expense' ? paidFromAccountId! : type === 'claim' ? sys.claimsPayable! : sys.payables, ...side(gross, sales) });
-  for (const l of lines) if (l.net > 0n) out.push({ accountId: l.accountId, costCentreId: l.costCentreId ?? null, ...side(l.net, !sales) });
+  for (const [i, l] of lines.entries()) {
+    if (l.net <= 0n) continue;
+    const now = spread?.get(i);
+    if (now === undefined) { out.push({ accountId: l.accountId, costCentreId: l.costCentreId ?? null, ...side(l.net, !sales) }); continue; }
+    if (!sys.prepaid) throw new Error('prepaid');
+    if (now > 0n) out.push({ accountId: l.accountId, costCentreId: l.costCentreId ?? null, ...side(now, !sales) });
+    if (l.net - now > 0n) out.push({ accountId: sys.prepaid, costCentreId: l.costCentreId ?? null, ...side(l.net - now, !sales) });
+  }
   if (vat > 0n) out.push({ accountId: sales ? sys.outputVat : sys.inputVat, ...side(vat, !sales) });
   return out;
 }

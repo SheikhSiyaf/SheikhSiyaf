@@ -6675,6 +6675,12 @@ describe('Spreading a bill over months', () => {
     await ph.locator('#prepaid-release').waitFor({ timeout: 15000 });
     if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
       expect(await ph.locator('#prepaid-release').innerText()).toContain('المصروفات المدفوعة مقدماً');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    }
+    await ph.close();
+  }, 240000);
+});
+
 // A bank statement PDF: the text is read in the browser (src/bank/pdfStatement.ts), the preview shows every line, and importing is the same as for Excel.
 describe('Importing a bank statement from a PDF', () => {
   const statementPdf = async (iban: string) => {

@@ -378,7 +378,10 @@ export interface ReportBrand { accent?: string | null; logoUrl?: string | null; 
  * Wide reports (many columns) print landscape. The page header and footer repeat on every page (a table's header and footer groups), and the page
  * number "Page 2 of 5" is drawn by the browser in the page margin.
  */
-export function ReportSheet({ books, title, period, html, brand }: { books: CompanyBooks; title: string; period: string; html: string; brand?: ReportBrand }) {
+export interface ReportCard { label: string; value: string; tone?: 'good' | 'bad' }
+
+export function ReportSheet({ books, title, period, html, brand, summary }: { books: CompanyBooks; title: string; period: string; html: string; brand?: ReportBrand; summary?: ReportCard[] }) {
+  const { t } = useI18n();
   const c = books.company;
   const ar = document.documentElement.lang === 'ar';
   const name = ar && c.nameAr ? c.nameAr : c.name;
@@ -399,19 +402,25 @@ export function ReportSheet({ books, title, period, html, brand }: { books: Comp
                 {ids && <div className="pdf-small mut">{ids}</div>}
               </div>
             </div>
-            <div className="rs-ti">
-              <div className="pdf-report-title">{title}</div>
-              <div className="pdf-report-period">{period}</div>
-              <div className="pdf-small mut"><Bi k="rs.amountsIn" v={{ cur: c.currency }} /></div>
-            </div>
+            <div className="rs-ti"><div className="rs-run">{title}</div><div className="rs-run mut">{period}</div></div>
           </header>
         </td></tr></thead>
         <tbody><tr><td>
+          <h1 className="rs-h1">{title}</h1>
+          <div className="rs-sub">{period} · {t('rs.amountsIn', { cur: c.currency })} · {t('rs.mgmtUse')}</div>
+          {summary && summary.length > 0 && (
+            <div className="rs-kpis" style={{ gridTemplateColumns: `repeat(${summary.length}, 1fr)` }}>
+              {summary.map((k) => <div key={k.label} className={`rs-kpi${k.tone ? ` ${k.tone}` : ''}`}><small>{k.label}</small><b>{k.value}</b></div>)}
+            </div>)}
           <div className="pdf-report-body" dangerouslySetInnerHTML={{ __html: html }} />
           <p className="pdf-small pdf-report-basis"><Bi k="rs.basis" /></p>
+          <div className="rs-signtitle"><Bi k="rs.signoffTitle" /></div>
           <section className="pdf-report-sign" aria-label="Sign-off">
             {(['rs.preparedBy', 'rs.reviewedBy', 'rs.approvedBy'] as const).map((k) => (
-              <div key={k} className="pdf-sign-box"><div className="pdf-sign-line" /><div className="pdf-small"><Bi k={k} /></div><div className="pdf-small mut"><Bi k="rs.date" /></div></div>))}
+              <div key={k} className="pdf-sign-box">
+                <div className="rs-signwho"><Bi k={k} /></div>
+                <div className="rs-signrow"><span className="pdf-small mut"><Bi k="rs.date" /></span>{k === 'rs.approvedBy' && <span className="pdf-small mut"><Bi k="rs.stamp" /></span>}</div>
+              </div>))}
           </section>
         </td></tr></tbody>
         <tfoot><tr><td><div className="rs-foot-space" /></td></tr></tfoot>

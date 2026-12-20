@@ -240,7 +240,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
         : sub === 'tax-summary' ? <TaxSummary books={books} />
         : sub === 'vat-summary' ? <Vat books={books} /> : sub === 'expenses-by-category' ? <ExpensesByCategory books={books} />
         : sub === 'expenses-by-payee' ? <ExpensesByPayee books={books} /> : <Reports books={books} sub={sub} />;
-      return <ReportFrame key={sub} books={books} title={t(`sub.${sub}` as Key)}>{page}</ReportFrame>;
+      return <ReportFrame key={sub} books={books} title={t(`sub.${sub}` as Key)} kind={sub}>{page}</ReportFrame>;
     }
     case 'Ledger':
       if (sub === 'chart-of-accounts') return <ChartOfAccounts books={books} onChanged={reloadBooks} />;

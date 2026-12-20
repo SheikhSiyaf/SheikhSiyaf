@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n.tsx';
 import { toCell, writeXlsx, type Cell } from '../../../src/export/xlsx.ts';
 import type { CompanyBooks } from '../api.ts';
-import { ReportSheet, type ReportBrand } from './Pdf.tsx';
+import { ReportSheet, type ReportBrand, type ReportCard } from './Pdf.tsx';
 import type { SheetLogo } from '../../../src/export/xlsx.ts';
 import { mayDo } from '../may.ts';
 
@@ -121,7 +121,7 @@ async function logoForExcel(url: string, type: string | undefined): Promise<Shee
 }
 
 /** "PDF" and "Excel" buttons for a report: both take the tables shown inside `target`. */
-export function ExportBar({ books, title, period: fixed, target }: { books: CompanyBooks; title: string; period?: string; target: RefObject<HTMLElement | null> }) {
+export function ExportBar({ books, title, period: fixed, target, kind }: { books: CompanyBooks; title: string; period?: string; target: RefObject<HTMLElement | null>; kind?: string }) {
   const { t, lang } = useI18n();
   const company = lang === 'ar' && books.company.nameAr ? books.company.nameAr : books.company.name;
   /** The dates the report shows, read from its date boxes when not given: one date is "as of", two are a range. */
@@ -130,11 +130,25 @@ export function ExportBar({ books, title, period: fixed, target }: { books: Comp
     const d = [...el.querySelectorAll<HTMLInputElement>('input[type=date]')].map((i) => i.value).filter(Boolean);
     return d.length >= 2 ? `${d[0]} – ${d[1]}` : d.length === 1 ? t('pdf.asOfDate', { date: d[0]! }) : new Date().toISOString().slice(0, 10);
   };
+  /** Summary cards for the two reports that have a headline: the trial balance (the totals and whether they agree) and the VAT return (the net amount). */
+  const summaryOf = (el: HTMLElement): ReportCard[] | undefined => {
+    const cur = books.company.currency;
+    const amounts = (tr: Element | null | undefined) => [...(tr?.querySelectorAll('td') ?? [])].map((td) => (td as HTMLElement).innerText.trim()).filter((x) => /^-?[\d,]+\.\d\d$/.test(x));
+    if (kind === 'trial-balance') {
+      const a = amounts(el.querySelector('tr.total'));
+      if (a.length >= 2) { const same = a[0] === a[1]; return [{ label: t('rs.totalDebits'), value: `${cur} ${a[0]}` }, { label: t('rs.totalCredits'), value: `${cur} ${a[1]}` }, { label: t('rs.status'), value: t(same ? 'rs.balanced' : 'rs.notBalanced'), tone: same ? 'good' : 'bad' }]; }
+    }
+    if (kind === 'vat-return') {
+      const rows = el.querySelectorAll('tr.total'); const a = amounts(rows[rows.length - 1]);
+      if (a.length) return [{ label: t('rs.netVat'), value: `${cur} ${a[a.length - 1]}` }];
+    }
+    return undefined;
+  };
   const pdf = () => {
     const el = target.current; if (!el) return;
     const period = periodOf(el); const name = `${title} ${period} - ${company}`;
     const html = [...el.querySelectorAll('table')].filter((x) => !x.closest('.no-export')).map((x) => x.outerHTML).join('');
-    void printPdf(name, async () => <ReportSheet books={books} title={title} period={period} html={html} brand={await loadBrand(books.company.id)} />);
+    void printPdf(name, async () => <ReportSheet books={books} title={title} period={period} html={html} brand={await loadBrand(books.company.id)} summary={summaryOf(el)} />);
   };
   const excel = () => {
     const el = target.current; if (!el) return;
@@ -157,11 +171,11 @@ export function ExportBar({ books, title, period: fixed, target }: { books: Comp
 }
 
 /** A report page with its PDF and Excel buttons. */
-export function ReportFrame({ books, title, children }: { books: CompanyBooks; title: string; children: ReactNode }) {
+export function ReportFrame({ books, title, kind, children }: { books: CompanyBooks; title: string; kind?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <div ref={ref}>
-      <div className="report-export no-print"><ExportBar books={books} title={title} target={ref} /></div>
+      <div className="report-export no-print"><ExportBar books={books} title={title} kind={kind} target={ref} /></div>
       {children}
     </div>
   );

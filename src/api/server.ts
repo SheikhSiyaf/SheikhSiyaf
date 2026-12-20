@@ -392,7 +392,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   if (opts.staticDir && existsSync(opts.staticDir)) {
     const root = path.resolve(opts.staticDir);
     const types: Record<string, string> = {
-      '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+      '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
       '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
     };
     app.get('/*', async (req, reply) => {
@@ -411,7 +411,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       const rf = path.relative(root, file).split(path.sep).join('/');
       reply.header('cache-control', rf.startsWith('assets/') ? 'public, max-age=31536000, immutable' : (ext === '.html' || rf === 'heal.js') ? 'no-store' : 'public, max-age=3600');
       // The 2 MB script and the stylesheet are sent compressed (about a quarter of the size), made once and kept in memory.
-      if (['.js', '.css', '.html', '.svg', '.json'].includes(ext)) {
+      if (['.js', '.mjs', '.css', '.html', '.svg', '.json'].includes(ext)) {
         const accept = String(req.headers['accept-encoding'] ?? '');
         const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
         reply.header('vary', 'Accept-Encoding');

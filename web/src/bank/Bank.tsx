@@ -9,6 +9,7 @@ import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint } from '../arabic.tsx';
 import { bankFromIban, decodeText, detectLayout, findAccountInFile, ibanValid, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
+import { PdfStatementError } from '../../../src/bank/pdfStatement.ts';
 import { mayDo } from '../may.ts';
 
 export interface BankAccount {
@@ -389,11 +390,17 @@ function LineActions({ books, line, busy, act }: { books: CompanyBooks; line: Li
 }
 
 // ------------------------------------------------------------------ import
-/** Reads a .csv or .xlsx file in the browser. */
+const DEMO = import.meta.env.VITE_DEMO === '1';
+/** Reads a .csv, .xlsx or .pdf file in the browser. A PDF is read for its text only; the PDF reader is loaded when one is chosen (not in the demo). */
 async function readFile(file: File): Promise<string[][]> {
+  if (/\.pdf$/i.test(file.name)) {
+    if (DEMO) throw new PdfStatementError('unreadable');
+    return (await import('./readPdf.ts')).readPdfFile(file);
+  }
   if (/\.xlsx$/i.test(file.name)) return readXlsx(new Uint8Array(await file.arrayBuffer()));
   return parseCsv(decodeText(new Uint8Array(await file.arrayBuffer())));
 }
+const PDF_ERRORS = { password: 'bank.pdfPassword', noText: 'bank.pdfNoText', noTable: 'bank.pdfNoTable', tooBig: 'bank.pdfTooBig', unreadable: 'bank.pdfUnreadable' } as const;
 const layoutFits = (l: Layout | null | undefined, rows: string[][]): l is Layout =>
   Boolean(l && rows[l.headerRow] && readStatement(rows, l).lines.length > 0);
 
@@ -402,7 +409,7 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
   const local = useLocalName();
   const go = useGo(books.company.id);
   const accounts = useAccounts(books);
-  const [file, setFile] = useState<{ name: string; rows: string[][] }>();
+  const [file, setFile] = useState<{ name: string; rows: string[][]; pdf: boolean }>();
   const [chosen, setChosen] = useState<string | undefined>(bankId);
   const [recognised, setRecognised] = useState(false);
   const [layout, setLayout] = useState<Layout | null>(null);
@@ -415,17 +422,17 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
   const onFile = async (f: File | undefined) => {
     setErr(undefined); setDone(undefined);
     if (!f) return;
-    if (!/\.(csv|txt|xlsx)$/i.test(f.name)) { setErr(t('bank.fileType')); return; }
+    if (!/\.(csv|txt|xlsx|pdf)$/i.test(f.name)) { setErr(t('bank.fileType')); return; }
     try {
       const rows = await readFile(f);
-      setFile({ name: f.name, rows });
+      setFile({ name: f.name, rows, pdf: /\.pdf$/i.test(f.name) });
       const found = findAccountInFile(rows, active.map((a) => ({ id: a.id, iban: a.iban, accountNumber: a.accountNumber })));
       const target = found ?? chosen;
       setRecognised(Boolean(found));
       if (found) setChosen(found);
       const remembered = active.find((a) => a.id === target)?.importLayout;
       setLayout(layoutFits(remembered, rows) ? remembered : detectLayout(rows));
-    } catch { setErr(t('bank.fileUnreadable')); }
+    } catch (e) { setErr(t(e instanceof PdfStatementError ? PDF_ERRORS[e.code] : 'bank.fileUnreadable')); }
   };
   const result = useMemo(() => (file && layout ? readStatement(file.rows, layout) : null), [file, layout]);
   const totals = useMemo(() => {
@@ -458,7 +465,7 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
       <div className="card">
         <h2>{t('bank.importTitle')}</h2>
         <p className="mut small">{t('bank.importHint')}</p>
-        <label className="f">{t('bank.file')}<input id="st-file" type="file" accept=".csv,.txt,.xlsx" disabled={!books.canPost}
+        <label className="f">{t('bank.file')}<input id="st-file" type="file" accept=".csv,.txt,.xlsx,.pdf" disabled={!books.canPost}
           onChange={(e) => { const picked = e.target.files?.[0]; e.target.value = ''; void onFile(picked); }} />
           {file && <span className="small mut">{file.name}</span>}</label>
         {err && <div className="notice bad" role="alert">{err}</div>}
@@ -486,6 +493,7 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
                       <div className="fig"><small>{t('bank.moneyIn')}</small><b className="ltr good">{fmt(fromMinor(totals.inn))}</b></div>
                       <div className="fig"><small>{t('bank.moneyOut')}</small><b className="ltr bad">{fmt(fromMinor(-totals.out))}</b></div>
                     </div>
+                    {file.pdf && <div className="notice" id="st-from-pdf">{t('bank.fromPdf')}</div>}
                     {result.leftOut > 0 && <p className="small mut">{t('bank.leftOut', { n: result.leftOut })}</p>}
                     <Preview lines={result.lines.slice(0, 8)} more={result.lines.length - 8} />
                   </>

@@ -200,6 +200,14 @@ describe('A customer that something else still points at', () => {
 
 describe('Erasing does not get in the way of everyone else', () => {
   it('does not wait for, or deadlock with, people who are only reading the books', async () => {
+    // how long an erase takes here with nobody reading: it walks every foreign key, so it grows with every table added.
+    // A wait behind the reader would add the 10 s lock timeout on top of this, so compare with it instead of a fixed number.
+    const base = await newCustomer('Baseline');
+    await remove(base.firmId);
+    const tb = Date.now();
+    const rb = await erase(base.firmId, base.name);
+    expect(rb.statusCode, rb.body).toBe(200);
+    const baseline = Date.now() - tb;
     const x = await newCustomer('Readers');
     await remove(x.firmId);
     const reader = await owner.connect();
@@ -210,12 +218,12 @@ describe('Erasing does not get in the way of everyone else', () => {
       const t0 = Date.now();
       const r = await erase(x.firmId, x.name);
       expect(r.statusCode, r.body).toBe(200);
-      expect(Date.now() - t0).toBeLessThan(8000);   // it did not sit waiting behind the reader (that would be the 10 s lock timeout); the erase itself takes about 6 s since it walks every foreign key
+      expect(Date.now() - t0).toBeLessThan(baseline + 6000);   // it did not sit waiting behind the reader (that would add the 10 s lock timeout to the normal time)
       for (const tbl of ['firms', 'documents', 'accounts']) await reader.query(`SELECT count(*) FROM ${tbl}`);   // and the reader can carry on and finish
       await reader.query('COMMIT');
     } finally { await reader.query('ROLLBACK').catch(() => undefined); reader.release(); }
     expect(await n('SELECT count(*) AS n FROM firms WHERE id = $1', [x.firmId])).toBe(0);
-  });
+  }, 90_000);   // two full erases, one of them next to a reader
 });
 
 describe('Nobody but the owner', () => {

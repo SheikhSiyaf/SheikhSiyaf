@@ -101,7 +101,8 @@ describe('What the employee sees', () => {
     expect(cats.map((c) => c.id)).toContain(f.a.rent);
     expect(cats.every((c) => c.id !== f.a.sales && c.id !== f.a.cash)).toBe(true);   // expenses only
     expect((p.costCentres as { id: string }[]).map((c) => c.id).sort()).toEqual([f.a.headOffice, f.a.branch1].sort());
-    expect(text).not.toMatch(/basic|salary|iban|8000/i);
+    // no pay data: look for the words and the salary figure as a number, not inside the random ids (a UUID can hold '8000' by chance)
+    expect(text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')).not.toMatch(/basic|salary|iban|\b8000(\.\d\d)?\b/i);
   });
 
   it('the leave balance on the page is the same as the one HR sees', async () => {

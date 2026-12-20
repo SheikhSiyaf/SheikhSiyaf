@@ -34,6 +34,7 @@ import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
 import { registerMonthCloseRoutes } from './monthClose.js';
 import { registerPrepaidRoutes } from './prepaid.js';
+import { registerFinancingRoutes } from './financing.js';
 import { registerCommissionRoutes } from './commissions.js';
 import { registerGoLiveRoutes } from './goLive.js';
 import { pagesHiddenBy } from '../books/roleLimits.js';
@@ -348,6 +349,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerHrmRoutes(app, ctx);
   registerMonthCloseRoutes(app, ctx);
   registerPrepaidRoutes(app, ctx);
+  registerFinancingRoutes(app, ctx);
   registerCommissionRoutes(app, ctx);
   registerCrmRoutes(app, ctx);
   registerReviewRoutes(app, ctx);

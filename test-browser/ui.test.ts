@@ -6740,3 +6740,87 @@ describe('Importing a bank statement from a PDF', () => {
     await ph.close();
   }, 240000);
 });
+
+// Financing: a lease for several years. The software builds the schedule, the person can correct it, the start books the asset and the liability,
+// and each instalment paid takes the principal off the liability and puts the interest to bank interest.
+describe('Financing a lease', () => {
+  it('builds a schedule, is corrected by hand, starts, pays an instalment, and reads in Arabic on a phone', async () => {
+    const supplier = (await db.query(`INSERT INTO contacts (company_id, is_supplier, name) VALUES ($1, true, 'Lease Lender') RETURNING id`, [company])).rows[0].id as string;
+    await db.query(`UPDATE periods SET locked_at = NULL WHERE company_id = $1 AND start_date >= '2026-12-01'::date`, [company]);       // this test needs December open
+    const acct = async (name: string) => (await db.query(`SELECT id, code FROM accounts WHERE company_id = $1 AND name = $2`, [company, name])).rows[0] as { id: string; code: string };
+    const liability = await acct('Lease liabilities');
+    expect(liability, 'the financing accounts are in the chart').toBeTruthy();
+
+    await page.goto(`${BASE}/c/${company}/Purchases/financing`, { waitUntil: 'networkidle' });
+    await page.locator('#financing-page').waitFor({ timeout: 15000 });
+    await page.locator('#financing-new').click();
+    await page.locator('#financing-form').waitFor({ timeout: 15000 });
+    await page.locator('#fin-kind-lease').check();
+    await page.locator('#fin-name').fill('Warehouse forklift lease');
+    await page.locator('#fin-supplier').selectOption(supplier);
+    await page.locator('#fin-start').fill('2026-12-01');
+    await page.locator('#fin-term').fill('12');
+    await page.locator('#fin-rate').fill('0');
+    await page.locator('#fin-basis-amount').check();
+    await page.locator('#fin-figure').fill('12000.00');
+    await page.locator('#fin-show').click();
+    await page.locator('#fin-schedule').waitFor({ timeout: 15000 });
+    expect(await page.locator('#fin-schedule tbody tr').count()).toBe(12);
+    expect(await page.locator('#fin-financed').innerText()).toContain('12,000.00');
+    expect(await page.locator('#fin-total-interest').innerText()).toContain('0.00');
+
+    // the person corrects the first row to match the bank: 1,100.00 paid, of which 100.00 is interest. The principal is still 1,000.00, so it still clears.
+    const first = page.locator('#fin-schedule tbody tr').first();
+    await first.locator('input').nth(1).fill('100.00');
+    await first.locator('input').nth(0).fill('1100.00');
+    await page.waitForTimeout(300);
+    expect(await page.locator('#fin-off').count(), 'a correction that still clears raises no warning').toBe(0);
+    expect(await page.locator('#fin-total-interest').innerText()).toContain('100.00');
+    // a slip (no interest on that row, so 1,100.00 of principal) does not clear, and the page says so
+    await first.locator('input').nth(1).fill('0.00');
+    await page.waitForTimeout(300);
+    expect(await page.locator('#fin-off').count(), 'the schedule no longer clears, and says so').toBe(1);
+    await first.locator('input').nth(1).fill('100.00');
+    await page.waitForTimeout(300);
+    expect(await page.locator('#fin-off').count()).toBe(0);
+
+    await page.locator('#fin-save-start').click();
+    await page.locator('#financing-view').waitFor({ timeout: 20000 });
+    const fin = (await db.query(`SELECT id, status, start_entry_id FROM financings WHERE company_id = $1 AND name = 'Warehouse forklift lease'`, [company])).rows[0];
+    expect(fin.status).toBe('active');
+    expect(fin.start_entry_id).toBeTruthy();
+    expect((await db.query(`SELECT coalesce(sum(credit - debit), 0)::text AS v FROM journal_lines WHERE entry_id = $1 AND account_id = $2`, [fin.start_entry_id, liability.id])).rows[0].v).toBe('12000.00');
+    expect(await page.locator('#fin-outstanding').innerText()).toContain('12,000.00');
+
+    // pay the first instalment: it cannot be paid until a bank account is chosen
+    await page.locator('#fin-pay-date').fill('2026-12-20');
+    expect(await page.locator('#fin-pay-btn').isDisabled()).toBe(true);
+    await page.locator('#fin-pay-bank').selectOption({ index: 1 });
+    await page.locator('#fin-pay-btn').click();
+    await page.waitForTimeout(2500);
+    const paid = (await db.query(`SELECT count(*)::int AS n FROM financing_instalments WHERE financing_id = $1 AND entry_id IS NOT NULL`, [fin.id])).rows[0].n;
+    expect(paid).toBe(1);
+    expect(await page.locator('#fin-outstanding').innerText()).toContain('11,000.00');
+    expect(await page.locator('#fin-disagree').count(), 'the books and the schedule agree').toBe(0);
+    // the payment split: 1,000.00 off the liability, 100.00 to bank interest, 1,100.00 out of the bank
+    const payEntry = (await db.query(`SELECT entry_id FROM financing_instalments WHERE financing_id = $1 AND no = 1`, [fin.id])).rows[0].entry_id as string;
+    const interestAcct = await acct('Bank interest and finance costs');
+    const line = async (accountId: string) => (await db.query(`SELECT coalesce(sum(debit), 0)::text AS dr, coalesce(sum(credit), 0)::text AS cr FROM journal_lines WHERE entry_id = $1 AND account_id = $2`, [payEntry, accountId])).rows[0];
+    expect(await line(liability.id)).toEqual({ dr: '1000.00', cr: '0.00' });
+    expect(await line(interestAcct.id)).toEqual({ dr: '100.00', cr: '0.00' });
+    await screenshotTo(page, 'financing-view').catch(() => undefined);
+
+    // Arabic on a phone, without sideways scrolling
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, accountant);
+    await ph.goto(`${BASE}/c/${company}/Purchases/financing`, { waitUntil: 'networkidle' });
+    await ph.locator('button', { hasText: /^AR$|العربية/ }).first().click().catch(() => undefined);
+    await ph.waitForTimeout(700);
+    await ph.locator('#financing-page').waitFor({ timeout: 15000 });
+    if (await ph.evaluate(() => document.documentElement.dir === 'rtl')) {
+      expect(await ph.locator('#financing-page').innerText()).toContain('التمويل');
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    }
+    await ph.close();
+  }, 240000);
+});

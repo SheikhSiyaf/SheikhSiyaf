@@ -42,6 +42,7 @@ const PROBES: Record<string, () => { url: string; payload?: object; method?: 'GE
   'supplier.create': () => ({ url: `${co()}/contacts`, payload: { isSupplier: true } }),
   'supplier.edit': () => ({ url: `/api/contacts/${supplier}`, payload: { isSupplier: true } }),
   'payment.make': () => ({ url: `${co()}/payments`, payload: { direction: 'made' } }),
+  'financing.make': () => ({ url: `${co()}/financings`, payload: {} }),
   'discount.give': () => ({ url: `${co()}/documents`, payload: { type: 'quotation', discountPct: '10' } }),   // a discounted quotation needs the discount right AND quotation.make (see NEEDS)
   'expense.record': () => ({ url: `${co()}/documents`, payload: { type: 'expense' } }),
   'bank.reconcile': () => ({ url: `/api/bank-accounts/${bankAccountId}/apply-rules`, payload: {} }),

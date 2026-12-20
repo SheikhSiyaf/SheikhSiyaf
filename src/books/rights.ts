@@ -35,6 +35,7 @@ export const RIGHTS: readonly RightDef[] = [
   { key: 'supplier.create', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
   { key: 'supplier.edit', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
   { key: 'payment.make', group: 'Purchases', modules: ['Purchases', 'Expenses'] },
+  { key: 'financing.make', group: 'Purchases', modules: ['Purchases'] },
   { key: 'expense.record', group: 'Expenses', modules: ['Expenses'], docTypes: ['expense'] },
   { key: 'bank.reconcile', group: 'Bank', modules: ['Bank'] },
   { key: 'stock.post', group: 'Inventory', modules: ['Inventory', 'Restaurant'] },

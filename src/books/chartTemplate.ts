@@ -59,6 +59,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '1510', name: 'Vehicles', nameAr: 'المركبات', type: 'asset' },
   { code: '1520', name: 'Furniture and fixtures', nameAr: 'الأثاث والتجهيزات', type: 'asset' },
   { code: '1530', name: 'Computers and IT equipment', nameAr: 'أجهزة الحاسب وتقنية المعلومات', type: 'asset' },
+  { code: '1540', name: 'Right-of-use assets', nameAr: 'أصول حق الاستخدام', type: 'asset' },   // a lease under IFRS 16 (0178)
   { code: '1590', name: 'Accumulated depreciation', nameAr: 'مجمع الإهلاك', type: 'asset' },
   { code: '2000', name: 'Accounts payable', nameAr: 'الذمم الدائنة', type: 'liability' },
   { code: '2050', name: 'Goods received not yet billed', nameAr: 'بضائع مستلمة لم تصل فواتيرها', type: 'liability' },
@@ -72,6 +73,8 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '2240', name: 'Leave provision', nameAr: 'مخصص الإجازات', type: 'liability' },
   { code: '2245', name: 'Air ticket provision', nameAr: 'مخصص تذاكر السفر', type: 'liability' },
   { code: '2260', name: 'Commissions payable', nameAr: 'عمولات مستحقة الدفع', type: 'liability' },
+  { code: '2300', name: 'Lease liabilities', nameAr: 'التزامات عقود الإيجار', type: 'liability' },   // what is still owed on a lease (0178)
+  { code: '2310', name: 'Financing liabilities', nameAr: 'التزامات التمويل', type: 'liability' },   // what is still owed on an asset bought on instalments (0178)
   { code: '3000', name: "Owner's equity", nameAr: 'حقوق الملكية', type: 'equity' },
   { code: '4000', name: 'Sales', nameAr: 'المبيعات', type: 'income' },
   { code: '4100', name: 'Rental income', nameAr: 'إيرادات التأجير', type: 'income' },
@@ -94,4 +97,5 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '5430', name: 'IT and software expenses', nameAr: 'مصروفات تقنية المعلومات والبرمجيات', type: 'expense' },   // IT costs that are spent, not bought as equipment (1530)
   { code: '5440', name: 'Bank charges', nameAr: 'رسوم بنكية', type: 'expense' },   // the fee a bank takes on a payment (0163)
   { code: '5450', name: 'Bad debts', nameAr: 'ديون معدومة', type: 'expense' },   // what a written-off customer debt costs (0175)
+  { code: '5460', name: 'Bank interest and finance costs', nameAr: 'فوائد بنكية وتكاليف تمويل', type: 'expense' },   // the interest part of a lease or financing instalment (0178)
 ];

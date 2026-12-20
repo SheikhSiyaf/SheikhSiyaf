@@ -20,7 +20,7 @@ export const NAV: Module[] = [
   { key: 'Calendar', subs: [s('upcoming'), h('calendar-settings')] },
   { key: 'Approvals', subs: [s('waiting'), s('approval-history'), h('approval-rules')] },
   { key: 'Sales', subs: [s('overview'), s('customers'), s('quotations'), s('invoices'), q('recurring-invoices'), q('commissions'), ...(DEMO ? [] : [q('write-offs')]), s('credit-notes'), s('debit-notes'), s('payments-received'), q('online-payments')] },
-  { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made')] },
+  { key: 'Purchases', subs: [s('overview'), s('suppliers'), s('purchase-orders'), s('bills'), s('supplier-credits'), s('payments-made'), ...(DEMO ? [] : [s('financing')])] },
   { key: 'Expenses', subs: [s('overview'), s('expenses'), h('recurring'), h('categories'), s('claims'), h('approvals')] },
   { key: 'Bank', subs: [s('accounts'), s('import'), s('reconcile'), h('rules')] },
   // Warehouses, transfers, counts and price lists need the live database; the browser demo keeps the simple stock pages.

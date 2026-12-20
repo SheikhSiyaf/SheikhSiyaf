@@ -8,7 +8,8 @@ import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n.tsx';
 import { toCell, writeXlsx, type Cell } from '../../../src/export/xlsx.ts';
 import type { CompanyBooks } from '../api.ts';
-import { ReportSheet } from './Pdf.tsx';
+import { ReportSheet, type ReportBrand } from './Pdf.tsx';
+import type { SheetLogo } from '../../../src/export/xlsx.ts';
 import { mayDo } from '../may.ts';
 
 let show: ((x: { node: ReactNode; title: string } | null) => void) | null = null;
@@ -91,6 +92,34 @@ function readTables(root: HTMLElement): { header: string[]; rows: Cell[][] } {
   return { header, rows };
 }
 
+/** The company's branding for a report: accent colour, address, logo. Missing pieces (or no network) simply leave the plain layout. */
+async function loadBrand(companyId: string): Promise<ReportBrand & { logoType?: string }> {
+  const r = await fetch(`/api/companies/${companyId}/branding`, { credentials: 'same-origin' }).then((x) => (x.ok ? x.json() : null)).catch(() => null) as
+    { accentColor?: string; street?: string | null; district?: string | null; buildingNumber?: string | null; postalCode?: string | null; logo?: { sha256: string; contentType: string } | null } | null;
+  if (!r) return {};
+  const address = [[r.buildingNumber, r.street].filter(Boolean).join(' '), r.district, r.postalCode].filter(Boolean).join(', ');
+  return { accent: r.accentColor ?? null, address: address || null, logoUrl: r.logo ? `/api/companies/${companyId}/logo?v=${r.logo.sha256.slice(0, 12)}` : null, logoType: r.logo?.contentType };
+}
+
+/** The logo as PNG or JPEG bytes for the Excel file (an SVG is drawn onto a canvas first). Null when it cannot be read. */
+async function logoForExcel(url: string, type: string | undefined): Promise<SheetLogo | null> {
+  try {
+    const blob = await fetch(url, { credentials: 'same-origin' }).then((x) => (x.ok ? x.blob() : null));
+    if (!blob) return null;
+    if (type === 'image/png' || type === 'image/jpeg') {
+      const bmp = await createImageBitmap(blob);
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), type: type === 'image/png' ? 'png' : 'jpeg', width: bmp.width, height: bmp.height };
+    }
+    const obj = URL.createObjectURL(blob);
+    const img = new Image(); img.src = obj; await img.decode();
+    const w = img.naturalWidth || 300, h = img.naturalHeight || 100, k = Math.min(3, 600 / w);
+    const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(obj);
+    const png = await new Promise<Blob | null>((r) => cv.toBlob(r, 'image/png'));
+    return png ? { bytes: new Uint8Array(await png.arrayBuffer()), type: 'png', width: cv.width, height: cv.height } : null;
+  } catch { return null; }
+}
+
 /** "PDF" and "Excel" buttons for a report: both take the tables shown inside `target`. */
 export function ExportBar({ books, title, period: fixed, target }: { books: CompanyBooks; title: string; period?: string; target: RefObject<HTMLElement | null> }) {
   const { t, lang } = useI18n();
@@ -105,14 +134,19 @@ export function ExportBar({ books, title, period: fixed, target }: { books: Comp
     const el = target.current; if (!el) return;
     const period = periodOf(el); const name = `${title} ${period} - ${company}`;
     const html = [...el.querySelectorAll('table')].filter((x) => !x.closest('.no-export')).map((x) => x.outerHTML).join('');
-    void printPdf(name, () => <ReportSheet books={books} title={title} period={period} html={html} />);
+    void printPdf(name, async () => <ReportSheet books={books} title={title} period={period} html={html} brand={await loadBrand(books.company.id)} />);
   };
   const excel = () => {
     const el = target.current; if (!el) return;
     const period = periodOf(el); const name = `${title} ${period} - ${company}`;
     const { header, rows } = readTables(el);
-    void download(writeXlsx({ title: [company, `${title} · ${period}`, `${t('rs.amountsIn', { cur: books.company.currency })}`, t('rs.basis'), `${t('pdf.printedOn')} ${new Date().toISOString().slice(0, 10)}`], header, rows,
-      rightToLeft: lang === 'ar', sheetName: title }), `${name}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    void (async () => {
+      const brand = await loadBrand(books.company.id);
+      const logo = brand.logoUrl ? await logoForExcel(brand.logoUrl, brand.logoType) : null;
+      const bytes = writeXlsx({ title: [company, `${title} · ${period}`, `${t('rs.amountsIn', { cur: books.company.currency })}`, t('rs.basis'), `${t('pdf.printedOn')} ${new Date().toISOString().slice(0, 10)}`], header, rows,
+        rightToLeft: lang === 'ar', sheetName: title, accent: brand.accent ?? undefined, footer: `${company} · ${title}`, logo });
+      await download(bytes, `${name}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    })();
   };
   return (
     <span className="export-bar no-print">

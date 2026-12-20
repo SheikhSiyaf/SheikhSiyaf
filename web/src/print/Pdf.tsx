@@ -2,7 +2,7 @@
 // purchase bill, supplier credit, expense voucher, expense claim, goods received / delivery notes, and reports.
 // Every label is shown in English and Arabic, as tax invoices in Saudi Arabia usually are.
 import { rateDisplay } from '../../../src/books/fx.ts';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { CompanyBooks } from '../api.ts';
 import { translate, useI18n, type Key } from '../i18n.tsx';
 import { fmt, fromMinor, toMinor } from '../money.ts';
@@ -371,23 +371,52 @@ export function GatePassPdf({ v, seller }: { v: GatePassPrint; seller: Seller })
 }
 
 // ------------------------------------------------------------------ reports
-export function ReportSheet({ books, title, period, html }: { books: CompanyBooks; title: string; period: string; html: string }) {
+export interface ReportBrand { accent?: string | null; logoUrl?: string | null; address?: string | null; crNumber?: string | null }
+
+/**
+ * A report on A4: the company's logo and name, the report title and period at the top of every page, then the tables, then the notes and sign-off.
+ * Wide reports (many columns) print landscape. The page header and footer repeat on every page (a table's header and footer groups), and the page
+ * number "Page 2 of 5" is drawn by the browser in the page margin.
+ */
+export function ReportSheet({ books, title, period, html, brand }: { books: CompanyBooks; title: string; period: string; html: string; brand?: ReportBrand }) {
   const c = books.company;
+  const ar = document.documentElement.lang === 'ar';
+  const name = ar && c.nameAr ? c.nameAr : c.name;
+  const head = /<thead[\s\S]*?<\/thead>/i.exec(html)?.[0] ?? '';
+  const wide = (head.match(/<th[\s>]/gi) ?? []).length > 7;
+  const accent = /^#[0-9a-fA-F]{6}$/.test(brand?.accent ?? '') ? brand!.accent! : undefined;
+  const ids = [c.vatNumber && `${en(c.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: ${c.vatNumber}`, brand?.crNumber && `${en('pdf.crNo')}: ${brand.crNumber}`].filter(Boolean).join(' · ');
   return (
-    <div className="pdf report big4" dir={document.documentElement.dir || 'ltr'}>
-      <header className="pdf-report-head">
-        <div className="pdf-company">{document.documentElement.lang === 'ar' && c.nameAr ? c.nameAr : c.name}</div>
-        <div className="pdf-report-title">{title}</div>
-        <div className="pdf-report-period">{period}</div>
-        <div className="pdf-small"><Bi k="rs.amountsIn" v={{ cur: c.currency }} />{c.vatNumber && <> · {en(c.country === 'SA' ? 'pdf.vatNo' : 'pdf.trn')}: <b>{c.vatNumber}</b></>}</div>
-      </header>
-      <div className="pdf-report-body" dangerouslySetInnerHTML={{ __html: html }} />
-      <p className="pdf-small pdf-report-basis"><Bi k="rs.basis" /></p>
-      <section className="pdf-report-sign" aria-label="Sign-off">
-        {(['rs.preparedBy', 'rs.reviewedBy', 'rs.approvedBy'] as const).map((k) => (
-          <div key={k} className="pdf-sign-box"><div className="pdf-sign-line" /><div className="pdf-small"><Bi k={k} /></div><div className="pdf-small mut"><Bi k="rs.date" /></div></div>))}
-      </section>
-      <Footer number={null} />
+    <div className={`pdf report big4${wide ? ' rs-wide' : ''}`} dir={document.documentElement.dir || 'ltr'} style={accent ? ({ '--pc': accent } as CSSProperties) : undefined}>
+      <table className="rs-frame">
+        <thead><tr><td>
+          <header className="rs-head">
+            <div className="rs-id">
+              {brand?.logoUrl ? <img className="rs-logo" src={brand.logoUrl} alt="" /> : <span className="rs-mark" aria-hidden="true">{initials(c.name)}</span>}
+              <div className="rs-co">
+                <div className="pdf-company">{name}</div>
+                {brand?.address && <div className="pdf-small mut">{brand.address}</div>}
+                {ids && <div className="pdf-small mut">{ids}</div>}
+              </div>
+            </div>
+            <div className="rs-ti">
+              <div className="pdf-report-title">{title}</div>
+              <div className="pdf-report-period">{period}</div>
+              <div className="pdf-small mut"><Bi k="rs.amountsIn" v={{ cur: c.currency }} /></div>
+            </div>
+          </header>
+        </td></tr></thead>
+        <tbody><tr><td>
+          <div className="pdf-report-body" dangerouslySetInnerHTML={{ __html: html }} />
+          <p className="pdf-small pdf-report-basis"><Bi k="rs.basis" /></p>
+          <section className="pdf-report-sign" aria-label="Sign-off">
+            {(['rs.preparedBy', 'rs.reviewedBy', 'rs.approvedBy'] as const).map((k) => (
+              <div key={k} className="pdf-sign-box"><div className="pdf-sign-line" /><div className="pdf-small"><Bi k={k} /></div><div className="pdf-small mut"><Bi k="rs.date" /></div></div>))}
+          </section>
+        </td></tr></tbody>
+        <tfoot><tr><td><div className="rs-foot-space" /></td></tr></tfoot>
+      </table>
+      <footer className="rs-foot"><span>{name} · {title}</span><span>{en('pdf.printedOn')} {today()} · Nusuh Books</span></footer>
     </div>
   );
 }

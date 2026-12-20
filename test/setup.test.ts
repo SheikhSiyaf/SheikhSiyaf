@@ -115,9 +115,24 @@ describe('Excel export', () => {
     const rows = await readXlsx(book);
     expect(rows[0]).toEqual(['Al Noor Trading']);
     expect(rows[2]).toEqual(['Code', 'Account', 'Debit', 'Credit']);
-    expect(rows[3]).toEqual(['1000', 'Cash in bank', '12500.00']);
+    expect(rows[3]).toEqual(['1000', 'Cash in bank', '12500.00', '']);   // the empty Credit cell is written (it carries the row's hairline)
     expect(rows[4]).toEqual(['4000', 'Sales & services', '', '12500.00']);
     expect(toCell('-3,680.00')).toEqual({ n: '-3680.00' });
     expect(toCell('INV-0001')).toBe('INV-0001');
+  });
+
+  it('a report workbook carries the logo, the accent colour, repeated header row, landscape fit-to-width print setup and a page footer', () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const book = writeXlsx({ title: ['Al Noor Trading', 'Trial balance'], header: ['Code', 'Account', 'Debit', 'Credit', 'A', 'B'], rows: [['ASSETS'], ['1000', 'Cash', toCell('1.00')], ['Total', null, toCell('1.00')]],
+      sheetName: 'Trial balance', accent: '#1D4ED8', footer: 'Al Noor Trading · Trial balance', logo: { bytes: png, type: 'png', width: 200, height: 80 } });
+    const text = new TextDecoder('latin1').decode(book);
+    expect(text).toContain('xl/drawings/drawing1.xml'); expect(text).toContain('xl/media/logo1.png');
+    expect(text).toContain('FF1D4ED8');                                     // header band in the company's colour
+    expect(text).toContain('_xlnm.Print_Titles'); expect(text).toContain("'Trial balance'!$4:$4");
+    expect(text).toContain('orientation="landscape"'); expect(text).toContain('fitToWidth="1"');
+    expect(text).toContain('&amp;P / &amp;N');                              // "page 1 / 3" in the footer
+    // without a logo there is no drawing; a bad accent falls back to the default colour
+    const plain = new TextDecoder('latin1').decode(writeXlsx({ title: ['X'], header: ['A'], rows: [], accent: 'red' }));
+    expect(plain).not.toContain('drawing1.xml'); expect(plain).toContain('FF0F766E');
   });
 });

@@ -9,6 +9,7 @@ import * as F from '../books/assetsService.js';
 import * as R from '../books/restaurantService.js';
 import * as PI from '../books/posImportService.js';
 import * as K from '../books/counterService.js';
+import { taxDocumentPdf } from '../books/documentPdf.js';
 import { today } from './context.js';
 
 async function member(db: Db, companyId: string) {
@@ -84,6 +85,18 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
   });
   app.get<{ Params: P; Querystring: { from?: string; to?: string } }>('/api/companies/:id/restaurant/sales', async (req) =>
     inCompany(req, req.params.id, (db, c) => { const to = dateParam(req.query.to, today()); return R.listSales(db, c, dateParam(req.query.from, to), to); }));
+
+  // The receipt of a food sale: the simplified tax invoice the sale made, on 80 mm paper, with its QR code. It is its own route under the restaurant because a
+  // counter-only title has the Restaurant module and not Sales, so it cannot reach /api/documents/:id/pdf. Only a document a food sale made can be read here.
+  app.get<{ Params: { id: string; doc: string } }>('/api/companies/:id/restaurant/sales/:doc/receipt', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, async (db, c) => {
+      const docId = uuidParam(req.params.doc);
+      if (!(await db.query('SELECT 1 FROM restaurant_sales WHERE company_id = $1 AND document_id = $2', [c, docId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+      return taxDocumentPdf(db, docId, { paper: '80mm' });   // a sale on account to a customer with a VAT number is a standard invoice: it has no 80 mm layout and comes out as set for A4
+    });
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
 
   // fixed assets
   app.get<{ Params: P; Querystring: { q?: string } }>('/api/companies/:id/assets', async (req) => inCompany(req, req.params.id, (db, c) => F.listAssets(db, c, req.query.q ?? '')));

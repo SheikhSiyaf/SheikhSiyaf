@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { baseUrl, today, uuidParam, type Ctx } from './context.js';
-import { notifyApprovers } from '../books/emailService.js';
+import { notifyRequest } from '../books/emailService.js';
 import * as A from '../books/approvalsService.js';
 import * as F from '../books/forecastService.js';
 import * as H from '../books/hrmService.js';
@@ -25,13 +25,15 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
 
   // ---------------------------------------------------------------- approvals
   app.get('/api/approvals/my-clients', async (req) => as(req, async (db) => (await db.query(
-    `SELECT c AS "companyId", (SELECT count(*) FROM approval_requests r WHERE r.company_id = c AND r.status = 'pending' AND r.requested_by <> app_user_id() AND app_can_approve(c))::int
+    `SELECT c AS "companyId", (SELECT count(*) FROM approval_requests r WHERE r.company_id = c AND r.status = 'pending' AND r.requested_by <> app_user_id() AND app_may_decide_for(c, r.kind, r.requested_by))::int
        + (SELECT count(*) FROM vacation_requests v JOIN vacation_request_steps s ON s.request_id = v.id AND s.position = v.current_step
           WHERE v.company_id = c AND v.status = 'requested' AND app_user_id() = ANY (s.approver_ids) AND v.requested_by <> app_user_id()
             AND NOT EXISTS (SELECT 1 FROM vacation_request_steps p WHERE p.request_id = v.id AND p.approved_by = app_user_id()))::int AS "toDecide"
      FROM unnest(app_company_ids()) c`)).rows));
   app.get<{ Params: Id; Querystring: Q }>('/api/companies/:id/approvals', async (req) => inCompany(req, req.params.id, (db, c) => A.list(db, c, req.query.status || undefined)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/waiting', async (req) => inCompany(req, req.params.id, (db, c) => A.waiting(db, c)));
+  // where the signed-in person's own requests go (their superior, or approved at once at the top of the line)
+  app.get<{ Params: Id }>('/api/companies/:id/approvals/route', async (req) => inCompany(req, req.params.id, (db, c) => A.route(db, c)));
   app.get<{ Params: Id }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, (db, c) => A.rules(db, c)));
   app.post<{ Params: Id; Body: { kind?: string; threshold?: string; active?: boolean; approverIds?: unknown } }>('/api/companies/:id/approvals/rules', async (req) => inCompany(req, req.params.id, async (db, c) => { await A.saveRule(db, c, req.body ?? {}); return ok; }));
   // who approves a vacation, step by step: set by the people who can approve (0141)
@@ -41,14 +43,14 @@ export function registerApprovalRoutes(app: FastifyInstance, { as, opts }: Ctx) 
     ({ needed: /^\d+(\.\d{1,2})?$/.test(String(req.query.amount)) ? await A.needed(db, c, String(req.query.kind), String(req.query.amount)) : false })));
   app.post<{ Params: Id; Body: PaymentInput & { note?: string } }>('/api/companies/:id/approvals/payments', async (req) => inCompany(req, req.params.id, async (db, c) => {
     const id = await A.requestPayment(db, c, req.body ?? {});
-    await notifyApprovers(db, c, 'a supplier payment', baseUrl(req, opts));
+    await notifyRequest(db, id, 'a supplier payment', baseUrl(req, opts));
     return { id };
   }));
   app.get<{ Params: Id }>('/api/documents/:id/approval', async (req) => byId(req, req.params.id, (db, id) => A.forDocument(db, id)));
   app.post<{ Params: Id; Body: { note?: string } }>('/api/documents/:id/approval', async (req) => byId(req, req.params.id, async (db, id) => {
     const rid = await A.requestDocument(db, id, req.body?.note);
     const d = (await db.query(`SELECT company_id, type FROM documents WHERE id = $1`, [id])).rows[0];
-    await notifyApprovers(db, d.company_id, d.type === 'bill' ? 'a supplier bill' : 'a credit note', baseUrl(req, opts));
+    await notifyRequest(db, rid, d.type === 'bill' ? 'a supplier bill' : 'a credit note', baseUrl(req, opts));
     return { id: rid };
   }));
   app.post<{ Params: Id; Body: { decision?: string; reason?: string } }>('/api/approvals/:id/decide', async (req) => byId(req, req.params.id, async (db, id) => { await A.decide(db, id, String(req.body?.decision), req.body?.reason); return ok; }));

@@ -1,5 +1,6 @@
 // Administrator console: clients, client users, firm staff, access, suspension, invitations,
 // activity log and firm settings. The Administrator never reaches the books (RLS + no memberships).
+import * as A from '../books/approvalsService.js';
 import { cleanModules, DEFAULT_MODULES, isIndustry, OPTIONAL_MODULES, ROLE_MODULES, type Industry } from '../books/modules.js';
 import { cleanLimits } from '../books/roleLimits.js';
 import { randomBytes } from 'node:crypto';
@@ -264,6 +265,16 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
       if (!rowCount) throw new HttpError(404, 'Not found.', 'err.notFound');
       return { ok: true };
     });
+  });
+
+  // ------------------------------------------------------------ approval hierarchy (who approves whose requests): the Administrator only
+  app.get<{ Querystring: { companyId?: string } }>('/api/admin/approval-hierarchy', async (req) => {
+    const c = uuidParam(String(req.query.companyId ?? ''));
+    return admin(req, (db) => A.hierarchy(db, c));
+  });
+  app.post<{ Body: { companyId?: string; rows?: unknown } }>('/api/admin/approval-hierarchy', async (req) => {
+    const c = uuidParam(String(req.body?.companyId ?? ''));
+    return admin(req, async (db) => { await A.saveHierarchy(db, c, req.body?.rows); return { ok: true }; });
   });
 
   // ------------------------------------------------------------ roles and permissions (for client users)

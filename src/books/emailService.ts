@@ -58,6 +58,20 @@ export async function notifyApprovers(db: Db, companyId: string, what: string, b
   return n;
 }
 
+/** Tells the right people a request waits: the requester's superior when the company has an approval hierarchy (nobody when it was approved
+ *  automatically at the top), otherwise everyone who may approve, as before. */
+export async function notifyRequest(db: Db, requestId: string, what: string, base: string): Promise<number> {
+  const r = (await db.query(`SELECT company_id, requested_by, status, auto_approved FROM approval_requests WHERE id = $1`, [requestId])).rows[0];
+  if (!r || r.auto_approved) return 0;
+  if (!(await db.query('SELECT approval_governed($1, $2) AS g', [r.company_id, r.requested_by])).rows[0].g) return notifyApprovers(db, r.company_id, what, base);
+  const boss = (await db.query('SELECT name, email FROM approval_manager($1, $2)', [r.company_id, r.requested_by])).rows[0];
+  if (!boss || !EMAIL.test(boss.email)) return 0;
+  const co = (await db.query('SELECT name FROM companies WHERE id = $1', [r.company_id])).rows[0]?.name ?? '';
+  const by = (await db.query('SELECT person_name(app_user_id()) AS n')).rows[0].n ?? '';
+  await queue(db, { companyId: r.company_id, kind: 'approval', to: boss.email, toName: boss.name, mail: approvalMail(boss.name, what, co, by, `${base}/c/${r.company_id}/Approvals`) });
+  return 1;
+}
+
 /** Emails the people of the step a vacation request is now waiting at (who is asked is set under Approvals > Rules). */
 export async function notifyVacationStep(db: Db, requestId: string, base: string): Promise<number> {
   const people = (await db.query('SELECT name, email FROM vacation_step_people($1)', [requestId])).rows;

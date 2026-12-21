@@ -85,9 +85,14 @@ export async function decide(db: Db, id: string, decision: string, reason?: stri
   const r = await request(db, id);
   if (r.status !== 'pending') bad('This is no longer waiting for approval.', 'err.approvalClosed');
   if (decision === 'rejected' && !text(reason)) bad('Give a reason for rejecting.', 'err.rejectReason');
-  const can = (await db.query('SELECT app_can_approve($1) AS a, app_may_decide($1, $2) AS d', [r.company_id, r.kind])).rows[0];
-  if (!can.a) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
-  if (!can.d) throw new HttpError(403, 'You are not one of the people chosen to decide this kind of approval.', 'err.notChosenApprover');
+  // With an approval hierarchy the person above the requester decides; without one, whoever may approve (and is chosen) does, as before.
+  const can = (await db.query('SELECT approval_governed($1, $3) AS g, app_may_decide_for($1, $2, $3) AS m, app_can_approve($1) AS a, app_may_decide($1, $2) AS d', [r.company_id, r.kind, r.requested_by])).rows[0];
+  if (can.g) {
+    if (!can.m) throw new HttpError(403, 'Only the person above the one who sent this decides it.', 'err.notYourApproval');
+  } else {
+    if (!can.a) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
+    if (!can.d) throw new HttpError(403, 'You are not one of the people chosen to decide this kind of approval.', 'err.notChosenApprover');
+  }
   await db.query('UPDATE approval_requests SET status = $2, reason = $3 WHERE id = $1', [id, decision, text(reason)]);
 }
 export async function withdraw(db: Db, id: string): Promise<void> {
@@ -109,7 +114,8 @@ export async function payApproved(db: Db, id: string, date?: string): Promise<st
 const COLS = `r.id, r.kind, r.status, r.amount::text, r.note, r.reason, r.document_id AS "documentId", d.number AS "docNumber", d.type AS "docType", d.issue_date::text AS "docDate",
   r.payment, r.payment_id AS "paymentId", p.number AS "paymentNumber", c.name AS contact, c.name_ar AS "contactAr",
   person_name(r.requested_by) AS "requestedBy", r.requested_at AS "requestedAt", person_name(r.decided_by) AS "decidedBy", r.decided_at AS "decidedAt", r.done_at AS "doneAt",
-  r.requested_by = app_user_id() AS mine, (r.requested_by <> app_user_id() AND app_may_decide(r.company_id, r.kind)) AS "canDecide"`;
+  r.requested_by = app_user_id() AS mine, (r.requested_by <> app_user_id() AND app_may_decide_for(r.company_id, r.kind, r.requested_by)) AS "canDecide",
+  r.auto_approved AS auto, (SELECT m.name FROM approval_manager(r.company_id, r.requested_by) m LIMIT 1) AS "sentTo"`;
 const FROM = `FROM approval_requests r JOIN contacts c ON c.id = r.contact_id LEFT JOIN documents d ON d.id = r.document_id LEFT JOIN payments p ON p.id = r.payment_id`;
 export async function list(db: Db, companyId: string, status?: string) {
   const open = status === 'open';
@@ -122,10 +128,43 @@ export async function forDocument(db: Db, documentId: string) {
 /** What waits for this person: requests they can decide, and employee claims (their own approval flow). */
 export async function waiting(db: Db, companyId: string) {
   const canApprove = (await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a as boolean;
-  const requests = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'pending' AND requested_by <> app_user_id() AND app_may_decide(company_id, kind)`, [companyId])).rows[0].n;
+  const requests = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'pending' AND requested_by <> app_user_id() AND app_may_decide_for(company_id, kind, requested_by)`, [companyId])).rows[0].n;
   const claims = (await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'claim' AND status = 'submitted' AND submitted_by IS DISTINCT FROM app_user_id()`, [companyId])).rows[0].n;
   const approved = (await db.query(`SELECT count(*)::int AS n FROM approval_requests WHERE company_id = $1 AND status = 'approved'`, [companyId])).rows[0].n;
   const corrections = (await db.query(`SELECT count(*)::int AS n FROM hr_attendance_corrections WHERE company_id = $1 AND status = 'requested' AND created_by <> app_user_id()`, [companyId])).rows[0].n;
   const vacations = await vacationsToDecide(db, companyId);
-  return { canApprove, toDecide: (canApprove ? requests : 0) + vacations, vacations, claims, approvedToAction: approved, corrections: canApprove ? corrections : 0 };
+  return { canApprove: canApprove || requests > 0, toDecide: requests + vacations, vacations, claims, approvedToAction: approved, corrections: canApprove ? corrections : 0 };
+}
+
+// ------------------------------------------------------------------ the approval hierarchy
+/** Where the signed-in person's own requests go: to the person above them, or nowhere (approved at once) at the top of the line.
+ *  Says nothing about anyone else, so the line itself stays the Administrator's. */
+export async function route(db: Db, companyId: string) {
+  const x = (await db.query(
+    `SELECT approval_hierarchy_on($1) AS "on", approval_governed($1, app_user_id()) AS placed, approval_is_top($1, app_user_id()) AS top,
+            approval_is_client_member($1, app_user_id()) AS "isClient", (SELECT m.name FROM approval_manager($1, app_user_id()) m LIMIT 1) AS "managerName"`, [companyId])).rows[0];
+  return { hierarchy: x.on as boolean, placed: x.placed as boolean, top: x.top as boolean, managerName: (x.managerName ?? null) as string | null,
+           // a person of the company the line does not include yet cannot send anything for approval
+           blocked: Boolean(x.on && x.isClient && !x.placed) };
+}
+/** Administrator: the people of a company with a client title, and who each reports to. */
+export async function hierarchy(db: Db, companyId: string) {
+  const rows = (await db.query(
+    `SELECT user_id AS "userId", name, email, title, can_approve AS "canApprove", placed, reports_to AS "reportsTo" FROM admin_approval_hierarchy($1)`, [companyId])).rows;
+  return { on: rows.some((r) => r.placed), people: rows };
+}
+export async function saveHierarchy(db: Db, companyId: string, rows: unknown): Promise<void> {
+  if (!Array.isArray(rows)) bad('Choose who reports to whom.', 'err.format');
+  const clean = (rows as { userId?: unknown; reportsTo?: unknown }[]).map((r) => ({
+    userId: typeof r?.userId === 'string' && /^[0-9a-f-]{36}$/i.test(r.userId) ? r.userId : bad('Choose who reports to whom.', 'err.format'),
+    reportsTo: r?.reportsTo == null || r.reportsTo === '' ? null : typeof r.reportsTo === 'string' && /^[0-9a-f-]{36}$/i.test(r.reportsTo) ? r.reportsTo : bad('Choose who reports to whom.', 'err.format') }));
+  try { await db.query('SELECT admin_save_approval_hierarchy($1, $2::jsonb)', [companyId, JSON.stringify(clean)]); }
+  catch (e) {
+    const m = (e as { message?: string }).message ?? '';
+    const known: Record<string, string> = { 'Each person is placed once.': 'err.hierarchyDuplicate', 'Only users of this company can be placed in the line.': 'err.hierarchyMember',
+      'Nobody reports to themselves.': 'err.hierarchySelf', 'Whoever someone reports to must be in the line too.': 'err.hierarchyBossMissing',
+      'Somebody must be at the top of the line.': 'err.hierarchyNoTop', 'The line loops: someone would be above themselves.': 'err.hierarchyLoop' };
+    if (known[m]) throw new HttpError(400, m, known[m]);
+    throw e;
+  }
 }

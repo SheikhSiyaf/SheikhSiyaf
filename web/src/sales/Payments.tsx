@@ -9,7 +9,7 @@ import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.t
 import { isLocked, lockedUpTo } from '../books/Workspace.tsx';
 import { autoAllocate, convertMinor, rateToTidy, rateTidyText, rateToString } from '../../../src/books/documents.ts';
 import { CURRENCIES } from '../../../src/books/fx.ts';
-import { useApprovalRules } from '../approvals/Approvals.tsx';
+import { useApprovalRoute, useApprovalRules } from '../approvals/Approvals.tsx';
 import { StateBadge, bankAccounts, moduleOfSide, useGo, type Contact, type Direction, type PaymentRow } from './common.tsx';
 
 const METHODS = ['bank_transfer', 'cash', 'card', 'cheque', 'other'] as const;
@@ -76,6 +76,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   const contacts = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${side === 'sales' ? 'customer' : 'payee'}`);
   const banks = bankAccounts(books);
   const approvalRules = useApprovalRules(books);
+  const route = useApprovalRoute(books);
   const [contactId, setContactId] = useState(presetContactId ?? '');
   // A refund settles what we are HOLDING for them (a credit note on an invoice already paid); an ordinary payment
   // settles what is still owed.
@@ -342,9 +343,9 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
       {tried && problems.length > 0 && <ul className="bad small" style={{ margin: '0 0 10px', paddingInlineStart: 18 }}>{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
       <div className="actions">
         {needsApproval
-          ? <button className="b p" id="pay-send-approval" disabled={busy || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
+          ? <button className="b p" id="pay-send-approval" disabled={busy || route.blocked || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
           : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => void save()}>{t('pay.save')}</button>}
-        {needsApproval && <span className="mut small">{t('apr.payNeedsHint', { amount: fmt(approvalRules.threshold('payment') ?? '0'), cur: books.company.currency })}</span>}
+        {needsApproval && <span className="mut small">{t('apr.payNeedsHint', { amount: fmt(approvalRules.threshold('payment') ?? '0'), cur: books.company.currency })}{route.hint ? ` ${route.hint}` : ''}</span>}
       </div>
     </>
   );

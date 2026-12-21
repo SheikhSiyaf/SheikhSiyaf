@@ -15,7 +15,7 @@ export interface ApprovalRequest {
   id: string; kind: 'bill' | 'payment' | 'credit_note'; status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'done'; amount: string; note: string | null; reason: string | null;
   documentId: string | null; docNumber: string | null; docType: string | null; docDate: string | null; payment: { date?: string; method?: string; reference?: string } | null;
   paymentId: string | null; paymentNumber: string | null; contact: string; contactAr: string | null;
-  requestedBy: string | null; requestedAt: string; decidedBy: string | null; decidedAt: string | null; doneAt: string | null; mine: boolean; canDecide: boolean;
+  requestedBy: string | null; requestedAt: string; decidedBy: string | null; decidedAt: string | null; doneAt: string | null; mine: boolean; canDecide: boolean; auto?: boolean; sentTo?: string | null;
 }
 interface Rule { kind: 'bill' | 'payment' | 'credit_note'; threshold: string; active: boolean; updatedBy: string | null; updatedAt: string | null; approvers?: { userId: string; name: string; canNow: boolean }[] }
 interface Candidate { userId: string; name: string; title: string }
@@ -31,6 +31,15 @@ export function useApprovalRules(books: CompanyBooks) {
     return gross >= BigInt(w!) * 100n + BigInt((f + '00').slice(0, 2));
   };
   return { rules: r.data?.rules ?? [], needs, threshold: (kind: Rule['kind']) => r.data?.rules.find((x) => x.kind === kind && x.active)?.threshold ?? null };
+}
+
+/** Where the signed-in person's own requests go: their superior, nobody (approved at once at the top of the line), or nowhere yet (not placed). */
+export function useApprovalRoute(books: CompanyBooks) {
+  const { t } = useI18n();
+  const r = useApi<{ hierarchy: boolean; placed: boolean; top: boolean; managerName: string | null; blocked: boolean }>(`/api/companies/${books.company.id}/approvals/route`);
+  const x = r.data;
+  const hint = !x || !x.hierarchy ? null : x.blocked ? t('apv.notInLine') : x.top ? t('apv.routeAuto') : x.managerName ? t('apv.routeTo', { name: x.managerName }) : null;
+  return { blocked: Boolean(x?.blocked), hint };
 }
 
 export function Approvals({ books, sub }: { books: CompanyBooks; sub: string }) {
@@ -132,7 +141,8 @@ function RequestList({ books, history }: { books: CompanyBooks; history: boolean
             <tr key={r.id}>
               <td><b>{t(`apr.k.${r.kind}` as Key)}{r.docNumber ? ` · ${r.docNumber}` : ''}</b> <span className="small">{local(r.contact, r.contactAr)}</span>
                 {r.note && <div className="small">{r.note}</div>}
-                <div className="small mut">{t('apr.sentBy', { name: r.requestedBy ?? '', date: r.requestedAt.slice(0, 10) })}{r.decidedBy ? ` · ${t('apr.decidedBy', { name: r.decidedBy, date: r.decidedAt!.slice(0, 10) })}` : ''}</div>
+                <div className="small mut">{t('apr.sentBy', { name: r.requestedBy ?? '', date: r.requestedAt.slice(0, 10) })}{r.status === 'pending' && r.sentTo ? ` · ${t('apv.sentTo', { name: r.sentTo })}` : ''}
+                  {r.auto ? ` · ${t('apv.autoDone')}` : r.decidedBy ? ` · ${t('apr.decidedBy', { name: r.decidedBy, date: r.decidedAt!.slice(0, 10) })}` : ''}</div>
                 {r.reason && <div className="small bad">{t('apr.reasonWas', { reason: r.reason })}</div>}</td>
               <td className="num" data-label={t('apr.amount')}><b className="ltr">{fmt(r.amount)}</b> <span className="mut small">{books.company.currency}</span></td>
               <td data-label={t('apr.status')}><span className={`badge ${TONE[r.status]}`}>{t(`apr.s.${r.status}` as Key)}</span></td>
@@ -253,7 +263,8 @@ export function ApprovalPanel({ books, documentId, reload }: { books: CompanyBoo
     <div className={`notice ${x.status === 'rejected' ? 'bad' : x.status === 'approved' ? '' : 'warn'}`} id="doc-approval">
       <div className="actions">
         <span><b>{t(`apr.s.${x.status}` as Key)}</b> · {t('apr.sentBy', { name: x.requestedBy ?? '', date: x.requestedAt.slice(0, 10) })}
-          {x.decidedBy && <> · {t('apr.decidedBy', { name: x.decidedBy, date: x.decidedAt!.slice(0, 10) })}</>}</span>
+          {x.status === 'pending' && x.sentTo && <> · {t('apv.sentTo', { name: x.sentTo })}</>}
+          {x.auto ? <> · {t('apv.autoDone')}</> : x.decidedBy && <> · {t('apr.decidedBy', { name: x.decidedBy, date: x.decidedAt!.slice(0, 10) })}</>}</span>
         <span className="spacer" />
         <RequestActions books={books} r={x} reload={() => { r.reload(); reload(); }} compact />
       </div>

@@ -1,7 +1,7 @@
 // Quotations, invoices, credit notes, bills and supplier credits: list, editor (drafts) and view.
 import { EInvoiceStatus } from './EInvoicing.tsx';
 import { DocEmail } from './DocEmail.tsx';
-import { ApprovalPanel, useApprovalRules, type ApprovalRequest } from '../approvals/Approvals.tsx';
+import { ApprovalPanel, useApprovalRoute, useApprovalRules, type ApprovalRequest } from '../approvals/Approvals.tsx';
 import { useMemo, useState } from 'react';
 import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
 import { mayDo } from '../may.ts';
@@ -186,6 +186,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   // Approvals (bills and credit notes): the rules, and this draft's request if it was sent.
   const approvable = type === 'bill' || type === 'credit_note';
   const approvalRules = useApprovalRules(books);
+  const route = useApprovalRoute(books);
   const request = useApi<ApprovalRequest | null>(id && approvable ? `/api/documents/${id}/approval` : null);
   const accounts = lineAccounts(books, side);
   const defaultAccount = accounts.find((a) => a.code === (side === 'sales' ? '4000' : '5400'))?.id ?? accounts[0]?.id ?? '';
@@ -564,14 +565,14 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       {openRequest ? <p className="mut small">{t('apr.lockedHint')}</p> : (
       <div className="actions">
         {needsApproval
-          ? <button className="b p" id="doc-send-approval" disabled={busy || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
+          ? <button className="b p" id="doc-send-approval" disabled={busy || route.blocked || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
           : mayDo(books, docRight(type, 'issue'))
             ? <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => { if (zatcaDoc && zatcaMode === 'live') { setTried(true); if (!problems.length) setConfirmIssue(true); } else void save(true); }}>{t(`doc.issue.${type}` as Key)}</button>
             : <span className="mut small" id="doc-no-issue">{t('right.noIssueHint')}</span>}
         {mayDo(books, docRight(type, 'make')) && <button className="b" disabled={busy} onClick={() => void save(false)}>{t('doc.saveDraft')}</button>}
         {id && <button className="b" disabled={busy} onClick={() => setConfirmDelete(true)}>{t('doc.deleteDraft')}</button>}
         {id && <PdfButton onPrint={() => printDocument(books, id)} />}
-        <span className="mut small">{needsApproval ? t('apr.needsHint', { amount: fmt(approvalRules.threshold(type as 'bill' | 'credit_note') ?? '0'), cur: books.company.currency })
+        <span className="mut small">{needsApproval ? <>{t('apr.needsHint', { amount: fmt(approvalRules.threshold(type as 'bill' | 'credit_note') ?? '0'), cur: books.company.currency })}{route.hint && <> {route.hint}</>}</>
           : t(isClaim ? 'claim.submitHint' : willPost ? 'doc.issueHint' : 'doc.quoteHint')}</span>
       </div>)}
       {id ? <AttachmentsCard owner="documents" id={id} canAdd={books.canPost} canRemove={books.canPost} hint={sideOf(type) === 'purchases' ? t('att.billHint') : undefined} />

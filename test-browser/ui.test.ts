@@ -860,6 +860,79 @@ describe('Owner sees the customer Administrator among its users', () => {
   });
 });
 
+// The approval hierarchy (db/migrations/0179): the Administrator places people in a line; a request goes to the person above; nobody else sees the line.
+describe('Approval hierarchy', () => {
+  let co: { firm: string; company: string; owner: string };
+  let adminEmail = '', mgrEmail = '', clerkEmail = '', mgr = '', clerk = '', top = '';
+  beforeAll(async () => {
+    co = (await db.query(`SELECT u.firm_id AS firm, m.company_id AS company, u.email AS owner, u.id AS uid FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
+      WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' ORDER BY u.created_at LIMIT 1`)).rows[0];
+    top = (await db.query('SELECT id FROM users WHERE email = $1', [co.owner])).rows[0].id;
+    await db.query('SELECT add_default_client_roles($1)', [co.firm]);
+    const hash = (await db.query('SELECT password_hash FROM users WHERE id = $1', [top])).rows[0].password_hash;
+    const stamp = Date.now().toString(36);
+    const mk = async (name: string, kind: string, roleName: string | null) => {
+      const email = `${name.toLowerCase().replace(/\W/g, '')}.${stamp}@browser-apv.example.com`;
+      const id = (await db.query(`INSERT INTO users (firm_id, kind, full_name, email, password_hash) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [co.firm, kind, name, email, hash])).rows[0].id as string;
+      if (roleName) await db.query(`INSERT INTO memberships (user_id, company_id, role, client_role_id) VALUES ($1, $2, 'client_viewer', (SELECT id FROM client_roles WHERE firm_id = $3 AND name = $4))`, [id, co.company, co.firm, roleName]);
+      return { id, email };
+    };
+    adminEmail = (await mk('Hira Administrator', 'admin', null)).email;
+    const m = await mk('Hira Finance Manager', 'client', 'Client accountant'); mgr = m.id; mgrEmail = m.email;
+    const c = await mk('Hira Clerk', 'client', 'Client accountant'); clerk = c.id; clerkEmail = c.email;
+    await db.query(`UPDATE client_roles SET can_approve = true WHERE firm_id = $1 AND name = 'Client accountant'`, [co.firm]);
+    await db.query(`DELETE FROM approval_hierarchy WHERE company_id = $1`, [co.company]);
+    await db.query(`INSERT INTO approval_rules (company_id, kind, threshold, active) VALUES ($1, 'bill', 0, true) ON CONFLICT (company_id, kind) DO UPDATE SET threshold = 0, active = true`, [co.company]);
+  });
+
+  it('the Administrator places everyone and saves; the line is stored', async () => {
+    const { page: p } = await newPage(1280);
+    await signIn(p, adminEmail);
+    await p.goto(`${BASE}/admin/approvals`, { waitUntil: 'networkidle' });
+    await p.locator('#apv-card').waitFor({ timeout: 15000 });
+    expect(await p.locator('#apv-card').innerText()).toContain('Who approves whom');
+    expect(await p.locator('#apv-save').isDisabled()).toBe(true);           // nobody is placed yet
+    await p.locator(`#apv-${top}`).selectOption('');
+    await p.locator(`#apv-${mgr}`).selectOption(top);
+    await p.locator(`#apv-${clerk}`).selectOption(mgr);
+    // anyone else of this company is placed under the person at the top
+    for (const id of await p.locator('#apv-card select').evaluateAll((els) => els.map((e) => e.id))) {
+      if (![`apv-${top}`, `apv-${mgr}`, `apv-${clerk}`].includes(id) && (await p.locator(`#${id}`).inputValue()) === '__none') await p.locator(`#${id}`).selectOption(top);
+    }
+    await screenshotTo(p, 'approval-hierarchy-admin');
+    await p.locator('#apv-save').click();
+    await waitForText(p, 'The approval hierarchy is saved');
+    const rows = (await db.query(`SELECT user_id, reports_to FROM approval_hierarchy WHERE company_id = $1`, [co.company])).rows;
+    expect(rows.find((r) => r.user_id === clerk)?.reports_to).toBe(mgr);
+    expect(rows.find((r) => r.user_id === mgr)?.reports_to).toBe(top);
+    expect(rows.find((r) => r.user_id === top)?.reports_to).toBeNull();
+    await p.context().close();
+  });
+
+  it('nobody but the Administrator sees the tab or the line', async () => {
+    const { page: p } = await newPage(1280);
+    await signIn(p, clerkEmail);
+    expect((await call(p, `/api/admin/approval-hierarchy?companyId=${co.company}`, undefined, 'GET')).status).not.toBe(200);
+    expect((await call(p, '/api/admin/approval-hierarchy', { companyId: co.company, rows: [] })).status).not.toBe(200);
+    expect((await db.query(`SELECT count(*)::int AS n FROM approval_hierarchy WHERE company_id = $1`, [co.company])).rows[0].n).toBeGreaterThanOrEqual(3);
+    await p.context().close();
+  });
+
+  it('a clerk\'s bill page says it goes to the manager; the manager\'s says the same about the person above; the top\'s is approved automatically', async () => {
+    for (const [email, expected] of [[clerkEmail, 'goes to Hira Finance Manager for approval'], [mgrEmail, 'goes to'], [co.owner, 'approved automatically']] as const) {
+      const { page: p } = await newPage(1280);
+      await signIn(p, email);
+      await p.goto(`${BASE}/c/${co.company}/Purchases/bills/new`, { waitUntil: 'networkidle' });
+      const supplier = (await db.query(`SELECT id FROM contacts WHERE company_id = $1 AND is_supplier AND status = 'active' LIMIT 1`, [co.company])).rows[0]?.id;
+      if (supplier) await p.locator('#doc-contact').selectOption(supplier);
+      await p.locator('.dl-price input').first().fill('100.00');
+      await p.waitForFunction((t) => document.body.innerText.includes(t), expected, { timeout: 15000 });
+      if (email === clerkEmail) await screenshotTo(p, 'approval-hierarchy-bill-hint');
+      await p.context().close();
+    }
+  });
+});
+
 describe('Remove a customer and see a password', () => {
   it('the owner removes a customer (it is hidden, nobody there can sign in), then restores it', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;

@@ -1,6 +1,6 @@
 // The company Administrator's own pages (db/migrations/0172): the company's details and look, numbering and document
 // defaults, security, and who is emailed. These used to sit in the books Settings for everyone on the company.
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { Settings } from '../settings/Settings.tsx';
@@ -110,6 +110,82 @@ function NumberingCard({ companyId }: { companyId: string }) {
         </tbody>
       </table>
       <p className="small mut">{t('num.zatca')}</p>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Approval hierarchy (who approves whose requests): the Administrator only
+interface HPerson { userId: string; name: string; email: string; title: string; canApprove: boolean; placed: boolean; reportsTo: string | null }
+
+export function AdminApprovals() {
+  const { t } = useI18n();
+  const list = useApi<Row[]>('/api/admin/companies');
+  const c = list.data?.[0];
+  if (list.error) return <ErrorNote error={list.error} onRetry={list.reload} />;
+  if (!list.data) return <Loading />;
+  if (!c) return <div className="mut">{t('admin.noClientsYet')}</div>;
+  return <HierarchyCard companyId={c.id} />;
+}
+
+function HierarchyCard({ companyId }: { companyId: string }) {
+  const { t } = useI18n();
+  const d = useApi<{ on: boolean; people: HPerson[] }>(`/api/admin/approval-hierarchy?companyId=${companyId}`);
+  const { run, busy, note } = useNote();
+  // sel[userId]: undefined = not chosen yet, '' = top of the line, otherwise the id of the person above
+  const [sel, setSel] = useState<Record<string, string | undefined> | null>(null);
+  useEffect(() => { if (d.data) setSel(Object.fromEntries(d.data.people.map((p) => [p.userId, p.placed ? p.reportsTo ?? '' : undefined]))); }, [d.data]);
+  if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
+  if (!d.data || !sel) return <Loading />;
+  const people = d.data.people;
+  const complete = people.length > 0 && people.every((p) => sel[p.userId] !== undefined);
+  const dirty = people.some((p) => (sel[p.userId] ?? null) !== (p.placed ? p.reportsTo ?? '' : null));
+  const body = () => people.map((p) => ({ userId: p.userId, reportsTo: sel[p.userId] || null }));
+  const nameOf = (id: string) => people.find((p) => p.userId === id)?.name ?? '';
+  return (
+    <div className="card" id="apv-card">
+      <h2>{t('apv.title')}</h2>
+      <ul className="apv-how">
+        <li>{t('apv.how1')}</li>
+        <li>{t('apv.how2')}</li>
+        <li>{t('apv.how3')}</li>
+        <li>{t('apv.how4')}</li>
+      </ul>
+      {!d.data.on && <div className="notice" role="status">{t('apv.off')}</div>}
+      {note}
+      {people.length === 0 ? <div className="mut">{t('apv.noPeople')}</div> : (
+        <div className="tscroll">
+          <table className="apv-table">
+            <thead><tr><th>{t('apv.person')}</th><th>{t('apv.reportsTo')}</th><th>{t('apv.result')}</th></tr></thead>
+            <tbody>
+              {people.map((p) => {
+                const v = sel[p.userId];
+                return (
+                  <tr key={p.userId}>
+                    <td data-label={t('apv.person')}><b>{p.name}</b><div className="small mut">{p.title}</div></td>
+                    <td data-label={t('apv.reportsTo')}>
+                      <select id={`apv-${p.userId}`} aria-label={`${t('apv.reportsTo')}: ${p.name}`} value={v ?? '__none'} onChange={(e) => setSel({ ...sel, [p.userId]: e.target.value === '__none' ? undefined : e.target.value })}>
+                        <option value="__none" disabled>{t('apv.choose')}</option>
+                        <option value="">{t('apv.top')}</option>
+                        {people.filter((o) => o.userId !== p.userId).map((o) => <option key={o.userId} value={o.userId}>{o.name}</option>)}
+                      </select>
+                    </td>
+                    <td data-label={t('apv.result')}>
+                      {v === undefined ? <span className="mut small">{t('apv.pick')}</span>
+                        : v === '' ? <span className="chip ok">{t('apv.auto')}</span>
+                        : <span className="small">{t('apv.goesTo', { name: nameOf(v) })}</span>}
+                    </td>
+                  </tr>);
+              })}
+            </tbody>
+          </table>
+        </div>)}
+      <p className="small mut">{t('apv.newHint')}</p>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <button className="b" id="apv-save" disabled={busy || !complete || !dirty}
+          onClick={() => void run(() => api('/api/admin/approval-hierarchy', { body: { companyId, rows: body() } }), t('apv.saved'), d.reload)}>{t('apv.save')}</button>
+        {d.data.on && <button className="b ghost" id="apv-off" disabled={busy}
+          onClick={() => void run(() => api('/api/admin/approval-hierarchy', { body: { companyId, rows: [] } }), t('apv.offDone'), d.reload)}>{t('apv.switchOff')}</button>}
+      </div>
     </div>
   );
 }

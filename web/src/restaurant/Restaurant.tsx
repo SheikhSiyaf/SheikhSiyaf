@@ -9,6 +9,9 @@ import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.t
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint, followArabic } from '../arabic.tsx';
 import { isLocked } from '../books/Workspace.tsx';
+import { printServerPdf } from '../print/serverPdf.ts';
+
+const DEMO = import.meta.env.VITE_DEMO === '1';   // the demo has no server PDF to print
 import type { Item } from '../inventory/Inventory.tsx';
 import { qty as showQty } from '../inventory/Inventory.tsx';
 import type { BankAccount } from '../bank/Bank.tsx';
@@ -114,6 +117,18 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
   const zatca = useApi<{ mode: 'off' | 'test' | 'live'; environment: string | null }>(`/api/companies/${books.company.id}/einvoicing/mode`);
   const zatcaMode = zatca.data?.mode ?? 'off';
   const [confirmSale, setConfirmSale] = useState(false);
+  // The receipt: printed after each sale when this device is set to (on at the counter, where it is the till; off in the office), and again by the button.
+  const AUTO_KEY = 'nusuh.autoPrintReceipt';
+  const [auto, setAuto] = useState(() => { try { const v = localStorage.getItem(AUTO_KEY); return v === null ? Boolean(counter) && !DEMO : v === '1' && !DEMO; } catch { return Boolean(counter) && !DEMO; } });
+  const [printFailed, setPrintFailed] = useState(false);
+  const base = `/api/companies/${books.company.id}`;
+  const printReceipt = async (invoiceId: string) => {
+    setPrintFailed(false);
+    const ok = await printServerPdf(`${base}/restaurant/sales/${invoiceId}/receipt`);
+    if (!ok) setPrintFailed(true);
+  };
+  const setAutoPrint = (on: boolean) => { setAuto(on); try { localStorage.setItem(AUTO_KEY, on ? '1' : '0'); } catch { /* a device that cannot remember keeps the choice for this visit only */ } };
+  const recent = useApi<{ sales: SaleRow[] }>(counter ? `${base}/restaurant/sales?from=${today()}&to=${today()}` : null);
 
   const active = (menu.data ?? []).filter((r) => r.status === 'active');
   const byId = new Map(active.map((r) => [r.id, r]));
@@ -143,7 +158,8 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
         date, method, accountId: method === 'on_account' ? null : account!.accountId, contactId: contactId || null, costCentreId: costCentreId || null,
         lines: lines.map((l) => ({ recipeId: l.r.id, quantity: l.q })) } });
       setMsg({ ok: { id: r.invoiceId, number: r.number, total: fromMinor(totals.net + totals.vat) } });
-      setOrder({}); items.reload();
+      setOrder({}); items.reload(); recent.reload();
+      if (auto) void printReceipt(r.invoiceId);
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
 
@@ -158,9 +174,11 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
       {msg.ok && (
         <div className="notice actions">
           <span style={{ flex: 1 }}>{t('rest.sold', { number: msg.ok.number, total: fmt(msg.ok.total) })}</span>
+          {!DEMO && <button className="b small" id="fs-print" onClick={() => void printReceipt(msg.ok!.id)}>{t('rest.printReceipt')}</button>}
           {!counter && <button className="b small" onClick={() => go('Restaurant', 'food-sales', msg.ok!.id)}>{t('rest.openInvoice')}</button>}
         </div>
       )}
+      {printFailed && <div className="notice warn" id="fs-print-failed" role="alert">{t('rest.printFailed')}</div>}
       {msg.bad && <div className="notice bad" role="alert">{msg.bad}</div>}
       {active.length === 0 ? (
         <div className="card mut">{t('rest.noMenu')} <button className="link" onClick={() => go('Restaurant', 'menu', 'new')}>{t('rest.newMenuItem')}</button></div>
@@ -244,7 +262,24 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
             {confirmSale && <div id="zatca-confirm"><ConfirmBar message={t('zatca.confirmIssue', { total: fmt(fromMinor(totals.net + totals.vat)), cur: books.company.currency })} busy={busy} onYes={() => { setConfirmSale(false); void sell(); }} onNo={() => setConfirmSale(false)} /></div>}
             {books.canPost && <button id="fs-sell" className="b p wide" disabled={busy || !canSell} onClick={() => (zatcaMode === 'live' ? setConfirmSale(true) : void sell())}>{t('rest.sell', { total: fmt(fromMinor(totals.net + totals.vat)) })}</button>}
             <p className="small mut">{t('rest.sellNote')}</p>
+            {!DEMO && <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}>
+              <input type="checkbox" id="fs-auto-print" checked={auto} onChange={(e) => setAutoPrint(e.target.checked)} /> {t('rest.autoPrint')}
+            </label>}
           </div>
+        </div>
+      )}
+      {counter && !DEMO && (recent.data?.sales ?? []).length > 0 && (
+        <div className="card" id="fs-recent" style={{ marginTop: 12 }}>
+          <h3>{t('rest.recent')}</h3>
+          <table className="mini"><tbody>
+            {(recent.data?.sales ?? []).slice(0, 8).map((x) => (
+              <tr key={x.id}>
+                <td className="ltr">{x.number}</td>
+                <td className="num ltr">{fmt(x.grossTotal)}</td>
+                <td><button className="link small" onClick={() => void printReceipt(x.invoiceId)}>{t('rest.printReceipt')}</button></td>
+              </tr>
+            ))}
+          </tbody></table>
         </div>
       )}
     </>

@@ -6845,3 +6845,77 @@ describe('Financing a lease', () => {
     await ph.close();
   }, 240000);
 });
+
+// The restaurant counter as a till: a counter-only cashier sells from the order pad and the 80 mm receipt of the sale is printed from a hidden frame (the server's receipt
+// route under the restaurant, not /api/documents/:id/pdf, which a counter-only title cannot open). Printing itself needs a real printer; this checks the screen asks for the
+// receipt after each sale when the device is set to, never when it is not, and again on the button.
+describe('Printing the receipt at the restaurant counter', () => {
+  it('prints after each sale when the device is set to, remembers the switch, and prints again from the button and from today\'s sales', async () => {
+    const stamp = Date.now();
+    // an earlier test leaves e-invoicing switched on for this company with no device, and a sale cannot be issued then: this test is about the receipt, so it is off here and put back after
+    const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
+    if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Restaurant') WHERE id = $1 AND NOT ('Restaurant' = ANY (modules))`, [company]);
+    const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+      const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+      return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+    }, [url, body] as const);
+    await page.goto(`${BASE}/c/${company}/Restaurant/food-sales`, { waitUntil: 'networkidle' });
+    expect((await post(`/api/companies/${company}/bank-accounts`, { kind: 'cash', name: `Counter till ${stamp}` })).status).toBe(200);
+    const dish = `Counter dish ${stamp}`;
+    expect((await post(`/api/companies/${company}/recipes`, { name: dish, salePrice: '12.00', lines: [] })).status).toBe(200);
+
+    // this person now works the counter only
+    const firm = (await db.query('SELECT firm_id FROM companies WHERE id = $1', [company])).rows[0].firm_id;
+    const role = (await db.query(`INSERT INTO client_roles (firm_id, name, permissions, pos_mode) VALUES ($1, $2, $3, true) RETURNING id`, [firm, `Counter cashier ${stamp}`, JSON.stringify({ Restaurant: 'edit' })])).rows[0].id;
+    await db.query(`UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2`, [accountant, company, role]);
+    try {
+      const receiptRequests: string[] = [];
+      page.on('request', (rq) => { if (/\/restaurant\/sales\/[0-9a-f-]{36}\/receipt$/.test(rq.url())) receiptRequests.push(rq.url()); });
+      await page.goto(`${BASE}/c/${company}/Restaurant/food-sales`, { waitUntil: 'networkidle' });
+      await page.locator('.counter').waitFor({ timeout: 15000 });
+      await page.locator('#fs-auto-print').waitFor({ timeout: 15000 });
+      expect(await page.locator('#fs-auto-print').isChecked(), 'on by default at the counter').toBe(true);
+
+      // 1. a sale prints its receipt without anything being pressed
+      await page.locator('.menu-tile', { hasText: dish }).click();
+      await page.locator('#fs-sell').click();
+      await page.locator('.notice.actions, .notice.bad').first().waitFor({ timeout: 20000 });
+      expect(await page.locator('.notice.bad').allInnerTexts(), 'the sale went through').toEqual([]);
+      await expect.poll(() => receiptRequests.length, { timeout: 15000 }).toBe(1);
+      const firstSale = (await db.query(`SELECT d.id, d.number FROM restaurant_sales s JOIN documents d ON d.id = s.document_id WHERE s.company_id = $1 ORDER BY s.created_at DESC LIMIT 1`, [company])).rows[0];
+      expect(receiptRequests[0]).toContain(firstSale.id);
+      expect(await page.locator('.notice.actions').innerText()).toContain(firstSale.number);
+      expect(await page.locator('#fs-print').count()).toBe(1);
+
+      // 2. the button prints it again, and so does the list of today's sales
+      await page.locator('#fs-print').click();
+      await expect.poll(() => receiptRequests.length, { timeout: 15000 }).toBe(2);
+      await page.locator('#fs-recent').waitFor({ timeout: 15000 });
+      expect(await page.locator('#fs-recent').innerText()).toContain(firstSale.number);
+      await page.locator('#fs-recent button', { hasText: 'Print receipt' }).first().click();
+      await expect.poll(() => receiptRequests.length, { timeout: 15000 }).toBe(3);
+      await screenshotTo(page, 'counter-receipt').catch(() => undefined);
+
+      // 3. switched off on this device: the next sale prints nothing, and the choice is still there after a reload
+      await page.locator('#fs-auto-print').uncheck();
+      await page.locator('.menu-tile', { hasText: dish }).click();
+      await page.locator('#fs-sell').click();
+      await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM restaurant_sales WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBeGreaterThanOrEqual(2);
+      await page.waitForTimeout(2500);
+      expect(receiptRequests.length, 'no receipt asked for when the device is set not to').toBe(3);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.locator('#fs-auto-print').waitFor({ timeout: 15000 });
+      expect(await page.locator('#fs-auto-print').isChecked()).toBe(false);
+    } finally {
+      await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+        WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+      await page.evaluate(() => { try { localStorage.removeItem('nusuh.autoPrintReceipt'); } catch { /* nothing to clear */ } });
+      if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    }
+  }, 240000);
+});

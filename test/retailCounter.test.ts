@@ -1,4 +1,4 @@
-// The Retail storekeeper (db/migrations/0179): a counter-only title that runs the warehouse desk and sells goods over the counter to a walk-in customer: the sale makes the goods
+// The Retail storekeeper (db/migrations/0180): a counter-only title that runs the warehouse desk and sells goods over the counter to a walk-in customer: the sale makes the goods
 // delivered note, the simplified tax invoice and the payment in one step, and the receipt of it is printed on 80 mm paper. The receipt has its own route under the counter, because a
 // counter-only title cannot open /api/documents/:id/pdf; it reads only a document a counter sale made, only in the company of the person asking.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

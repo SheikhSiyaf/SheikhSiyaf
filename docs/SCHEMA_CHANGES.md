@@ -1494,7 +1494,7 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | No data is changed for existing companies other than the four new accounts | Nothing is guessed |
 | Posting: the start is Dr the asset account (the financed amount plus what is paid at the start) / Cr the lease or financing liability (the financed amount) / Cr the bank (paid at the start). Each instalment is Dr the liability (principal) and Dr bank interest (interest) / Cr the bank (payment) | Principal reduces what is owed; interest is an expense. VAT is not handled here (a supplier's VAT is entered as an ordinary bill) |
 
-## Retail storekeeper (2026-12-21, migration 0179)
+## Retail storekeeper (2026-12-21, migration 0180)
 
 | Change | Why |
 |---|---|

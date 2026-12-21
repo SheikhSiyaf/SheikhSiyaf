@@ -864,11 +864,15 @@ describe('Owner sees the customer Administrator among its users', () => {
 describe('Approval hierarchy', () => {
   let co: { firm: string; company: string; owner: string };
   let adminEmail = '', mgrEmail = '', clerkEmail = '', mgr = '', clerk = '', top = '';
+  // what this check changes on the shared demo company, to put it back afterwards: a bill approval rule left on holds every later check that issues a bill
+  const before: { rule: { threshold: string; active: boolean } | null; canApprove: boolean | null } = { rule: null, canApprove: null };
   beforeAll(async () => {
     co = (await db.query(`SELECT u.firm_id AS firm, m.company_id AS company, u.email AS owner, u.id AS uid FROM users u JOIN memberships m ON m.user_id = u.id JOIN firms f ON f.id = u.firm_id
       WHERE f.kind = 'company' AND u.kind = 'client' AND u.status = 'active' ORDER BY u.created_at LIMIT 1`)).rows[0];
     top = (await db.query('SELECT id FROM users WHERE email = $1', [co.owner])).rows[0].id;
     await db.query('SELECT add_default_client_roles($1)', [co.firm]);
+    before.rule = (await db.query(`SELECT threshold::text AS threshold, active FROM approval_rules WHERE company_id = $1 AND kind = 'bill'`, [co.company])).rows[0] ?? null;
+    before.canApprove = (await db.query(`SELECT can_approve FROM client_roles WHERE firm_id = $1 AND name = 'Client accountant'`, [co.firm])).rows[0]?.can_approve ?? null;
     const hash = (await db.query('SELECT password_hash FROM users WHERE id = $1', [top])).rows[0].password_hash;
     const stamp = Date.now().toString(36);
     const mk = async (name: string, kind: string, roleName: string | null) => {
@@ -883,6 +887,12 @@ describe('Approval hierarchy', () => {
     await db.query(`UPDATE client_roles SET can_approve = true WHERE firm_id = $1 AND name = 'Client accountant'`, [co.firm]);
     await db.query(`DELETE FROM approval_hierarchy WHERE company_id = $1`, [co.company]);
     await db.query(`INSERT INTO approval_rules (company_id, kind, threshold, active) VALUES ($1, 'bill', 0, true) ON CONFLICT (company_id, kind) DO UPDATE SET threshold = 0, active = true`, [co.company]);
+  });
+  afterAll(async () => {
+    await db.query(`DELETE FROM approval_hierarchy WHERE company_id = $1`, [co.company]);
+    if (before.rule) await db.query(`UPDATE approval_rules SET threshold = $2, active = $3 WHERE company_id = $1 AND kind = 'bill'`, [co.company, before.rule.threshold, before.rule.active]);
+    else await db.query(`DELETE FROM approval_rules WHERE company_id = $1 AND kind = 'bill'`, [co.company]);
+    if (before.canApprove !== null) await db.query(`UPDATE client_roles SET can_approve = $2 WHERE firm_id = $1 AND name = 'Client accountant'`, [co.firm, before.canApprove]);
   });
 
   it('the Administrator places everyone and saves; the line is stored', async () => {

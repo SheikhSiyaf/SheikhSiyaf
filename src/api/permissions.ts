@@ -176,6 +176,7 @@ const RULES: Rule[] = [
   // stock (inventory, or the restaurant's materials)
   // the counter's invoice needs Sales too, its supplier bill (and open purchase orders) Purchases
   ['POST', new RegExp(`^/api/companies/${UUID}/counter/sale$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/counter/sales(/.*)?$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/counter/(receive|orders)$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Purchases'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/gate-visits(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/gate-visits/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'gate_visits', m[1]!, ['Inventory'])],

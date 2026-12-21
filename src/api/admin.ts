@@ -334,6 +334,18 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   });
 
   // ------------------------------------------------------------ any user in the firm
+  /**
+   * The customer's Administrators, for the platform owner who has opened the customer: shown with the other users so the owner can see who they are,
+   * send a new sign-in link (a new password), reset two-step sign-in, or remove one (the server keeps at least one). Nobody else gets the list.
+   */
+  app.get('/api/admin/administrators', async (req) => admin(req, async (db) => {
+    if (!(await db.query('SELECT app_is_owner() AS o')).rows[0].o) return [];
+    return (await db.query(
+      `SELECT u.id, u.full_name AS name, u.email, u.status, (u.totp_enabled_at IS NOT NULL) AS "twoFactor", (u.invite_expires_at > now()) AS "invitePending",
+              (u.password_hash IS NOT NULL) AS "passwordSet", (u.removed_at IS NOT NULL) AS removed
+       FROM users u WHERE u.firm_id = app_firm_id() AND u.kind = 'admin' ORDER BY u.removed_at NULLS FIRST, u.full_name`)).rows;
+  }));
+
   app.post<{ Params: { id: string }; Body: { active?: boolean } }>('/api/admin/users/:id/status', async (req) => {
     const id = uuidParam(req.params.id);
     if (id === req.userId) throw new HttpError(400, 'You cannot suspend yourself.', 'err.selfSuspend');

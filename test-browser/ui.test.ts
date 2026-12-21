@@ -839,6 +839,27 @@ describe('Owner customer detail', () => {
   });
 });
 
+describe('Owner sees the customer Administrator among its users', () => {
+  it("opens a company customer: its Administrator is a row with the e-mail, the role Administrator and a new sign-in link, and no Suspend", async () => {
+    const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;
+    const t = (await db.query(`SELECT f.id, a.email, a.full_name FROM firms f JOIN users a ON a.firm_id = f.id AND a.kind = 'admin' AND a.status = 'active' AND a.removed_at IS NULL
+      WHERE f.kind = 'company' AND f.status = 'active' AND f.removed_at IS NULL ORDER BY f.created_at DESC LIMIT 1`)).rows[0] as { id: string; email: string; full_name: string };
+    const { page: p } = await newPage(1280);
+    await signIn(p, platform);
+    await p.goto(`${BASE}/owner`, { waitUntil: 'networkidle' });
+    await p.locator(`#own-details-${t.id}`).waitFor({ timeout: 15000 });
+    await p.locator(`#own-details-${t.id}`).locator('xpath=ancestor::tr').locator('button.p').click();
+    const row = p.locator('table.people tr', { hasText: t.email });
+    await row.waitFor({ timeout: 20000 });
+    const text = await row.innerText();
+    expect(text).toContain('Administrator');
+    expect(text).toContain('New sign-in link');
+    expect(text).not.toContain('Suspend');
+    await screenshotTo(p, 'owner-sees-admin');
+    await p.context().close();
+  });
+});
+
 describe('Remove a customer and see a password', () => {
   it('the owner removes a customer (it is hidden, nobody there can sign in), then restores it', async () => {
     const platform = (await db.query(`SELECT email FROM users WHERE kind = 'owner' AND status = 'active' ORDER BY created_at LIMIT 1`)).rows[0].email as string;

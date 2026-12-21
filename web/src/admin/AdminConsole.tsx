@@ -445,6 +445,7 @@ function AddClient() {
 }
 
 // ------------------------------------------------------------------ Client page (Manage)
+interface AdminRow { id: string; name: string; email: string; status: string; twoFactor: boolean; invitePending: boolean | null; passwordSet: boolean; removed: boolean }
 function ClientPage({ id }: { id: string }) {
   const { t, has } = useI18n();
   const tenantInfo = useTenant();
@@ -452,6 +453,7 @@ function ClientPage({ id }: { id: string }) {
   const local = useLocalName();
   const check = useCompanyCheck();
   const d = useApi<ClientDetail>(`/api/admin/companies/${id}`);
+  const admins = useApi<AdminRow[]>('/api/admin/administrators');   // only the platform owner gets any: it sees who the Administrator is
   const roles = useApi<ClientRole[]>('/api/admin/roles');
   const [f, setF] = useState<Fields>();
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
@@ -522,12 +524,13 @@ function ClientPage({ id }: { id: string }) {
       {/* Client users */}
       <div className="card">
         <h2>{t(tenantInfo.kind === 'company' ? 'admin.usersTab' : 'admin.clientUsersTitle')}</h2>
-        <PeopleTable people={d.data.users} onChanged={d.reload} onInvite={setInvite}
-          roleOf={(u) => (
+        <PeopleTable people={[...(tenantInfo.kind === 'company' ? (admins.data ?? []).map((a) => ({ ...a, admin: true as const })) : []), ...d.data.users.map((u) => ({ ...u, admin: false as const }))]}
+          onChanged={() => { d.reload(); admins.reload(); }} onInvite={setInvite}
+          roleOf={(u) => u.admin ? <b>{t('role.admin')}</b> : (
             <select aria-label={t('admin.role')} value={u.clientRoleId ?? ''} disabled={busy}
               onChange={(e) => void run(() => api(`/api/admin/companies/${id}/users/${u.id}/role`, { body: { clientRoleId: e.target.value } }), t('admin.roleChanged', { name: u.name }))}>
-              {!u.clientRoleId && <option value="">{t(`role.${u.role}` as Key)}</option>}
-              <RoleOptions roles={roles.data} current={u.clientRoleId} modules={companyModules} />
+              {!u.clientRoleId && <option value="">{t(`role.${(u as ClientUser).role}` as Key)}</option>}
+              <RoleOptions roles={roles.data} current={(u as ClientUser).clientRoleId} modules={companyModules} />
             </select>
           )} />
         <div className="small mut" style={{ marginTop: 6 }}>{t('admin.rolesHint')} <a href="/admin/roles" onClick={(e) => { e.preventDefault(); navigate('/admin/roles'); }}>{t('admin.Roles')}</a></div>
@@ -582,7 +585,7 @@ function ClientPage({ id }: { id: string }) {
 }
 
 /** People with sign-in state and actions: new sign-in link, reset two-factor, suspend/reactivate. */
-function PeopleTable<P extends { id: string; name: string; email: string; status: string; invitePending: boolean | null; passwordSet: boolean; twoFactor: boolean; removed?: boolean }>(
+function PeopleTable<P extends { id: string; name: string; email: string; status: string; invitePending: boolean | null; passwordSet: boolean; twoFactor: boolean; removed?: boolean; admin?: boolean }>(
   { people, roleOf, extra, onChanged, onInvite }: {
     people: P[]; roleOf: (p: P) => React.ReactNode; extra?: (p: P) => React.ReactNode; onChanged: () => void; onInvite: (i: Invite) => void;
   }) {
@@ -635,7 +638,7 @@ function PeopleTable<P extends { id: string; name: string; email: string; status
                       <>
                         <button className="b small" disabled={busy} onClick={() => void run(async () => onInvite((await api<{ invite: Invite }>(`/api/admin/users/${p.id}/invite`, { body: {} })).invite))}>{t('admin.newInvite')}</button>
                         {p.twoFactor && <button className="b small" disabled={busy} onClick={() => setConfirm({ kind: 'reset', p })}>{t('admin.resetTwoFactor')}</button>}
-                        <button className="b small" disabled={busy} onClick={() => setConfirm({ kind: 'suspend', p })}>{t('admin.suspend')}</button>
+                        {!p.admin && <button className="b small" disabled={busy} onClick={() => setConfirm({ kind: 'suspend', p })}>{t('admin.suspend')}</button>}
                         <button className="b small bad" id={`remove-user-${p.id}`} disabled={busy} onClick={() => setConfirm({ kind: 'remove', p })}>{t('admin.removeUser')}</button>
                       </>
                     ) : (

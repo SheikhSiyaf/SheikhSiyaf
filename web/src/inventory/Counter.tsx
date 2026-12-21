@@ -8,9 +8,10 @@ import { TopControls } from '../ui.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 import { FoodSale } from '../restaurant/Restaurant.tsx';
 import { WarehouseDesk } from './Warehouse.tsx';
+import { RetailSale } from './RetailSale.tsx';
 import { Icon } from '../icons.tsx';
 
-type Tab = 'desk' | 'orders';
+type Tab = 'desk' | 'orders' | 'retail';
 
 export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks; path: string; onSignOut: () => void }) {
   const { t } = useI18n();
@@ -23,7 +24,9 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
   const tabs: Tab[] = [];
   if (accessTo(perms, stockMod) !== 'none' && (mods.includes(stockMod))) tabs.push('desk');
   if (mods.includes('Restaurant') && accessTo(perms, 'Restaurant') !== 'none') tabs.push('orders');
-  const [tab, setTab] = useState<Tab | undefined>(tabs.includes('orders') ? 'orders' : tabs[0]);
+  // The retail till: a title with Inventory and Sales (the Retail storekeeper) sells goods over the counter; it opens first, like the restaurant's order pad.
+  if (mods.includes('Inventory') && accessTo(perms, 'Inventory') === 'edit' && accessTo(perms, 'Sales') === 'edit') tabs.push('retail');
+  const [tab, setTab] = useState<Tab | undefined>(tabs.includes('orders') ? 'orders' : tabs.includes('retail') ? 'retail' : tabs[0]);
   const canPost = (m: string) => books.canPost && accessTo(perms, m) === 'edit';
   return (
     <div className="counter">
@@ -36,7 +39,7 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
           <div className="chips" role="tablist" aria-label={t('wh.counters')}>
             {tabs.map((x) => (
               <button key={x} role="tab" id={`counter-${x}`} aria-selected={tab === x} className={`b ${tab === x ? 'p' : ''}`} onClick={() => setTab(x)}>
-                <Icon name={x === 'orders' ? 'Restaurant' : 'Inventory'} size={16} /> {t(`wh.tab.${x}` as never)}
+                <Icon name={x === 'orders' ? 'Restaurant' : x === 'retail' ? 'Sales' : 'Inventory'} size={16} /> {t(`wh.tab.${x}` as never)}
               </button>
             ))}
           </div>
@@ -51,6 +54,8 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
           <div className="card"><h2>{t('wh.noCounter')}</h2><p className="mut">{t('wh.noCounterText')}</p></div>
         ) : tab === 'orders' ? (
           <FoodSale books={{ ...books, canPost: canPost('Restaurant') }} counter />
+        ) : tab === 'retail' ? (
+          <RetailSale books={{ ...books, canPost: canPost('Sales') }} />
         ) : (
           <WarehouseDesk key={stockMod} books={{ ...books, canPost: canPost(stockMod) }} mod={stockMod} />
         )}

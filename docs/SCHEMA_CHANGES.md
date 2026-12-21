@@ -1494,3 +1494,12 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | No data is changed for existing companies other than the four new accounts | Nothing is guessed |
 | Posting: the start is Dr the asset account (the financed amount plus what is paid at the start) / Cr the lease or financing liability (the financed amount) / Cr the bank (paid at the start). Each instalment is Dr the liability (principal) and Dr bank interest (interest) / Cr the bank (payment) | Principal reduces what is owed; interest is an expense. VAT is not handled here (a supplier's VAT is entered as an ordinary bill) |
 
+## Retail storekeeper (2026-12-21, migration 0179)
+
+| Change | Why |
+|---|---|
+| A standard job title "Retail storekeeper" (Arabic أمين مخزن التجزئة) is added to `add_default_client_roles` and to every firm that already has the standard titles (a firm that deleted another title does not get it back): Inventory and Sales edit, every other module none, no hidden amounts, cannot approve, needs the Inventory module, counter only (`pos_mode`) | A shop's counter person sells goods over the counter (the counter's invoice needs Sales) and sees the prices; the Storekeeper title hides them |
+| `pos_mode` is set only for a title being created now, as for the Storekeeper | An Administrator who turned the counter off for the title is not overruled the next time the standard titles are added |
+| No table, column or policy changes, and nothing posts to the ledger | The title is a row of `client_roles` |
+| Code, not schema: a counter sale paid at the counter with no named customer is made to the company's walk-in customer (a simplified invoice with VAT); a sale on account still needs the customer named. New routes `GET /counter/sales` (the day's counter sales) and `GET /counter/sales/:doc/receipt` (the 80 mm receipt of a counter sale only), both needing Inventory or Restaurant and Sales | The retail till |
+

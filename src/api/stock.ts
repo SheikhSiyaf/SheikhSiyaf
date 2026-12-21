@@ -98,6 +98,20 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
       .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
   });
 
+  // The counter's sales of the day, and the receipt of one: the simplified tax invoice the sale made, on 80 mm paper. Their own routes under the counter, because a counter-only
+  // title has Inventory and Sales but no document pages (it cannot reach /api/documents/:id/pdf). Only a document a counter sale made can be read here.
+  app.get<{ Params: P; Querystring: { from?: string; to?: string } }>('/api/companies/:id/counter/sales', async (req) =>
+    inCompany(req, req.params.id, (db, c) => { const to = dateParam(req.query.to, today()); return K.listCounterSales(db, c, dateParam(req.query.from, to), to); }));
+  app.get<{ Params: { id: string; doc: string } }>('/api/companies/:id/counter/sales/:doc/receipt', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, async (db, c) => {
+      const docId = uuidParam(req.params.doc);
+      if (!(await db.query(`SELECT 1 FROM counter_links cl JOIN documents d ON d.id = cl.document_id WHERE cl.company_id = $1 AND cl.document_id = $2 AND d.type = 'invoice'`, [c, docId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
+      return taxDocumentPdf(db, docId, { paper: '80mm' });   // a sale on account to a customer with a VAT number is a standard invoice: it has no 80 mm layout and comes out as set for A4
+    });
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
+
   // fixed assets
   app.get<{ Params: P; Querystring: { q?: string } }>('/api/companies/:id/assets', async (req) => inCompany(req, req.params.id, (db, c) => F.listAssets(db, c, req.query.q ?? '')));
   app.post<{ Params: P; Body: F.AssetInput }>('/api/companies/:id/assets', async (req) => inCompany(req, req.params.id, async (db, c) => ({ id: await F.saveAsset(db, c, req.body ?? {}) })));

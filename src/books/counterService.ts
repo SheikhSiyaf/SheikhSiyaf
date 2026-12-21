@@ -9,7 +9,7 @@ import { HttpError, listOf } from '../api/errors.js';
 import { toMinor } from '../money.js';
 import { addDays } from './documents.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
-import { issueDocument, recordPayment, saveDraft } from './documentsService.js';
+import { issueDocument, recordPayment, saveDraft, walkInCustomer } from './documentsService.js';
 import { quickNote } from './inventoryService.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
@@ -39,7 +39,8 @@ export interface CounterSaleInput {
 
 /** Goods out with the customer's invoice (and payment). */
 export async function counterSale(db: Db, companyId: string, x: CounterSaleInput) {
-  if (!x.contactId) bad('Choose the customer to make the invoice.', 'err.counterCustomer');
+  // A customer who pays at the counter and gives no name is the company's walk-in customer (a simplified invoice with VAT); a sale on account needs the customer named.
+  const contactId = x.contactId || (x.paidToAccountId ? await walkInCustomer(db, companyId) : bad('Choose the customer to make the invoice.', 'err.counterCustomer'));
   const lines = listOf<NonNullable<CounterSaleInput['lines']>[number]>(x.lines, 'lines').filter((l) => l.itemId);
   if (!lines.length) bad('Add at least one item.', 'err.noteNoLines');
   const info = await items(db, companyId, lines.map((l) => l.itemId!));
@@ -50,14 +51,14 @@ export async function counterSale(db: Db, companyId: string, x: CounterSaleInput
     if (!ok) bad(`Enter the selling price of ${it.name} (${it.sku}).`, 'err.counterPrice');
     return { ...l, it, price };
   });
-  const note = await quickNote(db, companyId, { type: 'gdn', date: x.date, contactId: x.contactId, reference: x.reference, warehouseId: x.warehouseId,
+  const note = await quickNote(db, companyId, { type: 'gdn', date: x.date, contactId, reference: x.reference, warehouseId: x.warehouseId,
     gateVisitId: x.gateVisitId, vehicleNumber: x.vehicleNumber, driverName: x.driverName, driverIdNumber: x.driverIdNumber,
     lines: priced.map((l) => ({ itemId: l.itemId!, quantity: String(l.quantity ?? '') })) });
   const date = x.date!;
   const sales = await accountByCode(db, companyId, SYSTEM_ACCOUNTS.sales);
   const paid = Boolean(x.paidToAccountId);
   const invoiceId = await saveDraft(db, companyId, {
-    type: 'invoice', contactId: x.contactId, issueDate: date, dueDate: paid ? date : addDays(date, await termsDays(db, companyId, x.contactId!)),
+    type: 'invoice', contactId, issueDate: date, dueDate: paid ? date : addDays(date, await termsDays(db, companyId, contactId)),
     reference: x.reference?.trim() || note.number, notes: `Delivered from the counter: ${note.number}`,
     lines: priced.map((l) => ({ description: `${l.it.name} (${l.it.sku})`, quantity: String(l.quantity).trim(), unitPrice: l.price, accountId: sales, vatCode: 'standard' as const })),
   });
@@ -65,7 +66,7 @@ export async function counterSale(db: Db, companyId: string, x: CounterSaleInput
   const inv = (await db.query(`SELECT number, gross_total::text AS total FROM documents WHERE id = $1`, [invoiceId])).rows[0];
   let paymentId: string | null = null;
   if (paid) {
-    paymentId = await recordPayment(db, companyId, { direction: 'received', contactId: x.contactId!, date, amount: inv.total, accountId: x.paidToAccountId!,
+    paymentId = await recordPayment(db, companyId, { direction: 'received', contactId: contactId, date, amount: inv.total, accountId: x.paidToAccountId!,
       method: x.method || 'cash', reference: inv.number, allocations: [{ documentId: invoiceId, amount: inv.total }] });
   }
   await db.query('INSERT INTO counter_links (stock_note_id, company_id, document_id, payment_id) VALUES ($1, $2, $3, $4)', [note.id, companyId, invoiceId, paymentId]);
@@ -120,4 +121,14 @@ export async function linkFor(db: Db, x: { noteId?: string; documentId?: string 
 export async function openOrders(db: Db, companyId: string, contactId: string) {
   return (await db.query(`SELECT id, number, issue_date::text AS date, gross_total::text AS total, status FROM documents
     WHERE company_id = $1 AND contact_id = $2 AND type = 'purchase_order' AND status IN ('sent', 'received') ORDER BY issue_date`, [companyId, contactId])).rows;
+}
+
+/** The counter sales of a period (the invoice each one made and whether it was paid at the counter), newest first: the list a till reprints receipts from. */
+export async function listCounterSales(db: Db, companyId: string, from: string, to: string) {
+  const { rows } = await db.query(
+    `SELECT d.id AS "invoiceId", d.number, d.issue_date::text AS date, c.name AS "contactName", c.name_ar AS "contactNameAr", d.gross_total::text AS "grossTotal",
+            (cl.payment_id IS NOT NULL) AS paid, n.number AS "noteNumber", cl.created_at AS "createdAt"
+     FROM counter_links cl JOIN documents d ON d.id = cl.document_id JOIN contacts c ON c.id = d.contact_id JOIN stock_notes n ON n.id = cl.stock_note_id
+     WHERE cl.company_id = $1 AND d.type = 'invoice' AND d.issue_date BETWEEN $2 AND $3 ORDER BY d.issue_date DESC, cl.created_at DESC LIMIT 200`, [companyId, from, to]);
+  return { from, to, sales: rows as { invoiceId: string; number: string; date: string; contactName: string; contactNameAr: string | null; grossTotal: string; paid: boolean; noteNumber: string; createdAt: string }[] };
 }

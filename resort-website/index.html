@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saffron Cove Resort</title>
+<meta name="claude:search" content="A sample beach resort website with an interactive 3D island in day, sunset and night looks, 3D room views, amenities, dining and an online booking form with a live price. Names and prices are placeholders.">
+<meta name="description" content="Beach resort with overwater villas, garden suites and family residences. Explore it in 3D and book online.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Manrope:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"}}</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <b data-name>Saffron Cove Resort</b>
+  <nav aria-label="Main">
+    <a href="#about">Resort</a><a href="#rooms">Rooms</a><a href="#experiences">Experiences</a><a href="#dining">Dining</a><a href="#faq">Good to know</a>
+  </nav>
+  <a class="btn" href="#book">Book now</a>
+</header>
+
+<main>
+<div id="hero3d">
+  <div class="hero-text">
+    <h1>Where the desert meets the lagoon.</h1>
+    <p>Look around the island before you arrive. Drag to turn it.</p>
+    <a class="btn" href="#book">Check your dates</a>
+  </div>
+  <button class="tag" data-tag="lodge" data-fly="lodge" type="button">Main lodge</button>
+  <button class="tag" data-tag="pool" data-fly="pool" type="button">Pool</button>
+  <button class="tag" data-tag="villas" data-fly="villas" type="button">Water villas</button>
+  <button class="tag" data-tag="beach" data-fly="beach" type="button">Beach</button>
+  <div class="tools">
+    <div class="pill" role="group" aria-label="Time of day">
+      <button type="button" data-look-btn="day">Day</button>
+      <button type="button" data-look-btn="sunset">Sunset</button>
+      <button type="button" data-look-btn="night">Night</button>
+    </div>
+    <div class="pill" role="group" aria-label="View">
+      <button type="button" data-fly="all">Whole resort</button>
+      <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+    </div>
+  </div>
+</div>
+
+<section id="about">
+  <div class="wrap">
+    <p class="eyebrow">The resort</p>
+    <h2>Slow mornings, warm water.</h2>
+    <p class="intro">A small island resort with a lodge, a garden pool and a boardwalk of villas over the lagoon. Swim from your deck, snorkel the house reef, and have dinner with your feet in the sand.</p>
+    <div class="facts">
+      <div><b>3</b>room styles</div>
+      <div><b>6</b>villas over the water</div>
+      <div><b>2 pm</b>check-in</div>
+      <div><b>12 pm</b>check-out</div>
+    </div>
+  </div>
+</section>
+
+<section id="rooms">
+  <div class="wrap">
+    <p class="eyebrow">Stay</p>
+    <h2>See your room in 3D</h2>
+    <div id="room-tabs" role="group" aria-label="Room type"></div>
+    <div class="room-grid">
+      <div id="room3d"><p class="hint">Drag to rotate</p></div>
+      <div aria-live="polite">
+        <h3 id="room-name"></h3>
+        <p class="eyebrow" id="room-meta"></p>
+        <p id="room-text"></p>
+        <ul id="room-features"></ul>
+        <p class="price"><b id="room-rate"></b> a night, before VAT</p>
+        <button class="btn" type="button" id="book-room">Book this room</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="experiences">
+  <div class="wrap">
+    <p class="eyebrow">Experiences</p>
+    <h2>Days that fill themselves</h2>
+    <div class="cards">
+      <div class="card"><i aria-hidden="true">🤿</i><h3>House reef</h3><p>Guided snorkelling from the boardwalk, with masks and fins provided.</p></div>
+      <div class="card"><i aria-hidden="true">⛵</i><h3>Sunset sail</h3><p>Ninety minutes on the water as the light turns gold.</p></div>
+      <div class="card"><i aria-hidden="true">🌿</i><h3>Spa garden</h3><p>Massage and treatments in open-air rooms among the palms.</p></div>
+      <div class="card"><i aria-hidden="true">🧒</i><h3>Little explorers</h3><p>A supervised morning club with beach games and craft.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="dining">
+  <div class="wrap">
+    <p class="eyebrow">Dining</p>
+    <h2>Three tables by the sea</h2>
+    <div class="cards">
+      <div class="card"><h3>The Lodge</h3><p>Breakfast and all-day dining under the high timber roof.</p><small>7 am – 11 pm</small></div>
+      <div class="card"><h3>Ember Beach</h3><p>Charcoal-grilled catch and vegetables on the sand.</p><small>6 pm – late</small></div>
+      <div class="card"><h3>Pool Bar</h3><p>Fresh juices, coffee and light plates without leaving your lounger.</p><small>10 am – 7 pm</small></div>
+    </div>
+  </div>
+</section>
+
+<section id="book">
+  <div class="wrap">
+    <p class="eyebrow">Online booking</p>
+    <h2>Plan your stay</h2>
+    <form id="booking" class="book-grid">
+      <div class="panel">
+        <div class="fields">
+          <label class="wide">Room<select id="room" name="room"></select></label>
+          <label>Check-in<input type="date" id="checkin" required></label>
+          <label>Check-out<input type="date" id="checkout" required></label>
+          <label class="wide">Guests<input type="number" id="guests" min="1" max="6" value="2" inputmode="numeric" required></label>
+        </div>
+        <fieldset id="extras"><legend>Add to your stay</legend></fieldset>
+        <div class="fields">
+          <label class="wide">Full name<input id="name" autocomplete="name" required></label>
+          <label>Email<input type="email" id="mail" autocomplete="email" required></label>
+          <label>Phone<input type="tel" id="tel" autocomplete="tel" required></label>
+          <label class="wide">Special requests<textarea id="notes" rows="3"></textarea></label>
+        </div>
+      </div>
+      <div class="panel summary">
+        <h3>Your stay</h3>
+        <div id="lines"></div>
+        <p class="total"><span>Total</span><span id="total"></span></p>
+        <p id="error" role="alert"></p>
+        <button class="btn" id="submit">Request booking</button>
+        <p id="result" role="status"></p>
+        <p id="demo-note">Demo site: requests are not sent and no payment is taken.</p>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <p class="eyebrow">Good to know</p>
+    <h2>Before you book</h2>
+    <details><summary>Is my booking confirmed straight away?</summary><p>No. You send a request, and the resort confirms availability before any room is held.</p></details>
+    <details><summary>Are children welcome?</summary><p>Yes. The Family Residence sleeps up to six.</p></details>
+    <details><summary>How do I get there?</summary><p>Add the airport transfer to your request and we will meet your flight.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <h3 data-name>Saffron Cove Resort</h3>
+    <p id="address"></p>
+    <p>Phone <span id="phone"></span> · Email <span id="email"></span></p>
+    <p>© <span id="year"></span> <span data-name></span></p>
+  </div>
+</footer>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

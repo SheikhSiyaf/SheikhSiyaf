@@ -1,4 +1,4 @@
--- 0181 Restaurant till: table number, order number and the kitchen ticket (owner's request, 2026-12-22).
+-- 0182 Restaurant till: table number, order number and the kitchen ticket (owner's request, 2026-12-22).
 -- Every sale made at the till gets an order number: a running number per company that starts again each day (the company's own day). It is what the kitchen
 -- calls out and what the kitchen ticket shows. A sale may also carry a table number (free text, up to 20 characters); no table means a takeaway.
 -- Sales brought in by the POS file import and sales made before this have neither (their columns stay empty). Like the rest of restaurant_sales the

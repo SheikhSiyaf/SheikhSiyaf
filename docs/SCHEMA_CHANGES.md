@@ -1503,7 +1503,7 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | No table, column or policy changes, and nothing posts to the ledger | The title is a row of `client_roles` |
 | Code, not schema: a counter sale paid at the counter with no named customer is made to the company's walk-in customer (a simplified invoice with VAT); a sale on account still needs the customer named. New routes `GET /counter/sales` (the day's counter sales) and `GET /counter/sales/:doc/receipt` (the 80 mm receipt of a counter sale only), both needing Inventory or Restaurant and Sales | The retail till |
 
-## Restaurant till: table number, order number and kitchen ticket (2026-12-22, migration 0181)
+## Restaurant till: table number, order number and kitchen ticket (2026-12-22, migration 0182)
 
 | Change | Why |
 |---|---|

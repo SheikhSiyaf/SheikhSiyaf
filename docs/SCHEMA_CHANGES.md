@@ -1503,3 +1503,14 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | No table, column or policy changes, and nothing posts to the ledger | The title is a row of `client_roles` |
 | Code, not schema: a counter sale paid at the counter with no named customer is made to the company's walk-in customer (a simplified invoice with VAT); a sale on account still needs the customer named. New routes `GET /counter/sales` (the day's counter sales) and `GET /counter/sales/:doc/receipt` (the 80 mm receipt of a counter sale only), both needing Inventory or Restaurant and Sales | The retail till |
 
+## Restaurant till: table number, order number and kitchen ticket (2026-12-22, migration 0181)
+
+| Change | Why |
+|---|---|
+| `restaurant_sales` gains `table_no` (text, up to 20 characters, may be empty), `order_no` (positive whole number) and `order_date`; `order_no` and `order_date` are both set or both empty | A sale at the till can name a table, and every till sale carries the day's order number the kitchen calls out. Sales from a till file import and sales made before this have neither, and stay as they were |
+| A unique index on `(company_id, order_date, order_no)` where the number is set | One order number per company per day, whatever happens; the counter below already makes sure of it |
+| New table `restaurant_order_counters (company_id, order_date, last_no)`, one row per company per day, row-level security as for `document_sequences` (read by the company's people, written by people who may post) | A sale takes the next number inside its own transaction, so a sale that fails gives its number back and a day's numbers have no gaps. Two sales at the same moment wait for each other on the row and get different numbers |
+| The order numbers and table are written once with the sale and never change | `restaurant_sales` already refuses updates and deletes |
+| Code, not schema: `POST /restaurant/sales` takes an optional `tableNo` (error `err.tableLong` above 20 characters) and returns `orderNo`, `orderDate`, `tableNo`; the order number's day is the company's own day. The POS file import and demo data sell with `noOrder`, so a receipt from a file never takes a number at the till | The till's counter is the till's alone |
+| Code, not schema: new `GET /restaurant/sales/:doc/kitchen-ticket` (80 mm PDF: order number, table or takeaway, time, items with quantities, no prices, VAT or totals; marked not a tax invoice; 404 for any document that is not a till sale). The customer's receipt gains two printed-only lines (order no., table), not part of the signed invoice, its XML or its QR code | The kitchen prepares from the ticket; the customer's receipt stays the tax invoice |
+

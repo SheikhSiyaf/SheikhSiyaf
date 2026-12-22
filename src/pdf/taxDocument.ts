@@ -20,6 +20,8 @@ export interface TaxDocInput {
   notesEn: string | null; notesAr: string | null; paymentTermsDays: number | null;
   qr: string | null;                                // the base64 QR text to print (none: no code)
   notCleared: boolean;                              // a standard invoice ZATCA has not cleared yet
+  /** Lines printed under the time on the 80 mm receipt (the restaurant till's order and table); printed only, never in the XML or the QR. */
+  topLines?: { label: Pair; value: string }[];
   extraFields?: { label: string; labelAr: string | null; value: string }[];   // the company's own fields (db/migrations/0116): printed only, never in the XML or the QR
   /** Credit and debit notes: the original invoice's total, and its balance once this note (and the ones before it) are counted. */
   originalTotal?: string | null; balanceAfter?: string | null;
@@ -287,6 +289,7 @@ async function drawReceipt(i: TaxDocInput, height: number): Promise<{ bytes: Uin
     doc.y += 11;
   };
   kv(L.number, d.number); kv(L.issue, d.issueDate); kv(L.time, d.issueTime);
+  for (const t of i.topLines ?? []) kv(t.label, t.value);
   if (d.original) kv(L.original, d.original.number);
   if (d.buyer) { doc.y += 2; doc.y += doc.text(`${L.buyer[0]} / ${L.buyer[1]}: ${d.buyer.name}`, { x: X, y: doc.y, w: W, size: 8 }); }
   doc.y += 3; doc.hline(X, X + W, doc.y, { color: RULE }); doc.y += 4;

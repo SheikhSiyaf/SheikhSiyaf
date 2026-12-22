@@ -38,7 +38,7 @@ const FoodCost = ({ pct }: { pct: number | null }) =>
 // ------------------------------------------------------------------ food sales
 interface SaleRow {
   id: string; method: Method; invoiceId: string; number: string; date: string; contactName: string; contactNameAr: string | null; items: string | null;
-  netTotal: string; vatTotal: string; grossTotal: string; foodCost: string; amountDue: string;
+  netTotal: string; vatTotal: string; grossTotal: string; foodCost: string; amountDue: string; orderNo: number | null; tableNo: string | null;
 }
 
 export function FoodSales({ books }: { books: CompanyBooks }) {
@@ -112,7 +112,8 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
   const [contactId, setContactId] = useState('');
   const [costCentreId, setCostCentreId] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok?: { id: string; number: string; total: string }; bad?: string }>({});
+  const [tableNo, setTableNo] = useState('');
+  const [msg, setMsg] = useState<{ ok?: { id: string; number: string; total: string; orderNo: number | null; tableNo: string | null }; bad?: string }>({});
   // Each sale here issues a tax invoice. Where ZATCA is live it is reported at once and cannot be edited, so it is confirmed first.
   const zatca = useApi<{ mode: 'off' | 'test' | 'live'; environment: string | null }>(`/api/companies/${books.company.id}/einvoicing/mode`);
   const zatcaMode = zatca.data?.mode ?? 'off';
@@ -127,6 +128,15 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
     const ok = await printServerPdf(`${base}/restaurant/sales/${invoiceId}/receipt`);
     if (!ok) setPrintFailed(true);
   };
+  // The kitchen ticket: a second slip with the order number, table and items (no prices), printed with the receipt when this device is set to.
+  const KITCHEN_KEY = 'nusuh.autoPrintKitchen';
+  const [autoKitchen, setAutoKitchen] = useState(() => { try { const v = localStorage.getItem(KITCHEN_KEY); return v === null ? Boolean(counter) && !DEMO : v === '1' && !DEMO; } catch { return Boolean(counter) && !DEMO; } });
+  const printKitchen = async (invoiceId: string) => {
+    setPrintFailed(false);
+    const ok = await printServerPdf(`${base}/restaurant/sales/${invoiceId}/kitchen-ticket`);
+    if (!ok) setPrintFailed(true);
+  };
+  const setAutoKitchenPrint = (on: boolean) => { setAutoKitchen(on); try { localStorage.setItem(KITCHEN_KEY, on ? '1' : '0'); } catch { /* a device that cannot remember keeps the choice for this visit only */ } };
   const setAutoPrint = (on: boolean) => { setAuto(on); try { localStorage.setItem(AUTO_KEY, on ? '1' : '0'); } catch { /* a device that cannot remember keeps the choice for this visit only */ } };
   const recent = useApi<{ sales: SaleRow[] }>(counter ? `${base}/restaurant/sales?from=${today()}&to=${today()}` : null);
 
@@ -154,12 +164,13 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
     if (!canSell) return;
     setBusy(true); setMsg({});
     try {
-      const r = await api<{ invoiceId: string; number: string }>(`/api/companies/${books.company.id}/restaurant/sales`, { body: {
-        date, method, accountId: method === 'on_account' ? null : account!.accountId, contactId: contactId || null, costCentreId: costCentreId || null,
+      const r = await api<{ invoiceId: string; number: string; orderNo: number | null; tableNo: string | null }>(`/api/companies/${books.company.id}/restaurant/sales`, { body: {
+        date, method, tableNo: tableNo.trim() || undefined, accountId: method === 'on_account' ? null : account!.accountId, contactId: contactId || null, costCentreId: costCentreId || null,
         lines: lines.map((l) => ({ recipeId: l.r.id, quantity: l.q })) } });
-      setMsg({ ok: { id: r.invoiceId, number: r.number, total: fromMinor(totals.net + totals.vat) } });
-      setOrder({}); items.reload(); recent.reload();
-      if (auto) void printReceipt(r.invoiceId);
+      setMsg({ ok: { id: r.invoiceId, number: r.number, total: fromMinor(totals.net + totals.vat), orderNo: r.orderNo, tableNo: r.tableNo } });
+      setOrder({}); setTableNo(''); items.reload(); recent.reload();
+      // the customer's receipt, then the kitchen's ticket: one after the other so the two print jobs do not meet
+      void (async () => { if (auto) await printReceipt(r.invoiceId); if (autoKitchen) await printKitchen(r.invoiceId); })();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
 
@@ -174,7 +185,9 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
       {msg.ok && (
         <div className="notice actions">
           <span style={{ flex: 1 }}>{t('rest.sold', { number: msg.ok.number, total: fmt(msg.ok.total) })}</span>
+          {msg.ok.orderNo ? <b className="ltr" id="fs-order">{t('rest.orderNo', { n: msg.ok.orderNo })} · {msg.ok.tableNo ? `${t('rest.table')} ${msg.ok.tableNo}` : t('rest.takeaway')}</b> : null}
           {!DEMO && <button className="b small" id="fs-print" onClick={() => void printReceipt(msg.ok!.id)}>{t('rest.printReceipt')}</button>}
+          {!DEMO && msg.ok.orderNo ? <button className="b small" id="fs-kitchen" onClick={() => void printKitchen(msg.ok!.id)}>{t('rest.printKitchen')}</button> : null}
           {!counter && <button className="b small" onClick={() => go('Restaurant', 'food-sales', msg.ok!.id)}>{t('rest.openInvoice')}</button>}
         </div>
       )}
@@ -241,6 +254,10 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
                 {!account && <span className="small bad">{t('rest.noAccount')}</span>}
               </label>
             )}
+            <label className="f">{t('rest.table')}
+              <input id="fs-table" type="text" maxLength={20} autoComplete="off" value={tableNo} onChange={(e) => setTableNo(e.target.value)} />
+              <span className="small mut">{t('rest.tableHint')}</span>
+            </label>
             <label className="f">{t('contact.customer')}
               <select id="fs-customer" value={contactId} onChange={(e) => setContactId(e.target.value)}>
                 <option value="">{t('rest.walkIn')}</option>
@@ -265,6 +282,9 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
             {!DEMO && <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}>
               <input type="checkbox" id="fs-auto-print" checked={auto} onChange={(e) => setAutoPrint(e.target.checked)} /> {t('rest.autoPrint')}
             </label>}
+            {!DEMO && <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+              <input type="checkbox" id="fs-auto-kitchen" checked={autoKitchen} onChange={(e) => setAutoKitchenPrint(e.target.checked)} /> {t('rest.autoKitchen')}
+            </label>}
           </div>
         </div>
       )}
@@ -274,9 +294,10 @@ export function FoodSale({ books, counter }: { books: CompanyBooks; counter?: bo
           <table className="mini"><tbody>
             {(recent.data?.sales ?? []).slice(0, 8).map((x) => (
               <tr key={x.id}>
+                <td className="ltr">{x.orderNo ? `#${x.orderNo}` : ''}{x.tableNo ? ` · ${x.tableNo}` : ''}</td>
                 <td className="ltr">{x.number}</td>
                 <td className="num ltr">{fmt(x.grossTotal)}</td>
-                <td><button className="link small" onClick={() => void printReceipt(x.invoiceId)}>{t('rest.printReceipt')}</button></td>
+                <td><button className="link small" onClick={() => void printReceipt(x.invoiceId)}>{t('rest.printReceipt')}</button>{x.orderNo ? <> · <button className="link small" onClick={() => void printKitchen(x.invoiceId)}>{t('rest.kitchenTicket')}</button></> : null}</td>
               </tr>
             ))}
           </tbody></table>

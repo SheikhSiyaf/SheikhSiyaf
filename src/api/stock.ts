@@ -9,7 +9,7 @@ import * as F from '../books/assetsService.js';
 import * as R from '../books/restaurantService.js';
 import * as PI from '../books/posImportService.js';
 import * as K from '../books/counterService.js';
-import { taxDocumentPdf } from '../books/documentPdf.js';
+import { taxDocumentPdf, kitchenTicketPdf } from '../books/documentPdf.js';
 import { today } from './context.js';
 
 async function member(db: Db, companyId: string) {
@@ -71,7 +71,7 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
     return { id: await R.saveRecipe(db, r.company_id, req.body ?? {}, req.params.id) };
   }));
   app.post<{ Params: P; Body: R.SaleInput }>('/api/companies/:id/restaurant/sales', async (req) => {
-    const r = await inCompany(req, req.params.id, (db, c) => R.sellFood(db, c, req.body ?? {}));
+    const r = await inCompany(req, req.params.id, (db, c) => R.sellFood(db, c, { ...(req.body ?? {}), noOrder: false }));   // a sale at the till always takes an order number
     await sendAfterIssue(as, req, r.invoiceId);   // simplified invoice reported to ZATCA
     return r;
   });
@@ -91,9 +91,19 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: { id: string; doc: string } }>('/api/companies/:id/restaurant/sales/:doc/receipt', async (req, reply) => {
     const f = await inCompany(req, req.params.id, async (db, c) => {
       const docId = uuidParam(req.params.doc);
-      if (!(await db.query('SELECT 1 FROM restaurant_sales WHERE company_id = $1 AND document_id = $2', [c, docId])).rows[0]) throw new HttpError(404, 'Not found.', 'err.notFound');
-      return taxDocumentPdf(db, docId, { paper: '80mm' });   // a sale on account to a customer with a VAT number is a standard invoice: it has no 80 mm layout and comes out as set for A4
+      const sale = (await db.query('SELECT order_no AS "orderNo", table_no AS "tableNo" FROM restaurant_sales WHERE company_id = $1 AND document_id = $2', [c, docId])).rows[0];
+      if (!sale) throw new HttpError(404, 'Not found.', 'err.notFound');
+      // the order and table are printed on the customer's copy too, as plain text (they are not part of the signed invoice)
+      const topLines = [...(sale.orderNo ? [{ label: ['Order no.', 'رقم الطلب'] as const, value: String(sale.orderNo) }] : []), ...(sale.tableNo ? [{ label: ['Table', 'الطاولة'] as const, value: String(sale.tableNo) }] : [])];
+      return taxDocumentPdf(db, docId, { paper: '80mm', topLines });   // a sale on account to a customer with a VAT number is a standard invoice: it has no 80 mm layout and comes out as set for A4
     });
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
+
+  // The kitchen ticket of a sale made at the till: a separate 80 mm printout with the order number, table and items and no prices. Only a sale the till made has one.
+  app.get<{ Params: { id: string; doc: string } }>('/api/companies/:id/restaurant/sales/:doc/kitchen-ticket', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, async (db, c) => (await kitchenTicketPdf(db, c, uuidParam(req.params.doc))) ?? (() => { throw new HttpError(404, 'Not found.', 'err.notFound'); })());
     return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
       .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
   });

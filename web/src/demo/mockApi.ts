@@ -1435,7 +1435,7 @@ function assetSummaryM(companyId: string) {
 // ---- restaurant (same rules as db/migrations/0013_restaurant.sql)
 interface MRecipe { id: string; companyId: string; name: string; nameAr: string | null; category: string | null; salePrice: string; vatCode: string; incomeAccountId: string;
   status: 'active' | 'archived'; lines: { itemId: string; q: bigint }[] }
-interface MSale { id: string; companyId: string; documentId: string; noteId: string | null; paymentId: string | null; method: string; createdAt: string }
+interface MSale { id: string; companyId: string; documentId: string; noteId: string | null; paymentId: string | null; method: string; createdAt: string; orderNo: number; orderDate: string; tableNo: string | null }
 const rdb = { recipes: [] as MRecipe[], sales: [] as MSale[] };
 const restaurantOn = (companyId: string) => { if (!db.companies.find((c) => c.id === companyId)?.modules.includes('Restaurant')) fail(400, 'The Restaurant module is not turned on for this client.', 'err.restaurantOff'); };
 function recipeRow(r: MRecipe) {
@@ -1479,6 +1479,8 @@ function sellM(companyId: string, b: Record<string, unknown>) {
   if (lines.some((l) => !Number.isInteger(l.q) || l.q < 1 || l.q > 999)) fail(400, 'Quantities are whole portions.', 'err.saleQty');
   if (lines.some((l) => l.r.status !== 'active')) fail(400, 'This menu item is no longer on the menu.', 'err.saleArchived');
   if (method === 'on_account' && !b.contactId) fail(400, 'Choose the customer the sale is charged to.', 'err.saleOnAccount');
+  const tableNo = String(b.tableNo ?? '').trim() || null;
+  if (tableNo && tableNo.length > 20) fail(400, 'The table number can be at most 20 characters.', 'err.tableLong');
   // Check the stock first, so nothing is recorded when a material runs out (the database does this with one transaction).
   const used = new Map<string, bigint>();
   for (const l of lines) for (const m of l.r.lines) used.set(m.itemId, (used.get(m.itemId) ?? 0n) + m.q * BigInt(l.q));
@@ -1497,14 +1499,16 @@ function sellM(companyId: string, b: Record<string, unknown>) {
   let paymentId: string | null = null;
   const gross = s(docTotals(inv).gross);
   if (method !== 'on_account') paymentId = payM(companyId, { direction: 'received', contactId, date, amount: gross, accountId: b.accountId, method, reference: inv.number, allocations: [{ documentId: invoiceId, amount: gross }] });
-  rdb.sales.push({ id: uid(), companyId, documentId: invoiceId, noteId, paymentId, method, createdAt: new Date().toISOString() });
-  return { invoiceId, number: inv.number };
+  const orderDate = new Date().toISOString().slice(0, 10);   // the order number runs 1, 2, 3 each day, as in the database
+  const orderNo = rdb.sales.filter((x) => x.companyId === companyId && x.orderDate === orderDate).length + 1;
+  rdb.sales.push({ id: uid(), companyId, documentId: invoiceId, noteId, paymentId, method, createdAt: new Date().toISOString(), orderNo, orderDate, tableNo });
+  return { invoiceId, number: inv.number, orderNo, orderDate, tableNo };
 }
 function salesM(companyId: string, from: string, to: string) {
   const rows = rdb.sales.filter((x) => x.companyId === companyId).map((x) => {
     const d = sdb.docs.find((y) => y.id === x.documentId)!; const c = sdb.contacts.find((y) => y.id === d.contactId)!; const t = docTotals(d);
     const n = odb.notes.find((y) => y.id === x.noteId);
-    return { id: x.id, method: x.method, createdAt: x.createdAt, invoiceId: d.id, number: d.number, date: d.issueDate, contactName: c.name, contactNameAr: c.nameAr,
+    return { id: x.id, method: x.method, createdAt: x.createdAt, orderNo: x.orderNo, tableNo: x.tableNo, invoiceId: d.id, number: d.number, date: d.issueDate, contactName: c.name, contactNameAr: c.nameAr,
       netTotal: s(t.net), vatTotal: s(t.vat), grossTotal: s(t.gross), foodCost: s(n?.total ?? 0n), amountDue: s(amountDue(d)),
       items: d.lines.map((l) => `${Number(l.quantity)} × ${l.description}`).join(', ') };
   }).filter((x) => x.date >= from && x.date <= to).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));

@@ -400,7 +400,7 @@ async function seedInner(adminUrl: string): Promise<'seeded' | 'exists'> {
         }
         for (const sale of DEMO_RESTAURANT.sales) {
           await Rest.sellFood(db, id, { date: daysAgo(sale.ago), method: sale.method, accountId: sale.method === 'cash' ? acct['1010'] : sale.method === 'card' ? acct['1000'] : null,
-            contactId: sale.method === 'on_account' ? faisal : null, costCentreId: cc['Head office'], lines: sale.items.map(([name, quantity]) => ({ recipeId: menu[name]!, quantity })) });
+            contactId: sale.method === 'on_account' ? faisal : null, costCentreId: cc['Head office'], noOrder: true, lines: sale.items.map(([name, quantity]) => ({ recipeId: menu[name]!, quantity })) });
         }
       } else {
         // Inventory: opening stock, a delivery from a supplier (its bill comes later, so 2050 shows it), and goods delivered to a customer.

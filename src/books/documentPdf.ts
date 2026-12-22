@@ -12,6 +12,8 @@ import { renderTaxDocument, TITLES, type TaxKind } from '../pdf/taxDocument.js';
 import type { StampImage } from '../pdf/design.js';
 import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
 import { renderTripSheet } from '../pdf/tripSheet.js';
+import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
+import { kitchenTicketData } from './restaurantService.js';
 import { toPdfA3 } from '../pdf/pdfa.js';
 import { getPayment } from './documentsService.js';
 import { statement } from './toolsService.js';
@@ -28,7 +30,7 @@ export function kindOf(type: string, buyerVatNumber: string | null | undefined):
   return null;
 }
 
-export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
+export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?: string; topLines?: { label: readonly [string, string]; value: string }[] } = {}): Promise<{ fileName: string; bytes: Uint8Array; xmlAttached: boolean; qrTags: number }> {
   const d = (await db.query(`SELECT d.id, d.type, d.status, d.number, d.issued_at, d.company_id, (d.is_history OR d.is_opening) AS old_books, d.voided_at, c.tax_name, c.currency AS company_currency FROM documents d JOIN companies c ON c.id = d.company_id WHERE d.id = $1`, [documentId])).rows[0];
   if (!d) throw new HttpError(404, 'Not found.', 'err.notFound');
   if (d.status === 'draft' || !d.number) bad('Issue the document first: the PDF carries its number and QR code.', 'err.pdfDraft');
@@ -69,7 +71,7 @@ export async function taxDocumentPdf(db: Db, documentId: string, opts: { paper?:
     bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban ? R.formatIban(bank.iban) : null, swift: bank.swift } : null,
     notesEn: setting.notesEn, notesAr: setting.notesAr, paymentTermsDays: setting.paymentTermsDays ?? (kind === 'tax_invoice' ? settings.companyTerms : null),
     qr, notCleared, idLabel: 'VAT', taxName: d.tax_name, originalTotal, balanceAfter,
-    extraFields: await printedFields(db, documentId),
+    extraFields: await printedFields(db, documentId), topLines: opts.topLines,
   });
   const einv = country === 'SA' && kind !== 'quotation' && kind !== 'purchase_order'
     ? (await db.query(`SELECT cleared_xml, xml FROM einvoices WHERE document_id = $1 AND scheme = 'zatca' ORDER BY created_at DESC LIMIT 1`, [documentId])).rows[0] : null;
@@ -132,6 +134,16 @@ export async function statementPdf(db: Db, companyId: string, contactId: string,
 async function printedFields(db: Db, documentId: string) {
   const { fields, values } = await F.documentFields(db, documentId);
   return fields.filter((f) => values[f.id]).map((f) => ({ label: f.label, labelAr: f.labelAr, value: values[f.id]! }));
+}
+
+/** The kitchen ticket of a sale made at the restaurant till: order number, table, time and the items with quantities, no prices. Null when the document is not a till sale. */
+export async function kitchenTicketPdf(db: Db, companyId: string, documentId: string): Promise<{ fileName: string; bytes: Uint8Array } | null> {
+  const k = await kitchenTicketData(db, companyId, documentId);
+  if (!k) return null;
+  const { brand: b } = await brand(db, companyId, 'statement');
+  const bytes = await renderKitchenTicket({ companyName: b.sellerName, companyNameAr: b.sellerNameAr, accent: b.accent, orderNo: k.orderNo, tableNo: k.tableNo, orderDate: k.orderDate, time: k.time,
+    invoiceNumber: k.invoiceNumber, items: k.items });
+  return { fileName: `kitchen-order-${k.orderNo}.pdf`, bytes };
 }
 
 /** The trip sheet of a Logistics job: what the driver carries and the receiver signs. No prices. */

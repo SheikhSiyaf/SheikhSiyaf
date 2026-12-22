@@ -14,6 +14,8 @@ export interface LineInput {
   /** On an account kept in another currency: the foreign amount and the rate (debit or credit = amount x rate). */
   fxAmount?: string | null;
   fxRate?: string | null;
+  /** On a line posted to Output VAT (2100) or Input VAT (1200) of a hand-made entry: the taxable amount (net) this VAT is on, so the VAT return counts it (0181). */
+  vatNet?: string | null;
 }
 
 export interface EntryInput {
@@ -42,6 +44,9 @@ export function checkEntry(input: EntryInput): string[] {
         if (toBase(toMinor(String(l.fxAmount)), parseRate(String(l.fxRate))) !== ld + lc) problems.push(`Line ${i + 1}: the amount must be the foreign amount times the rate.`);
       } catch { problems.push(`Line ${i + 1}: give the foreign amount and the rate.`); }
     }
+    if (l.vatNet) {
+      try { if (toMinor(String(l.vatNet)) <= 0n) problems.push(`Line ${i + 1}: the taxable amount must be more than zero.`); } catch { problems.push(`Line ${i + 1}: the taxable amount must be a number with at most 2 decimals.`); }
+    }
     d += ld;
     c += lc;
   }
@@ -59,8 +64,8 @@ export async function postEntry(db: Db, input: EntryInput): Promise<string> {
   const id = rows[0]!.id;
   for (const l of input.lines) {
     await db.query(
-      `INSERT INTO journal_lines (entry_id, account_id, cost_centre_id, debit, credit, fx_amount, fx_rate, contact_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [id, l.accountId, l.costCentreId ?? null, l.debit ?? '0', l.credit ?? '0', l.fxAmount || null, l.fxRate || null, l.contactId ?? null],
+      `INSERT INTO journal_lines (entry_id, account_id, cost_centre_id, debit, credit, fx_amount, fx_rate, contact_id, vat_net) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [id, l.accountId, l.costCentreId ?? null, l.debit ?? '0', l.credit ?? '0', l.fxAmount || null, l.fxRate || null, l.contactId ?? null, l.vatNet || null],
     );
   }
   return id;

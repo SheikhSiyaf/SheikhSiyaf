@@ -221,6 +221,19 @@ export async function vatReturn(db: Db, companyId: string, from: string, to: str
     const k = t.code as VatCodeKey;
     sales[k] = { net: fromMinor(toMinor(sales[k].net) - toMinor(t.net)), vat: fromMinor(toMinor(sales[k].vat) - toMinor(t.vat)), adjust: fromMinor(toMinor(sales[k].adjust) - toMinor(t.net)) };
   }
+  // VAT entered by hand in the Journal (0181): a line on Output VAT or Input VAT that names the taxable amount it is the VAT of counts
+  // under the standard-rated sales or purchases. A credit on Output VAT adds to sales, a debit takes from it (an adjustment); Input VAT is the reverse.
+  const manual = (await db.query(
+    `SELECT a.code AS acct,
+            sum(CASE WHEN a.code = '2100' THEN l.credit - l.debit ELSE l.debit - l.credit END)::numeric(18,2)::text AS vat,
+            sum(CASE WHEN (a.code = '2100' AND l.credit > 0) OR (a.code = '1200' AND l.debit > 0) THEN l.vat_net ELSE -l.vat_net END)::numeric(18,2)::text AS net,
+            sum(CASE WHEN (a.code = '2100' AND l.debit > 0) OR (a.code = '1200' AND l.credit > 0) THEN -l.vat_net ELSE 0 END)::numeric(18,2)::text AS adjust
+     FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+     WHERE a.company_id = $1 AND a.code IN ('2100', '1200') AND l.vat_net IS NOT NULL AND e.entry_date BETWEEN $2 AND $3 GROUP BY 1`, [companyId, from, to])).rows;
+  for (const m of manual) {
+    const t = m.acct === '2100' ? sales : purchases;
+    t.standard = { net: fromMinor(toMinor(t.standard.net) + toMinor(m.net)), vat: fromMinor(toMinor(t.standard.vat) + toMinor(m.vat)), adjust: fromMinor(toMinor(t.standard.adjust) + toMinor(m.adjust)) };
+  }
   const books = async (code: string) => toMinor((await db.query(
     `SELECT coalesce(sum(l.credit - l.debit), 0)::numeric(18,2)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
      WHERE a.company_id = $1 AND a.code = $2 AND e.entry_date BETWEEN $3 AND $4`, [companyId, code, from, to])).rows[0].v);

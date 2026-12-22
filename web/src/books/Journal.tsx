@@ -13,9 +13,11 @@ import { YearEnd } from './YearEnd.tsx';
 import { parseRate, rateDisplay, rateText, tidyRate, toBase } from '../../../src/books/fx.ts';
 
 /** On an account kept in another currency, debit and credit hold the foreign amount, and `rate` turns it into the company's currency. */
-interface Line { accountId: string; contactId: string; costCentreId: string; debit: string; credit: string; rate: string; rateNote: string }
+interface Line { accountId: string; contactId: string; costCentreId: string; debit: string; credit: string; rate: string; rateNote: string; vatNet: string; vatEdited: boolean }
 interface Person { id: string; name: string; nameAr: string | null }
-const blank = (): Line => ({ accountId: '', contactId: '', costCentreId: '', debit: '', credit: '', rate: '', rateNote: '' });
+const blank = (): Line => ({ accountId: '', contactId: '', costCentreId: '', debit: '', credit: '', rate: '', rateNote: '', vatNet: '', vatEdited: false });
+/** Output VAT and Input VAT: a line here can name the taxable amount it is the VAT of, so the VAT return counts it (db/migrations/0181). */
+const VAT_CODES = ['2100', '1200'];
 const rateOk = (r: string) => { try { parseRate(r.trim()); return true; } catch { return false; } };
 /** The company-currency amount of a foreign amount at a rate, or null while either is not valid. */
 const inBase = (amount: string, rate: string): bigint | null => (isAmount(amount) && rateOk(rate) ? toBase(toMinor(normalise(amount)), parseRate(rate.trim())) : null);
@@ -62,9 +64,22 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
   const [serverError, setServerError] = useState<unknown>();
   const [done, setDone] = useState(false);
 
+  const isVat = (accountId: string) => VAT_CODES.includes(books.accounts.find((a) => a.id === accountId)?.code ?? '');
+  /** The taxable amount that goes with a VAT amount at the company's rate (the person can type another). */
+  const suggestNet = (amount: string): string => {
+    const bp = Math.round(Number(books.company.vatRate) * 100);
+    if (!isAmount(amount) || !bp) return '';
+    const net = (toMinor(normalise(amount)) * 10000n + BigInt(Math.floor(bp / 2))) / BigInt(bp);
+    return net > 0n ? fromMinor(net) : '';
+  };
   const set = (i: number, patch: Partial<Line>) => {
     setDone(false);
-    setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+    setLines((ls) => ls.map((l, j) => {
+      if (j !== i) return l;
+      const n = { ...l, ...patch };
+      if (!isVat(n.accountId)) return { ...n, vatNet: '', vatEdited: false };
+      return 'vatNet' in patch || n.vatEdited ? n : { ...n, vatNet: suggestNet(n.debit || n.credit) };
+    }));
   };
   const currencyOf = (accountId: string) => books.accounts.find((a) => a.id === accountId)?.currency ?? null;
   /** The rate of the entry date for a foreign line (the latest on or before it). */
@@ -117,6 +132,7 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
       const acct = books.accounts.find((a) => a.id === l.accountId);
       if (acct?.costCentreRequired && !l.costCentreId && (d || c)) problems.push(t('journal.needCostCentre', { account: `${acct.code} ${local(acct.name, acct.nameAr)}` }));
     }
+    if (lines.some((l) => l.vatNet.trim() !== '' && isVat(l.accountId) && !isAmount(l.vatNet))) badFormat = true;
     if (badFormat) problems.push(t('journal.amountFormat'));
     if (bothSides) problems.push(t('journal.oneSide'));
     if (used < 2) problems.push(t('journal.needTwoLines'));
@@ -136,9 +152,11 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
             accountId: l.accountId, contactId: l.contactId || null, costCentreId: l.costCentreId || null,
             debit: l.debit ? fromMinor(inBase(l.debit, l.rate)!) : undefined, credit: l.credit ? fromMinor(inBase(l.credit, l.rate)!) : undefined,
             fxAmount: normalise(l.debit || l.credit), fxRate: rateText(parseRate(l.rate.trim())),
+            vatNet: isVat(l.accountId) && l.vatNet.trim() ? normalise(l.vatNet) : undefined,
           }) : ({
             accountId: l.accountId, contactId: l.contactId || null, costCentreId: l.costCentreId || null,
             debit: l.debit ? normalise(l.debit) : undefined, credit: l.credit ? normalise(l.credit) : undefined,
+            vatNet: isVat(l.accountId) && l.vatNet.trim() ? normalise(l.vatNet) : undefined,
           })),
         },
       });
@@ -195,6 +213,16 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
                     <button className="b" disabled={lines.length <= 2} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} aria-label={t('journal.removeLine')} title={t('journal.removeLine')}>×</button>
                   </td>
                 </tr>
+                {isVat(l.accountId) && <tr className="fx-row">
+                  <td colSpan={5}>
+                    <span className="fx-line small">
+                      <label style={{ whiteSpace: 'nowrap' }}>{t('journal.vatNet')}
+                        <input id={`jr-vatnet-${i}`} className="num ltr fx-rate" inputMode="decimal" value={l.vatNet} aria-invalid={l.vatNet.trim() !== '' && !isAmount(l.vatNet)}
+                          onChange={(e) => set(i, { vatNet: e.target.value, vatEdited: true })} /></label>
+                      <span className="mut">{t('journal.vatHint')}</span>
+                    </span>
+                  </td>
+                </tr>}
                 {fx && <tr className="fx-row">
                   <td colSpan={5}>
                     <span className="fx-line small">

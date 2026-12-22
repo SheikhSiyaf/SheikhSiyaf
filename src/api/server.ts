@@ -267,6 +267,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
         credit: l.credit ? String(l.credit) : undefined,
         fxAmount: l.fxAmount ? String(l.fxAmount) : null,
         fxRate: l.fxRate ? String(l.fxRate) : null,
+        vatNet: l.vatNet ? String(l.vatNet) : null,
       })) : [],
     };
     if (!input.entryDate) throw new HttpError(400, 'Fill in all required fields.', 'err.required');

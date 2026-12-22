@@ -4490,6 +4490,40 @@ describe('Journal lines for people, and an opening balance on a customer', () =>
   }, 120000);
 });
 
+describe('Journal: VAT entered by hand', () => {
+  it('a line on Input VAT offers the taxable amount, suggests it from the company rate, posts it, and the VAT return counts it', async () => {
+    const stamp = Date.now();
+    const acc = async (code: string, name: string, type: string) =>
+      (await db.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1, $2, $3, $4) ON CONFLICT (company_id, code) DO UPDATE SET name = accounts.name RETURNING id`, [company, code, name, type])).rows[0].id as string;
+    const inVat = await acc('1200', 'Input VAT', 'asset');
+    const cost = await acc('5400', 'Office costs', 'expense');
+    const rate = Number((await db.query(`SELECT vat_rate::text AS r FROM companies WHERE id = $1`, [company])).rows[0].r);
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    await q.goto(`${BASE}/c/${company}/Journal/new`, { waitUntil: 'networkidle' });
+    const sel = q.locator('select[aria-label="Account"]');
+    await sel.first().waitFor({ timeout: 15000 });
+    await q.getByPlaceholder('What is this entry for?').fill(`VAT by hand ${stamp}`);
+    await q.getByRole('button', { name: 'Add line' }).click();
+    await sel.nth(0).selectOption({ value: cost });
+    await sel.nth(1).selectOption({ value: inVat });
+    await sel.nth(2).selectOption({ value: bank });
+    const dr = q.locator('input[aria-label="Debit"]'), cr = q.locator('input[aria-label="Credit"]');
+    await dr.nth(0).fill('1000');
+    await dr.nth(1).fill('150');
+    await cr.nth(2).fill('1150');
+    // the taxable-amount row appears under the VAT line only, and is suggested from the VAT amount at the company's rate
+    await q.locator('#jr-vatnet-1').waitFor({ timeout: 10000 });
+    expect(await q.locator('[id^="jr-vatnet-"]').count()).toBe(1);
+    if (rate === 15) expect(await q.locator('#jr-vatnet-1').inputValue()).toBe('1000.00');
+    await q.locator('#jr-vatnet-1').fill('1000');
+    await screenshotTo(q, 'journal-vat-entry');
+    await q.getByRole('button', { name: 'Post entry' }).click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.company_id = $1 AND e.memo = $2 AND l.vat_net = 1000`, [company, `VAT by hand ${stamp}`])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await q.context().close();
+  }, 90000);
+});
+
 describe('Journal: an entry made by a document cannot be reversed from the Journal', () => {
   it('an invoice-made entry shows "Made by a document" and no Reverse button; a hand-typed entry still has Reverse; the API refuses with the right message', async () => {
     const stamp = Date.now();

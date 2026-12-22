@@ -563,10 +563,11 @@ describe('The demo picker (the first screen of the demo)', () => {
     await p.goto(`${BASE}/`, { waitUntil: 'networkidle' });
     await p.locator('#demo-launcher').waitFor({ timeout: 15000 });
     // Step 1: every module is a card; the ones with no demo people say so and cannot be opened.
-    expect(await p.locator('.dl-card').count()).toBe(16);
+    expect(await p.locator('.dl-card').count()).toBe(17);
     expect(await p.locator('#demo-topic-logistics').isEnabled()).toBe(true);
     expect(await p.locator('#demo-topic-manpower').isEnabled()).toBe(false);   // no Gulf Staffing people in this fake list
     expect(await p.locator('#demo-topic-production').innerText()).toContain('not in the demo yet');
+    expect(await p.locator('#demo-topic-hierarchy').isEnabled()).toBe(false);   // the Desert Rose people are not in this fake list either
     const overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     // Step 2: the people of the module, with their roles.

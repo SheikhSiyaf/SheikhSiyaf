@@ -11,6 +11,7 @@ import { periodsFor, pct as rpct } from '../../../src/books/reportsService.ts';
 import { CHART_TEMPLATE, SYSTEM_ACCOUNTS } from '../../../src/books/chartTemplate.ts';
 import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
 import { logisticsRoutes, seedLogistics } from './logisticsDemo.ts';
+import { DEMO_LINE, EXTRA_NOTES, TEAM_ROLES, TEAM_USERS } from './demoTeams.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
 import {
@@ -76,7 +77,8 @@ const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? {
   { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', companies: ['gulffreight'], company: 'Gulf Freight Co' },
-  { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' }] as typeof DEMO_USERS;
+  { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' },
+  ...TEAM_USERS] as typeof DEMO_USERS;
 
 const defaultRole = (base: Role, firmId: string) => rolesDb.find((r) => r.firmId === firmId && r.status === 'active' && roleBase(r.permissions) === base) ?? null;
 const roleBase = (p: Record<string, AccessLevel>): Role => (Object.values(p).includes('edit') ? 'client_accountant' : 'client_viewer');
@@ -210,6 +212,9 @@ function seed() {
   for (const f of firms.filter((x) => x.kind !== 'platform')) addDefaultRoles(f.id);
   for (const r of DEMO_ROLES) rolesDb.push({ id: uid(), firmId: tenantOf('firm'), ...r, canReview: false, canSignOff: false, posMode: Boolean(r.posMode), status: 'active' });
   for (const r of DEMO_SELF_ROLES) rolesDb.push({ id: uid(), firmId: tenantOf('self'), ...r, status: 'active' });
+  // The job titles of the demo teams (demoTeams.ts): one set for the firm's clients, one for the company that runs its own books.
+  for (const r of TEAM_ROLES) for (const tn of r.tenants) rolesDb.push({ id: uid(), firmId: tenantOf(tn), name: r.name, nameAr: r.nameAr, description: r.description, permissions: r.permissions,
+    canApprove: r.canApprove, canReview: Boolean(r.canReview), canSignOff: Boolean(r.canSignOff), posMode: Boolean(r.posMode), status: 'active' });
   for (const u of ALL_USERS) {
     db.users.push({ id: uid(), firmId: tenantOf(u.tenant), name: u.name, email: u.email, kind: u.kind, staffRole: u.kind === 'firm_staff' ? (u.role as Role) : null,
       twoFactor: false, status: 'active', password: DEMO_PASSWORD, inviteToken: null });
@@ -703,6 +708,9 @@ function contactRow(c: MContact) {
     overdue: s(docs.filter((d) => d.dueDate && d.dueDate < today() && amountDue(d) > 0n).reduce((x, d) => x + amountDue(d), 0n)) };
 }
 const inCo = (id: string) => { member(id); return id; };
+/** A company's own Administrator (no access to its books) may open the company's ZATCA setup. */
+const adminOf = (id: string) => { const u = db.users.find((x) => x.id === session); return Boolean(u && u.kind === 'admin' && db.companies.some((c) => c.id === id && c.firmId === u.firmId)); };
+const inCoA = (id: string) => (adminOf(id) ? id : inCo(id));
 
 function saveRecurringM(companyId: string, b: Record<string, unknown>, id?: string) {
   canPostIn(companyId);
@@ -1702,7 +1710,9 @@ function applyCompany(co: Company, c: Record<string, string | undefined>) {
 type Body = Record<string, unknown> | undefined;
 type Handler = (m: RegExpMatchArray, body: Body, query: URLSearchParams) => unknown;
 const routes: [string, RegExp, Handler][] = [
-  ['GET', /^\/api\/demo-users$/, () => ALL_USERS.map(({ name, email, kind, role, company, clientRole }) => ({ name, email, kind, role, company, clientRole }))],
+  ['GET', /^\/api\/demo-users$/, () => ALL_USERS.map((x) => { const { name, email, kind, role, company, clientRole } = x; const t = x as { note?: string; noteAr?: string };
+    const r = clientRole ? rolesDb.find((y) => y.name === clientRole) : undefined;
+    return { name, email, kind, role, company, clientRole, clientRoleAr: r?.nameAr ?? undefined, note: t.note ?? EXTRA_NOTES[email]?.en, noteAr: t.noteAr ?? EXTRA_NOTES[email]?.ar }; })],
   ['POST', /^\/api\/login$/, (_m, b) => {
     const u = db.users.find((x) => x.email.toLowerCase() === String(b?.email ?? '').trim().toLowerCase());
     if (!u || !u.password || b?.password !== u.password) return fail(401, 'The email or password is not right.', 'err.login');
@@ -3138,7 +3148,7 @@ function notificationsM(companyId: string) {
   const out: { key: string; kind: string; count: number; params: Record<string, string | number>; module: string; sub?: string; at: string | null; read?: boolean }[] = [];
   const add = (kind: string, n: number, module: string, sub: string, extra: Record<string, string | number> = {}) => { if (n) out.push({ key: `${kind}:${today()}:${n}`, kind, count: n, params: { n, ...extra }, module, sub, at: null }); };
   if (canApproveM(companyId)) {
-    add('approvals', apdb.requests.filter((r) => r.companyId === companyId && r.status === 'pending' && r.requestedBy !== session).length, 'Approvals', 'waiting');
+    add('approvals', apdb.requests.filter((r) => r.companyId === companyId && r.status === 'pending' && mayDecideM(r)).length, 'Approvals', 'waiting');
     add('corrections', hdb.corrections.filter((k) => k.companyId === companyId && k.status === 'requested' && k.createdBy !== session).length, 'HRM', 'attendance');
     add('claims', sdb.docs.filter((d) => d.companyId === companyId && d.type === 'claim' && d.status === 'submitted' && d.submittedBy !== session).length, 'Expenses', 'approvals');
   }
@@ -4277,7 +4287,7 @@ const einvOf = (id: string) => edb.einvoices.find((x) => x.id === id && roleOf(s
 
 routes.push(
   ['GET', /^\/api\/companies\/([\w-]+)\/einvoicing$/, (m) => {
-    const id = inCo(m[1]!); const co = db.companies.find((c) => c.id === id)!;
+    const id = inCoA(m[1]!); const co = db.companies.find((c) => c.id === id)!;
     const counts: Record<string, number> = {}; for (const e of edb.einvoices.filter((x) => x.companyId === id)) counts[e.status] = (counts[e.status] ?? 0) + 1;
     return { country: co.country, vatStatus: co.vatStatus, settings: einvSettings(id), counts,
       devices: edb.devices.filter((x) => x.companyId === id).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((x) => ({ ...x, createdBy: userName(x.createdBy) })) };
@@ -4302,7 +4312,7 @@ routes.push(
       lastSevenDays: { cleared: mine.filter((x) => x.status === 'cleared').length, reported: mine.filter((x) => x.status === 'reported').length, lastAcceptedAt: null }, checkedAt: now.toISOString() };
   }],
   ['POST', /^\/api\/companies\/([\w-]+)\/einvoicing\/settings$/, (m, b) => {
-    const id = inCo(m[1]!); canPostIn(id); const co = db.companies.find((c) => c.id === id)!;
+    const id = inCoA(m[1]!); if (!adminOf(id)) canPostIn(id); const co = db.companies.find((c) => c.id === id)!;
     const v = { ...einvSettings(id), ...(b ?? {}) } as MEinvSettings;
     const t = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : null);
     if (co.country === 'SA' && v.enabled && !edb.devices.some((x) => x.companyId === id && x.status === 'active')) fail(400, 'Connect a device to ZATCA first.', 'err.einvNoDevice');
@@ -4312,7 +4322,7 @@ routes.push(
     return { ok: true };
   }],
   ['POST', /^\/api\/companies\/([\w-]+)\/einvoicing\/devices$/, (m, b) => {
-    const id = inCo(m[1]!); canPostIn(id); const co = db.companies.find((c) => c.id === id)!; const st = einvSettings(id);
+    const id = inCoA(m[1]!); if (!adminOf(id)) canPostIn(id); const co = db.companies.find((c) => c.id === id)!; const st = einvSettings(id);
     if (co.country !== 'SA') fail(400, 'ZATCA e-invoicing is for Saudi companies.', 'err.einvCountry');
     if (!/^\d{6}$/.test(String(b?.otp ?? ''))) fail(400, 'The one-time password has 6 digits.', 'err.einvOtp');
     if (!st.street || !st.buildingNumber || !st.district || !st.postalCode) fail(400, 'Enter the full national address first.', 'err.einvAddress');
@@ -4366,10 +4376,23 @@ type AprKind = 'bill' | 'payment' | 'credit_note';
 interface MAprRule { companyId: string; kind: AprKind; threshold: bigint; active: boolean; updatedBy: string | null; updatedAt: string | null }
 interface MApr { id: string; companyId: string; kind: AprKind; documentId: string | null; payment: Record<string, unknown> | null; contactId: string; amount: bigint; note: string | null;
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'done'; requestedBy: string; requestedAt: string; decidedBy: string | null; decidedAt: string | null; reason: string | null;
-  paymentId: string | null; doneAt: string | null }
+  paymentId: string | null; doneAt: string | null; auto?: boolean }
 interface MFcItem { id: string; companyId: string; description: string; direction: 'in' | 'out'; amount: bigint; firstDate: string; repeat: Fc.Repeat; endDate: string | null; status: 'active' | 'archived'; createdBy: string }
 const apdb = { rules: [] as MAprRule[], requests: [] as MApr[], items: [] as MFcItem[], minimum: new Map<string, bigint>() };
 /** Approvers: the firm's partner or reviewer, or a client role with the approve right. */
+/** The approval line (db/migrations/0179): company -> person -> who they report to (null = the top of the line). Empty = off. */
+const hier = new Map<string, Map<string, string | null>>();
+const hierOn = (c: string) => (hier.get(c)?.size ?? 0) > 0;
+const hierPlaced = (c: string, u: string | null) => Boolean(u && hier.get(c)?.has(u));
+const hierTop = (c: string, u: string | null) => hierPlaced(c, u) && hier.get(c)!.get(u!) === null;
+const hierAbove = (c: string, u: string): string[] => { const out: string[] = []; let cur = hier.get(c)?.get(u) ?? null; for (let n = 0; cur && n < 20; n++) { out.push(cur); cur = hier.get(c)?.get(cur) ?? null; } return out; };
+const isClientMember = (c: string, u: string | null) => Boolean(u && db.users.find((x) => x.id === u)?.kind === 'client' && db.memberships.some((m) => m.companyId === c && m.userId === u));
+/** Who may decide a request: the people above the sender when the line governs the sender, otherwise anyone with the approve right. */
+const mayDecideM = (r: MApr) => {
+  if (r.requestedBy === session) return false;
+  if (hierOn(r.companyId) && hierPlaced(r.companyId, r.requestedBy)) return hierAbove(r.companyId, r.requestedBy).includes(session!) || ['partner', 'reviewer'].includes(roleOf(session, r.companyId) ?? '');
+  return canApproveM(r.companyId);
+};
 const canApproveM = (companyId: string) => ['partner', 'reviewer'].includes(roleOf(session, companyId) ?? '') || Boolean(roleFor(session, companyId)?.canApprove);
 const aprNeeded = (companyId: string, kind: AprKind, amount: bigint) => apdb.rules.some((r) => r.companyId === companyId && r.kind === kind && r.active && amount >= r.threshold);
 const openApr = (docId: string) => apdb.requests.find((r) => r.documentId === docId && (r.status === 'pending' || r.status === 'approved'));
@@ -4394,14 +4417,17 @@ const aprRow = (r: MApr) => {
   return { id: r.id, kind: r.kind, status: r.status, amount: s(r.amount), note: r.note, reason: r.reason, documentId: r.documentId, docNumber: d?.number ?? null, docType: d?.type ?? null, docDate: d?.issueDate ?? null,
     payment: r.payment, paymentId: r.paymentId, paymentNumber: r.paymentId ? sdb.payments.find((p) => p.id === r.paymentId)?.number ?? null : null, contact: c?.name ?? '', contactAr: c?.nameAr ?? null,
     requestedBy: userName(r.requestedBy), requestedAt: r.requestedAt, decidedBy: userName(r.decidedBy), decidedAt: r.decidedAt, doneAt: r.doneAt,
-    mine: r.requestedBy === session, canDecide: r.requestedBy !== session && canApproveM(r.companyId) };
+    mine: r.requestedBy === session, canDecide: mayDecideM(r), auto: Boolean(r.auto),
+    sentTo: hierOn(r.companyId) && hierPlaced(r.companyId, r.requestedBy) && !r.auto ? userName(hier.get(r.companyId)!.get(r.requestedBy) ?? null) : null };
 };
 const aprOf = (id: string) => apdb.requests.find((x) => x.id === id && roleOf(session, x.companyId)) ?? fail(404, 'Not found.', 'err.notFound');
 function newAprM(companyId: string, v: Omit<MApr, 'id' | 'companyId' | 'status' | 'requestedBy' | 'requestedAt' | 'decidedBy' | 'decidedAt' | 'reason' | 'paymentId' | 'doneAt'>) {
   canPostIn(companyId);
   if (v.amount <= 0n) fail(400, 'Enter the amount.', 'err.amount');
-  const id = uid();
-  apdb.requests.push({ id, companyId, status: 'pending', requestedBy: session!, requestedAt: new Date().toISOString(), decidedBy: null, decidedAt: null, reason: null, paymentId: null, doneAt: null, ...v });
+  if (hierOn(companyId) && isClientMember(companyId, session) && !hierPlaced(companyId, session)) fail(403, 'You are not in the approval line yet. Ask your Administrator to place you.', 'apv.notInLine');
+  const auto = hierOn(companyId) && hierTop(companyId, session);   // nobody is above: approved at once, and sent to no one
+  const id = uid(); const at = new Date().toISOString();
+  apdb.requests.push({ id, companyId, status: auto ? 'approved' : 'pending', requestedBy: session!, requestedAt: at, decidedBy: auto ? session : null, decidedAt: auto ? at : null, reason: null, paymentId: null, doneAt: null, auto, ...v });
   return id;
 }
 function requestDocM(docId: string, note?: unknown) {
@@ -4415,7 +4441,8 @@ function aprDecideM(id: string, decision: string, reason?: unknown) {
   const r = aprOf(id);
   if (r.status !== 'pending') fail(400, 'This is no longer waiting for approval.', 'err.approvalClosed');
   if (r.requestedBy === session) fail(400, 'You sent this for approval, so someone else must approve or reject it.', 'err.selfApprove');
-  if (!canApproveM(r.companyId)) fail(403, 'Your role does not allow approving.', 'err.roleNoApprove');
+  if (hierOn(r.companyId) && hierPlaced(r.companyId, r.requestedBy)) { if (!mayDecideM(r)) fail(403, 'Only the person above the one who sent this decides it.', 'err.notYourApproval'); }
+  else if (!canApproveM(r.companyId)) fail(403, 'Your role does not allow approving.', 'err.roleNoApprove');
   if (decision === 'rejected' && !cstr(reason)) fail(400, 'Give a reason for rejecting.', 'err.rejectReason');
   r.status = decision === 'approved' ? 'approved' : 'rejected'; r.reason = cstr(reason); r.decidedBy = session; r.decidedAt = new Date().toISOString();
 }
@@ -4470,13 +4497,13 @@ function saveFcItemM(companyId: string, b: Body, id?: string) {
 
 routes.push(
   ['GET', /^\/api\/approvals\/my-clients$/, () => db.memberships.filter((m) => m.userId === session).map((m) => ({ companyId: m.companyId,
-    toDecide: canApproveM(m.companyId) ? apdb.requests.filter((r) => r.companyId === m.companyId && r.status === 'pending' && r.requestedBy !== session).length : 0 }))],
+    toDecide: apdb.requests.filter((r) => r.companyId === m.companyId && r.status === 'pending' && mayDecideM(r)).length }))],
   ['GET', /^\/api\/companies\/([\w-]+)\/approvals$/, (m, _b, q) => { const id = inCo(m[1]!); const st = q.get('status');
     const order = { pending: 0, approved: 1, rejected: 2, withdrawn: 2, done: 2 };
     return apdb.requests.filter((r) => r.companyId === id && (!st || (st === 'open' ? r.status === 'pending' || r.status === 'approved' : r.status === st)))
       .sort((a, b) => order[a.status] - order[b.status] || b.requestedAt.localeCompare(a.requestedAt)).map(aprRow); }],
-  ['GET', /^\/api\/companies\/([\w-]+)\/approvals\/waiting$/, (m) => { const id = inCo(m[1]!); const can = canApproveM(id);
-    return { canApprove: can, toDecide: can ? apdb.requests.filter((r) => r.companyId === id && r.status === 'pending' && r.requestedBy !== session).length : 0,
+  ['GET', /^\/api\/companies\/([\w-]+)\/approvals\/waiting$/, (m) => { const id = inCo(m[1]!); const toDecide = apdb.requests.filter((r) => r.companyId === id && r.status === 'pending' && mayDecideM(r)).length; const can = canApproveM(id) || toDecide > 0;
+    return { canApprove: can, toDecide,
       claims: sdb.docs.filter((d) => d.companyId === id && d.type === 'claim' && d.status === 'submitted' && d.submittedBy !== session).length,
       approvedToAction: apdb.requests.filter((r) => r.companyId === id && r.status === 'approved').length,
       corrections: can ? hdb.corrections.filter((k) => k.companyId === id && k.status === 'requested' && k.createdBy !== session).length : 0 }; }],
@@ -5208,8 +5235,74 @@ function seedSupport() {
     { id: uid(), threadId: t.id, author: ownerU.id, fromOwner: true, body: 'Yes: open the invoice and press "Email to customer". The email has a link to view, print and pay online (Sales > Online payments must be on).', createdAt: iso(t0 + 3600000) });
 }
 
+// ---------------------------------------------------------------- Administrator pages added for the demo: approval line, numbering, notifications, security
+const firmCo = (id: string) => db.companies.find((c) => c.id === id && c.firmId === currentFirm()) ?? fail(404, 'Not found.', 'err.notFound');
+const NUM_TYPES = ['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order', 'bill', 'supplier_credit', 'receipt', 'payment'];
+const NUM_PREFIX: Record<string, string> = { quotation: 'QT-', credit_note: 'CN-', debit_note: 'DN-', purchase_order: 'PO-', bill: 'BILL-', supplier_credit: 'SC-', receipt: 'RCPT-', payment: 'PAY-' };
+const notifyPrefs = new Map<string, { certExpiry: boolean; einvoiceWait: boolean; extraEmails: string[] }>();
+routes.push(
+  ['GET', /^\/api\/companies\/([\w-]+)\/approvals\/route$/, (m) => { const id = inCo(m[1]!); const on = hierOn(id);
+    return { hierarchy: on, placed: hierPlaced(id, session), top: hierTop(id, session), managerName: on && session ? userName(hier.get(id)?.get(session) ?? null) : null,
+      blocked: on && isClientMember(id, session) && !hierPlaced(id, session) }; }],
+  ['GET', /^\/api\/admin\/approval-hierarchy$/, (_m, _b, q) => { admin(); const id = firmCo(q.get('companyId') ?? '').id;
+    const people = db.memberships.filter((x) => x.companyId === id && db.users.find((y) => y.id === x.userId)?.kind === 'client').map((x) => {
+      const u = db.users.find((y) => y.id === x.userId)!; const r = rolesDb.find((y) => y.id === x.clientRoleId);
+      return { userId: u.id, name: u.name, email: u.email, title: r?.name ?? 'Client accountant', canApprove: Boolean(r?.canApprove), placed: hierPlaced(id, u.id), reportsTo: hier.get(id)?.get(u.id) ?? null }; });
+    return { on: people.some((p) => p.placed), people }; }],
+  ['POST', /^\/api\/admin\/approval-hierarchy$/, (_m, b) => { admin(); const id = firmCo(String(b?.companyId ?? '')).id;
+    const rows = (Array.isArray(b?.rows) ? b!.rows : fail(400, 'Choose who reports to whom.', 'err.format')) as { userId?: string; reportsTo?: string | null }[];
+    if (rows.length === 0) { hier.delete(id); return { ok: true }; }
+    const members = new Set(db.memberships.filter((x) => x.companyId === id).map((x) => x.userId));
+    const line = new Map<string, string | null>();
+    for (const r of rows) {
+      const uid1 = String(r.userId ?? ''); const boss = r.reportsTo ? String(r.reportsTo) : null;
+      if (line.has(uid1)) fail(400, 'Each person is placed once.', 'err.hierarchyDuplicate');
+      if (!members.has(uid1) || (boss && !members.has(boss))) fail(400, 'Only users of this company can be placed in the line.', 'err.hierarchyMember');
+      if (boss === uid1) fail(400, 'Nobody reports to themselves.', 'err.hierarchySelf');
+      line.set(uid1, boss);
+    }
+    for (const boss of line.values()) if (boss && !line.has(boss)) fail(400, 'Whoever someone reports to must be in the line too.', 'err.hierarchyBossMissing');
+    if (![...line.values()].some((x) => x === null)) fail(400, 'Somebody must be at the top of the line.', 'err.hierarchyNoTop');
+    for (const start of line.keys()) { let cur: string | null = start; for (let n = 0; cur; n++) { if (n > line.size) fail(400, 'The line loops: someone would be above themselves.', 'err.hierarchyLoop'); cur = line.get(cur) ?? null; } }
+    hier.set(id, line); return { ok: true }; }],
+  ['GET', /^\/api\/admin\/companies\/([\w-]+)\/numbering$/, (m) => { admin(); const c = firmCo(m[1]!);
+    return NUM_TYPES.map((type) => ({ type, next: sdb.seqs.get(`${c.id}:${type}`) ?? 1, prefix: type === 'invoice' ? c.invoicePrefix : NUM_PREFIX[type] ?? '' })); }],
+  ['POST', /^\/api\/admin\/companies\/([\w-]+)\/numbering$/, (m, b) => { admin(); const c = firmCo(m[1]!); const type = String(b?.type ?? ''); const next = Number(b?.next);
+    if (!NUM_TYPES.includes(type)) fail(400, 'Choose a document type.', 'err.numType');
+    if (!Number.isInteger(next) || next < 1 || next > 99_999_999) fail(400, 'Enter a whole number.', 'err.numWhole');
+    if (next <= (sdb.seqs.get(`${c.id}:${type}`) ?? 1)) fail(400, 'The next number can only be raised, so no number is used twice.', 'err.numRaise');
+    sdb.seqs.set(`${c.id}:${type}`, next); return { ok: true }; }],
+  ['GET', /^\/api\/admin\/companies\/([\w-]+)\/notifications$/, (m) => { admin(); const c = firmCo(m[1]!);
+    const p = notifyPrefs.get(c.id) ?? { certExpiry: true, einvoiceWait: true, extraEmails: [] };
+    const people = db.users.filter((u) => u.status === 'active' && (u.kind === 'admin' && u.firmId === c.firmId || db.memberships.some((x) => x.userId === u.id && x.companyId === c.id && (x.role === 'partner' || x.role === 'staff_accountant' || rolesDb.find((r) => r.id === x.clientRoleId)?.permissions.Sales === 'edit')))).map((u) => u.name).sort();
+    return { ...p, people }; }],
+  ['POST', /^\/api\/admin\/companies\/([\w-]+)\/notifications$/, (m, b) => { admin(); const c = firmCo(m[1]!);
+    const emails = [...new Set((Array.isArray(b?.extraEmails) ? b!.extraEmails as unknown[] : []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+    if (emails.length > 5) fail(400, 'Add at most 5 extra addresses.', 'err.notifyMany');
+    if (emails.some((e) => !/^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(e))) fail(400, 'Enter valid email addresses.', 'err.email');
+    notifyPrefs.set(c.id, { certExpiry: b?.certExpiry !== false, einvoiceWait: b?.einvoiceWait !== false, extraEmails: emails }); return { ok: true }; }],
+  ['GET', /^\/api\/admin\/einvoices$/, () => { admin(); const mine = new Set(db.companies.filter((c) => c.firmId === currentFirm()).map((c) => c.id));
+    return edb.einvoices.filter((e) => mine.has(e.companyId) && ['waiting', 'retrying', 'rejected'].includes(e.status)).map((e) => { const d = sdb.docs.find((x) => x.id === e.documentId)!;
+      const hours = Math.max(0, Math.round((Date.now() - new Date(e.createdAt).getTime()) / 3600_000));
+      return { id: e.id, company: db.companies.find((c) => c.id === e.companyId)?.name ?? '', number: d.number ?? '', issuedAt: e.createdAt, hoursWaiting: hours, status: e.status,
+        lastError: e.errors[0] ?? null, attempts: e.attempts, nextAttemptAt: null }; }); }],
+  ['GET', /^\/api\/admin\/security$/, () => { admin();
+    return db.users.filter((u) => u.firmId === currentFirm() && (u.kind === 'admin' || u.kind === 'client')).map((u, i) => ({ id: u.id, name: u.name, email: u.email, kind: u.kind, status: u.status,
+      twoFactor: u.twoFactor, lastLogin: u.password ? new Date(Date.now() - (i + 1) * 5 * 3600_000).toISOString() : null })); }],
+);
+
+/** The company that runs its own books has its approval line in place, so the demo shows who sends to whom (demoTeams.ts DEMO_LINE). */
+function seedHierarchy() {
+  const co = db.companies.find((c) => c.name === DEMO_SELF); if (!co) return;
+  const byEmail = (e: string) => db.users.find((u) => u.email === e)?.id;
+  const line = new Map<string, string | null>();
+  for (const [email, boss] of Object.entries(DEMO_LINE)) { const id = byEmail(email); if (id) line.set(id, boss ? byEmail(boss) ?? null : null); }
+  if (line.size) hier.set(co.id, line);
+}
+
 // Sample data is created once everything above is defined.
 seed();
+seedHierarchy();
 seedBilling();
 seedOnlinePay();
 seedRentals();

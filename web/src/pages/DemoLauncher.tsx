@@ -8,7 +8,7 @@ import { useI18n, type Key } from '../i18n.tsx';
 import { toggleTheme } from '../theme.ts';
 import { NusuhMark } from '../brand.tsx';
 
-export interface DemoPerson { name: string; email: string; kind: string; role: string; company?: string; clientRole?: string }
+export interface DemoPerson { name: string; email: string; kind: string; role: string; company?: string; clientRole?: string; clientRoleAr?: string; note?: string; noteAr?: string }
 interface Topic { id: string; icon: string; title: Key; desc: Key; emails: string[]; group: 'who' | 'module' }
 
 const TOPICS: Topic[] = [
@@ -16,16 +16,17 @@ const TOPICS: Topic[] = [
   { id: 'firm', icon: 'Briefcase', title: 'demo.t.firm', desc: 'demo.d.firm', emails: ['omar@firm.example', 'layla@firm.example', 'rami@firm.example'], group: 'who' },
   { id: 'firmadmin', icon: 'Security', title: 'demo.t.firmadmin', desc: 'demo.d.firmadmin', emails: ['admin@firm.example'], group: 'who' },
   { id: 'coadmin', icon: 'Building', title: 'demo.t.coadmin', desc: 'demo.d.coadmin', emails: ['admin@desertrose.example', 'ali@desertrose.example', 'noura@desertrose.example'], group: 'who' },
-  { id: 'sales', icon: 'Sales', title: 'demo.t.sales', desc: 'demo.d.sales', emails: ['sara@alnoor.example', 'faisal@alnoor.example', 'khalid@riyadhsupplies.example'], group: 'module' },
-  { id: 'inventory', icon: 'Inventory', title: 'demo.t.inventory', desc: 'demo.d.inventory', emails: ['yousef@alnoor.example', 'sara@alnoor.example'], group: 'module' },
-  { id: 'restaurant', icon: 'Restaurant', title: 'demo.t.restaurant', desc: 'demo.d.restaurant', emails: ['hana@marinacafe.example', 'maya@marinacafe.example'], group: 'module' },
+  { id: 'hierarchy', icon: 'Approvals', title: 'demo.t.hierarchy', desc: 'demo.d.hierarchy', emails: ['admin@desertrose.example', 'faris@desertrose.example', 'tamer@desertrose.example', 'ali@desertrose.example', 'noura@desertrose.example'], group: 'who' },
+  { id: 'sales', icon: 'Sales', title: 'demo.t.sales', desc: 'demo.d.sales', emails: ['nasser@alnoor.example', 'dalia@alnoor.example', 'fahad@alnoor.example', 'rana@alnoor.example', 'sara@alnoor.example', 'faisal@alnoor.example', 'khalid@riyadhsupplies.example'], group: 'module' },
+  { id: 'inventory', icon: 'Inventory', title: 'demo.t.inventory', desc: 'demo.d.inventory', emails: ['yousef@alnoor.example', 'tariq@alnoor.example', 'fahad@alnoor.example', 'sara@alnoor.example'], group: 'module' },
+  { id: 'restaurant', icon: 'Restaurant', title: 'demo.t.restaurant', desc: 'demo.d.restaurant', emails: ['maya@marinacafe.example', 'bilal@marinacafe.example', 'hana@marinacafe.example'], group: 'module' },
   { id: 'rooms', icon: 'Rooms', title: 'demo.t.rooms', desc: 'demo.d.rooms', emails: [], group: 'module' },
-  { id: 'hrm', icon: 'HRM', title: 'demo.t.hrm', desc: 'demo.d.hrm', emails: ['sara@alnoor.example'], group: 'module' },
-  { id: 'manpower', icon: 'Manpower', title: 'demo.t.manpower', desc: 'demo.d.manpower', emails: ['reem@gulfstaff.example', 'yara@gulfstaff.example'], group: 'module' },
-  { id: 'logistics', icon: 'Logistics', title: 'demo.t.logistics', desc: 'demo.d.logistics', emails: ['majed@gulffreight.example', 'dalal@gulffreight.example'], group: 'module' },
-  { id: 'crm', icon: 'CRM', title: 'demo.t.crm', desc: 'demo.d.crm', emails: ['sara@alnoor.example'], group: 'module' },
-  { id: 'assets', icon: 'Assets', title: 'demo.t.assets', desc: 'demo.d.assets', emails: ['sara@alnoor.example'], group: 'module' },
-  { id: 'projects', icon: 'Projects', title: 'demo.t.projects', desc: 'demo.d.projects', emails: ['sara@alnoor.example'], group: 'module' },
+  { id: 'hrm', icon: 'HRM', title: 'demo.t.hrm', desc: 'demo.d.hrm', emails: ['mona@alnoor.example', 'rana@alnoor.example', 'sara@alnoor.example'], group: 'module' },
+  { id: 'manpower', icon: 'Manpower', title: 'demo.t.manpower', desc: 'demo.d.manpower', emails: ['saad@gulfstaff.example', 'hessa@gulfstaff.example', 'reem@gulfstaff.example', 'yara@gulfstaff.example'], group: 'module' },
+  { id: 'logistics', icon: 'Logistics', title: 'demo.t.logistics', desc: 'demo.d.logistics', emails: ['turki@gulffreight.example', 'waleed@gulffreight.example', 'abeer@gulffreight.example', 'majed@gulffreight.example', 'dalal@gulffreight.example'], group: 'module' },
+  { id: 'crm', icon: 'CRM', title: 'demo.t.crm', desc: 'demo.d.crm', emails: ['nasser@alnoor.example', 'dalia@alnoor.example', 'sara@alnoor.example'], group: 'module' },
+  { id: 'assets', icon: 'Assets', title: 'demo.t.assets', desc: 'demo.d.assets', emails: ['tariq@alnoor.example', 'rana@alnoor.example', 'sara@alnoor.example'], group: 'module' },
+  { id: 'projects', icon: 'Projects', title: 'demo.t.projects', desc: 'demo.d.projects', emails: ['tariq@alnoor.example', 'sara@alnoor.example'], group: 'module' },
   { id: 'rentals', icon: 'Rentals', title: 'demo.t.rentals', desc: 'demo.d.rentals', emails: ['sara@alnoor.example'], group: 'module' },
   { id: 'production', icon: 'Production', title: 'demo.t.production', desc: 'demo.d.production', emails: [], group: 'module' },
 ];
@@ -84,8 +85,8 @@ export function DemoLauncher({ users, busy, error, onPick, onUseForm }: { users:
                 <button className="dl-person" disabled={busy} onClick={() => onPick(u.email)}>
                   <span className="dl-av" aria-hidden="true">{initials(u.name)}</span>
                   <span className="dl-pt"><b>{u.name}</b>
-                    <span className="dl-role">{u.clientRole ?? t(`role.${u.role}` as Key)}{u.company ? <> · {u.company}</> : null}</span>
-                    {has(noteKey(u)) && <span className="dl-note">{t(noteKey(u))}</span>}
+                    <span className="dl-role">{(lang === 'ar' && u.clientRoleAr ? u.clientRoleAr : u.clientRole) ?? t(`role.${u.role}` as Key)}{u.company ? <> · {u.company}</> : null}</span>
+                    {(lang === 'ar' ? u.noteAr : u.note) ? <span className="dl-note">{lang === 'ar' ? u.noteAr : u.note}</span> : has(noteKey(u)) && <span className="dl-note">{t(noteKey(u))}</span>}
                   </span>
                   <span className="dl-open">{t('demo.open')}<Icon name="ArrowRight" size={16} className="dl-go" /></span>
                 </button>

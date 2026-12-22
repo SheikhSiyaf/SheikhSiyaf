@@ -1943,7 +1943,7 @@ nav.side .side-items { padding-top: 6px; -webkit-mask-image: linear-gradient(to 
   :root:has(.demo-banner) nav.side { top: 31px; height: calc(100dvh - 31px); }
 }
 /* The demo banner stays on screen and the page sits below it, so nothing scrolls into a white strip under or over the sidebar. */
-.demo-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 90; height: 31px; box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.demo-banner { background: linear-gradient(var(--warnbg), var(--warnbg)), var(--card, #fff); position: fixed; top: 0; left: 0; right: 0; z-index: 90; height: 31px; box-sizing: border-box; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root:has(.demo-banner) body { padding-top: 31px; }
 :root:has(.demo-banner) .app { min-height: calc(100dvh - 31px); }
 .ckd #checklist-next b, .ckd .ckd-next > b { color: #fff; }
@@ -1985,7 +1985,7 @@ nav.side .side-items { padding-top: 6px; -webkit-mask-image: linear-gradient(to 
 .dl-body > .dl-h:first-child, .dl-body > .notice + .dl-h { margin-top: 0; }
 .dl-grid, .dl-people { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
 .dl-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-.dl-people { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.dl-people { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
 .dl-card, .dl-person { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; width: 100%; height: 100%; padding: 20px; border-radius: 22px; background: var(--card, #fff); border: 1px solid var(--line);
   box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 10px 28px -16px rgba(15,23,42,.22); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
 .dl-card:hover:not(.off), .dl-person:hover:not(:disabled) { transform: translateY(-3px); border-color: var(--teal); box-shadow: 0 2px 4px rgba(15,23,42,.05), 0 22px 40px -18px rgba(13,106,102,.45); }

@@ -7046,11 +7046,6 @@ describe('The table number and the kitchen ticket at the restaurant counter', ()
     const stamp = Date.now();
     const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
     if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
-// Materials in at the restaurant counter with the supplier's bill (2026-12-22): a cashier whose title has Restaurant and Purchases records a delivery against the supplier's bill (the goods received note is
-// posted and the bill is made as a draft for the accountant); a cashier with Restaurant only records the delivery with no bill, as before.
-describe('The restaurant counter takes materials in with the supplier\'s bill', () => {
-  it('offers the bill to a cashier who may make bills, records the delivery against it as a draft, and offers nothing of the kind to a cashier who may not', async () => {
-    const stamp = Date.now();
     await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
       WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
     await page.context().clearCookies();
@@ -7132,6 +7127,20 @@ describe('The restaurant counter takes materials in with the supplier\'s bill', 
         WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
       await page.evaluate(() => { try { localStorage.removeItem('nusuh.autoPrintReceipt'); localStorage.removeItem('nusuh.autoPrintKitchen'); } catch { /* nothing to clear */ } });
       if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    }
+  }, 240000);
+});
+
+// Materials in at the restaurant counter with the supplier's bill (2026-12-22): a cashier whose title has Restaurant and Purchases records a delivery against the supplier's bill (the goods received note is
+// posted and the bill is made as a draft for the accountant); a cashier with Restaurant only records the delivery with no bill, as before.
+describe('The restaurant counter takes materials in with the supplier\'s bill', () => {
+  it('offers the bill to a cashier who may make bills, records the delivery against it as a draft, and offers nothing of the kind to a cashier who may not', async () => {
+    const stamp = Date.now();
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Restaurant') WHERE id = $1 AND NOT ('Restaurant' = ANY (modules))`, [company]);
     const sku = `RM-${stamp}`, supplierName = `Counter supplier ${stamp}`, billNo = `BILL-${stamp}`;
     const material = await call(page, `/api/companies/${company}/items`, { sku, name: `Counter material ${stamp}`, unit: 'kg' });
     expect(material.status).toBe(200);

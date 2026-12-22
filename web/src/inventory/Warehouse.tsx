@@ -56,7 +56,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const [done, setDone] = useState<Done>();
   const [newName, setNewName] = useState('');
   // Joined to sales and purchases: goods out with the customer's invoice (paid now or on account), goods in with the supplier's bill.
-  const [link, setLink] = useState(false);
+  // At a restaurant counter the supplier's bill is how materials arrive, so a cashier who may make bills has it on from the start (they can switch it off for a delivery with no bill).
+  const [link, setLink] = useState(mod === 'Restaurant' && Boolean(books.access?.posMode));
   const [paidTo, setPaidTo] = useState('');
   const [method, setMethod] = useState<'cash' | 'card'>('cash');
   const [poId, setPoId] = useState('');
@@ -64,7 +65,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const [printing, setPrinting] = useState(false);
   // A title whose amounts are hidden (a storekeeper) gets quantities only: the server nulls every money field, so the desk never reads one.
   const hidden = Boolean(books.access?.limits?.hideAmounts?.includes(mod));
-  const canLink = mod === 'Inventory' && accessTo(books.access?.permissions, way === 'out' ? 'Sales' : 'Purchases') === 'edit';
+  // Goods out with the customer's invoice is the Inventory desk's (a restaurant's goods out is wastage); goods in with the supplier's bill is the Inventory desk's and the restaurant's materials desk's.
+  const canLink = way === 'out' ? mod === 'Inventory' && accessTo(books.access?.permissions, 'Sales') === 'edit' : accessTo(books.access?.permissions, 'Purchases') === 'edit';
   const linked = link && canLink;
   const orders = useApi<{ id: string; number: string; date: string; total: string }[]>(linked && way === 'in' && contactId ? `/api/companies/${books.company.id}/counter/orders?contactId=${contactId}` : null);
   const banks = books.accounts.filter((a) => a.isBank);
@@ -307,7 +309,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
             {activeWh.length > 1 && <label className="f">{t('sd.warehouse')}<select id="wh-warehouse" value={whId || activeWh.find((x) => x.isDefault)?.id || ''} onChange={(e) => setWhId(e.target.value)}>
               {activeWh.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}</select></label>}
             <label className="f">{t('doc.date')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} />{locked && <span className="small bad">{t('err.periodLocked')}</span>}</label>
-            <label className="f">{t('wh.reference')}<input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t(`wh.refHint.${way}` as never)} /></label>
+            <label className="f">{t('wh.reference')}<input id="wh-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t(linked && way === 'in' ? 'wh.refHint.bill' : `wh.refHint.${way}` as never)} /></label>
           </div>
           {books.canPost && <button id="wh-post" className="b p wide" disabled={!canPost} onClick={() => void post()}>{t(linked ? (way === 'in' ? 'wh.postInBill' : 'wh.postOutInvoice') : way === 'in' ? 'wh.postIn' : 'wh.postOut', { n: rows.length })}</button>}
           <p className="small mut">{linked ? t(way === 'in' ? 'wh.linkNoteIn' : 'wh.linkNoteOut') : word('note')}</p>

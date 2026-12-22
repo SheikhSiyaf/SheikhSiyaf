@@ -7046,6 +7046,11 @@ describe('The table number and the kitchen ticket at the restaurant counter', ()
     const stamp = Date.now();
     const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
     if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
+// Materials in at the restaurant counter with the supplier's bill (2026-12-22): a cashier whose title has Restaurant and Purchases records a delivery against the supplier's bill (the goods received note is
+// posted and the bill is made as a draft for the accountant); a cashier with Restaurant only records the delivery with no bill, as before.
+describe('The restaurant counter takes materials in with the supplier\'s bill', () => {
+  it('offers the bill to a cashier who may make bills, records the delivery against it as a draft, and offers nothing of the kind to a cashier who may not', async () => {
+    const stamp = Date.now();
     await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
       WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
     await page.context().clearCookies();
@@ -7127,6 +7132,63 @@ describe('The table number and the kitchen ticket at the restaurant counter', ()
         WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
       await page.evaluate(() => { try { localStorage.removeItem('nusuh.autoPrintReceipt'); localStorage.removeItem('nusuh.autoPrintKitchen'); } catch { /* nothing to clear */ } });
       if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    const sku = `RM-${stamp}`, supplierName = `Counter supplier ${stamp}`, billNo = `BILL-${stamp}`;
+    const material = await call(page, `/api/companies/${company}/items`, { sku, name: `Counter material ${stamp}`, unit: 'kg' });
+    expect(material.status).toBe(200);
+    const supplier = await call(page, `/api/companies/${company}/contacts`, { isSupplier: true, name: supplierName });
+    expect(supplier.status).toBe(200);
+    const firm = (await db.query('SELECT firm_id FROM companies WHERE id = $1', [company])).rows[0].firm_id;
+    const role = (await db.query(`INSERT INTO client_roles (firm_id, name, permissions, pos_mode) VALUES ($1, $2, $3, true) RETURNING id`, [firm, `Materials cashier ${stamp}`, JSON.stringify({ Restaurant: 'edit', Purchases: 'edit' })])).rows[0].id;
+    await db.query(`UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2`, [accountant, company, role]);
+    try {
+      await page.goto(`${BASE}/c/${company}/Restaurant/food-sales`, { waitUntil: 'networkidle' });
+      await page.locator('.counter').waitFor({ timeout: 15000 });
+      await page.locator('#counter-desk').click();
+      await page.locator('#wh-scan').waitFor({ timeout: 15000 });
+      await page.locator('#wh-in').click();
+
+      // a cashier who may make bills: the bill is offered, and on by default at a restaurant
+      await page.locator('#wh-link').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-link').isChecked(), 'on by default for materials coming in').toBe(true);
+      await page.locator('#wh-scan').fill(sku); await page.locator('#wh-scan').press('Enter');
+      await page.locator('.wh-line').first().waitFor({ timeout: 15000 });
+      await page.locator('.wh-qty').first().fill('10');
+      await page.locator('.wh-cost input').first().fill('4.00');
+      expect(await page.locator('#wh-post').isDisabled(), 'a bill needs its supplier').toBe(true);
+      await page.locator('#wh-contact').selectOption({ label: supplierName });
+      await page.locator('#wh-reference').fill(billNo);
+      expect(await page.locator('#wh-reference').getAttribute('placeholder'), 'the reference is the supplier\'s bill number here').toMatch(/bill/i);
+      expect(await page.locator('#wh-post').innerText()).toMatch(/bill/i);
+      await screenshotTo(page, 'counter-materials-bill').catch(() => undefined);
+      await page.locator('#wh-post').click();
+      await page.locator('#wh-done').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-done').innerText()).toMatch(/draft/i);
+      expect(await page.locator('#wh-open-doc').count(), 'a counter-only title has no books to open').toBe(0);
+      const bill = (await db.query(`SELECT d.id, d.status, d.reference, d.contact_id, n.status AS note_status, n.type FROM counter_links l JOIN documents d ON d.id = l.document_id JOIN stock_notes n ON n.id = l.stock_note_id
+        WHERE l.company_id = $1 AND d.type = 'bill' ORDER BY l.created_at DESC LIMIT 1`, [company])).rows[0] as { id: string; status: string; reference: string; contact_id: string; note_status: string; type: string };
+      expect(bill).toMatchObject({ status: 'draft', reference: billNo, contact_id: supplier.json.id, note_status: 'posted', type: 'grn' });
+      const stock = (await db.query(`SELECT qty_on_hand::text AS q FROM items WHERE id = $1`, [material.json.id])).rows[0].q;
+      expect(stock).toBe('10.000');
+
+      // a cashier whose title has Restaurant only: no bill is offered, and the delivery is recorded as before
+      const billsBefore = (await db.query(`SELECT count(*)::int AS n FROM counter_links l JOIN documents d ON d.id = l.document_id WHERE l.company_id = $1 AND d.type = 'bill'`, [company])).rows[0].n as number;
+      await db.query(`UPDATE client_roles SET permissions = $2 WHERE id = $1`, [role, JSON.stringify({ Restaurant: 'edit' })]);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.locator('#counter-desk').click();
+      await page.locator('#wh-scan').waitFor({ timeout: 15000 });
+      await page.locator('#wh-in').click();
+      expect(await page.locator('#wh-link').count()).toBe(0);
+      await page.locator('#wh-scan').fill(sku); await page.locator('#wh-scan').press('Enter');
+      await page.locator('.wh-line').first().waitFor({ timeout: 15000 });
+      await page.locator('.wh-qty').first().fill('2');
+      await page.locator('.wh-cost input').first().fill('4.00');
+      await page.locator('#wh-post').click();
+      await page.locator('#wh-done').waitFor({ timeout: 15000 });
+      const billsAfter = (await db.query(`SELECT count(*)::int AS n FROM counter_links l JOIN documents d ON d.id = l.document_id WHERE l.company_id = $1 AND d.type = 'bill'`, [company])).rows[0].n as number;
+      expect(billsAfter, 'no second bill was made').toBe(billsBefore);
+    } finally {
+      await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+        WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
     }
   }, 240000);
 });

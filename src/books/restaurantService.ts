@@ -8,6 +8,7 @@ import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
 import { milliToString, quantityToMilli } from './documents.js';
 import * as S from './documentsService.js';
 import * as I from './inventoryService.js';
+import { companyToday } from './dateRules.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -99,6 +100,10 @@ export async function saveRecipe(db: Db, companyId: string, r: RecipeInput, id?:
 export interface SaleInput {
   date?: string; contactId?: string | null; method?: 'cash' | 'card' | 'bank_transfer' | 'on_account'; accountId?: string | null;
   costCentreId?: string | null; reference?: string; receiptRef?: string; lines?: { recipeId?: string; quantity?: number | string }[];
+  /** The table the order is for (free text, up to 20 characters); none means a takeaway. */
+  tableNo?: string;
+  /** Only the code that brings in a till file or builds demo data sets this: such a sale is not an order at the till and takes no order number. */
+  noOrder?: boolean;
 }
 
 /** The walk-in customer used for sales with no named customer (created the first time). */
@@ -121,6 +126,8 @@ export async function sellFood(db: Db, companyId: string, s: SaleInput) {
   const lines = wanted.map((l) => ({ ...l, r: recipes.get(l.recipeId) ?? bad('Choose menu items of this client.', 'err.saleEmpty') }));
   if (lines.some((l) => l.r.status !== 'active')) bad('This menu item is no longer on the menu.', 'err.saleArchived');
   if (method === 'on_account' && !s.contactId) bad('Choose the customer the sale is charged to.', 'err.saleOnAccount');
+  const tableNo = String(s.tableNo ?? '').trim() || null;
+  if (tableNo && tableNo.length > 20) bad('The table number can be at most 20 characters.', 'err.tableLong');
   const contactId = s.contactId || await walkIn(db, companyId);
   const receiptRef = String(s.receiptRef ?? '').trim() || null;
   if (receiptRef) {
@@ -151,14 +158,41 @@ export async function sellFood(db: Db, companyId: string, s: SaleInput) {
     paymentId = await S.recordPayment(db, companyId, { direction: 'received', contactId, date, amount: inv.gross, accountId: s.accountId!,
       method: method === 'bank_transfer' ? 'bank_transfer' : method, reference: inv.number, allocations: [{ documentId: invoiceId, amount: inv.gross }] });
   }
-  await db.query(`INSERT INTO restaurant_sales (company_id, document_id, stock_note_id, payment_id, method, receipt_ref, created_by) VALUES ($1, $2, $3, $4, $5, $6, app_user_id())`,
-    [companyId, invoiceId, noteId, paymentId, method, receiptRef]);
-  return { invoiceId, number: inv.number as string };
+  // 4. The order number for the kitchen: the next of the company's day, taken last so the counter is held only for an instant. A sale that fails gives its number back.
+  let orderNo: number | null = null, orderDate: string | null = null;
+  if (!s.noOrder) {
+    orderDate = await companyToday(db, companyId);
+    orderNo = (await db.query(
+      `INSERT INTO restaurant_order_counters (company_id, order_date, last_no) VALUES ($1, $2, 1)
+       ON CONFLICT (company_id, order_date) DO UPDATE SET last_no = restaurant_order_counters.last_no + 1
+       RETURNING last_no`, [companyId, orderDate])).rows[0].last_no as number;
+  }
+  await db.query(`INSERT INTO restaurant_sales (company_id, document_id, stock_note_id, payment_id, method, receipt_ref, table_no, order_no, order_date, created_by)
+                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, app_user_id())`,
+    [companyId, invoiceId, noteId, paymentId, method, receiptRef, tableNo, orderNo, orderDate]);
+  return { invoiceId, number: inv.number as string, orderNo, orderDate, tableNo };
+}
+
+/** What the kitchen ticket shows for one sale made at the till: the order and table, the time, and each item with its quantity. No prices (the kitchen has no use for them).
+ *  Null when the document is not a till sale (a sale brought in from a till file, or made before order numbers, has no order number). */
+export async function kitchenTicketData(db: Db, companyId: string, documentId: string) {
+  const { rows } = await db.query(
+    `SELECT s.order_no AS "orderNo", s.order_date::text AS "orderDate", s.table_no AS "tableNo", d.number AS "invoiceNumber",
+            to_char(s.created_at AT TIME ZONE co.timezone, 'HH24:MI') AS time, co.name AS "companyName", co.name_ar AS "companyNameAr"
+     FROM restaurant_sales s JOIN documents d ON d.id = s.document_id JOIN companies co ON co.id = s.company_id
+     WHERE s.company_id = $1 AND s.document_id = $2 AND s.order_no IS NOT NULL`, [companyId, documentId]);
+  if (!rows[0]) return null;
+  // the Arabic name of a menu item comes from the menu (the invoice line keeps the English name it was sold under)
+  const items = (await db.query(
+    `SELECT trim(to_char(l.quantity, 'FM999990.###')) AS quantity, l.description AS name,
+            (SELECT r.name_ar FROM recipes r WHERE r.company_id = $1 AND lower(r.name) = lower(l.description) AND r.name_ar IS NOT NULL ORDER BY r.status, r.created_at LIMIT 1) AS "nameAr"
+     FROM document_lines l WHERE l.document_id = $2 ORDER BY l.line_no`, [companyId, documentId])).rows as { quantity: string; name: string; nameAr: string | null }[];
+  return { ...rows[0], items } as { orderNo: number; orderDate: string; tableNo: string | null; invoiceNumber: string; time: string; companyName: string; companyNameAr: string | null; items: typeof items };
 }
 
 export async function listSales(db: Db, companyId: string, from: string, to: string) {
   const { rows } = await db.query(
-    `SELECT s.id, s.method, s.created_at AS "createdAt", d.id AS "invoiceId", d.number, d.issue_date::text AS date, c.name AS "contactName", c.name_ar AS "contactNameAr",
+    `SELECT s.id, s.method, s.created_at AS "createdAt", s.order_no AS "orderNo", s.table_no AS "tableNo", d.id AS "invoiceId", d.number, d.issue_date::text AS date, c.name AS "contactName", c.name_ar AS "contactNameAr",
             d.net_total::text AS "netTotal", d.vat_total::text AS "vatTotal", d.gross_total::text AS "grossTotal",
             coalesce(n.total_value, 0)::text AS "foodCost", document_amount_due(d.id)::numeric(18,2)::text AS "amountDue",
             (SELECT string_agg(trim(to_char(l.quantity, 'FM999990.###')) || ' × ' || l.description, ', ' ORDER BY l.line_no) FROM document_lines l WHERE l.document_id = d.id) AS items

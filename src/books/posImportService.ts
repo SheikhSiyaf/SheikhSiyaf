@@ -155,7 +155,7 @@ export async function runPosImport(db: Db, companyId: string, i: PosImportInput)
     await db.query('SAVEPOINT pos_receipt');
     try {
       const sale = await R.sellFood(db, companyId, {
-        date: r.date!, method: r.method!, accountId: r.method === 'cash' ? i.cashAccountId : i.cardAccountId, costCentreId: i.costCentreId || null, receiptRef: r.receipt,
+        date: r.date!, method: r.method!, accountId: r.method === 'cash' ? i.cashAccountId : i.cardAccountId, costCentreId: i.costCentreId || null, receiptRef: r.receipt, noOrder: true,   // a receipt from a till file is not an order at this till
         lines: r.lines.map((l) => ({ recipeId: l.recipeId!, quantity: l.quantity })) });
       await db.query('RELEASE SAVEPOINT pos_receipt');
       invoiceIds.push(sale.invoiceId); imported++;

@@ -1,6 +1,6 @@
 // Everything about the resort lives here. All names, prices and contacts are SAMPLES: replace before going live.
 export const resort = {
-  name: 'Saffron Cove Resort',
+  name: 'Bahjet Sedra Resort',
   currency: 'SAR',
   vatRate: 0.15, // Saudi VAT. Add any other local fees your accountant requires.
   maxNights: 30,

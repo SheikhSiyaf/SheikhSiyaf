@@ -93,6 +93,24 @@ describe('API', () => {
     expect((await get(a, `/api/companies/${f.a.id}/entries`)).statusCode).toBe(404);
   });
 
+  it('registers a logistics, manufacturing or manpower client: the accounts its modules add when the client is created do not stop its chart being set up', async () => {
+    const o = await signIn('owner');
+    for (const [industry, moduleAccount] of [['logistics', '5310'], ['manufacturing', '5360'], ['manpower', null]] as const) {
+      const res = await server.inject({ method: 'POST', url: '/api/admin/companies', headers: { cookie: o, 'x-acting-tenant': f.firmId }, payload: {
+        company: { name: `API ${industry}`, country: 'SA', industry, crNumber: saCr(), legalForm: 'LLC', vatStatus: 'registered', vatNumber: saVat(), address: 'Street', city: 'Riyadh' },
+        firstUser: { name: 'First User', email: `first.${industry}.${Date.now()}@example.com` }, staffIds: [f.partner] } });
+      expect(`${industry} ${res.statusCode} ${res.statusCode === 200 ? '' : res.body}`.trim()).toBe(`${industry} 200`);
+      const codes = (await owner.query('SELECT code FROM accounts WHERE company_id = $1', [res.json().id])).rows.map((r) => r.code as string);
+      expect(codes.length, `${industry}: the standard chart is there`).toBeGreaterThan(30);
+      expect(codes).toContain('1300');
+      if (moduleAccount) expect(codes, `${industry}: so are the module's own accounts`).toContain(moduleAccount);
+      expect(new Set(codes).size, 'no account twice').toBe(codes.length);
+      expect((await owner.query('SELECT count(*)::int AS n FROM periods WHERE company_id = $1', [res.json().id])).rows[0].n).toBe(12);
+    }
+    // a client whose books are already set up is still refused
+    const again = (await owner.query(`SELECT id FROM companies WHERE name = 'API logistics'`)).rows[0].id as string;
+    await expect(as(f.admin, (db) => db.query('SELECT setup_company_books($1, $2::jsonb, 2026)', [again, JSON.stringify([{ code: '1000', name: 'Cash', nameAr: 'نقد', type: 'asset' }])]))).rejects.toThrow(/already set up/);
+  });
   it('the Administrator registers a client with its first user, staff and books in one step', async () => {
     const a = await signIn('admin');
     const o = await signIn('owner');
@@ -108,6 +126,8 @@ describe('API', () => {
     expect(books.role).toBe('partner');
     expect(books.accounts.length).toBeGreaterThan(5);
     expect(books.periods).toHaveLength(12);
+    // A restaurant's chart also has 5370 Food waste, added when its books are set up (db/migrations/0183): the client is created with its modules before the chart, so it cannot be added earlier.
+    expect(books.accounts.filter((x: { code: string }) => x.code === '5370')).toHaveLength(1);
     // A restaurant starts with the Restaurant module instead of Inventory.
     expect(books.company).toMatchObject({ industry: 'restaurant', modules: ['Restaurant', 'Assets', 'HRM', 'CRM'] });
     const noIndustry = await post(a, '/api/admin/companies', {

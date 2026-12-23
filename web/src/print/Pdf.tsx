@@ -282,7 +282,7 @@ export function PurchasePdf({ d, attachments }: { d: PurchaseDoc; attachments: A
 // ------------------------------------------------------------------ goods received / delivery notes
 export interface NotePrint {
   type: 'grn' | 'gdn'; status: string; number: string | null; date: string; reference: string | null; notes: string | null; contactName: string | null; contactNameAr: string | null;
-  otherAccountCode: string; otherAccountName: string; totalValue: string;
+  otherAccountCode: string; otherAccountName: string; totalValue: string; wasteReason?: string | null;
   /** The vehicle and driver (from the gate pass, or typed on the note). */
   vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null; gateNumber?: string | null;
   lines: { lineNo?: number; sku: string; name: string; nameAr: string | null; unit: string; quantity: string; unitCost: string | null; value: string; costCentre: string | null }[];
@@ -297,7 +297,7 @@ export function NotePdf({ n, seller, attachments, restaurant }: { n: NotePrint; 
         <div className="pdf-row">
           <Party label={n.type === 'grn' ? 'pdf.receivedFrom' : 'pdf.deliveredTo'} name={n.contactName ?? `${n.otherAccountCode} ${n.otherAccountName}`} nameAr={n.contactNameAr} lines={[]} />
           <Meta rows={[['pdf.noteNo', <b>{n.number ?? en('pdf.draft')}</b>], ['pdf.date', n.date], ['pdf.reference', n.reference],
-            ['pdf.account', `${n.otherAccountCode} ${n.otherAccountName}`], ['pdf.currency', seller.currency],
+            ['pdf.account', `${n.otherAccountCode} ${n.otherAccountName}`], ['pdf.wasteReason', n.wasteReason && <Bi k={`wh.waste.${n.wasteReason}` as Key} />], ['pdf.currency', seller.currency],
             ['pdf.vehicleNo', n.vehicleNumber && <span className="ltr">{n.vehicleNumber}</span>], ['pdf.driverName', n.driverName], ['pdf.driverId', n.driverIdNumber && <span className="ltr">{n.driverIdNumber}</span>],
             ['pdf.gatePassNo', n.gateNumber && <span className="ltr">{n.gateNumber}</span>]]} />
         </div>

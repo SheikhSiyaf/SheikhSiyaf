@@ -7202,6 +7202,50 @@ describe('The restaurant counter takes materials in with the supplier\'s bill', 
   }, 240000);
 });
 
+// Waste at the restaurant counter (2026-12-23): the counter's goods out is waste: a reason is needed, the cost is charged to 5370 Food waste (not cost of sales), no customer is asked for.
+describe('The restaurant counter records waste with a reason', () => {
+  it('names the tab and button waste, asks for a reason, and posts to Food waste', async () => {
+    const stamp = Date.now();
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Restaurant') WHERE id = $1 AND NOT ('Restaurant' = ANY (modules))`, [company]);
+    const sku = `WS-${stamp}`;
+    const material = await call(page, `/api/companies/${company}/items`, { sku, name: `Waste material ${stamp}`, unit: 'kg' });
+    expect(material.status).toBe(200);
+    const stocked = await call(page, `/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: new Date().toISOString().slice(0, 10), lines: [{ itemId: material.json.id, quantity: '10', unitCost: '5.00' }] });
+    expect(stocked.status).toBe(200);
+    const firm = (await db.query('SELECT firm_id FROM companies WHERE id = $1', [company])).rows[0].firm_id;
+    const role = (await db.query(`INSERT INTO client_roles (firm_id, name, permissions, pos_mode) VALUES ($1, $2, $3, true) RETURNING id`, [firm, `Waste cashier ${stamp}`, JSON.stringify({ Restaurant: 'edit' })])).rows[0].id;
+    await db.query(`UPDATE memberships m SET client_role_id = $3 FROM users u WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2`, [accountant, company, role]);
+    try {
+      await page.goto(`${BASE}/c/${company}/Restaurant/food-sales`, { waitUntil: 'networkidle' });
+      await page.locator('.counter').waitFor({ timeout: 15000 });
+      expect(await page.locator('#counter-desk').innerText()).toMatch(/waste/i);
+      await page.locator('#counter-desk').click();
+      await page.locator('#wh-scan').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-out').innerText()).toMatch(/waste/i);
+      await page.locator('#wh-out').click();
+      await page.locator('#wh-scan').fill(sku); await page.locator('#wh-scan').press('Enter');
+      await page.locator('.wh-line').first().waitFor({ timeout: 15000 });
+      await page.locator('.wh-qty').first().fill('3');
+      expect(await page.locator('#wh-contact').count(), 'waste has no customer').toBe(0);
+      expect(await page.locator('#wh-post').isDisabled(), 'a reason is needed').toBe(true);
+      expect(await page.locator('#wh-post').innerText()).toMatch(/waste/i);
+      await page.locator('#wh-waste-reason').selectOption('spilled');
+      expect(await page.locator('#wh-post').isDisabled()).toBe(false);
+      await screenshotTo(page, 'counter-waste').catch(() => undefined);
+      await page.locator('#wh-post').click();
+      await page.locator('#wh-done').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-done').innerText()).toMatch(/waste/i);
+      const note = (await db.query(`SELECT n.waste_reason, n.status, a.code, n.total_value::text AS total FROM stock_notes n JOIN accounts a ON a.id = n.other_account_id
+        WHERE n.company_id = $1 AND n.waste_reason IS NOT NULL ORDER BY n.created_at DESC LIMIT 1`, [company])).rows[0];
+      expect(note).toMatchObject({ waste_reason: 'spilled', status: 'posted', code: '5370', total: '15.00' });   // 3 kg at 5.00
+      expect(await page.locator('#wh-waste-reason').inputValue(), 'the next slip starts clean').toBe('');
+    } finally {
+      await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+        WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    }
+  }, 240000);
+});
+
 // The retail till: a Retail storekeeper (counter only, Inventory and Sales) taps items, takes cash, and the receipt of the counter sale is printed from a hidden frame, like the restaurant's.
 // Printing itself needs a real printer; this checks the screen asks for the receipt after each sale when the device is set to, never when it is not, and again on the button and from today's sales.
 describe('The retail till at the counter', () => {

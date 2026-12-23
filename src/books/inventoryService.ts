@@ -98,16 +98,22 @@ export async function saveItem(db: Db, companyId: string, i: ItemInput, id?: str
 
 // ------------------------------------------------------------------ goods notes
 export interface NoteLineInput { itemId?: string; quantity?: string; unitCost?: string | null; costCentreId?: string | null }
+/** Why materials went to waste at a restaurant (db/migrations/0183). A goods-out note with one of these is charged to 5370 Food waste, not to cost of sales. */
+export const WASTE_REASONS = ['spoiled', 'spilled', 'remade', 'staff_meal', 'other'] as const;
+export type WasteReason = (typeof WASTE_REASONS)[number];
+
 export interface NoteInput { type?: NoteType; warehouseId?: string | null; date?: string; contactId?: string | null; reference?: string; notes?: string; otherAccountId?: string | null; gateVisitId?: string | null;
   /** The vehicle and driver, typed on the note when no Security user registered the truck (all three or none). Ignored when a truck from the gate is chosen: the gate pass's details are used. */
-  vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null; lines?: NoteLineInput[] }
+  vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null;
+  /** Goods out recorded as waste (a restaurant's materials spoiled, spilled, remade, eaten by staff): one of WASTE_REASONS. Blank or left out is an ordinary delivery. */
+  wasteReason?: string | null; lines?: NoteLineInput[] }
 
 const NOTE_COLS = `n.id, n.company_id AS "companyId", n.type, n.status, n.number, n.note_date::text AS date, n.contact_id AS "contactId",
   c.name AS "contactName", c.name_ar AS "contactNameAr", n.reference, n.notes, n.other_account_id AS "otherAccountId",
   a.code AS "otherAccountCode", a.name AS "otherAccountName", a.name_ar AS "otherAccountNameAr", n.total_value::text AS "totalValue",
   n.journal_entry_id AS "journalEntryId", n.created_at AS "createdAt", n.warehouse_id AS "warehouseId", n.adjustment, n.count_id AS "countId",
   (SELECT w.name FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseName", (SELECT w.name_ar FROM warehouses w WHERE w.id = n.warehouse_id) AS "warehouseNameAr",
-  n.gate_visit_id AS "gateVisitId", (SELECT g.number FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateNumber",
+  n.gate_visit_id AS "gateVisitId", n.waste_reason AS "wasteReason", (SELECT g.number FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateNumber",
   (SELECT g.truck_number FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateTruck", (SELECT g.driver_name FROM gate_visits g WHERE g.id = n.gate_visit_id) AS "gateDriver",
   -- a draft shows the gate pass as it is now (it can still be corrected at the gate); an issued note shows what it kept when it was issued
   CASE WHEN n.status = 'draft' THEN coalesce((SELECT g.truck_number FROM gate_visits g WHERE g.id = n.gate_visit_id), n.vehicle_number) ELSE n.vehicle_number END AS "vehicleNumber",
@@ -140,7 +146,7 @@ export async function getNote(db: Db, id: string) {
 
 async function lockNote(db: Db, id: string) {
   const { rows } = await db.query(`SELECT id, company_id AS "companyId", type, status, adjustment, note_date::text AS date, other_account_id AS "otherAccountId", contact_id AS "contactId", warehouse_id AS "warehouseId", gate_visit_id AS "gateVisitId",
-    vehicle_number AS "vehicleNumber", driver_name AS "driverName", driver_id_number AS "driverIdNumber"
+    vehicle_number AS "vehicleNumber", driver_name AS "driverName", driver_id_number AS "driverIdNumber", waste_reason AS "wasteReason"
     FROM stock_notes WHERE id = $1 FOR UPDATE`, [id]);
   return rows[0] ?? notFound();
 }
@@ -151,7 +157,18 @@ export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?
   if (existing?.adjustment) bad('A stock adjustment is made by posting a stock count.', 'err.noteAdjustment');
   const type: NoteType = existing?.type ?? (n.type === 'gdn' ? 'gdn' : n.type === 'grn' ? 'grn' : bad('Choose goods received or goods delivered.', 'err.format'));
   if (!n.date || !DATE.test(n.date)) bad('Enter the date.', 'err.date');
-  const other = n.otherAccountId || await accountByCode(db, companyId, type === 'grn' ? SYSTEM_ACCOUNTS.goodsReceived : SYSTEM_ACCOUNTS.costOfSales);
+  // Waste: goods out with a reason, charged to 5370 Food waste. A blank reason is an ordinary delivery; a reason on goods received, or with a customer, is refused.
+  const reasonText = n.wasteReason === undefined ? existing?.wasteReason ?? '' : String(n.wasteReason ?? '').trim();
+  const wasteReason = reasonText || null;
+  if (wasteReason) {
+    if (!(WASTE_REASONS as readonly string[]).includes(wasteReason)) bad('Choose why the materials were wasted.', 'err.wasteReason');
+    if (type !== 'gdn') bad('Only goods out can be recorded as waste.', 'err.wasteType');
+    if (n.contactId) bad('Waste has no customer.', 'err.wasteCustomer');
+  }
+  const wasteAccount = wasteReason
+    ? (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '5370'`, [companyId])).rows[0]?.id as string | undefined ?? bad('This client\'s chart of accounts has no account 5370 Food waste: waste is recorded for a restaurant.', 'err.wasteAccount')
+    : null;
+  const other = wasteAccount || n.otherAccountId || await accountByCode(db, companyId, type === 'grn' ? SYSTEM_ACCOUNTS.goodsReceived : SYSTEM_ACCOUNTS.costOfSales);
   const lines = listOf<NoteLineInput>(n.lines, 'lines').filter((l) => l.itemId || (l.quantity && String(l.quantity).trim()));
   const priced = lines.map((l, i) => {
     if (!l.itemId) bad(`Line ${i + 1}: choose the item.`, 'err.noteItem');
@@ -176,12 +193,12 @@ export async function saveNoteDraft(db: Db, companyId: string, n: NoteInput, id?
   const head = [n.date, n.contactId || null, n.reference?.trim() || null, n.notes?.trim() || null, other, warehouseId, gate, ...typed];
   let noteId = id;
   if (existing) {
-    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6, warehouse_id=$7, gate_visit_id=$8, vehicle_number=$9, driver_name=$10, driver_id_number=$11 WHERE id = $1`, [id, ...head]);
+    await db.query(`UPDATE stock_notes SET note_date=$2, contact_id=$3, reference=$4, notes=$5, other_account_id=$6, warehouse_id=$7, gate_visit_id=$8, vehicle_number=$9, driver_name=$10, driver_id_number=$11, waste_reason=$12 WHERE id = $1`, [id, ...head, wasteReason]);
     await db.query('DELETE FROM stock_note_lines WHERE note_id = $1', [id]);
   } else {
     noteId = (await db.query(
-      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, warehouse_id, gate_visit_id, vehicle_number, driver_name, driver_id_number, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, app_user_id()) RETURNING id`,
-      [companyId, type, ...head])).rows[0].id;
+      `INSERT INTO stock_notes (company_id, type, note_date, contact_id, reference, notes, other_account_id, warehouse_id, gate_visit_id, vehicle_number, driver_name, driver_id_number, waste_reason, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13, app_user_id()) RETURNING id`,
+      [companyId, type, ...head, wasteReason])).rows[0].id;
   }
   for (const [i, l] of priced.entries()) {
     await db.query(

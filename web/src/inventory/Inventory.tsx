@@ -26,7 +26,7 @@ export interface Item {
 type NoteType = 'grn' | 'gdn';
 interface NoteRow {
   id: string; type: NoteType; status: 'draft' | 'posted'; number: string | null; date: string; contactId: string | null; contactName: string | null; contactNameAr: string | null;
-  reference: string | null; notes: string | null; otherAccountId: string; otherAccountCode: string; otherAccountName: string; otherAccountNameAr: string | null;
+  reference: string | null; notes: string | null; wasteReason?: string | null; otherAccountId: string; otherAccountCode: string; otherAccountName: string; otherAccountNameAr: string | null;
   totalValue: string; journalEntryId: string | null; lineCount: number;
   warehouseId?: string; warehouseName?: string | null; warehouseNameAr?: string | null; adjustment?: boolean; countId?: string | null;
   gateVisitId?: string | null; gateNumber?: string | null; gateTruck?: string | null; gateDriver?: string | null;
@@ -240,7 +240,7 @@ export function NoteList({ books, type, mod = 'Inventory' }: { books: CompanyBoo
             <tbody>{list.data.map((n) => (
               <tr key={n.id}>
                 <td><button className="link" onClick={() => go(mod, subOf(type, mod), n.id)}>{n.number ?? t('doc.draftNo')}</button></td>
-                <td data-label={w(type === 'grn' ? 'inv.from' : 'inv.to')}>{n.contactName ? local(n.contactName, n.contactNameAr) : <span className="mut">{local(n.otherAccountName, n.otherAccountNameAr)}</span>}</td>
+                <td data-label={w(type === 'grn' ? 'inv.from' : 'inv.to')}>{n.contactName ? local(n.contactName, n.contactNameAr) : <span className="mut">{local(n.otherAccountName, n.otherAccountNameAr)}</span>}{n.wasteReason && <div className="small">{t(`wh.waste.${n.wasteReason}` as never)}</div>}</td>
                 <td className="ltr" data-label={t('doc.date')}>{n.date}</td>
                 <td className="small" data-label={w('inv.reference')}>{n.reference ?? ''}</td>
                 <td className="num ltr" data-label={w('inv.value')}>{n.status === 'posted' ? fmt(n.totalValue) : '—'}</td>
@@ -436,6 +436,7 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
         <div className="row small">
           <div>{t('doc.date')}: <b className="ltr">{note.date}</b></div>
           {note.contactName && <div>{t(type === 'grn' ? 'contact.supplier' : 'contact.customer')}: <b>{local(note.contactName, note.contactNameAr)}</b></div>}
+          {note.wasteReason && <div id="note-waste-reason">{t('wh.wasteReason')} <b>{t(`wh.waste.${note.wasteReason}` as never)}</b></div>}
           {note.reference && <div>{w('inv.reference')}: <b>{note.reference}</b></div>}
           {note.gateVisitId && <div id="note-truck">{t('gate.noteTruck')}: <b className="ltr">{note.gateTruck}</b> · {note.gateDriver} <span className="mut small ltr">({note.gateNumber})</span></div>}
           {note.vehicleNumber && !DEMO && <div id="note-vehicle">{t('truck.title')}: <b className="ltr">{note.vehicleNumber}</b> · {note.driverName} · <span className="ltr">{note.driverIdNumber}</span></div>}

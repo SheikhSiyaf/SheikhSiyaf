@@ -39,7 +39,7 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
           <div className="chips" role="tablist" aria-label={t('wh.counters')}>
             {tabs.map((x) => (
               <button key={x} role="tab" id={`counter-${x}`} aria-selected={tab === x} className={`b ${tab === x ? 'p' : ''}`} onClick={() => setTab(x)}>
-                <Icon name={x === 'orders' ? 'Restaurant' : x === 'retail' ? 'Sales' : 'Inventory'} size={16} /> {t(`wh.tab.${x}` as never)}
+                <Icon name={x === 'orders' ? 'Restaurant' : x === 'retail' ? 'Sales' : 'Inventory'} size={16} /> {t((x === 'desk' && stockMod === 'Restaurant' ? 'wh.tab.deskRest' : `wh.tab.${x}`) as never)}
               </button>
             ))}
           </div>

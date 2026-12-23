@@ -22,7 +22,7 @@ const DEMO = import.meta.env.VITE_DEMO === '1';
 
 type Way = 'in' | 'out';
 interface Line { itemId: string; quantity: string; unitCost: string; price: string }
-interface Done { id: string; number: string; totalValue: string; way: Way; labels: { item: LabelItem; copies: number }[]; doc?: { id: string; number: string | null; total?: string; paid?: boolean }; gateVisitId?: string | null }
+interface Done { id: string; number: string; totalValue: string; way: Way; labels: { item: LabelItem; copies: number }[]; doc?: { id: string; number: string | null; total?: string; paid?: boolean }; gateVisitId?: string | null; waste?: boolean }
 
 const milli = (q: string): bigint | null => { try { return quantityToMilli(q.trim()); } catch { return null; } };
 const stockMilli = (q: string) => { const [w, f = ''] = q.split('.'); return BigInt(w!) * 1000n + BigInt(f.padEnd(3, '0').slice(0, 3)); };
@@ -49,6 +49,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const own = useApi<{ id: string; price: string | null; fromPriceList: boolean }[]>(!DEMO && mod === 'Inventory' && way === 'out' && contactId ? `/api/companies/${books.company.id}/items-priced?contactId=${contactId}` : null);
   const ownPrice = useMemo(() => new Map((own.data ?? []).filter((x) => x.fromPriceList && x.price).map((x) => [x.id, x.price!])), [own.data]);
   const [reference, setReference] = useState('');
+  // At a restaurant, goods out is waste: it needs a reason and is charged to Food waste (db/migrations/0183), not cost of sales.
+  const [reason, setReason] = useState('');
   const [date, setDate] = useState(today());
   const [camera, setCamera] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -131,7 +133,8 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const locked = isLocked(books, date);
   const saleTotal = rows.reduce((s, r) => s + (r.saleValue ?? 0n), 0n);
   const showTruck = mod === 'Inventory' && !DEMO;
-  const problems = rows.some((r) => r.q === null || !r.costOk || r.short || !r.priceOk) || (linked && !contactId) || (showTruck && truckPartial(truck));
+  const wasteMode = mod === 'Restaurant' && way === 'out';
+  const problems = rows.some((r) => r.q === null || !r.costOk || r.short || !r.priceOk) || (linked && !contactId) || (showTruck && truckPartial(truck)) || (wasteMode && !reason);
   const canPost = books.canPost && rows.length > 0 && !problems && !locked && !busy;
 
   const post = async () => {
@@ -140,7 +143,7 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
     try {
       const labels = rows.map((x) => ({ item: x.i as LabelItem, copies: Math.ceil(Number(x.l.quantity)) }));
       const gateVisitId = showTruck && truck.gateVisitId ? truck.gateVisitId : null;
-      const base = { date, contactId: contactId || null, reference: reference.trim() || undefined, warehouseId: whId || undefined, ...(showTruck ? truckBody(truck) : {}) };
+      const base = { date, contactId: wasteMode ? null : contactId || null, reference: reference.trim() || undefined, warehouseId: whId || undefined, ...(showTruck ? truckBody(truck) : {}) };
       if (linked && way === 'out') {
         const r = await api<{ note: { id: string; number: string; totalValue: string }; invoice: { id: string; number: string; total: string }; paymentId: string | null }>(
           `/api/companies/${books.company.id}/counter/sale`, { body: { ...base, paidToAccountId: paidTo || null, method,
@@ -152,11 +155,11 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
         setDone({ ...r.note, way, labels, gateVisitId, doc: { id: r.bill.id, number: null } });
       } else {
         const r = await api<{ id: string; number: string; totalValue: string }>(`/api/companies/${books.company.id}/stock-notes/quick`, { body: {
-          type: way === 'in' ? 'grn' : 'gdn', ...base,
+          type: way === 'in' ? 'grn' : 'gdn', ...base, ...(wasteMode ? { wasteReason: reason } : {}),
           lines: rows.map((x) => ({ itemId: x.l.itemId, quantity: x.l.quantity.trim(), unitCost: way === 'in' ? normalise(x.l.unitCost) : null })) } });
-        setDone({ ...r, way, labels, gateVisitId });
+        setDone({ ...r, way, labels, gateVisitId, waste: wasteMode });
       }
-      setBasket([]); setReference(''); setPoId(''); setTruck(noTruck); items.reload(); orders.reload();
+      setBasket([]); setReference(''); setReason(''); setPoId(''); setTruck(noTruck); items.reload(); orders.reload();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); scanBox.current?.focus(); }
   };
 
@@ -165,20 +168,20 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
   const needle = find.trim().toLowerCase();
   const tiles = active.filter((i) => !needle || `${i.name} ${i.nameAr ?? ''} ${i.sku} ${i.barcode}`.toLowerCase().includes(needle)).slice(0, 60);
   const contacts = (way === 'in' ? suppliers.data : customers.data) ?? [];
-  const word = (k: string) => t(`wh.${k}.${way}` as never);
+  const word = (k: string) => t(`wh.${k}.${wasteMode ? 'waste' : way}` as never);
   return (
     <>
       <div className="wh-way chips" role="radiogroup" aria-label={t('wh.way')}>
         {(['in', 'out'] as Way[]).map((w) => (
           <button key={w} id={`wh-${w}`} role="radio" aria-checked={way === w} className={`b ${way === w ? 'p' : ''}`}
-            onClick={() => { if (w !== way) { setWay(w); setBasket([]); setContactId(''); setPoId(''); setTruck(noTruck); setMsg({}); setDone(undefined); } }}>
-            {t(`wh.way.${w}` as never)}
+            onClick={() => { if (w !== way) { setWay(w); setBasket([]); setReason(''); setContactId(''); setPoId(''); setTruck(noTruck); setMsg({}); setDone(undefined); } }}>
+            {t(`wh.way.${mod === 'Restaurant' && w === 'out' ? 'waste' : w}` as never)}
           </button>
         ))}
       </div>
       {done && (
         <div className="notice actions" id="wh-done" role="status">
-          <span style={{ flex: 1 }}>{hidden || !done.totalValue ? t(done.way === 'in' ? 'wh.doneInPlain' : 'wh.doneOutPlain', { number: done.number }) : t(done.way === 'in' ? 'wh.doneIn' : 'wh.doneOut', { number: done.number, value: fmt(done.totalValue) })}</span>
+          <span style={{ flex: 1 }}>{hidden || !done.totalValue ? t(done.way === 'in' ? 'wh.doneInPlain' : done.waste ? 'wh.doneWastePlain' : 'wh.doneOutPlain', { number: done.number }) : t(done.way === 'in' ? 'wh.doneIn' : done.waste ? 'wh.doneWaste' : 'wh.doneOut', { number: done.number, value: fmt(done.totalValue) })}</span>
           {done.doc && <span style={{ flexBasis: '100%' }}>{done.way === 'out'
             ? t(done.doc.paid ? 'wh.invoicedPaid' : 'wh.invoiced', { number: done.doc.number ?? '', total: fmt(done.doc.total ?? '') })
             : t('wh.billDrafted')}</span>}
@@ -273,12 +276,20 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
             <tr className={linked && way === 'out' ? '' : 'total'}><td>{word('total')} ({books.company.currency})</td><td className="num ltr" id="wh-total">{fmt(fromMinor(total))}</td></tr>
             {linked && way === 'out' && <tr className="total"><td>{t('wh.saleTotal', { cur: books.company.currency })}</td><td className="num ltr" id="wh-sale-total">{fmt(fromMinor(saleTotal))}</td></tr>}
           </tbody></table>}
-          <label className="f">{t(way === 'in' ? 'contact.supplier' : 'contact.customer')}
+          {wasteMode && (
+            <label className="f">{t('wh.wasteReason')}
+              <select id="wh-waste-reason" value={reason} onChange={(e) => setReason(e.target.value)}>
+                <option value="">{t('wh.wasteChoose')}</option>
+                {(['spoiled', 'spilled', 'remade', 'staff_meal', 'other'] as const).map((r) => <option key={r} value={r}>{t(`wh.waste.${r}` as never)}</option>)}
+              </select>
+            </label>
+          )}
+          {!wasteMode && <label className="f">{t(way === 'in' ? 'contact.supplier' : 'contact.customer')}
             <select id="wh-contact" value={contactId} onChange={(e) => setContactId(e.target.value)}>
               <option value="">{t('wh.noContact')}</option>
               {contacts.filter((c) => c.status === 'active').map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}
             </select>
-          </label>
+          </label>}
           {showTruck && <TruckBlock books={books} idPrefix="wh" value={truck} onChange={setTruck} />}
           {canLink && (
             <label className="check" style={{ marginBottom: 8 }}>
@@ -309,9 +320,9 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
             {activeWh.length > 1 && <label className="f">{t('sd.warehouse')}<select id="wh-warehouse" value={whId || activeWh.find((x) => x.isDefault)?.id || ''} onChange={(e) => setWhId(e.target.value)}>
               {activeWh.map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}</select></label>}
             <label className="f">{t('doc.date')}<input type="date" value={date} onChange={(e) => setDate(e.target.value)} />{locked && <span className="small bad">{t('err.periodLocked')}</span>}</label>
-            <label className="f">{t('wh.reference')}<input id="wh-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t(linked && way === 'in' ? 'wh.refHint.bill' : `wh.refHint.${way}` as never)} /></label>
+            <label className="f">{t('wh.reference')}<input id="wh-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t(linked && way === 'in' ? 'wh.refHint.bill' : `wh.refHint.${wasteMode ? 'waste' : way}` as never)} /></label>
           </div>
-          {books.canPost && <button id="wh-post" className="b p wide" disabled={!canPost} onClick={() => void post()}>{t(linked ? (way === 'in' ? 'wh.postInBill' : 'wh.postOutInvoice') : way === 'in' ? 'wh.postIn' : 'wh.postOut', { n: rows.length })}</button>}
+          {books.canPost && <button id="wh-post" className="b p wide" disabled={!canPost} onClick={() => void post()}>{t(linked ? (way === 'in' ? 'wh.postInBill' : 'wh.postOutInvoice') : way === 'in' ? 'wh.postIn' : wasteMode ? 'wh.postWaste' : 'wh.postOut', { n: rows.length })}</button>}
           <p className="small mut">{linked ? t(way === 'in' ? 'wh.linkNoteIn' : 'wh.linkNoteOut') : word('note')}</p>
         </div>
       </div>

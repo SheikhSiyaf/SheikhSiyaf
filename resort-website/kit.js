@@ -45,6 +45,7 @@ export function stage(holder, { position, target, onFrame, shift }) {
 
   const fit = () => {
     const w = holder.clientWidth, h = holder.clientHeight;
+    if (!w || !h) return;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.fov = w < h ? 64 : 40; // widen on tall phone screens so the whole scene fits

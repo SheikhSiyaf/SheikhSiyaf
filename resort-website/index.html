@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bahjet Sedra Resort</title>
-<meta name="claude:search" content="A sample beach resort website with an interactive 3D island in day, sunset and night looks, 3D room views, amenities, dining and an online booking form with a live price. Names and prices are placeholders.">
-<meta name="description" content="Beach resort with overwater villas, garden suites and family residences. Explore it in 3D and book online.">
+<meta name="claude:search" content="Bahjet Sedra Resort website: an opening 3D view of the resort in day, sunset and night looks, separate pages for the water park, deluxe villas, homestays, horse riding, spa and dining, and a booking request form with sample prices.">
+<meta name="description" content="Water park, deluxe villas, homestays, horse riding, spa, coffee shops and restaurants. Plan your stay at Bahjet Sedra Resort.">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500&family=Manrope:wght@500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
@@ -14,24 +14,26 @@
 </head>
 <body>
 <header>
-  <b data-name>Bahjet Sedra Resort</b>
-  <nav aria-label="Main">
-    <a href="#about">Resort</a><a href="#rooms">Rooms</a><a href="#experiences">Experiences</a><a href="#dining">Dining</a><a href="#faq">Good to know</a>
-  </nav>
+  <a class="brand" href="#home" data-name>Bahjet Sedra Resort</a>
+  <button id="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+  <nav id="nav" aria-label="Main"><a href="#home">Home</a><a href="#waterpark">Water park</a><a href="#villas">Deluxe villas</a><a href="#homestays">Homestays</a><a href="#riding">Horse riding</a><a href="#spa">Spa and massage</a><a href="#dining">Coffee and dining</a></nav>
   <a class="btn" href="#book">Book now</a>
 </header>
 
 <main>
+<div class="page" id="page-home" data-title="">
 <div id="hero3d">
   <div class="hero-text">
-    <h1>Where the desert meets the lagoon.</h1>
-    <p>Look around the island before you arrive. Drag to turn it.</p>
-    <a class="btn" href="#book">Check your dates</a>
+    <h1>Bahjet Sedra Resort</h1>
+    <p>Water park, villas, horses, spa and good food in one place. Drag to look around.</p>
+    <a class="btn" href="#book">Book your stay</a>
   </div>
-  <button class="tag" data-tag="lodge" data-fly="lodge" type="button">Main lodge</button>
-  <button class="tag" data-tag="pool" data-fly="pool" type="button">Pool</button>
-  <button class="tag" data-tag="villas" data-fly="villas" type="button">Water villas</button>
-  <button class="tag" data-tag="beach" data-fly="beach" type="button">Beach</button>
+  <a class="tag" data-tag="waterpark" href="#waterpark">Water park</a>
+  <a class="tag" data-tag="villas" href="#villas">Deluxe villas</a>
+  <a class="tag" data-tag="homestays" href="#homestays">Homestays</a>
+  <a class="tag" data-tag="riding" href="#riding">Horse riding</a>
+  <a class="tag" data-tag="spa" href="#spa">Spa and massage</a>
+  <a class="tag" data-tag="dining" href="#dining">Coffee and dining</a>
   <div class="tools">
     <div class="pill" role="group" aria-label="Time of day">
       <button type="button" data-look-btn="day">Day</button>
@@ -39,79 +41,69 @@
       <button type="button" data-look-btn="night">Night</button>
     </div>
     <div class="pill" role="group" aria-label="View">
-      <button type="button" data-fly="all">Whole resort</button>
+      <button type="button" id="reset">Reset view</button>
       <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
       <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
     </div>
   </div>
 </div>
 
-<section id="about">
-  <div class="wrap">
-    <p class="eyebrow">The resort</p>
-    <h2>Slow mornings, warm water.</h2>
-    <p class="intro">A small island resort with a lodge, a garden pool and a boardwalk of villas over the lagoon. Swim from your deck, snorkel the house reef, and have dinner with your feet in the sand.</p>
-    <div class="facts">
-      <div><b>3</b>room styles</div>
-      <div><b>6</b>villas over the water</div>
-      <div><b>2 pm</b>check-in</div>
-      <div><b>12 pm</b>check-out</div>
-    </div>
-  </div>
+<section>
+  <div class="wrap"><p class="eyebrow">What's here</p><h2>Choose your day</h2><div class="tiles"><a class="tile waterpark" href="#waterpark"><i aria-hidden="true">🌊</i><h3>Water park</h3><span>See more →</span></a><a class="tile villas" href="#villas"><i aria-hidden="true">🏡</i><h3>Deluxe villas</h3><span>See more →</span></a><a class="tile homestays" href="#homestays"><i aria-hidden="true">🛖</i><h3>Homestays</h3><span>See more →</span></a><a class="tile riding" href="#riding"><i aria-hidden="true">🐎</i><h3>Horse riding</h3><span>See more →</span></a><a class="tile spa" href="#spa"><i aria-hidden="true">💆</i><h3>Spa and massage</h3><span>See more →</span></a><a class="tile dining" href="#dining"><i aria-hidden="true">☕</i><h3>Coffee and dining</h3><span>See more →</span></a></div></div>
 </section>
+</div>
 
-<section id="rooms">
-  <div class="wrap">
-    <p class="eyebrow">Stay</p>
-    <h2>See your room in 3D</h2>
-    <div id="room-tabs" role="group" aria-label="Room type"></div>
-    <div class="room-grid">
-      <div id="room3d"><p class="hint">Drag to rotate</p></div>
-      <div aria-live="polite">
-        <h3 id="room-name"></h3>
-        <p class="eyebrow" id="room-meta"></p>
-        <p id="room-text"></p>
-        <ul id="room-features"></ul>
-        <p class="price"><b id="room-rate"></b> a night, before VAT</p>
-        <button class="btn" type="button" id="book-room">Book this room</button>
-      </div>
-    </div>
-  </div>
-</section>
+<div class="page" id="page-waterpark" data-title="Water park" hidden>
+  <div class="banner waterpark"><div class="wrap"><i aria-hidden="true">🌊</i><p class="eyebrow">Water park</p><h1 tabindex="-1">Splash all day</h1><p>Slides and pools for children and grown-ups.</p>
+    <a class="btn" href="#book" data-pick="waterpark">Add a water park pass</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Slides</h3><p>Fast and gentle rides into the pool.</p></div><div class="card"><h3>Children</h3><p>A shallow area for younger guests.</p></div><div class="card"><h3>Relax</h3><p>Shaded seats beside the water.</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="waterpark"></div></div></section>
+</div>
 
-<section id="experiences">
-  <div class="wrap">
-    <p class="eyebrow">Experiences</p>
-    <h2>Days that fill themselves</h2>
-    <div class="cards">
-      <div class="card"><i aria-hidden="true">🤿</i><h3>House reef</h3><p>Guided snorkelling from the boardwalk, with masks and fins provided.</p></div>
-      <div class="card"><i aria-hidden="true">⛵</i><h3>Sunset sail</h3><p>Ninety minutes on the water as the light turns gold.</p></div>
-      <div class="card"><i aria-hidden="true">🌿</i><h3>Spa garden</h3><p>Massage and treatments in open-air rooms among the palms.</p></div>
-      <div class="card"><i aria-hidden="true">🧒</i><h3>Little explorers</h3><p>A supervised morning club with beach games and craft.</p></div>
-    </div>
-  </div>
-</section>
+<div class="page" id="page-villas" data-title="Deluxe villas" hidden>
+  <div class="banner villas"><div class="wrap"><i aria-hidden="true">🏡</i><p class="eyebrow">Deluxe villas</p><h1 tabindex="-1">Your own private villa</h1><p>About eight deluxe villas, with room for the whole family.</p>
+    <a class="btn" href="#book" data-pick="villa">Book a villa</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Space</h3><p>Bedrooms and a living area of your own.</p></div><div class="card"><h3>Outdoors</h3><p>A place to sit outside in the evening.</p></div><div class="card"><h3>Families</h3><p>Sleeps up to six. (Sample capacity.)</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="villas"></div></div></section>
+</div>
 
-<section id="dining">
-  <div class="wrap">
-    <p class="eyebrow">Dining</p>
-    <h2>Three tables by the sea</h2>
-    <div class="cards">
-      <div class="card"><h3>The Lodge</h3><p>Breakfast and all-day dining under the high timber roof.</p><small>7 am – 11 pm</small></div>
-      <div class="card"><h3>Ember Beach</h3><p>Charcoal-grilled catch and vegetables on the sand.</p><small>6 pm – late</small></div>
-      <div class="card"><h3>Pool Bar</h3><p>Fresh juices, coffee and light plates without leaving your lounger.</p><small>10 am – 7 pm</small></div>
-    </div>
-  </div>
-</section>
+<div class="page" id="page-homestays" data-title="Homestays" hidden>
+  <div class="banner homestays"><div class="wrap"><i aria-hidden="true">🛖</i><p class="eyebrow">Homestays</p><h1 tabindex="-1">Stay like you are at home</h1><p>A simpler, homely stay close to everything at the resort.</p>
+    <a class="btn" href="#book" data-pick="homestay">Book a homestay</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Comfort</h3><p>Cosy rooms for a relaxed visit.</p></div><div class="card"><h3>Value</h3><p>A lighter price than the villas.</p></div><div class="card"><h3>Groups</h3><p>Sleeps up to four. (Sample capacity.)</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="homestays"></div></div></section>
+</div>
 
-<section id="book">
+<div class="page" id="page-riding" data-title="Horse riding" hidden>
+  <div class="banner riding"><div class="wrap"><i aria-hidden="true">🐎</i><p class="eyebrow">Horse riding</p><h1 tabindex="-1">Ride through the open air</h1><p>Horse rides for first-timers and regulars.</p>
+    <a class="btn" href="#book" data-pick="riding">Add a horse ride</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Beginners</h3><p>A handler walks beside you.</p></div><div class="card"><h3>Children</h3><p>Short, calm rides.</p></div><div class="card"><h3>Safety</h3><p>Tell us your experience when you book.</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="riding"></div></div></section>
+</div>
+
+<div class="page" id="page-spa" data-title="Spa and massage centre" hidden>
+  <div class="banner spa"><div class="wrap"><i aria-hidden="true">💆</i><p class="eyebrow">Spa and massage centre</p><h1 tabindex="-1">Slow down and breathe</h1><p>Massage and treatments to rest after a full day.</p>
+    <a class="btn" href="#book" data-pick="spa">Add a spa session</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Massage</h3><p>Relaxing and deep-tissue sessions.</p></div><div class="card"><h3>Care</h3><p>Body and facial treatments.</p></div><div class="card"><h3>Quiet</h3><p>A calm space away from the pools.</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="spa"></div></div></section>
+</div>
+
+<div class="page" id="page-dining" data-title="Coffee shops and restaurants" hidden>
+  <div class="banner dining"><div class="wrap"><i aria-hidden="true">☕</i><p class="eyebrow">Coffee shops and restaurants</p><h1 tabindex="-1">Eat, sip and stay a while</h1><p>From a morning coffee to a family dinner.</p>
+    <a class="btn" href="#book" data-pick="breakfast">Add breakfast</a></div></div>
+  <section><div class="wrap"><div class="cards"><div class="card"><h3>Coffee shops</h3><p>Coffee, tea, juices and sweets.</p></div><div class="card"><h3>Restaurants</h3><p>Meals for families and groups.</p></div><div class="card"><h3>With your stay</h3><p>Add breakfast to any booking.</p></div></div>
+    <h2 class="gallery-title">Gallery</h2><div class="gallery" data-gallery="dining"></div></div></section>
+</div>
+
+<div class="page" id="page-book" data-title="Book" hidden>
+<section class="first">
   <div class="wrap">
     <p class="eyebrow">Online booking</p>
-    <h2>Plan your stay</h2>
+    <h1 tabindex="-1">Plan your stay</h1>
     <form id="booking" class="book-grid">
       <div class="panel">
         <div class="fields">
-          <label class="wide">Room<select id="room" name="room"></select></label>
+          <label class="wide">Stay in<select id="room" name="room"></select></label>
           <label>Check-in<input type="date" id="checkin" required></label>
           <label>Check-out<input type="date" id="checkout" required></label>
           <label class="wide">Guests<input type="number" id="guests" min="1" max="6" value="2" inputmode="numeric" required></label>
@@ -136,16 +128,8 @@
     </form>
   </div>
 </section>
+</div>
 
-<section id="faq">
-  <div class="wrap">
-    <p class="eyebrow">Good to know</p>
-    <h2>Before you book</h2>
-    <details><summary>Is my booking confirmed straight away?</summary><p>No. You send a request, and the resort confirms availability before any room is held.</p></details>
-    <details><summary>Are children welcome?</summary><p>Yes. The Family Residence sleeps up to six.</p></details>
-    <details><summary>How do I get there?</summary><p>Add the airport transfer to your request and we will meet your flight.</p></details>
-  </div>
-</section>
 </main>
 
 <footer>

@@ -22,25 +22,16 @@ $('#address').textContent = resort.contact.address;
 $('#year').textContent = new Date().getFullYear();
 $('#demo-note').hidden = Boolean(resort.bookingEndpoint);
 
-// ---------- Rooms ----------
-let viewer = null, current = resort.rooms[0].id;
-function showRoom(id) {
-  current = id;
-  const room = resort.rooms.find((r) => r.id === id);
-  document.querySelectorAll('#room-tabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.id === id));
-  $('#room-name').textContent = room.name;
-  $('#room-text').textContent = room.text;
-  $('#room-meta').textContent = `${room.size} m² · sleeps ${room.sleeps}`;
-  $('#room-rate').textContent = rate(room.rate);
-  $('#room-features').replaceChildren(...room.features.map((f) => el('li', { textContent: f })));
-  viewer?.show(id);
-}
+// ---------- Galleries ----------
+document.querySelectorAll('[data-gallery]').forEach((box) => {
+  const files = resort.photos[box.dataset.gallery];
+  box.replaceChildren(...(files.length
+    ? files.map((src) => el('img', { src, alt: '', loading: 'lazy' }))
+    : [1, 2, 3].map(() => el('div', { textContent: 'Photo coming soon' }))));
+});
 for (const room of resort.rooms) {
-  $('#room-tabs').append(el('button', { type: 'button', textContent: room.name, onclick: () => showRoom(room.id) }));
-  $('#room-tabs').lastChild.dataset.id = room.id;
-  $('#room').append(el('option', { value: room.id, textContent: `${room.name} · ${rate(room.rate)} a night` }));
+  $('#room').append(el('option', { value: room.id, textContent: `${room.name} · ${rate(room.rate)} a night (sample)` }));
 }
-$('#book-room').onclick = () => { $('#room').value = current; update(); $('#book').scrollIntoView(); };
 
 // ---------- Booking ----------
 const PER = { night: 'a night', 'guest-night': 'per guest a night', guest: 'per guest', stay: 'per stay' };
@@ -105,21 +96,40 @@ form.addEventListener('submit', async (event) => {
   $('#submit').disabled = false;
 });
 update();
-showRoom(current);
 
-// ---------- 3D ---------- (loaded last: the page and booking still work if it fails)
-const fail = (holder) => holder.classList.add('no3d');
-import('./island.js').then(({ island }) => {
-  const world = island($('#hero3d'));
+// ---------- Pages ----------
+// "Book a villa" picks the villa; "Add a spa session" ticks that extra.
+document.querySelectorAll('[data-pick]').forEach((link) => link.addEventListener('click', () => {
+  const id = link.dataset.pick;
+  if (resort.rooms.some((r) => r.id === id)) $('#room').value = id;
+  else $(`#extra-${id}`).checked = true;
+  update();
+}));
+const menu = (open) => { $('header').classList.toggle('open', open); $('#menu').setAttribute('aria-expanded', open); };
+$('#menu').onclick = () => menu(!$('header').classList.contains('open'));
+function route(event) {
+  const id = location.hash.slice(1) || 'home';
+  const page = document.getElementById(`page-${id}`) || $('#page-home');
+  document.querySelectorAll('.page').forEach((p) => { p.hidden = p !== page; });
+  document.querySelectorAll('#nav a').forEach((a) => a.toggleAttribute('aria-current', a.hash === `#${page.id.slice(5)}`));
+  document.title = page.dataset.title ? `${page.dataset.title} · ${resort.name}` : resort.name;
+  menu(false);
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  if (event) page.querySelector('h1')?.focus({ preventScroll: true });
+}
+addEventListener('hashchange', route);
+route();
+
+// ---------- 3D, home page only ---------- (loaded last: the rest works if it fails)
+import('./scene.js').then(({ scene }) => {
+  const world = scene($('#hero3d'));
   const setLook = (name) => {
     world.look(name);
     document.querySelectorAll('[data-look-btn]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lookBtn === name));
   };
   document.querySelectorAll('[data-look-btn]').forEach((b) => { b.onclick = () => setLook(b.dataset.lookBtn); });
-  document.querySelectorAll('[data-fly]').forEach((b) => { b.onclick = () => world.fly(b.dataset.fly); });
+  $('#reset').onclick = () => world.reset();
   $('#zoom-in').onclick = () => world.zoom(0.8);
   $('#zoom-out').onclick = () => world.zoom(1.25);
-  setLook('sunset');
-}).catch((e) => { console.error(e); fail($('#hero3d')); });
-import('./rooms.js').then(({ roomViewer }) => { viewer = roomViewer($('#room3d')); viewer.show(current); })
-  .catch((e) => { console.error(e); fail($('#room3d')); });
+  setLook('day');
+}).catch((e) => { console.error(e); $('#hero3d').classList.add('no3d'); });

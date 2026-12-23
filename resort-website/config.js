@@ -8,22 +8,20 @@ export const resort = {
   bookingEndpoint: '',
   contact: { phone: '+000 000 0000', email: 'stay@example.com', address: 'Sample shoreline road, your town' },
 
+  // Where guests can stay. Rates and sizes are SAMPLES.
   rooms: [
-    { id: 'garden', name: 'Garden Suite', rate: 750, sleeps: 3, size: 48,
-      text: 'A quiet ground-floor suite that opens onto the palm garden, a short walk from the pool.',
-      features: ['King bed', 'Private terrace', 'Rain shower', 'Lounge corner'] },
-    { id: 'villa', name: 'Overwater Villa', rate: 1650, sleeps: 2, size: 72,
-      text: 'Built on stilts above the lagoon, with your own deck and steps straight into the water.',
-      features: ['King bed', 'Lagoon deck', 'Plunge pool', 'Glass floor panel'] },
-    { id: 'family', name: 'Family Residence', rate: 1980, sleeps: 6, size: 110,
-      text: 'Two sleeping areas and a wide living space, made for families travelling together.',
-      features: ['King and two singles', 'Living room', 'Kitchenette', 'Large terrace'] },
+    { id: 'villa', name: 'Deluxe Villa', rate: 1200, sleeps: 6 },
+    { id: 'homestay', name: 'Homestay', rate: 500, sleeps: 4 },
   ],
 
-  // per: 'night' | 'guest-night' | 'guest' | 'stay'
+  // Added to a stay. per: 'night' | 'guest-night' | 'guest' | 'stay'
   extras: [
-    { id: 'breakfast', name: 'Breakfast by the sea', price: 90, per: 'guest-night' },
-    { id: 'transfer', name: 'Airport transfer, both ways', price: 250, per: 'stay' },
-    { id: 'dive', name: 'Reef snorkelling trip', price: 180, per: 'guest' },
+    { id: 'breakfast', name: 'Breakfast', price: 60, per: 'guest-night' },
+    { id: 'waterpark', name: 'Water park pass', price: 90, per: 'guest' },
+    { id: 'riding', name: 'Horse ride', price: 120, per: 'guest' },
+    { id: 'spa', name: 'Spa and massage session', price: 200, per: 'guest' },
   ],
+
+  // Put your photo files in a "photos" folder and list them here, e.g. villas: ['photos/villa-1.jpg']
+  photos: { waterpark: [], villas: [], homestays: [], riding: [], spa: [], dining: [] },
 };

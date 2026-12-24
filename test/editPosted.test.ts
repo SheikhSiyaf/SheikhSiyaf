@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { as, owner, seed, addPeriod, type Fixture } from './helpers.js';
 import * as S from '../src/books/documentsService.js';
 import * as B from '../src/books/bankService.js';
+import * as U from '../src/books/setupService.js';
 import { editJournalEntry, correctDocument, rebookBankLine } from '../src/books/editPosted.js';
 import { postEntry, setPeriodLock, trialBalance } from '../src/ledger/ledger.js';
 import { toMinor } from '../src/money.js';
@@ -258,5 +259,44 @@ describe('Editing a bank booking', () => {
     await expect(as(f.a.clientAccountant, (db) => rebookBankLine(db, lineId, { accountId: bankAcct }))).rejects.toThrow(/other than this bank/);
     expect((await row(`SELECT status FROM bank_statement_lines WHERE id = $1`, [lineId])).status).toBe('matched');
     await expect(as(f.b.clientAccountant, (db) => rebookBankLine(db, lineId, { accountId: fuel }))).rejects.toThrow(/Not found/);
+  });
+});
+
+describe('Attachments and the documents that stay out of Edit', () => {
+  const pdf = { fileName: 'receipt.pdf', contentType: 'application/pdf', data: Buffer.from('%PDF-1.4 test').toString('base64') };
+  const attachments = (docId: string) => owner.query(`SELECT id FROM attachments WHERE document_id = $1`, [docId]).then((r) => r.rows.map((x) => x.id as string));
+
+  it('an attachment stays on the replaced record, is not copied to the new one, and can then be removed from the replaced one', async () => {
+    const id = await bill({ reference: 'SUP-90' });
+    const att = await as(f.staff, (db) => U.addAttachment(db, { documentId: id }, pdf));
+    // while the bill stands, its attachments are kept
+    await expect(as(f.staff, (db) => U.removeAttachment(db, att))).rejects.toThrow(/are kept/);
+    const r = await as(f.staff, (db) => correctDocument(db, id, { contactId: supplier, reference: 'SUP-90', issueDate: '2026-03-10', lines: [line({ quantity: '3' })] }));
+    expect(await attachments(id)).toEqual([att]);        // unchanged where it was
+    expect(await attachments(r.id)).toEqual([]);         // not carried to the new record
+    await as(f.staff, (db) => U.removeAttachment(db, att));   // now the person may remove it, if they want
+    expect(await attachments(id)).toEqual([]);
+    expect((await row(`SELECT count(*)::int AS n FROM attachment_files WHERE attachment_id = $1`, [att])).n).toBe(0);
+  });
+
+  it('an attachment of a record that was not replaced is still kept, and so is one on an invoice', async () => {
+    const id = await expense();
+    const att = await as(f.staff, (db) => U.addAttachment(db, { documentId: id }, pdf));
+    await expect(as(f.staff, (db) => U.removeAttachment(db, att))).rejects.toThrow(/are kept/);
+    const cust = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Attach customer' }));
+    const inv = await as(f.staff, async (db) => { const i = await S.saveDraft(db, f.a.id, { type: 'invoice', contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }); await S.issueDocument(db, i); return i; });
+    const att2 = await as(f.staff, (db) => U.addAttachment(db, { documentId: inv }, pdf));
+    await expect(as(f.staff, (db) => U.removeAttachment(db, att2))).rejects.toThrow(/are kept/);
+  });
+
+  it('credit notes and debit notes are not edited this way either, and neither is an invoice', async () => {
+    const cust = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Notes customer' }));
+    const inv = await as(f.staff, async (db) => { const i = await S.saveDraft(db, f.a.id, { type: 'invoice', contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }); await S.issueDocument(db, i); return i; });
+    const credit = await as(f.staff, async (db) => { const c = await S.createCredit(db, inv); await S.issueDocument(db, c); return c; });
+    const debit = await as(f.staff, async (db) => { const d = await S.createDebit(db, inv); await S.saveDraft(db, f.a.id, { type: 'debit_note', contactId: cust, originalId: inv, issueDate: '2026-03-11', lines: [line({ accountId: f.a.sales, unitPrice: '10.00', quantity: '1' })] }, d); await S.issueDocument(db, d); return d; });
+    for (const d of [inv, credit, debit]) {
+      await expect(as(f.staff, (db) => correctDocument(db, d, { contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }))).rejects.toThrow(/Only expenses and supplier bills/);
+      expect((await doc(d)).status).toBe('issued');
+    }
   });
 });

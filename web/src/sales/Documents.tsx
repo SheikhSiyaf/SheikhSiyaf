@@ -831,7 +831,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
 
       {x.type === 'invoice' && x.status === 'issued' && <CommissionCard books={books} documentId={x.id} draft={false} />}
       {x.type === 'invoice' && x.status === 'issued' && !x.currency && <WriteOffCard books={books} documentId={x.id} amountDue={x.amountDue} contactId={x.contactId} />}
-      <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={false} hint={side === 'purchases' ? t('att.billHint') : undefined} />
+      <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={books.canPost && !!x.replacedBy} hint={x.replacedBy ? t('att.replacedHint') : side === 'purchases' ? t('att.billHint') : undefined} />
       {x.payments.length > 0 && (
         <div className="card">
           <h2>{t(side === 'sales' ? 'sub.payments-received' : 'sub.payments-made')}</h2>

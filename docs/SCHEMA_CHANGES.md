@@ -1534,3 +1534,11 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | `doc_status_by_type` now lets a **bill** be `voided` like an expense; `before_document_update()` voids a bill only when it has no live payment allocation and no issued credit or debit note (it keeps its existing rules for an expense) | A corrected supplier bill voids the original. The database, not only the service, refuses to void a bill someone already paid |
 | `bank_statement_lines.booked_entry_id` (references `journal_entries`), set when a line is booked from the bank screen; `before_statement_line_change()` no longer counts it as a change to the bank's own record, and clears it when a line is unmatched. Lines booked before this are filled in from the entry or expense they made | A booking made from the bank screen can be changed: the line remembers which entry it made so that entry can be replaced |
 | Code, not schema: `POST /api/entries/:id/edit`, `POST /api/documents/:id/correct`, `POST /api/bank-lines/:id/rebook` (rights: journal.post and journal.reverse; the document's issue right; bank.reconcile); `src/books/editPosted.ts`. Errors `err.editSystemEntry`, `err.editReversal`, `err.editAlreadyReversed`, `err.editType`, `err.editAlreadyReplaced`, `err.editHasPayment`, `err.editHasNotes`, `err.editSpread`, `err.rebookNotBooked` | Posted rows are still never updated or deleted; every edit is a reversal plus a new posting, in one transaction |
+
+## Attachments of a replaced expense or bill can be removed (2026-12-24, migration 0185)
+
+| Change | Why |
+|---|---|
+| `before_attachment_change()` (the 0095 version) treats the attachments of a **voided document that has a replacement** (`documents.replaces_document_id`) like those of a draft: they may be removed. Every other issued document, and every other kind of attachment, keeps the rule that attachments are kept (added to, never removed) | An edit leaves the attachments where they were and copies none to the corrected record; the owner asked that the person may then remove them from the replaced one if they want. The removal is audit-logged by the existing `attachments_audit` trigger |
+| Code, not schema: the replaced record's view lets a user who may post remove its attachments (string `att.replacedHint`) | The button appears only on a record that has been replaced |
+

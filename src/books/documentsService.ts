@@ -605,6 +605,9 @@ export async function getDocument(db: Db, id: string) {
      FROM companies c LEFT JOIN LATERAL (SELECT bank_name, iban FROM bank_accounts WHERE company_id = c.id AND kind = 'bank' AND status = 'active' AND iban IS NOT NULL
                                          ORDER BY created_at LIMIT 1) b ON true
      WHERE c.id = $1`, [d.companyId, d.originalId]);
+  // Edited records (0184): the document this one replaces, and the one that replaced it.
+  const replaces = (await db.query(`SELECT o.id, o.number FROM documents o WHERE o.id = (SELECT replaces_document_id FROM documents WHERE id = $1)`, [id])).rows[0] ?? null;
+  const replacedBy = (await db.query(`SELECT n.id, n.number FROM documents n WHERE n.replaces_document_id = $1`, [id])).rows[0] ?? null;
   const counter = (await db.query(`SELECT n.id, n.type, n.number FROM counter_links k JOIN stock_notes n ON n.id = k.stock_note_id WHERE k.document_id = $1`, [id])).rows[0] ?? null;
   // Advances deducted on this invoice (0046): each advance invoice and the amount (with VAT) taken off.
   const advances = (await db.query(`SELECT x.advance_id AS "advanceId", a.number, a.issue_date::text AS "issueDate", (x.net_amount + x.vat_amount)::text AS total
@@ -619,7 +622,7 @@ export async function getDocument(db: Db, id: string) {
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
   // The moment of issue, on the company's own clock (what the printed copy shows beside the date; the ZATCA XML and QR carry the same moment).
   const issuedTime = d.issuedAt ? localNow(sellerRow?.country ?? 'SA', new Date(d.issuedAt), sellerRow?.timezone).time : null;
-  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, replaces, replacedBy, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

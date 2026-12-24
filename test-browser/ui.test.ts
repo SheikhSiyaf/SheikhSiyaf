@@ -7325,3 +7325,56 @@ describe('The retail till at the counter', () => {
     }
   }, 240000);
 });
+
+describe('Editing a posted journal entry from the screen', () => {
+  it('Edit opens the posted entry, saving replaces it, both stay in the books, and the list shows Replaced; Arabic fits a phone', async () => {
+    const stamp = String(Date.now()).slice(-8);
+    const memo = `Edit probe ${stamp}`;
+    const sales = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '4000'`, [company])).rows[0].id;
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    await q.goto(`${BASE}/c/${company}/Journal/new`, { waitUntil: 'networkidle' });
+    await q.locator('select[aria-label="Account"]').first().waitFor({ timeout: 15000 });
+    await q.locator('label.f', { hasText: 'Description' }).first().locator('input').fill(memo);
+    await q.locator('select[aria-label="Account"]').nth(0).selectOption({ value: bank });
+    await q.locator('tbody tr').nth(0).locator('input.num').first().fill('300.00');
+    await q.locator('select[aria-label="Account"]').nth(1).selectOption({ value: sales });
+    await q.locator('tbody tr').nth(1).locator('input.num').nth(1).fill('300.00');
+    await q.getByRole('button', { name: 'Post entry' }).click();
+    const original = async () => (await db.query(`SELECT id FROM journal_entries WHERE company_id = $1 AND memo = $2 AND replaces_entry_id IS NULL AND reverses_entry_id IS NULL`, [company, memo])).rows[0]?.id as string | undefined;
+    await expect.poll(original, { timeout: 15000 }).toBeTruthy();
+    const firstId = (await original())!;
+
+    // the list offers Edit on a manual entry; the form opens with the posted figures
+    await q.goto(`${BASE}/c/${company}/Journal/entries`, { waitUntil: 'networkidle' });
+    await q.locator('.entry-head', { hasText: memo }).locator('.entry-edit').first().click();
+    await q.locator('#journal-edit-note').waitFor({ timeout: 15000 });
+    expect(await q.locator('tbody tr').nth(0).locator('input.num').first().inputValue()).toBe('300.00');
+    await q.locator('tbody tr').nth(0).locator('input.num').first().fill('350.00');
+    await q.locator('tbody tr').nth(1).locator('input.num').nth(1).fill('350.00');
+    await screenshotTo(q, 'journal-edit-posted');
+    await q.getByRole('button', { name: 'Post entry' }).click();
+
+    // the books hold the original, its reversal and the corrected entry, linked
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE replaces_entry_id = $1`, [firstId])).rows[0].n, { timeout: 15000 }).toBe(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE reverses_entry_id = $1`, [firstId])).rows[0].n).toBe(1);
+    const fresh = (await db.query(`SELECT SUM(l.debit)::text AS d FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id WHERE e.replaces_entry_id = $1`, [firstId])).rows[0].d;
+    expect(fresh).toBe('350.00');
+    await q.locator('.badge', { hasText: 'Replaced' }).first().waitFor({ timeout: 15000 });
+    expect(await q.locator('.badge', { hasText: 'Replaces an earlier entry' }).count()).toBeGreaterThan(0);
+    await screenshotTo(q, 'journal-edit-posted-list');
+    // the original has no Edit button any more
+    expect(await q.locator('.entry-head', { has: q.locator('.badge', { hasText: /^Replaced$/ }) }).locator('.entry-edit').count()).toBe(0);
+    await q.context().close();
+
+    // Arabic, phone width: the list with its Edit button fits
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Journal/entries`, { waitUntil: 'networkidle' });
+    await ph.locator('.badge', { hasText: 'تم استبداله' }).first().waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await screenshotTo(ph, 'journal-edit-posted-ar-phone');
+    await ph.context().close();
+  }, 120000);
+});

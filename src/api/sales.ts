@@ -9,6 +9,7 @@ import { contactFigures } from './permissions.js';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import { DOC_TYPES, type DocType, type Direction } from '../books/documents.js';
 import * as S from '../books/documentsService.js';
+import { correctDocument } from '../books/editPosted.js';
 import * as Salesmen from '../books/salesmanService.js';
 
 async function member(db: Db, companyId: string) {
@@ -87,6 +88,8 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
     const d = await S.getDocument(db, uuidParam(req.params.id));
     return { id: await S.saveDraft(db, d.companyId, { ...req.body, type: d.type, originalId: d.originalId }, d.id) };
   }));
+  // Edit a recorded expense or supplier bill: the original is voided (reversed) and the corrected one recorded in its place (src/books/editPosted.ts).
+  app.post<{ Params: P; Body: S.DocumentInput }>('/api/documents/:id/correct', async (req) => as(req, (db) => correctDocument(db, uuidParam(req.params.id), req.body ?? {})));
   app.post<{ Params: P }>('/api/documents/:id/delete', async (req) => as(req, async (db) => { await S.deleteDraft(db, uuidParam(req.params.id)); return { ok: true }; }));
   app.post<{ Params: P }>('/api/documents/:id/issue', async (req) => {
     const id = uuidParam(req.params.id);

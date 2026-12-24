@@ -14,6 +14,7 @@ const brotli = promisify(brotliCompress), gzip = promisify(gzipCb);
 const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
 import { reverseFromJournal } from '../books/ledgerService.js';
+import { editJournalEntry } from '../books/editPosted.js';
 import { reversibleEntries, reverseMany, type ReverseManyInput } from '../books/journalReverseMany.js';
 import { checkEntry, postEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
 import { SESSION_COOKIE, clearedCookie, readCookie, verifySession } from '../auth/session.js';
@@ -230,10 +231,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const { rows } = await db.query(
       `SELECT e.id, e.entry_date::text AS date, e.memo, e.source_type AS "sourceType", e.created_at AS "createdAt",
               u.full_name AS "createdBy",
-              e.reverses_entry_id AS "reversesEntryId",
+              e.reverses_entry_id AS "reversesEntryId", e.replaces_entry_id AS "replacesEntryId",
               (SELECT r.id FROM journal_entries r WHERE r.reverses_entry_id = e.id) AS "reversedById",
+              (SELECT n.id FROM journal_entries n WHERE n.replaces_entry_id = e.id) AS "replacedById",
               (SELECT json_agg(json_build_object(
-                  'id', l.id, 'accountCode', a.code, 'accountName', a.name, 'accountNameAr', a.name_ar,
+                  'id', l.id, 'accountId', l.account_id, 'costCentreId', l.cost_centre_id, 'contactId', l.contact_id, 'vatNet', l.vat_net::text, 'accountCode', a.code, 'accountName', a.name, 'accountNameAr', a.name_ar,
                   'costCentre', cc.name, 'costCentreAr', cc.name_ar, 'contact', ct.name, 'contactAr', ct.name_ar,
                   'debit', l.debit::text, 'credit', l.credit::text, 'currency', a.currency, 'fxAmount', l.fx_amount::text, 'fxRate', l.fx_rate::text) ORDER BY l.debit DESC, a.code)
                FROM journal_lines l JOIN accounts a ON a.id = l.account_id
@@ -251,11 +253,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     return rows;
   }));
 
-  app.post<{ Params: { id: string }; Body: Omit<EntryInput, 'companyId'> }>('/api/companies/:id/entries', async (req) => {
-    const id = uuidParam(req.params.id);
-    const body = req.body ?? ({} as Omit<EntryInput, 'companyId'>);
+  /** The lines of a hand-made entry as sent by the screen, checked before anything is posted (errors are prevented, not shown late). */
+  const parseEntry = (companyId: string, body: Partial<Omit<EntryInput, 'companyId'>> | undefined): EntryInput => {
+    body = body ?? {};
     const input: EntryInput = {
-      companyId: id,
+      companyId,
       entryDate: dateParam(body.entryDate, ''),
       memo: typeof body.memo === 'string' ? body.memo.slice(0, 500) : undefined,
       sourceType: 'manual',
@@ -278,9 +280,21 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
       throw new HttpError(400, 'Amounts must be numbers with at most 2 decimals.', 'err.amountFormat');
     }
     if (problems.length) throw new HttpError(400, problems[0]!, undefined, problems);
+    return input;
+  };
+  app.post<{ Params: { id: string }; Body: Omit<EntryInput, 'companyId'> }>('/api/companies/:id/entries', async (req) => {
+    const input = parseEntry(uuidParam(req.params.id), req.body);
     const entryId = await as(req, (db) => postEntry(db, input));
     return { id: entryId };
   });
+  // Edit a hand-made entry: the original is reversed and the corrected one posted in one step (src/books/editPosted.ts).
+  app.post<{ Params: { id: string }; Body: Omit<EntryInput, 'companyId'> }>('/api/entries/:id/edit', async (req) => as(req, async (db) => {
+    const id = uuidParam(req.params.id);
+    const company = (await db.query('SELECT company_id FROM journal_entries WHERE id = $1', [id])).rows[0]?.company_id as string | undefined;
+    if (!company) throw new HttpError(404, 'Not found.', 'err.notFound');
+    const { companyId: _c, sourceType: _s, sourceId: _i, replacesEntryId: _r, ...rest } = parseEntry(company, req.body);
+    return editJournalEntry(db, id, rest);
+  }));
 
   // "Reverse several": the entries a person can still reverse from the Journal, and reversing a part of them (the screen sends a big selection in parts).
   app.get<{ Params: { id: string }; Querystring: { from?: string; to?: string; q?: string } }>('/api/companies/:id/entries/reversible', async (req) => as(req, async (db) => {

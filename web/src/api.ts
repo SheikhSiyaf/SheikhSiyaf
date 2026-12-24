@@ -94,5 +94,5 @@ export interface CompanyBooks {
   reviewedUpTo?: { periodEnd: string; signedBy: string; signedAt: string } | null;
 }
 export interface EntryLine { id: string; accountCode: string; accountName: string; accountNameAr: string | null; costCentre: string | null; costCentreAr: string | null; contact?: string | null; contactAr?: string | null; debit: string; credit: string;
-  currency?: string | null; fxAmount?: string | null; fxRate?: string | null }
-export interface Entry { id: string; date: string; memo: string | null; sourceType?: string | null; createdBy: string | null; reversesEntryId: string | null; reversedById: string | null; lines: EntryLine[] }
+  currency?: string | null; fxAmount?: string | null; fxRate?: string | null; accountId?: string; costCentreId?: string | null; contactId?: string | null; vatNet?: string | null }
+export interface Entry { id: string; date: string; memo: string | null; sourceType?: string | null; createdBy: string | null; reversesEntryId: string | null; reversedById: string | null; replacesEntryId?: string | null; replacedById?: string | null; lines: EntryLine[] }

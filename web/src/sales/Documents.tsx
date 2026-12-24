@@ -165,7 +165,8 @@ const parseDiscount = (s: string): { pct?: string; amount?: string } => { const 
 /** The stored discount as it is typed: the percentage when one was entered, otherwise the amount, otherwise nothing. */
 const showDiscount = (pct: string | null | undefined, amount: string | null | undefined) => (pct && Number(pct) > 0 ? `${Number(pct)}%` : amount && Number(amount) > 0 ? amount : '');
 
-export function DocEditor({ books, type, id, presetContactId, onChanged }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void }) {
+/** `correctOf`: the id of an issued expense or bill to correct. The form opens with its values; saving posts the corrected record in its place (db/migrations/0184). */
+export function DocEditor({ books, type, id, presetContactId, onChanged, correctOf, onCancel }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void }) {
   const { t, has } = useI18n();
   const local = useLocalName();
   const go = useGo(books.company.id);
@@ -176,7 +177,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const canSpread = type === 'bill' || type === 'expense' || type === 'supplier_credit';   // a cost can be spread over months (0177)
   const isClaim = type === 'claim';
   const banks = bankAccounts(books);
-  const existing = useApi<DocDetail>(id ? `/api/documents/${id}` : null);
+  const loadId = id ?? correctOf;
+  const existing = useApi<DocDetail>(loadId ? `/api/documents/${loadId}` : null);
   const cfg = useApi<{ systemIssueDate?: boolean }>('/api/config');
   const taxDoc = type === 'invoice' || type === 'credit_note' || type === 'debit_note';
   const arabicNeeded = taxDoc && books.company.country === 'SA';           // ZATCA: the visible text of a Saudi tax document must be in Arabic
@@ -223,7 +225,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
   const hasDue = type === 'invoice' || type === 'bill' || type === 'quotation' || type === 'debit_note' || type === 'purchase_order';
 
   // Fill the form once the draft (or contacts, for a new document) are loaded.
-  if (!form && (id ? existing.data : contacts.data)) {
+  if (!form && (loadId ? existing.data : contacts.data)) {
     const d = existing.data;
     const contactId = d?.contactId ?? presetContactId ?? '';
     setForm(d ? {
@@ -268,9 +270,9 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     ? documentTotals(priced.filter((x) => x !== null).map((l) => convertLine(l, rateOk, books.company.vatRate)))
     : null), [priced, rateOk, books.company.vatRate]);
 
-  if (id && existing.error) return <ErrorNote error={existing.error} onRetry={existing.reload} />;
+  if (loadId && existing.error) return <ErrorNote error={existing.error} onRetry={existing.reload} />;
   if (!form) return <Loading />;
-  if (existing.data && existing.data.status !== 'draft') return <DocView books={books} id={id!} />;
+  if (existing.data && existing.data.status !== 'draft' && !correctOf) return <DocView books={books} id={id!} />;
 
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   // Offer the rate the daily feed has, so the usual case needs no typing. Only until the person touches the field:
@@ -363,6 +365,15 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
       if (id === saved.id) existing.reload();
     } catch (e) { setError(errorText(t, has, e)); window.scrollTo(0, 0); } finally { setBusy(false); }
   };
+  const saveCorrection = async () => {
+    setTried(true);
+    if (problems.length) return;
+    setBusy(true); setError(undefined);
+    try {
+      const r = await api<{ id: string }>(`/api/documents/${correctOf}/correct`, { body: body() });
+      go(m, page, r.id);
+    } catch (e) { setError(errorText(t, has, e)); window.scrollTo(0, 0); } finally { setBusy(false); }
+  };
   const remove = async () => {
     setBusy(true);
     try { await api(`/api/documents/${id}/delete`, { body: {} }); go(m, page); } catch (e) { setError(errorText(t, has, e)); } finally { setBusy(false); }
@@ -374,7 +385,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, page)}>{t(`doc.back.${type}` as Key)}</button>
-        <h2 style={{ margin: 0, flex: '1 1 auto' }}>{id ? t(`doc.edit.${type}` as Key) : t(`doc.new.${type}` as Key).replace(/^\+\s*/, '')}</h2>
+        <h2 style={{ margin: 0, flex: '1 1 auto' }}>{correctOf ? t('doc.correct.title') : id ? t(`doc.edit.${type}` as Key) : t(`doc.new.${type}` as Key).replace(/^\+\s*/, '')}</h2>
         <StateBadge state="draft" />
       </div>
       {error && <div className="notice bad" role="alert">{error}</div>}
@@ -562,7 +573,13 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
         onYes={() => { setConfirmIssue(false); void save(true); }} onNo={() => setConfirmIssue(false)} /></div>}
       {confirmDelete && <ConfirmBar message={t('doc.deleteConfirm')} busy={busy} onYes={() => void remove()} onNo={() => setConfirmDelete(false)} />}
       {id && approvable && <ApprovalPanel books={books} documentId={id} reload={() => { request.reload(); existing.reload(); onChanged?.(); }} />}
-      {openRequest ? <p className="mut small">{t('apr.lockedHint')}</p> : (
+      {correctOf && <div className="notice" id="doc-correct-note">{t('doc.correct.note')}</div>}
+      {correctOf ? (
+        <div className="actions">
+          <button className="b p" id="doc-correct-save" disabled={busy || (tried && problems.length > 0)} onClick={() => void saveCorrection()}>{t('doc.correct.save')}</button>
+          <button className="b" disabled={busy} onClick={() => onCancel?.()}>{t('cancel')}</button>
+        </div>
+      ) : openRequest ? <p className="mut small">{t('apr.lockedHint')}</p> : (
       <div className="actions">
         {needsApproval
           ? <button className="b p" id="doc-send-approval" disabled={busy || route.blocked || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
@@ -575,7 +592,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged }: { boo
         <span className="mut small">{needsApproval ? <>{t('apr.needsHint', { amount: fmt(approvalRules.threshold(type as 'bill' | 'credit_note') ?? '0'), cur: books.company.currency })}{route.hint && <> {route.hint}</>}</>
           : t(isClaim ? 'claim.submitHint' : willPost ? 'doc.issueHint' : 'doc.quoteHint')}</span>
       </div>)}
-      {id ? <AttachmentsCard owner="documents" id={id} canAdd={books.canPost} canRemove={books.canPost} hint={sideOf(type) === 'purchases' ? t('att.billHint') : undefined} />
+      {correctOf ? null : id ? <AttachmentsCard owner="documents" id={id} canAdd={books.canPost} canRemove={books.canPost} hint={sideOf(type) === 'purchases' ? t('att.billHint') : undefined} />
         : sideOf(type) === 'purchases' && <p className="mut small">{t('att.saveFirst')}</p>}
     </>
   );
@@ -610,11 +627,13 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [confirmVoid, setConfirmVoid] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const x = d.data;
+  if (correcting && books.canPost) return <DocEditor books={books} type={x.type} correctOf={x.id} onCancel={() => setCorrecting(false)} />;
   if (x.status === 'draft' && books.canPost) return <DocEditor books={books} type={x.type} id={x.id} onChanged={d.reload} />;
   const side = sideOf(x.type);
   const m = moduleForType(x.type);
@@ -647,6 +666,10 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           const r = await api<{ id: string }>(`/api/documents/${x.id}/credit`, { body: {} });
           go(m, x.type === 'invoice' ? 'credit-notes' : 'supplier-credits', r.id);
         })}>{t(x.type === 'invoice' ? 'doc.createCredit' : 'doc.createSupplierCredit')}</button>}
+        {books.canPost && (isExpense || x.type === 'bill') && x.status === 'issued' && !x.replacedBy && mayDo(books, docRight(x.type, 'issue')) && import.meta.env.VITE_DEMO !== '1' && (
+          <button className="b" id="doc-correct" disabled={busy || x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued')}
+            title={x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued') ? t('doc.correct.blocked') : undefined} onClick={() => setCorrecting(true)}>{t('doc.correct.btn')}</button>
+        )}
         {books.canPost && isExpense && x.status === 'issued' && !confirmVoid && (
           <button className="b" disabled={busy || (isLocked(books, x.issueDate) && isLocked(books, todayIn(books.company.timezone)))} title={isLocked(books, x.issueDate) && isLocked(books, today()) ? t('journal.reverseLocked') : undefined}
             onClick={() => setConfirmVoid(true)}>{t('exp.void')}</button>
@@ -714,6 +737,8 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           <div>
             <div className="paper-title">{title}{x.type === 'invoice' && lang === 'en' && <span className="mut"> · فاتورة ضريبية</span>}</div>
             <div className="paper-no ltr">{x.number ?? t('doc.draftNo')}</div>
+            {x.replacedBy && <div className="notice warn small" id="doc-replaced-by">{t('doc.correct.replacedBy')} <a href="#" onClick={(e) => { e.preventDefault(); go(m, pageForType(x.type), x.replacedBy!.id); }}>{x.replacedBy.number ?? '—'}</a></div>}
+            {x.replaces && <div className="notice small" id="doc-replaces">{t('doc.correct.replaces')} <a href="#" onClick={(e) => { e.preventDefault(); go(m, pageForType(x.type), x.replaces!.id); }}>{x.replaces.number ?? '—'}</a></div>}
           </div>
           <StateBadge state={isExpense && x.state === 'issued' ? 'recorded' : x.state} />
         </div>

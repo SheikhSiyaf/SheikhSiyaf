@@ -4,6 +4,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { uuidParam, type Ctx } from './context.js';
 import * as B from '../books/bankService.js';
+import { rebookBankLine } from '../books/editPosted.js';
 import * as BF from '../books/bankFeedService.js';
 
 async function member(db: Db, companyId: string) {
@@ -53,6 +54,10 @@ export function registerBankRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P }>('/api/bank-lines/:id/ignore', async (req) => as(req, async (db) => { await B.ignoreLine(db, uuidParam(req.params.id)); return ok; }));
   app.post<{ Params: P; Body: B.BookInput }>('/api/bank-lines/:id/book', async (req) =>
     as(req, async (db) => ({ entryId: await B.bookLine(db, uuidParam(req.params.id), req.body ?? {}) })));
+  app.post<{ Params: P; Body: B.BookInput }>('/api/bank-lines/:id/rebook', async (req) => {
+    const { replacesEntryId: _e, replacesDocumentId: _d, ...b } = req.body ?? {};   // what a booking replaces is worked out by the server, never sent by the screen
+    return as(req, async (db) => ({ entryId: await rebookBankLine(db, uuidParam(req.params.id), b) }));
+  });
   app.post<{ Params: P; Body: { contactId?: string } }>('/api/bank-lines/:id/pay', async (req) =>
     as(req, async (db) => ({ paymentId: await B.payFromLine(db, uuidParam(req.params.id), uuidParam(String(req.body?.contactId ?? ''))) })));
 

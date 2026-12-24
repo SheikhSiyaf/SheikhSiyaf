@@ -27,6 +27,8 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const entries = useApi<Entry[]>(sub === 'entries' ? `/api/companies/${books.company.id}/entries?q=${encodeURIComponent(query)}` : null);
+  const [editing, setEditing] = useState<Entry | null>(null);
+  if (editing) return <NewEntry books={books} editing={editing} onPosted={() => undefined} onShowEntries={() => { setEditing(null); entries.reload(); reloadBooks(); }} />;
   if (sub === 'new') {
     return books.canPost && mayDo(books, 'journal.post') ? <NewEntry books={books} onPosted={() => undefined} onShowEntries={() => go('entries')} /> : <div className="notice warn">{t('viewOnly')}</div>;
   }
@@ -49,17 +51,27 @@ export function Journal({ books, sub, reloadBooks, go }: { books: CompanyBooks; 
       <div className="mut small" style={{ marginBottom: 8 }}>{t('journal.neverEdited')}</div>
       {entries.error && <ErrorNote error={entries.error} onRetry={entries.reload} />}
       {!entries.data ? <Loading /> : entries.data.length === 0 ? <div className="mut">{t('none')}</div> :
-        entries.data.map((e) => <EntryCard key={e.id} entry={e} books={books} onReversed={entries.reload} />)}
+        entries.data.map((e) => <EntryCard key={e.id} entry={e} books={books} onReversed={entries.reload} onEdit={() => setEditing(e)} />)}
     </div>
   );
 }
 
-function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onPosted: () => void; onShowEntries: () => void }) {
+/** An entry shown back in the form: debit and credit hold the foreign amount on an account kept in another currency, with its rate. */
+function linesOf(e: Entry): Line[] {
+  return e.lines.map((l) => {
+    const fx = Boolean(l.fxAmount && l.fxRate);
+    return { accountId: l.accountId ?? '', contactId: l.contactId ?? '', costCentreId: l.costCentreId ?? '',
+      debit: Number(l.debit) > 0 ? (fx ? l.fxAmount! : l.debit) : '', credit: Number(l.credit) > 0 ? (fx ? l.fxAmount! : l.credit) : '',
+      rate: fx ? rateDisplay(l.fxRate!) : '', rateNote: '', vatNet: l.vatNet ?? '', vatEdited: Boolean(l.vatNet) };
+  });
+}
+
+function NewEntry({ books, onPosted, onShowEntries, editing }: { books: CompanyBooks; onPosted: () => void; onShowEntries: () => void; editing?: Entry }) {
   const { t, has } = useI18n();
   const local = useLocalName();
-  const [date, setDate] = useState(today());
-  const [memo, setMemo] = useState('');
-  const [lines, setLines] = useState<Line[]>([blank(), blank()]);
+  const [date, setDate] = useState(editing?.date ?? today());
+  const [memo, setMemo] = useState(editing?.memo ?? '');
+  const [lines, setLines] = useState<Line[]>(editing ? linesOf(editing) : [blank(), blank()]);
   const [busy, setBusy] = useState(false);
   const [serverError, setServerError] = useState<unknown>();
   const [done, setDone] = useState(false);
@@ -145,7 +157,7 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
   const post = async () => {
     setBusy(true); setServerError(undefined);
     try {
-      await api(`/api/companies/${books.company.id}/entries`, {
+      await api(editing ? `/api/entries/${editing.id}/edit` : `/api/companies/${books.company.id}/entries`, {
         body: {
           entryDate: date, memo,
           lines: lines.filter((l) => l.accountId && (l.debit || l.credit)).map((l) => currencyOf(l.accountId) ? ({
@@ -160,6 +172,7 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
           })),
         },
       });
+      if (editing) { onShowEntries(); return; }   // an edit goes straight back to the list
       setLines([blank(), blank()]); setMemo(''); setDone(true);
       onPosted();
     } catch (e) {
@@ -172,7 +185,8 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
   const touched = lines.some((l) => l.accountId || l.debit || l.credit);
   return (
     <div className="card">
-      <h2>{t('journal.new')}</h2>
+      <h2>{editing ? t('journal.edit') : t('journal.new')}</h2>
+      {editing && <div className="notice" id="journal-edit-note">{t('journal.editNote')}</div>}
       <div className="row">
         <label className="f" style={{ flex: '0 1 180px' }}>{t('date')}<input type="date" value={date} onChange={(e) => changeDate(e.target.value)} /></label>
         <label className="f">{t('journal.memo')}<input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={t('journal.memoPlaceholder')} maxLength={500} /></label>
@@ -261,7 +275,7 @@ function NewEntry({ books, onPosted, onShowEntries }: { books: CompanyBooks; onP
   );
 }
 
-function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyBooks; onReversed: () => void }) {
+function EntryCard({ entry, books, onReversed, onEdit }: { entry: Entry; books: CompanyBooks; onReversed: () => void; onEdit: () => void }) {
   const { t, has } = useI18n();
   const local = useLocalName();
   const [error, setError] = useState<unknown>();
@@ -285,8 +299,13 @@ function EntryCard({ entry, books, onReversed }: { entry: Entry; books: CompanyB
         <span className="mut small">{entry.date}{entry.createdBy ? ` · ${t('journal.by', { name: entry.createdBy })}` : ''}</span>
         {entry.reversedById && <span className="badge warn">{t('journal.reversed')}</span>}
         {entry.reversesEntryId && <span className="badge">{t('journal.reversalOf')}</span>}
+        {entry.replacedById && <span className="badge warn">{t('journal.replaced')}</span>}
+        {entry.replacesEntryId && <span className="badge">{t('journal.replaces')}</span>}
         <span className="spacer" />
         {madeByDocument && !entry.reversedById && !entry.reversesEntryId && <span className="mut small" title={t('journal.reverseSystemHint')}>{t('journal.reverseSystem')}</span>}
+        {books.canPost && mayDo(books, 'journal.post') && mayDo(books, 'journal.reverse') && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && import.meta.env.VITE_DEMO !== '1' && (
+          <button className="b entry-edit" disabled={busy} onClick={onEdit}>{t('journal.editBtn')}</button>
+        )}
         {books.canPost && mayDo(books, 'journal.reverse') && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && (
           <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirming(true)}>{t('journal.reverse')}</button>
         )}

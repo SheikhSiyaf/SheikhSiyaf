@@ -22,7 +22,7 @@ type Suggestion =
   | { kind: 'rule'; ruleId: string; accountId: string; costCentreId: string | null; vatCode: string; accountCode: string; accountName: string; accountNameAr: string | null; label: string | null };
 interface Line {
   id: string; date: string; description: string; reference: string | null; amount: string; balance: string | null; status: 'open' | 'matched' | 'ignored';
-  matchedMemo: string | null; suggestion: Suggestion | null; exception?: LineException | null;
+  matchedMemo: string | null; bookedEntryId?: string | null; suggestion: Suggestion | null; exception?: LineException | null;
 }
 type LineException = { kind: 'unmatched' } | { kind: 'mismatch'; documentNumber: string; contactName: string; due: string; difference: string; reason: 'short' | 'over' };
 interface Exceptions { total: number; unmatched: number; mismatched: number; lines: Line[] }
@@ -262,11 +262,12 @@ function StatementLine({ books, line, onChange }: { books: CompanyBooks; line: L
   const { t, has } = useI18n();
   const local = useLocalName();
   const [open, setOpen] = useState(false);
+  const [rebooking, setRebooking] = useState(false);
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const act = async (path: string, body: unknown = {}) => {
     setBusy(true); setErr(undefined);
-    try { await api(path, { body }); onChange(); } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+    try { await api(path, { body }); setRebooking(false); onChange(); } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
   };
   const s = line.suggestion;
   const moneyIn = toMinor(line.amount) > 0n;
@@ -279,7 +280,8 @@ function StatementLine({ books, line, onChange }: { books: CompanyBooks; line: L
       </div>
       {line.status === 'matched' && (
         <div className="bl-sugg"><span className="badge good">{t('bank.matched')}</span> <span className="small">{line.matchedMemo}</span>
-          {(books.canPost && mayDo(books, 'bank.reconcile')) && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.unmatch')}</button>}</div>
+          {(books.canPost && mayDo(books, 'bank.reconcile')) && <button className="link small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/unmatch`)}>{t('bank.unmatch')}</button>}
+          {line.bookedEntryId && books.canPost && mayDo(books, 'bank.reconcile') && import.meta.env.VITE_DEMO !== '1' && <button className="link small line-rebook" disabled={busy} onClick={() => setRebooking(!rebooking)}>{rebooking ? t('cancel') : t('bank.changeBooking')}</button>}</div>
       )}
       {line.status === 'ignored' && (
         <div className="bl-sugg"><span className="badge">{t('bank.ignored')}</span>
@@ -301,11 +303,12 @@ function StatementLine({ books, line, onChange }: { books: CompanyBooks; line: L
       )}
       {err && <div className="notice bad small" role="alert">{err}</div>}
       {open && line.status === 'open' && <LineActions books={books} line={line} busy={busy} act={act} />}
+      {rebooking && line.status === 'matched' && <LineActions books={books} line={line} busy={busy} act={act} rebook />}
     </div>
   );
 }
 
-function LineActions({ books, line, busy, act }: { books: CompanyBooks; line: Line; busy: boolean; act: (path: string, body?: unknown) => Promise<void> }) {
+function LineActions({ books, line, busy, act, rebook }: { books: CompanyBooks; line: Line; busy: boolean; act: (path: string, body?: unknown) => Promise<void>; rebook?: boolean }) {
   const { t } = useI18n();
   const local = useLocalName();
   const moneyIn = toMinor(line.amount) > 0n;
@@ -322,11 +325,12 @@ function LineActions({ books, line, busy, act }: { books: CompanyBooks; line: Li
   return (
     <div className="bl-panel">
       <div className="chips" role="tablist" style={{ marginBottom: 10 }}>
-        {(['book', 'pay', 'find'] as const).map((k) => (
+        {(rebook ? ['book'] as const : ['book', 'pay', 'find'] as const).map((k) => (
           <button key={k} role="tab" aria-selected={tab === k} className={`b small ${tab === k ? 'p' : ''}`} onClick={() => setTab(k)}>{t(`bank.tab.${k}${k === 'pay' ? (moneyIn ? 'In' : 'Out') : ''}` as Key)}</button>
         ))}
-        <button className="b small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/ignore`)}>{t('bank.ignore')}</button>
+        {!rebook && <button className="b small" disabled={busy} onClick={() => act(`/api/bank-lines/${line.id}/ignore`)}>{t('bank.ignore')}</button>}
       </div>
+      {rebook && <div className="notice small" id="bank-rebook-note">{t('bank.rebookNote')}</div>}
       {tab === 'book' && (
         <>
           <div className="row">
@@ -359,8 +363,8 @@ function LineActions({ books, line, busy, act }: { books: CompanyBooks; line: Li
           <p className="small mut">{isExpense ? t('bank.bookExpenseNote') : t('bank.bookJournalNote')}</p>
           {needsCc && <p className="small bad">{t('err.costCentreRequired')}</p>}
           <button className="b p" disabled={busy || !f.accountId || needsCc || (f.remember && f.matchText.trim().length < 3)}
-            onClick={() => act(`/api/bank-lines/${line.id}/book`, { accountId: f.accountId, vatCode: isExpense ? f.vatCode : 'out_of_scope', costCentreId: f.costCentreId || null,
-              description: f.description, remember: f.remember ? f.matchText : null })}>{t('bank.bookAndMatch')}</button>
+            onClick={() => act(`/api/bank-lines/${line.id}/${rebook ? 'rebook' : 'book'}`, { accountId: f.accountId, vatCode: isExpense ? f.vatCode : 'out_of_scope', costCentreId: f.costCentreId || null,
+              description: f.description, remember: f.remember ? f.matchText : null })}>{t(rebook ? 'bank.rebookSave' : 'bank.bookAndMatch')}</button>
         </>
       )}
       {tab === 'pay' && (

@@ -43,6 +43,7 @@ function docActionRight(path: string, type: string | undefined, method: string, 
   // A quotation or a purchase order is issued by being SENT (that is when it gets its number); the later statuses (accepted, declined, received, cancelled) are ordinary work on it.
   if (/^\/api\/documents\/[0-9a-f-]{36}\/quotation-status$/.test(path)) { const r = docRight(type, status === 'sent' ? 'issue' : 'make'); return r ? [r] : undefined; }
   if (/^\/api\/documents\/[0-9a-f-]{36}\/issue$/.test(path)) { const r = docRight(type, 'issue'); return r ? [r] : undefined; }
+  if (/^\/api\/documents\/[0-9a-f-]{36}\/correct$/.test(path)) { const r = docRight(type, 'issue'); return r ? [r] : undefined; }   // editing a recorded document needs the right to record it
   if (/^\/api\/documents\/[0-9a-f-]{36}\/(credit|debit)$/.test(path)) return ['note.make'];
   if (/^\/api\/documents\/[0-9a-f-]{36}\/convert$/.test(path)) return ['invoice.make'];
   if (/^\/api\/documents\/[0-9a-f-]{36}\/convert-po$/.test(path)) return ['purchase.make'];
@@ -153,6 +154,7 @@ const RULES: Rule[] = [
   // journal, ledger, reports
   ['POST', new RegExp(`^/api/companies/${UUID}/entries/reverse-many$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Journal'], rights: ['journal.reverse'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/(entries|periods)(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Journal'], rights: req.method === 'POST' && /\/entries$/.test(routePath(req)) ? ['journal.post'] : undefined })],
+  ['POST', new RegExp(`^/api/entries/${UUID}/edit$`), async (db, m) => { const n = await companyOf(db, 'journal_entries', m[1]!, ['Journal']); return n && { ...n, rights: ['journal.post', 'journal.reverse'] }; }],
   ['POST', new RegExp(`^/api/entries/${UUID}/reverse$`), async (db, m) => { const n = await companyOf(db, 'journal_entries', m[1]!, ['Journal']); return n && { ...n, rights: ['journal.reverse'] }; }],
   ['GET', new RegExp(`^/api/companies/${UUID}/ledger/cost-centre/.*$`), c(['Ledger', 'Projects'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(ledger|chart|accounts|cost-centres)(/.*)?$`), c(['Ledger'])],

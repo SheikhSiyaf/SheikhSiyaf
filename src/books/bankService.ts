@@ -143,7 +143,7 @@ const daysBetween = (a: string, b: string) => Math.abs(Date.parse(a) - Date.pars
 export async function statementLines(db: Db, bankAccountId: string, f: { status?: string; from?: string; to?: string } = {}) {
   const acct = await getBankAccount(db, bankAccountId);
   const { rows } = await db.query(
-    `SELECT s.id, s.txn_date::text AS date, s.description, s.reference, s.amount::text, s.balance::text, s.status, s.journal_line_id AS "journalLineId",
+    `SELECT s.id, s.txn_date::text AS date, s.description, s.reference, s.amount::text, s.balance::text, s.status, s.journal_line_id AS "journalLineId", s.booked_entry_id AS "bookedEntryId",
             e.memo AS "matchedMemo", e.source_type AS "matchedSourceType", e.source_id AS "matchedSourceId"
      FROM bank_statement_lines s LEFT JOIN journal_lines l ON l.id = s.journal_line_id LEFT JOIN journal_entries e ON e.id = l.entry_id
      WHERE s.bank_account_id = $1 AND ($2::text IS NULL OR $2 = 'all' OR s.status = $2)
@@ -255,7 +255,9 @@ export async function ignoreLine(db: Db, lineId: string): Promise<void> {
   await db.query(`UPDATE bank_statement_lines SET status = 'ignored' WHERE id = $1`, [lineId]);
 }
 
-export interface BookInput { accountId?: string; costCentreId?: string | null; vatCode?: VatCode; description?: string; remember?: string | null }
+export interface BookInput { accountId?: string; costCentreId?: string | null; vatCode?: VatCode; description?: string; remember?: string | null;
+  /** Set only when a booking is being corrected (editPosted.ts): the entry and the expense the earlier booking made. */
+  replacesEntryId?: string | null; replacesDocumentId?: string | null }
 
 /**
  * Books a statement line that is not in the books yet.
@@ -281,16 +283,18 @@ export async function bookLine(db: Db, lineId: string, b: BookInput): Promise<st
       lines: [{ description, quantity: '1', unitPrice: fromMinor(split.net), accountId: target.id, costCentreId: b.costCentreId || null, vatCode },
         ...(split.rounding > 0n ? [{ description: 'VAT rounding', quantity: '1', unitPrice: fromMinor(split.rounding), accountId: target.id,
           costCentreId: b.costCentreId || null, vatCode: 'out_of_scope' as const }] : [])] });
+    if (b.replacesDocumentId) await db.query('UPDATE documents SET replaces_document_id = $2 WHERE id = $1', [docId, b.replacesDocumentId]);
     await S.issueDocument(db, docId);
     entryId = (await db.query('SELECT journal_entry_id FROM documents WHERE id = $1', [docId])).rows[0].journal_entry_id;
   } else {
     const a = fromMinor(amount < 0n ? -amount : amount);
-    entryId = await postEntry(db, { companyId: line.companyId, entryDate: line.date, memo: description, sourceType: 'bank', sourceId: line.id,
+    entryId = await postEntry(db, { companyId: line.companyId, entryDate: line.date, memo: description, sourceType: 'bank', sourceId: line.id, replacesEntryId: b.replacesEntryId ?? null,
       lines: amount > 0n
         ? [{ accountId: acct.accountId, debit: a }, { accountId: target.id, costCentreId: b.costCentreId || null, credit: a }]
         : [{ accountId: target.id, costCentreId: b.costCentreId || null, debit: a }, { accountId: acct.accountId, credit: a }] });
   }
   await setMatch(db, lineId, await bankSideOf(db, entryId, acct.accountId, amount));
+  await db.query('UPDATE bank_statement_lines SET booked_entry_id = $2 WHERE id = $1', [lineId, entryId]);
   if (b.remember && b.remember.trim().length >= 3) {
     await saveRule(db, line.companyId, { matchText: b.remember.trim(), direction: amount > 0n ? 'in' : 'out', accountId: target.id,
       costCentreId: b.costCentreId || null, vatCode, label: description });

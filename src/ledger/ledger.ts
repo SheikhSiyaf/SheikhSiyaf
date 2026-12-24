@@ -24,6 +24,8 @@ export interface EntryInput {
   memo?: string;
   sourceType?: string;
   sourceId?: string;
+  /** The earlier entry this one replaces (it has just been reversed): an edit of a posted record. */
+  replacesEntryId?: string | null;
   lines: LineInput[];
 }
 
@@ -57,9 +59,9 @@ export function checkEntry(input: EntryInput): string[] {
 /** Posts an entry. Must run inside withUser(); commits with the surrounding transaction. */
 export async function postEntry(db: Db, input: EntryInput): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO journal_entries (company_id, entry_date, memo, source_type, source_id, created_by)
-     VALUES ($1, $2, $3, $4, $5, app_user_id()) RETURNING id`,
-    [input.companyId, input.entryDate, input.memo ?? null, input.sourceType ?? null, input.sourceId ?? null],
+    `INSERT INTO journal_entries (company_id, entry_date, memo, source_type, source_id, replaces_entry_id, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, app_user_id()) RETURNING id`,
+    [input.companyId, input.entryDate, input.memo ?? null, input.sourceType ?? null, input.sourceId ?? null, input.replacesEntryId ?? null],
   );
   const id = rows[0]!.id;
   for (const l of input.lines) {

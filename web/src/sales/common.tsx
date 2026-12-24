@@ -37,6 +37,8 @@ export interface DocLine {
   spreadMonths?: string | null; spreadFrom?: string | null;
 }
 export interface DocDetail extends DocRow {
+  /** Edited records (0184): the document this one replaces, and the one that replaced it. */
+  replaces?: { id: string; number: string | null } | null; replacedBy?: { id: string; number: string | null } | null;
   lines: DocLine[];
   /** The time of issue on the company's clock (HH:MM:SS); null on a draft. ZATCA stamps it beside the date. */
   issuedTime?: string | null;

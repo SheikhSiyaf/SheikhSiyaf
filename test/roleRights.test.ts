@@ -215,13 +215,13 @@ describe('the explanation the screen shows agrees with the server', () => {
 describe('no write route on documents, payments, contacts or journals is left without a decision', () => {
   /** Every POST route in these areas and the right it needs, or null when the module alone is enough. A new route fails this test until someone decides. */
   const DECIDED: Record<string, string | string[] | null> = {
-    '/api/companies/:id/documents': 'make', '/api/documents/:id': 'make', '/api/documents/:id/delete': 'make', '/api/documents/:id/issue': 'issue',
+    '/api/companies/:id/documents': 'make', '/api/documents/:id': 'make', '/api/documents/:id/delete': 'make', '/api/documents/:id/issue': 'issue', '/api/documents/:id/correct': 'issue',
     '/api/documents/:id/quotation-status': 'issue when the status is sent, otherwise make', '/api/documents/:id/convert': 'invoice.make', '/api/documents/:id/convert-po': 'purchase.make',
     '/api/documents/:id/debit': 'note.make', '/api/documents/:id/credit': 'note.make',
     '/api/companies/:id/contacts': ['customer.create', 'supplier.create'], '/api/companies/:id/contacts/walk-in': 'customer.create',
     '/api/contacts/:id': ['customer.edit', 'supplier.edit'], '/api/contacts/:id/opening-balance': ['customer.edit', 'supplier.edit'],
     '/api/companies/:id/payments': ['payment.receive', 'payment.make'], '/api/payments/:id/void': 'payment.void',
-    '/api/companies/:id/entries': 'journal.post', '/api/entries/:id/reverse': 'journal.reverse', '/api/companies/:id/entries/reverse-many': 'journal.reverse',
+    '/api/companies/:id/entries': 'journal.post', '/api/entries/:id/reverse': 'journal.reverse', '/api/entries/:id/edit': ['journal.post', 'journal.reverse'], '/api/companies/:id/entries/reverse-many': 'journal.reverse',
   };
   it('lists the routes in the code and finds each one decided above', () => {
     const files = ['src/api/sales.ts', 'src/api/server.ts'].map((p) => readFileSync(p, 'utf8')).join('\n');

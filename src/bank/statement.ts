@@ -206,6 +206,53 @@ export function readStatement(rows: string[][], l: Layout): { lines: StatementRo
   return { lines, leftOut };
 }
 
+/** A row the reader left out that looks like a real transaction with one cell it could not read: the rows to look at in the file.
+ *  Titles, opening balances and totals (no readable date and no readable amount) are not listed. */
+export interface LeftOutLine { row: number; cell: string; reason: 'date' | 'amount'; description: string }
+export function leftOutLines(rows: string[][], l: Layout, max = 5): LeftOutLine[] {
+  const out: LeftOutLine[] = [];
+  for (let i = l.headerRow + 1; i < rows.length && out.length < max; i++) {
+    const r = rows[i]!;
+    const dateRaw = (r[l.date] ?? '').trim();
+    const date = parseDate(dateRaw, l.dateOrder);
+    let amount: Minor | null = null, amountRaw = '';
+    if (l.amount !== undefined) { amountRaw = (r[l.amount] ?? '').trim(); amount = parseAmount(amountRaw); }
+    else {
+      const a = (r[l.debit!] ?? '').trim(), b = (r[l.credit!] ?? '').trim();
+      const x = parseAmount(a), y = parseAmount(b);
+      amountRaw = a && x === null ? a : b && y === null ? b : a || b;
+      amount = x !== null && x !== 0n ? x : y !== null && y !== 0n ? y : (a && x === null) || (b && y === null) ? null : 0n;
+    }
+    const description = (r[l.description] ?? '').replace(/\s+/g, ' ').trim();
+    if (date && amountRaw && amount === null) out.push({ row: i + 1, cell: amountRaw, reason: 'amount', description });
+    else if (!date && dateRaw && amount !== null && amount !== 0n) out.push({ row: i + 1, cell: dateRaw, reason: 'date', description });
+  }
+  return out;
+}
+
+/** The other reading of the dates (day first or month first), when it brings in more lines than the current one. Null when it does not. */
+export function betterDateOrder(rows: string[][], l: Layout): { order: DateOrder; extra: number } | null {
+  if (l.dateOrder === 'ymd') return null;
+  const alt: DateOrder = l.dateOrder === 'dmy' ? 'mdy' : 'dmy';
+  const extra = readStatement(rows, { ...l, dateOrder: alt }).lines.length - readStatement(rows, l).lines.length;
+  return extra > 0 ? { order: alt, extra } : null;
+}
+
+/** The columns it could recognise in a file whose layout is not complete (-1 for the ones it could not): the picker starts from these, not from nothing. */
+export function guessColumns(rows: string[][]): { headerRow: number; date: number; description: number; amount: number; debit: number; credit: number; balance: number } {
+  const none = { headerRow: 0, date: -1, description: -1, amount: -1, debit: -1, credit: -1, balance: -1 };
+  for (let h = 0; h < Math.min(rows.length, 30); h++) {
+    const head = rows[h]!.map((c) => c.toLowerCase());
+    const find = (k: keyof typeof KEYS, not: number[]) => head.findIndex((c, i) => !not.includes(i) && c !== '' && KEYS[k].test(c));
+    const date = find('date', []);
+    if (date < 0) continue;
+    const balance = find('balance', [date]), debit = find('debit', [date, balance]), credit = find('credit', [date, balance, debit]);
+    const amount = find('amount', [date, balance, debit, credit]), description = find('description', [date, balance, debit, credit, amount]);
+    return { headerRow: h, date, description, amount, debit, credit, balance };
+  }
+  return none;
+}
+
 /** The client's bank account whose IBAN or account number appears in the file. */
 export function findAccountInFile(rows: string[][], accounts: { id: string; iban: string | null; accountNumber: string | null }[]): string | null {
   const text = rows.slice(0, 40).flat().join(' ').toUpperCase().replace(/[\s-]/g, '');

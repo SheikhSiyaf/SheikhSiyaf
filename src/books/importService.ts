@@ -12,7 +12,7 @@ import { saveItem } from './inventoryService.js';
 import { saveAccount } from './setupService.js';
 import { saveAsset } from './assetsService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
-import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, nearest, paymentDirection, rowProblems, runRowLimit, suggestFixes, type ImportKind } from './importRules.js';
+import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, assetAccountFor, historyType, isYes, mapRows, nearest, paymentDirection, rowProblems, runRowLimit, suggestFixes, type ImportKind } from './importRules.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
@@ -135,6 +135,23 @@ async function suggestFromBooks(db: Db, companyId: string, kind: ImportKind, row
     if (sales || purchases) {
       const names = (await db.query(`SELECT name FROM contacts WHERE company_id = $1 AND status = 'active' AND ${sales ? 'is_customer' : 'is_supplier'}`, [companyId])).rows.map((x) => String(x.name));
       for (const r of noContact) { const n = nearest(r.values.contact ?? '', names); if (n && n !== r.values.contact) r.fixes = { ...(r.fixes ?? {}), contact: n }; }
+    }
+  }
+  // A bank code that is not one of the company's bank accounts: when the company has exactly one active bank account, that is the one the rows mean.
+  const noBank = rows.filter((r) => (kind === 'history-bank' && r.problems.includes('imp.p.noBankAccount'))
+    || (kind === 'history-payments' && (r.problems.includes('imp.p.noAccount') || r.problems.includes('imp.p.wrongAccountType'))));
+  if (noBank.length) {
+    const codes = (await db.query(`SELECT a.code FROM bank_accounts b JOIN accounts a ON a.id = b.account_id WHERE b.company_id = $1 AND b.status = 'active'`, [companyId])).rows.map((x) => String(x.code));
+    if (codes.length === 1) for (const r of noBank) if (r.values.bankCode !== codes[0]) r.fixes = { ...(r.fixes ?? {}), bankCode: codes[0]! };
+  }
+  // An asset whose account is not in the chart, or is not an asset account: the account its name points at (a vehicle in Vehicles, a laptop in Computers...),
+  // only when the company has that account. A name that points nowhere gets no suggestion.
+  const noAsset = kind === 'assets' ? rows.filter((r) => r.problems.includes('imp.p.noAccount') || r.problems.includes('imp.p.notAssetAccount')) : [];
+  if (noAsset.length) {
+    const have = new Set((await db.query(`SELECT code FROM accounts WHERE company_id = $1 AND type = 'asset' AND code IN ('1500','1510','1520','1530')`, [companyId])).rows.map((x) => String(x.code)));
+    for (const r of noAsset) {
+      const code = assetAccountFor(`${r.values.name ?? ''} ${r.values.nameAr ?? ''}`);
+      if (code && have.has(code) && r.values.accountCode !== code) r.fixes = { ...(r.fixes ?? {}), accountCode: code };
     }
   }
   if (noCc.length) {

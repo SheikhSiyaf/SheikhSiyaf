@@ -7434,3 +7434,22 @@ describe('Editing a posted journal entry from the screen', () => {
     await ph.context().close();
   }, 120000);
 });
+
+describe('Bank statement upload: the software names what it cannot read', () => {
+  it('a row with an unreadable date or amount is listed with its row number and the cell; the columns it could recognise are filled in', async () => {
+    await page.goto(`${BASE}/c/${company}/Bank/import`, { waitUntil: 'networkidle' });
+    const csv = ['Date,Description,Debit,Credit,Balance', '01/03/2026,Salary,,500.00,1500.00', 'next week,Supplier,200.00,,1300.00', '05/03/2026,Fuel,TWO HUNDRED,,', ',Total,200,500,'].join('\n');
+    await page.locator('#st-file').setInputFiles({ name: 'march.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await page.locator('#st-skipped-rows').waitFor({ timeout: 15000 });
+    const box = await page.locator('#st-skipped-rows').innerText();
+    expect(box).toContain('The date "next week" cannot be read');
+    expect(box).toContain('The amount "TWO HUNDRED" cannot be read');
+    expect(box).toContain('Supplier');
+    expect(box).toContain('Correct that cell in the file');
+    await screenshotTo(page, 'bank-upload-skipped-rows').catch(() => undefined);
+    // a file whose columns are not all recognised starts the picker from what was recognised
+    await page.locator('#st-file').setInputFiles({ name: 'odd.csv', mimeType: 'text/csv', buffer: Buffer.from('Txn Date,Particular text,Money out,Money in\n01/03/2026,x,1.00,\n') });
+    await page.locator('#st-guessed').waitFor({ timeout: 15000 });
+    expect(await page.locator('#st-guessed').innerText()).toContain('filled in the columns we could recognise');
+  }, 90000);
+});

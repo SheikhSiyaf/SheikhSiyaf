@@ -526,6 +526,17 @@ function suggestOnce(kind: ImportKind, values: Record<string, string>, country: 
   return kept;
 }
 
+/** The fixed asset account an asset's name points at: Vehicles 1510, Computers and IT 1530, Furniture 1520, Equipment 1500. Null when the name points at none of them. */
+export function assetAccountFor(name: string): string | null {
+  const t = latin(name).toLowerCase();
+  const has = (words: RegExp) => words.test(t);
+  if (has(/\b(vehicle|car|truck|lorry|van|pickup|trailer|bus|forklift)\b|مركبة|سيارة|شاحنة|وانيت|قاطرة|مقطورة/)) return '1510';
+  if (has(/\b(computer|laptop|desktop|server|printer|monitor|router|switch|tablet|ipad|iphone|phone)\b|حاسب|حاسوب|لابتوب|طابعة|سيرفر|خادم|جوال|هاتف/)) return '1530';
+  if (has(/\b(furniture|desk|chair|table|cabinet|sofa|shelf|shelving|fixture|partition)\b|أثاث|مكتب|كرسي|طاولة|خزانة|رف/)) return '1520';
+  if (has(/\b(machine|machinery|equipment|generator|tool|compressor|crane|drill|press|oven|fridge|freezer)\b|معدات|ماكينة|آلة|مولد|ضاغط|رافعة|ثلاجة/)) return '1500';
+  return null;
+}
+
 /** The closest name in a list (same letters ignoring case, spaces and punctuation; one name inside the other; or one or two letters apart). Null when nothing is clearly closest. */
 export function nearest(value: string, names: string[]): string | null {
   const key = (s: string) => latin(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');

@@ -288,10 +288,29 @@ export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: s
 // ------------------------------------------------------------------ VAT return worksheet
 interface VatRow { net: string; vat: string; adjust: string }
 interface VatReturn { from: string; to: string; country: string; sales: Record<string, VatRow>; purchases: Record<string, VatRow>; outputVat: string; inputVat: string; netVat: string;
-  books: { outputVat: string; inputVat: string; netVat: string }; agreesWithBooks: boolean }
+  books: { outputVat: string; inputVat: string; netVat: string }; agreesWithBooks: boolean;
+  unplaced?: { entryId: string; date: string; memo: string; account: string; vat: string }[] }
+
+/** VAT typed into the Journal with no taxable amount: the worksheet cannot place it in a box. Listed with what to do, so the person need not hunt for it. */
+function UnplacedVat({ rows, go }: { rows: NonNullable<VatReturn['unplaced']>; go: (module: string, sub?: string) => void }) {
+  const { t } = useI18n();
+  if (!rows.length) return null;
+  return (
+    <div className="card" id="vat-unplaced" style={{ marginTop: 10 }}>
+      <b>{t('rep.vatUnplaced')}</b>
+      <div className="small mut" style={{ margin: '4px 0 8px' }}>{t('rep.vatUnplacedHow')}</div>
+      <div className="wrap"><table className="mini"><thead><tr><th>{t('doc.date')}</th><th>{t('doc.description')}</th><th>{t('rep.vatUnplacedAcct')}</th><th className="num">{t('rep.vatAmount')}</th></tr></thead><tbody>
+        {rows.map((x) => (<tr key={`${x.entryId}${x.account}`}><td className="ltr">{x.date}</td><td>{x.memo || '—'}</td>
+          <td>{t(x.account === '2100' ? 'rep.vatOutputAcct' : 'rep.vatInputAcct')}</td><td className="num ltr">{fmt(x.vat)}</td></tr>))}
+      </tbody></table></div>
+      <div className="actions" style={{ marginTop: 8 }}><button className="b" id="vat-unplaced-open" onClick={() => go('Journal', 'entries')}>{t('rep.vatUnplacedOpen')}</button></div>
+    </div>
+  );
+}
 
 export function VatReturnSheet({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
+  const go = useGo(books.company.id);
   const q = (() => { const d = new Date(); const m = d.getUTCMonth() - (d.getUTCMonth() % 3) - 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 1)).toISOString().slice(0, 10); })();
   const [from, setFrom] = useState(queryDate('from') ?? q);
   const [to, setTo] = useState(queryDate('to') ?? monthEnd(new Date(Date.UTC(+q.slice(0, 4), +q.slice(5, 7) + 1, 1)).toISOString().slice(0, 10)));
@@ -330,6 +349,7 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
         <div className={`notice small ${d.agreesWithBooks ? '' : 'warn'}`} style={{ marginTop: 10 }}>
           {d.agreesWithBooks ? t('rep.vatAgrees') : t('rep.vatDiffers', { output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
         </div>
+        {!d.agreesWithBooks && d.unplaced && <UnplacedVat rows={d.unplaced} go={go} />}
         <p className="mut small">{t('rep.vatNoteSA')}</p>
       </>}
     </div>
@@ -341,6 +361,7 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
  *  and has no Saudi box numbers. The figures come from the same server report as the Saudi worksheet. */
 export function TaxSummary({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
+  const go = useGo(books.company.id);
   const tax = books.company.taxName || 'VAT';
   const q = (() => { const d = new Date(); const m = d.getUTCMonth() - (d.getUTCMonth() % 3) - 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 1)).toISOString().slice(0, 10); })();
   const [from, setFrom] = useState(queryDate('from') ?? q);
@@ -383,6 +404,7 @@ export function TaxSummary({ books }: { books: CompanyBooks }) {
         <div className={`notice small ${d.agreesWithBooks ? '' : 'warn'}`} style={{ marginTop: 10 }}>
           {d.agreesWithBooks ? t('tax.agrees', { tax }) : t('tax.differs', { tax, output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
         </div>
+        {!d.agreesWithBooks && d.unplaced && <UnplacedVat rows={d.unplaced} go={go} />}
         <p className="mut small">{t('tax.note')}</p>
       </>}
     </div>

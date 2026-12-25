@@ -217,6 +217,9 @@ describe('Past bank statement lines', () => {
     const p = await preview('history-bank', [B, ['5000', '2025-09-12', 'x', '', '1.00', ''], ['1000', '2026-03-01', 'x', '', '1.00', '']]);
     expect(p.rows[0]!.problems).toContain('imp.p.noBankAccount');
     expect(p.rows[1]!.problems).toContain('imp.p.afterGoLive');
+    // the company has one bank account, so that is the account the first row means; a date after go-live has no guess
+    expect(p.rows[0]!.fixes).toEqual({ bankCode: '1000' });
+    expect(p.rows[1]!.fixes).toBeUndefined();
   });
   it('the Migration Report compares the last statement balance with the bank account in the books', async () => {
     const r = await as(f.staff, (db) => G.report(db, f.a.id));

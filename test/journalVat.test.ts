@@ -45,7 +45,20 @@ describe('VAT posted by hand in the Journal', () => {
   });
   it('a line on a VAT account without the taxable amount is still accepted, and the return says the books hold VAT it does not explain', async () => {
     await post([{ accountId: expense, debit: '100.00' }, { accountId: inputVat, debit: '15.00' }, { accountId: bank, credit: '115.00' }]);
-    expect((await ret()).agreesWithBooks).toBe(false);
+    const r = await ret();
+    expect(r.agreesWithBooks).toBe(false);
+    // the return names the entry behind the difference, so nobody has to hunt for it
+    expect(r.unplaced).toEqual(expect.arrayContaining([expect.objectContaining({ account: '1200', vat: '15.00', memo: 'By hand', date: DAY })]));
+    // a line that names its taxable amount is not listed
+    expect(r.unplaced.every((x) => x.vat !== '150.00' && x.vat !== '30.00')).toBe(true);
+  });
+  it('an entry that was reversed is not listed, and a payment of VAT (a debit on Output VAT with no taxable amount) is', async () => {
+    const stray = await post([{ accountId: expense, debit: '10.00' }, { accountId: inputVat, debit: '1.50' }, { accountId: bank, credit: '11.50' }]);
+    expect((await ret()).unplaced.some((x) => x.vat === '1.50')).toBe(true);
+    await as(f.partner, (db) => reverseEntry(db, stray, DAY, 'removed'));
+    expect((await ret()).unplaced.some((x) => x.vat === '1.50')).toBe(false);
+    await post([{ accountId: outputVat, debit: '500.00' }, { accountId: bank, credit: '500.00' }]);
+    expect((await ret()).unplaced).toEqual(expect.arrayContaining([expect.objectContaining({ account: '2100', vat: '-500.00' })]));
   });
   it('a reversal takes the VAT out of the return again', async () => {
     const before = await ret();

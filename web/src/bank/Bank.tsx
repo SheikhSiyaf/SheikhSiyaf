@@ -7,7 +7,7 @@ import { fmt, fromMinor, toMinor } from '../money.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo, type Contact } from '../sales/common.tsx';
 import { ArabicHint } from '../arabic.tsx';
-import { bankFromIban, decodeText, detectLayout, findAccountInFile, ibanValid, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
+import { bankFromIban, betterDateOrder, decodeText, detectLayout, findAccountInFile, guessColumns, ibanValid, leftOutLines, normaliseIban, parseCsv, readStatement, type Layout, type StatementRow } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { PdfStatementError } from '../../../src/bank/pdfStatement.ts';
 import { mayDo } from '../may.ts';
@@ -431,14 +431,18 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
       const rows = await readFile(f);
       setFile({ name: f.name, rows, pdf: /\.pdf$/i.test(f.name) });
       const found = findAccountInFile(rows, active.map((a) => ({ id: a.id, iban: a.iban, accountNumber: a.accountNumber })));
-      const target = found ?? chosen;
+      // The file names no account of the company: when the company has one bank account, that is the one (shown, and the person can change it).
+      const only = !found && !chosen && active.length === 1 ? active[0]!.id : undefined;
+      const target = found ?? chosen ?? only;
       setRecognised(Boolean(found));
-      if (found) setChosen(found);
+      if (found) setChosen(found); else if (only) setChosen(only);
       const remembered = active.find((a) => a.id === target)?.importLayout;
       setLayout(layoutFits(remembered, rows) ? remembered : detectLayout(rows));
     } catch (e) { setErr(t(e instanceof PdfStatementError ? PDF_ERRORS[e.code] : 'bank.fileUnreadable')); }
   };
   const result = useMemo(() => (file && layout ? readStatement(file.rows, layout) : null), [file, layout]);
+  const dateFix = useMemo(() => (file && layout ? betterDateOrder(file.rows, layout) : null), [file, layout]);
+  const skippedRows = useMemo(() => (file && layout && result && result.leftOut > 0 ? leftOutLines(file.rows, layout) : []), [file, layout, result]);
   const totals = useMemo(() => {
     if (!result) return null;
     const inn = result.lines.filter((l) => toMinor(l.amount) > 0n).reduce((s, l) => s + toMinor(l.amount), 0n);
@@ -499,6 +503,12 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
                     </div>
                     {file.pdf && <div className="notice" id="st-from-pdf">{t('bank.fromPdf')}</div>}
                     {result.leftOut > 0 && <p className="small mut">{t('bank.leftOut', { n: result.leftOut })}</p>}
+                    {dateFix && <div className="notice warn" id="st-fix-dateorder"><div>{t(dateFix.order === 'mdy' ? 'bank.fixMdy' : 'bank.fixDmy', { n: dateFix.extra })}</div>
+                      <div className="actions" style={{ marginTop: 6 }}><button className="b p" id="st-fix-dateorder-apply" onClick={() => layout && setLayout({ ...layout, dateOrder: dateFix.order })}>{t('bank.fixDates')}</button></div></div>}
+                    {skippedRows.length > 0 && <div className="notice warn" id="st-skipped-rows"><b>{t('bank.skippedRows')}</b>
+                      <table className="mini" style={{ marginTop: 6 }}><thead><tr><th>{t('bank.rowNo')}</th><th>{t('doc.description')}</th><th>{t('bank.cellIs')}</th></tr></thead><tbody>
+                        {skippedRows.map((x) => <tr key={x.row}><td className="ltr">{x.row}</td><td>{x.description || '—'}</td><td>{t(x.reason === 'date' ? 'bank.cantDate' : 'bank.cantAmount', { v: x.cell })}</td></tr>)}
+                      </tbody></table><div className="small mut" style={{ marginTop: 6 }}>{t('bank.skippedHow')}</div></div>}
                     <Preview lines={result.lines.slice(0, 8)} more={result.lines.length - 8} />
                   </>
                 )}
@@ -536,9 +546,11 @@ function Preview({ lines, more }: { lines: StatementRow[]; more: number }) {
 /** When the file's columns are not recognised: say once which column is which; it is remembered for this bank account. */
 function ColumnPicker({ rows, onPick }: { rows: string[][]; onPick: (l: Layout) => void }) {
   const { t } = useI18n();
-  const [headerRow, setHeaderRow] = useState(0);
+  // Start from the columns the software could recognise, so the person only fills in the rest.
+  const guess = useMemo(() => guessColumns(rows), [rows]);
+  const [headerRow, setHeaderRow] = useState(guess.headerRow);
   const [l, setL] = useState<{ date: number; description: number; amount: number; debit: number; credit: number; balance: number; dateOrder: Layout['dateOrder']; mode: 'one' | 'two' }>(
-    { date: -1, description: -1, amount: -1, debit: -1, credit: -1, balance: -1, dateOrder: 'dmy', mode: 'one' });
+    { date: guess.date, description: guess.description, amount: guess.amount, debit: guess.debit, credit: guess.credit, balance: guess.balance, dateOrder: 'dmy', mode: guess.debit >= 0 && guess.credit >= 0 && guess.amount < 0 ? 'two' : 'one' });
   const head = rows[headerRow] ?? [];
   const cols = head.map((h, i) => ({ i, label: h || `${t('bank.column')} ${i + 1}` }));
   const pick = (k: keyof typeof l, label: Key) => (
@@ -556,6 +568,7 @@ function ColumnPicker({ rows, onPick }: { rows: string[][]; onPick: (l: Layout) 
   return (
     <div className="notice warn">
       <p style={{ marginTop: 0 }}>{t('bank.pickColumns')}</p>
+      {guess.date >= 0 && <p className="small" id="st-guessed" style={{ marginTop: 0 }}>{t('bank.guessed')}</p>}
       <label className="f">{t('bank.headerRow')}
         <select value={headerRow} onChange={(e) => setHeaderRow(Number(e.target.value))}>
           {rows.slice(0, 15).map((r, i) => <option key={i} value={i}>{i + 1}: {r.filter(Boolean).slice(0, 4).join(' | ')}</option>)}

@@ -93,6 +93,17 @@ describe('The preview carries the suggestions', () => {
     expect(inv.rows[0]!.problems).toContain('imp.p.noContact');
     expect(inv.rows[0]!.fixes).toMatchObject({ contact: 'Gulf Steel Trading', amount: '1000.00' });
   });
+  it('an asset whose account is not in the chart is pointed at the account its name suggests, if the company has it; a name that suggests none gets nothing', async () => {
+    await owner.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1, '1510', 'Vehicles', 'asset'), ($1, '1530', 'Computers', 'asset') ON CONFLICT DO NOTHING`, [f.a.id]);
+    const H = ['Asset name', 'Asset account code', 'Purchase date', 'Cost', 'Useful life (months)', 'Accumulated depreciation to the day before go-live'];
+    const p = await as(f.a.clientAccountant, (db) => Imp.preview(db, f.a.id, 'assets', [H,
+      ['Delivery van', '9999', '2024-03-15', '60000.00', '60', '0.00'], ['Office laptop', '9999', '2024-03-15', '4000.00', '36', '0.00'],
+      ['Generator', '9999', '2024-03-15', '9000.00', '60', '0.00'], ['Thing', '9999', '2024-03-15', '100.00', '12', '0.00']]));
+    expect(p.rows[0]!.fixes).toEqual({ accountCode: '1510' });
+    expect(p.rows[1]!.fixes).toEqual({ accountCode: '1530' });
+    expect(p.rows[2]!.fixes).toBeUndefined();   // Equipment (1500) is not in this company's chart
+    expect(p.rows[3]!.fixes).toBeUndefined();
+  });
   it('a row that is fine, or has a problem nobody can guess, carries no fixes', async () => {
     const p = await as(f.a.clientAccountant, (db) => Imp.preview(db, f.a.id, 'customers', [['Name', 'VAT number'], ['Good Co', '322222222200003'], ['Bad Co', '123']]));
     expect(p.rows[0]!.fixes).toBeUndefined();

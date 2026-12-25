@@ -240,8 +240,19 @@ export async function vatReturn(db: Db, companyId: string, from: string, to: str
   const outputBooks = await books('2100'), inputBooks = -(await books('1200'));
   const outVat = (Object.values(sales) as { vat: string }[]).reduce((t, x) => t + toMinor(x.vat), 0n);
   const inVat = (Object.values(purchases) as { vat: string }[]).reduce((t, x) => t + toMinor(x.vat), 0n);
+  // VAT typed into the Journal with no taxable amount cannot be placed in a box, so the worksheet leaves it out and the books show more or less than the worksheet.
+  // These are those lines (a reversed entry and its reversal cancel, so neither is listed). The person adds the taxable amount to the entry, or the difference is explained.
+  const unplaced = (await db.query(
+    `SELECT e.id AS "entryId", e.entry_date::text AS date, coalesce(e.memo, '') AS memo, a.code AS account,
+            (CASE WHEN a.code = '2100' THEN l.credit - l.debit ELSE l.debit - l.credit END)::numeric(18,2)::text AS vat
+     FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+     WHERE a.company_id = $1 AND a.code IN ('2100', '1200') AND l.vat_net IS NULL AND e.entry_date BETWEEN $2 AND $3
+       AND coalesce(e.source_type, 'manual') = 'manual' AND e.reverses_entry_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_entry_id = e.id)
+       AND (l.debit <> 0 OR l.credit <> 0)
+     ORDER BY e.entry_date, e.id LIMIT 20`, [companyId, from, to])).rows as { entryId: string; date: string; memo: string; account: string; vat: string }[];
   const country = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0].country;
-  return { from, to, country, sales, purchases, outputVat: fromMinor(outVat), inputVat: fromMinor(inVat), netVat: fromMinor(outVat - inVat),
+  return { from, to, country, sales, purchases, unplaced, outputVat: fromMinor(outVat), inputVat: fromMinor(inVat), netVat: fromMinor(outVat - inVat),
     books: { outputVat: fromMinor(outputBooks), inputVat: fromMinor(inputBooks), netVat: fromMinor(outputBooks - inputBooks) },
     agreesWithBooks: outVat === outputBooks && inVat === inputBooks };
 }

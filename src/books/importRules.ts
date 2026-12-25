@@ -376,3 +376,178 @@ export const paymentDirection = (word: string): 'received' | 'made' => (/^(recei
 /** A date as the import wants it: 2026-01-15. */
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const isYes = yes;
+
+// ------------------------------------------------------------------ suggested fixes
+// A row with a problem comes back with the change the software would make, so nobody hunts for the mistake: each suggestion is a corrected
+// value for one field. A suggestion is offered only when, with it applied, the row has fewer problems and no new one, so it is never a guess
+// that breaks something else. The person still clicks "Apply"; nothing is changed by itself.
+
+const COUNTRY_NAMES: Record<string, string> = {
+  'saudi arabia': 'SA', 'saudi': 'SA', 'ksa': 'SA', 'kingdom of saudi arabia': 'SA', 'السعودية': 'SA', 'المملكة العربية السعودية': 'SA',
+  'united arab emirates': 'AE', 'uae': 'AE', 'الإمارات': 'AE', 'الامارات': 'AE', 'الإمارات العربية المتحدة': 'AE',
+  'kuwait': 'KW', 'الكويت': 'KW', 'bahrain': 'BH', 'البحرين': 'BH', 'oman': 'OM', 'عمان': 'OM', 'سلطنة عمان': 'OM', 'qatar': 'QA', 'قطر': 'QA',
+  'egypt': 'EG', 'مصر': 'EG', 'jordan': 'JO', 'الأردن': 'JO', 'india': 'IN', 'الهند': 'IN', 'pakistan': 'PK', 'باكستان': 'PK',
+  'united kingdom': 'GB', 'uk': 'GB', 'united states': 'US', 'usa': 'US', 'china': 'CN', 'الصين': 'CN',
+};
+const MONTHS: Record<string, string> = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', sept: '09', oct: '10', nov: '11', dec: '12' };
+const pad = (n: string | number) => String(n).padStart(2, '0');
+const validDay = (y: number, m: number, d: number) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d; };
+
+/** A number as the import reads it, cleaned: no currency word, no thousands marks, Western digits, a point for the decimal. Null when it cannot be read. */
+function cleanAmount(raw: string): string | null {
+  let s = latin(raw).replace(/[٫]/g, '.').replace(/[٬،]/g, ',').replace(/(SAR|SR|ر\.?\s?س|﷼)/gi, '').replace(/\s+/g, '');
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');     // 1.234,50
+  else s = s.replace(/,/g, '');
+  if (/^\d+(\.\d+)?-$/.test(s)) s = `-${s.slice(0, -1)}`;                                       // 100-
+  const neg = /^\(.*\)$/.test(s) || s.startsWith('-');
+  const m = /^\(?-?(\d+)(?:\.(\d+))?\)?$/.exec(s);
+  if (!m) return null;
+  const frac = (m[2] ?? '');
+  if (frac.length > 2 && /[1-9]/.test(frac.slice(2))) return null;                             // would lose cents: not ours to round
+  return `${neg ? '-' : ''}${m[1]}.${(frac + '00').slice(0, 2)}`;
+}
+
+/** A date in any common way of writing it, as 2026-01-15. Null when it is not one, or when day and month could be either way round. */
+function cleanDate(raw: string): string | null {
+  const s = latin(raw).trim().replace(/\s+/g, ' ');
+  const monthOf = (w: string) => MONTHS[w.toLowerCase().slice(0, w.length > 3 && w.toLowerCase().startsWith('sept') ? 4 : 3)];
+  const year = (t: string) => { const n = +t; return n < 100 ? 2000 + n : n; };
+  let y: number, m: number, d: number, x: RegExpExecArray | null;
+  if ((x = /^(\d{4})[\/.\-](\d{1,2})[\/.\-](\d{1,2})$/.exec(s))) { y = +x[1]!; m = +x[2]!; d = +x[3]!; }
+  else if ((x = /^(\d{1,2})[ \-\/.]([A-Za-z]{3,9})[ \-\/.,]*(\d{2,4})$/.exec(s)) && monthOf(x[2]!)) { d = +x[1]!; m = +monthOf(x[2]!)!; y = year(x[3]!); }
+  else if ((x = /^([A-Za-z]{3,9}) (\d{1,2}),? (\d{2,4})$/.exec(s)) && monthOf(x[1]!)) { m = +monthOf(x[1]!)!; d = +x[2]!; y = year(x[3]!); }
+  else if ((x = /^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/.exec(s))) {
+    const a = +x[1]!, b = +x[2]!; y = year(x[3]!);
+    if (a > 12 && b <= 12) { d = a; m = b; } else if (b > 12 && a <= 12) { d = b; m = a; } else return null;                // 03/04/2026 is either way round: ask
+  } else return null;
+  return validDay(y, m, d) ? `${y}-${pad(m)}-${pad(d)}` : null;
+}
+
+const AMOUNT_KEYS = ['amount', 'net', 'vat', 'debit', 'credit', 'salePrice', 'cost', 'residualValue', 'accumulated', 'balance'];
+const DATE_KEYS = ['issueDate', 'dueDate', 'purchaseDate', 'date', 'paidDate'];
+const CODE_KEYS = ['code', 'accountCode', 'bankCode', 'paidFromCode'];
+/** Which fields a problem is about: a suggestion is made only for these. */
+const FIELDS_OF: Record<string, string[]> = {
+  'imp.p.saVat': ['vatNumber'], 'imp.p.country': ['country'], 'imp.p.email': ['email'], 'imp.p.building': ['buildingNumber'], 'imp.p.postal': ['postalCode'],
+  'imp.p.terms': ['paymentTermsDays'], 'imp.p.price': ['salePrice'], 'imp.p.reorder': ['reorderLevel'],
+  'imp.p.code': ['code', 'accountCode', 'bankCode', 'paidFromCode'], 'imp.p.codeType': ['type', 'code'], 'imp.p.type': ['type'],
+  'imp.p.date': ['issueDate', 'date', 'purchaseDate', 'paidDate'], 'imp.p.dueDate': ['dueDate'], 'imp.p.dueBefore': ['dueDate'],
+  'imp.p.amount': ['amount', 'net', 'vat', 'debit', 'credit', 'cost', 'residualValue', 'accumulated', 'balance'],
+  'imp.p.amountPositive': ['amount', 'net', 'debit', 'credit', 'cost'], 'imp.p.negative': ['amount', 'net', 'vat', 'debit', 'credit'],
+  'imp.p.both': ['debit', 'credit'], 'imp.p.residual': ['residualValue'], 'imp.p.accumulated': ['accumulated'], 'imp.p.life': ['usefulLifeMonths'],
+  'imp.p.payType': ['type'], 'imp.p.method': ['method'],
+};
+const TYPE_FROM_CODE: Record<string, string> = { '1': 'asset', '2': 'liability', '3': 'equity', '4': 'income', '5': 'expense', '6': 'expense', '7': 'expense', '8': 'expense', '9': 'expense' };
+
+/** The corrections the software would make to one row, as field -> new value. Pure: nothing here touches the books. */
+export function suggestFixes(kind: ImportKind, values: Record<string, string>, country: string): Record<string, string> {
+  // Fixing one field can show a problem that was hidden behind it (a country written out hides the VAT number's check), so the suggestions run in
+  // rounds on the corrected row. The result is never worse than the row it started from.
+  let cur = { ...values };
+  const total: Record<string, string> = {};
+  for (let round = 0; round < 3; round++) {
+    const step = suggestOnce(kind, cur, country);
+    if (!Object.keys(step).length) break;
+    Object.assign(total, step); cur = { ...cur, ...step };
+  }
+  const finalProblems = rowProblems(kind, cur, country), start = rowProblems(kind, values, country);
+  for (const k of Object.keys(total)) if (total[k] === (values[k] ?? '')) delete total[k];
+  return finalProblems.length > start.length || finalProblems.some((p) => !start.includes(p) && !FIELDS_OF[p]) ? {} : total;
+}
+
+function suggestOnce(kind: ImportKind, values: Record<string, string>, country: string): Record<string, string> {
+  const before = rowProblems(kind, values, country);
+  if (!before.length) return {};
+  const cand: Record<string, string> = {};
+  const put = (k: string, v: string | null) => { if (v !== null && v !== (values[k] ?? '')) cand[k] = v; };
+  for (const [k, raw0] of Object.entries(values)) {
+    const raw = raw0 ?? '';
+    if (raw.trim() === '') continue;
+    if (raw.length > MAX_CELL) put(k, raw.slice(0, MAX_CELL));
+    else if (AMOUNT_KEYS.includes(k)) put(k, cleanAmount(raw));
+    else if (DATE_KEYS.includes(k)) put(k, DATE.test(raw.trim()) ? null : cleanDate(raw));
+    else if (k === 'vatNumber') { const d = latin(raw).replace(/\D/g, ''); put(k, /^3\d{13}3$/.test(d) ? d : null); }
+    else if (k === 'email') put(k, raw.replace(/^mailto:/i, '').replace(/\s+/g, '').replace(/[.,;]+$/, '').toLowerCase());
+    else if (k === 'country') put(k, isCountry(raw.trim().toUpperCase()) ? raw.trim().toUpperCase() : COUNTRY_NAMES[raw.trim().toLowerCase()] ?? null);
+    else if (k === 'buildingNumber' || k === 'postalCode') put(k, latin(raw).replace(/\D/g, ''));
+    else if (k === 'paymentTermsDays') { const m = /(\d{1,3})/.exec(latin(raw)); put(k, m ? m[1]! : null); }
+    else if (k === 'usefulLifeMonths') {
+      const t = latin(raw).toLowerCase(), m = /(\d+(?:\.\d+)?)/.exec(t);
+      if (m) put(k, /(year|yr|سنة|سنوات|عام)/.test(t) ? String(Math.round(Number(m[1]) * 12)) : String(Math.round(Number(m[1]))));
+    }
+    else if (CODE_KEYS.includes(k)) { const m = /^\s*([1-9]\d{3})\b/.exec(latin(raw)); put(k, m ? m[1]! : null); }
+    else if (k === 'type' && kind === 'history-payments') {
+      const w = raw.trim().toLowerCase();
+      put(k, /^(received|in|receive|incoming|collection|قبض)/.test(w) ? 'receipt' : /^(paid|out|pay|outgoing|دفع)/.test(w) ? 'payment' : null);
+    }
+    else if (k === 'method') {
+      const w = raw.trim().toLowerCase();
+      put(k, /(transfer|wire|iban|bank)/.test(w) ? 'bank transfer' : /(visa|master|mada|card|مدى)/.test(w) ? 'card' : /cash|نقد/.test(w) ? 'cash' : /ch(e)?que/.test(w) ? 'cheque' : null);
+    }
+  }
+  // An account's type from its code (1 asset ... 5-9 expense) when the type is missing or does not belong to the code.
+  if (kind === 'accounts' && /^[1-9]\d{3}$/.test((cand.code ?? values.code ?? '').trim())) {
+    const want = TYPE_FROM_CODE[(cand.code ?? values.code!).trim()[0]!]!;
+    const have = ACCOUNT_TYPE_WORDS[(values.type ?? '').toLowerCase().trim()];
+    if (have !== want) cand.type = want;
+  }
+  // Both sides on one line: keep the difference on the bigger side.
+  if ('debit' in values || 'credit' in values) {
+    const d = amount(cand.debit ?? values.debit ?? ''), c = amount(cand.credit ?? values.credit ?? '');
+    if (d !== null && c !== null && d > 0n && c > 0n) {
+      const diff = d > c ? d - c : c - d;
+      const txt = `${diff / 100n}.${String(diff % 100n).padStart(2, '0')}`;
+      cand.debit = d > c ? txt : ''; cand.credit = c > d ? txt : '';
+      if (d === c) { cand.debit = ''; cand.credit = ''; }
+    }
+  }
+  // A due date before the issue date: due on the issue date.
+  const issue = (cand.issueDate ?? values.issueDate ?? '').trim(), due = (cand.dueDate ?? values.dueDate ?? '').trim();
+  if (DATE.test(issue) && DATE.test(due) && due < issue) cand.dueDate = issue;
+  // An asset: a residual value that is not below the cost, or more depreciation than the cost leaves, is cut to what is possible.
+  if (kind === 'assets') {
+    const cost = amount(cand.cost ?? values.cost ?? ''), res = amount(cand.residualValue ?? values.residualValue ?? ''), acc = amount(cand.accumulated ?? values.accumulated ?? '');
+    const txt = (n: bigint) => `${n / 100n}.${String(n % 100n).padStart(2, '0')}`;
+    if (cost !== null && cost > 0n && res !== null && res >= cost) cand.residualValue = '0.00';
+    const res2 = amount(cand.residualValue ?? values.residualValue ?? '');
+    if (cost !== null && cost > 0n && res2 !== null && acc !== null && acc > cost - res2) cand.accumulated = txt(cost - res2);
+  }
+  // Only fields a problem points at are touched, and only when it helps: the row, with the suggestions applied, must have fewer problems, none of them new.
+  const named = new Set(before.flatMap((p) => FIELDS_OF[p] ?? []));
+  const wide = before.includes('imp.p.tooLong');
+  for (const k of Object.keys(cand)) if (!wide && !named.has(k)) delete cand[k];
+  // A suggestion stays when the problems that point at its field are gone once it is applied.
+  const after = rowProblems(kind, { ...values, ...cand }, country);
+  const kept: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cand)) {
+    const own = before.filter((p) => (FIELDS_OF[p] ?? []).includes(k) || p === 'imp.p.tooLong');
+    if (own.length && own.every((p) => !after.includes(p))) kept[k] = v;
+  }
+  return kept;
+}
+
+/** The closest name in a list (same letters ignoring case, spaces and punctuation; one name inside the other; or one or two letters apart). Null when nothing is clearly closest. */
+export function nearest(value: string, names: string[]): string | null {
+  const key = (s: string) => latin(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const v = key(value);
+  if (!v) return null;
+  const keyed = names.map((n) => [n, key(n)] as const);
+  const same = keyed.filter(([, k]) => k === v);
+  if (same.length === 1) return same[0]![0];
+  if (same.length > 1) return null;
+  const inside = keyed.filter(([, k]) => k.length >= 4 && v.length >= 4 && (k.includes(v) || v.includes(k)));
+  if (inside.length === 1) return inside[0]![0];
+  if (inside.length > 1) return null;
+  const dist = (a: string, b: string) => {
+    if (Math.abs(a.length - b.length) > 2) return 99;
+    const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = row[0]!; row[0] = i;
+      for (let j = 1; j <= b.length; j++) { const t = row[j]!; row[j] = Math.min(row[j]! + 1, row[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+    }
+    return row[b.length]!;
+  };
+  const close = keyed.map(([n, k]) => [n, dist(v, k)] as const).filter(([, d]) => d <= 2).sort((a, b) => a[1] - b[1]);
+  if (close.length && v.length >= 5 && (close.length === 1 || close[0]![1] < close[1]![1])) return close[0]![0];
+  return null;
+}

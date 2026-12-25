@@ -12,7 +12,7 @@ import { saveItem } from './inventoryService.js';
 import { saveAccount } from './setupService.js';
 import { saveAsset } from './assetsService.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
-import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, paymentDirection, rowProblems, runRowLimit, type ImportKind } from './importRules.js';
+import { ACCOUNT_TYPE_WORDS, IMPORT_KINDS, amount, historyType, isYes, mapRows, nearest, paymentDirection, rowProblems, runRowLimit, suggestFixes, type ImportKind } from './importRules.js';
 
 const bad = (message: string, key?: string, details?: string[]): never => { throw new HttpError(400, message, key, details); };
 export const MAX_ROWS = 5000;
@@ -23,7 +23,8 @@ export const setRunBudget = (ms: number) => { runBudgetMs = ms; };
 const overBudget = (since: number) => Date.now() - since > runBudgetMs;
 const tooSlow = (): never => bad('This took too long, so nothing from this part was saved. Import the file again: rows already added are skipped, and a big file goes in smaller parts.', 'err.importTooSlow');
 export interface Options { date?: string; balanceToEquity?: boolean; dateOrder?: unknown; fileName?: string; costCentreId?: unknown }
-export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
+/** `fixes` is the change the software suggests for a row with a problem: field -> corrected value. The person applies it; nothing changes by itself. */
+export interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[]; fixes?: Record<string, string> }
 
 // ------------------------------------------------------------------ cost centres
 /** A company's cost centres by name (English and Arabic, lower case) and by id, and the Head office to fall back on. */
@@ -101,8 +102,10 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
       else if (g && g.dr !== g.cr) problems.push('imp.p.groupUnbalanced');
     }
     const exists = kind !== 'opening' && !problems.length && (existing.has(kind === 'history-journals' ? `jrn:${(r.values.number ?? '').trim().toLowerCase()}` : key) || (r.values.vatNumber && existing.has(`vat:${r.values.vatNumber.replace(/\s/g, '')}`)));
-    out.push({ line: r.line, values: r.values, status: problems.length ? 'error' : exists ? 'exists' : 'new', problems });
+    const fixes = problems.length ? suggestFixes(kind, r.values, co.country) : {};
+    out.push({ line: r.line, values: r.values, status: problems.length ? 'error' : exists ? 'exists' : 'new', problems, ...(Object.keys(fixes).length ? { fixes } : {}) });
   }
+  await suggestFromBooks(db, companyId, kind, out);
   const counts = { new: out.filter((x) => x.status === 'new').length, exists: out.filter((x) => x.status === 'exists').length, error: out.filter((x) => x.status === 'error').length };
   let opening = null as null | { debit: string; credit: string; difference: string; date: string | null; problems: string[]; warnings: string[] };
   if (kind === 'opening') {
@@ -119,6 +122,25 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     opening = { debit: fromMinor(dr), credit: fromMinor(cr), difference: fromMinor(dr - cr), date, problems, warnings };
   }
   return { kind, columns: m.columns, missing: m.missing, rows: out, counts, opening, dates: m.dates ?? null };
+}
+
+/** Suggestions that need the books: a customer, supplier or cost centre typed a little differently from the one already in the books. The closest name is
+ *  offered only when it is clearly the closest, so a row is never pointed at the wrong person. */
+async function suggestFromBooks(db: Db, companyId: string, kind: ImportKind, rows: PreviewRow[]) {
+  const want = (p: string) => rows.filter((r) => r.problems.includes(p));
+  const noContact = want('imp.p.noContact'), noCc = want('imp.p.costCentreUnknown');
+  if (noContact.length) {
+    const sales = kind === 'open-invoices' || kind === 'history-invoices' || (kind === 'history-payments' && noContact.every((r) => paymentDirection(r.values.type ?? '') === 'received'));
+    const purchases = kind === 'open-bills' || kind === 'history-bills' || (kind === 'history-payments' && !sales);
+    if (sales || purchases) {
+      const names = (await db.query(`SELECT name FROM contacts WHERE company_id = $1 AND status = 'active' AND ${sales ? 'is_customer' : 'is_supplier'}`, [companyId])).rows.map((x) => String(x.name));
+      for (const r of noContact) { const n = nearest(r.values.contact ?? '', names); if (n && n !== r.values.contact) r.fixes = { ...(r.fixes ?? {}), contact: n }; }
+    }
+  }
+  if (noCc.length) {
+    const names = (await db.query(`SELECT name FROM cost_centres WHERE company_id = $1`, [companyId])).rows.map((x) => String(x.name));
+    for (const r of noCc) { const n = nearest(r.values.costCentre ?? '', names); if (n && n !== r.values.costCentre) r.fixes = { ...(r.fixes ?? {}), costCentre: n }; }
+  }
 }
 
 function keyOf(kind: ImportKind, v: Record<string, string>): string {

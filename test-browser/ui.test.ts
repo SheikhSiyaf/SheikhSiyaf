@@ -266,6 +266,34 @@ describe('Migration and go-live', () => {
     await page.getByRole('button', { name: 'EN | AR' }).click();
     await page.waitForTimeout(900);
   });
+  it('a problem in the Migration Report names its cause and offers the fix: an entry on Receivables with no customer is listed, and reversed from there', async () => {
+    const stamp = Date.now();
+    const id = async (sql: string) => (await db.query(sql, [company])).rows[0].id as string;
+    const recv = await id(`SELECT id FROM accounts WHERE company_id = $1 AND code = '1100'`);
+    const inc = await id(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' ORDER BY code LIMIT 1`);
+    const memo = `Opening receivable without a customer ${stamp}`;
+    const made = await call(page, `/api/companies/${company}/entries`, { entryDate: '2026-12-15', memo, lines: [{ accountId: recv, debit: '12.34' }, { accountId: inc, credit: '12.34' }] });
+    expect(made.status).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Ledger/go-live`, { waitUntil: 'networkidle' });
+    await page.locator('#golive-fix-recv').waitFor({ timeout: 15000 });
+    const box = await page.locator('#golive-fix-recv').innerText();
+    expect(box).toContain(memo);
+    expect(box).toContain('12.34');
+    expect(box).toContain('without naming a customer');
+    await screenshotTo(page, 'golive-fix-receivables');
+    // two clicks (the second confirms): the entry is reversed, and the list no longer names it
+    const rowOf = page.locator(`#golive-fix-recv tr:has-text("${memo}")`);
+    await rowOf.getByRole('button', { name: 'Reverse', exact: true }).click();
+    await rowOf.getByRole('button', { name: 'Reverse it now' }).click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM journal_entries r JOIN journal_entries e ON e.id = r.reverses_entry_id WHERE e.company_id = $1 AND e.memo = $2`, [company, memo])).rows[0].n, { timeout: 15000 }).toBe(1);
+    await expect.poll(async () => (await page.locator('#golive-fix-recv').count()) === 0 || !(await page.locator('#golive-fix-recv').innerText()).includes(memo), { timeout: 15000 }).toBe(true);
+    // the Arabic report reads right to left
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
+    expect(await page.locator('#golive-report').innerText()).toContain('تقرير الترحيل');
+    await page.getByRole('button', { name: 'EN | AR' }).click();
+    await page.waitForTimeout(900);
+  }, 90000);
 });
 
 describe('Sub-accounts in reports', () => {
@@ -3998,6 +4026,34 @@ describe('ZATCA confirmation before issuing', () => {
 
 // A new client brings its own data in without any help: Excel/CSV files through Import data in five steps (file, columns, fix, review, check),
 // every row checked before anything is saved, a wrong row corrected in place, and the books checked afterwards.
+describe('Import: the software suggests the fix for a wrong row', () => {
+  it('a VAT number typed with dashes comes with the cleaned number: one click applies it, and one click applies every suggestion', async () => {
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    const stamp = Date.now();
+    await q.goto(`${BASE}/c/${company}/Sales/customers`, { waitUntil: 'networkidle' });
+    await q.locator('#import-contacts').click();
+    await q.locator('#imp-file').waitFor({ state: 'attached', timeout: 15000 });
+    const csv = `Name *,VAT number,Country\nFix One ${stamp},3111-1111-1100-003,Saudi Arabia\nFix Two ${stamp},3222-2222-2200-003,Saudi Arabia\nFix Three ${stamp},123,Riyadh\n`;
+    await q.locator('#imp-file').setInputFiles({ name: 'fix.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+    await q.locator('#imp-fix').waitFor({ timeout: 15000 });
+    await screenshotTo(q, 'import-suggested-fix');
+    // two rows have a suggestion: the bulk button says so, and the first row names exactly what it would change
+    expect(await q.locator('#imp-fix-all').innerText()).toContain('2 rows');
+    const sug = await q.locator('#imp-fix-suggest').innerText();
+    expect(sug).toContain('311111111100003');
+    await q.locator('#imp-fix-all').click();
+    // the two fixable rows are clean now; the third has no guess, so the screen says so and waits for a hand
+    await q.locator('#imp-fix-none').waitFor({ timeout: 15000 });
+    expect(await q.locator('#imp-fix-count').innerText()).toContain('1 of 1');
+    expect(await q.locator('#imp-fix').innerText()).toContain('Row 4');
+    await q.locator('#imp-fix-skipall').click();
+    await q.locator('#imp-run').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM contacts WHERE company_id = $1 AND name IN ($2, $3) AND vat_number IN ('311111111100003', '322222222200003') AND country = 'SA'`, [company, `Fix One ${stamp}`, `Fix Two ${stamp}`])).rows[0].n, { timeout: 20000 }).toBe(2);
+    await q.context().close();
+  }, 120000);
+});
+
 describe('Client self-service data import', () => {
   const upload = async (name: string, csv: string) => {
     await page.locator('#imp-file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) });

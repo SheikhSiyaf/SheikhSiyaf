@@ -13,7 +13,7 @@ import { decodeText, parseCsv } from '../../../src/bank/statement.ts';
 import { readXlsx } from '../../../src/bank/xlsx.ts';
 import { readDocx } from '../../../src/bank/docx.ts';
 
-interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[] }
+interface PreviewRow { line: number; values: Record<string, string>; status: 'new' | 'exists' | 'error'; problems: string[]; fixes?: Record<string, string> }
 interface Preview { missing: string[]; rows: PreviewRow[]; counts: { new: number; exists: number; error: number };
   opening: { debit: string; credit: string; difference: string; date: string | null; problems: string[]; warnings: string[] } | null; dates?: DateNote | null }
 const TONE = { new: 'good', exists: '', error: 'bad' } as const;
@@ -35,12 +35,25 @@ const MAX_FILE = 15 * 1024 * 1024;   // a spreadsheet of 5,000 rows is well unde
 /** One row with a problem: what is wrong, and the fields to correct right here. */
 function FixRow({ row, kind, onSave, onSkip, busy }: { row: PreviewRow; kind: ImportKind; onSave: (v: Record<string, string>) => void; onSkip: () => void; busy: boolean }) {
   const { t, lang } = useI18n();
-  const cols = COLUMNS[kind].filter((c) => c.required || (row.values[c.key] ?? '') !== '');
+  const fixes = row.fixes && Object.keys(row.fixes).length ? row.fixes : null;
+  // A field the software wants to change is shown even when it was empty, so the suggested change is never hidden.
+  const cols = COLUMNS[kind].filter((c) => c.required || (row.values[c.key] ?? '') !== '' || (fixes && c.key in fixes));
   const [v, setV] = useState<Record<string, string>>(() => ({ ...row.values }));
   const changed = Object.fromEntries(cols.filter((c) => (v[c.key] ?? '') !== (row.values[c.key] ?? '')).map((c) => [c.key, v[c.key] ?? '']));
   return (
     <div id="imp-fix">
       <div className="notice bad" role="alert"><b>{t('imp.w.row', { n: row.line })}.</b> {row.problems.map((x) => t(x as Key)).join(' · ')}</div>
+      {fixes ? <div className="notice good" id="imp-fix-suggest" style={{ marginTop: 10 }}>
+        <b>{t('imp.fx.suggest')}</b>
+        <ul style={{ margin: '6px 0', paddingInlineStart: 18 }}>{Object.entries(fixes).map(([k, nv]) => {
+          const c = COLUMNS[kind].find((x) => x.key === k);
+          return <li key={k} data-fix={k}>{c ? (lang === 'ar' ? c.ar : c.en) : k}: <span className="ltr"><s>{row.values[k] || '—'}</s> → <b>{nv || '—'}</b></span></li>;
+        })}</ul>
+        <div className="actions">
+          <button className="b p" id="imp-fix-apply" disabled={busy} onClick={() => onSave(fixes)}>{t('imp.fx.apply')}</button>
+          <button className="b" id="imp-fix-fill" disabled={busy} onClick={() => setV({ ...v, ...fixes })}>{t('imp.fx.fill')}</button>
+        </div>
+      </div> : <div className="small mut" id="imp-fix-none" style={{ marginTop: 8 }}>{t('imp.fx.none')}</div>}
       <div className="row" style={{ marginTop: 10 }}>
         {cols.map((c) => <label key={c.key} className="f">{lang === 'ar' ? c.ar : c.en}{c.required ? ' *' : ''}
           <input data-col={c.key} value={v[c.key] ?? ''} onChange={(e) => setV({ ...v, [c.key]: e.target.value })} /></label>)}
@@ -133,20 +146,32 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
     const next = { ...file, rows }; setFile(next); await check(rows);
   };
   /** One corrected row: only the cells that changed are written back into the file's own rows, then everything is checked again. */
-  const saveRow = async (line: number, values: Record<string, string>) => {
-    if (!file || !mapped || !kind) return;
-    const rows = file.rows.map((r) => [...r]);
+  const writeCells = (rows: string[][], line: number, values: Record<string, string>) => {
     const head = rows[h]!;
     for (const [key, val] of Object.entries(values)) {
-      let idx = mapped.columns.find((c) => c.key === key)?.index ?? -1;
-      if (idx < 0) { idx = head.length; head.push(COLUMNS[kind].find((c) => c.key === key)!.en); }
+      let idx = mapped!.columns.find((c) => c.key === key)?.index ?? -1;
+      if (idx < 0) { idx = head.length; head.push(COLUMNS[kind!].find((c) => c.key === key)!.en); mapped!.columns.push({ index: idx, key, title: COLUMNS[kind!].find((c) => c.key === key)!.en }); }
       const row = rows[line - 1]!;
       while (row.length <= idx) row.push('');
       row[idx] = val;
     }
+  };
+  const saveRow = async (line: number, values: Record<string, string>) => {
+    if (!file || !mapped || !kind) return;
+    const rows = file.rows.map((r) => [...r]);
+    writeCells(rows, line, values);
     setFile({ ...file, rows });
     const r = await check(rows);
     if (r && r.counts.error === 0) setStep('review');
+  };
+  /** Every suggested fix at once: the corrected cells are written into the file's rows, then everything is checked again. What is still wrong is left to fix by hand. */
+  const applyAll = async () => {
+    if (!file || !mapped || !kind || !p) return;
+    const rows = file.rows.map((r) => [...r]);
+    for (const r of p.rows) if (r.status === 'error' && r.fixes) writeCells(rows, r.line, r.fixes);
+    setFile({ ...file, rows });
+    const r = await check(rows);
+    if (r) { setFixAt(0); setStep(r.counts.error === 0 ? 'review' : 'fix'); }
   };
   const run = async () => {
     if (!file || !kind) return;
@@ -266,6 +291,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
             <span className="spacer" />
             <button className="link" id="imp-fix-skipall" onClick={() => setStep('review')}>{t('imp.w.skipRest')}</button>
           </div>
+          {errors.filter((r) => r.fixes).length > 1 && <div className="notice" id="imp-fix-all-box"><button className="b p" id="imp-fix-all" disabled={busy} onClick={() => void applyAll()}>{t('imp.fx.all', { n: errors.filter((r) => r.fixes).length })}</button><div className="small mut" style={{ marginTop: 6 }}>{t('imp.fx.allHint')}</div></div>}
           <p className="small mut">{t('imp.w.fixHint')}</p>
           <FixRow key={`${errors[fixAt]!.line}-${errors.length}`} row={errors[fixAt]!} kind={kind} busy={busy} onSave={(v) => void saveRow(errors[fixAt]!.line, v)} onSkip={() => (fixAt + 1 < errors.length ? setFixAt(fixAt + 1) : setStep('review'))} />
         </> : <div className="notice good">{t('imp.w.noProblems')} <button className="b p" onClick={() => setStep('review')}>{t('imp.w.next')}</button></div>}
@@ -292,6 +318,7 @@ export function ImportData({ books, initial, only }: { books: CompanyBooks; init
           {p.opening && <div className={`notice ${p.opening.problems.length ? 'warn' : ''}`}>
             {t('imp.totals', { debit: fmt(p.opening.debit), credit: fmt(p.opening.credit), diff: fmt(p.opening.difference) })}
             {[...p.opening.problems, ...p.opening.warnings].map((x) => <div key={x} className="small">• {t(x as Key)}</div>)}
+            {p.opening.problems.includes('imp.p.unbalanced') && <div className="actions" style={{ marginTop: 6 }}><button className="b" id="imp-fix-equity" disabled={busy} onClick={() => { setToEquity(true); if (file) void check(file.rows, kind, { eq: true }); }}>{t('imp.fx.equity', { diff: fmt(p.opening.difference) })}</button><span className="small mut">{t('imp.fx.equityHint')}</span></div>}
           </div>}
           {p.counts.error > 0 && <div className="notice warn">{t('imp.w.stillErrors', { n: p.counts.error })}
             <div className="actions" style={{ marginTop: 6 }}>

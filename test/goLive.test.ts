@@ -98,10 +98,28 @@ describe('The Migration Report', () => {
     const r = await as(f.staff, (db) => G.report(db, f.a.id));
     expect(r.receivables).toMatchObject({ ledger: '20007.00', customers: '20000.00', agrees: false });
     expect(r.problems).toContain('golive.p.receivables');
+    // the report names the entry behind the difference, and its amount is exactly the difference
+    expect(r.receivables.unassigned).toEqual({ count: 1, amount: '7.00', entries: [{ entryId: stray, date: '2026-01-10', memo: 'Stray', sourceType: null, amount: '7.00' }] });
+    expect(r.payables.unassigned).toBeUndefined();
     expect(r.ok).toBe(false);
     await expect(as(f.staff, (db) => G.submit(db, f.a.id))).rejects.toThrow(/not ready/);
     await as(f.partner, (db) => reverseEntry(db, stray, '2026-01-10', 'Stray removed'));
     expect((await as(f.staff, (db) => G.report(db, f.a.id))).ok).toBe(true);
+  });
+});
+
+describe('The Migration Report names what is behind a payables difference', () => {
+  it('a payable with no supplier behind it is listed with its amount, and a reversed one is not listed', async () => {
+    const pay = (await owner.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2000'`, [f.a.id])).rows[0].id;
+    const stray = await as(f.staff, (db) => postEntry(db, { companyId: f.a.id, entryDate: '2026-01-12', memo: 'Stray payable', lines: [
+      { accountId: f.a.sales, debit: '5.00' }, { accountId: pay, credit: '5.00' }] }));
+    let r = await as(f.staff, (db) => G.report(db, f.a.id));
+    expect(r.payables.agrees).toBe(false);
+    expect(r.payables.unassigned).toMatchObject({ count: 1, amount: '5.00', entries: [{ entryId: stray, memo: 'Stray payable', amount: '5.00' }] });
+    await as(f.partner, (db) => reverseEntry(db, stray, '2026-01-12', 'Stray payable removed'));
+    r = await as(f.staff, (db) => G.report(db, f.a.id));
+    expect(r.payables.agrees).toBe(true);
+    expect(r.payables.unassigned).toBeUndefined();
   });
 });
 

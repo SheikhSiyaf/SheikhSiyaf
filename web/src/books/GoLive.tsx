@@ -2,12 +2,15 @@
 import { useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
-import { fmt } from '../money.ts';
+import { fmt, toMinor, fromMinor } from '../money.ts';
+import { mayDo } from '../may.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 
+interface Unassigned { count: number; amount: string; entries: { entryId: string; date: string; memo: string; sourceType: string | null; amount: string }[] }
 interface Report { date: string; asOf: string; trial: { debit: string; credit: string; balanced: boolean };
-  receivables: { ledger: string; customers: string; agrees: boolean }; payables: { ledger: string; suppliers: string; agrees: boolean };
+  receivables: { ledger: string; customers: string; agrees: boolean; unassigned?: Unassigned }; payables: { ledger: string; suppliers: string; agrees: boolean; unassigned?: Unassigned };
+  assets?: { count: number; cost: { register: string; ledger: string; agrees: boolean }; depreciation: { register: string; ledger: string; agrees: boolean } };
   counts: { accounts: number; customers: number; suppliers: number; items: number; openInvoices: number; openBills: number; openingEntries: number };
   banks?: { code: string; name: string; statement: string; ledger: string }[];
   reference?: { provided: boolean; differences: { code: string; name: string; ledger: string; reference: string }[] };
@@ -31,10 +34,59 @@ export function GoLive({ books }: { books: CompanyBooks }) {
     catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
   const tick = (key: string, done: boolean) => run('tick', { key, done }, 'golive.saved');
+  const [revId, setRevId] = useState<string | null>(null);
+  /** Reverse one entry that has no customer or supplier behind it (only an entry made by hand can be reversed from here; the server refuses the rest). */
+  const reverse = async (entryId: string, date: string) => {
+    setBusy(true); setMsg({});
+    try { await api(`/api/entries/${entryId}/reverse`, { body: { date } }); setMsg({ ok: 'golive.fx.reversed' }); setRevId(null); st.reload(); }
+    catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
+  };
   if (st.error) return <ErrorNote error={st.error} onRetry={st.reload} />;
   if (!st.data) return <Loading />;
   const s = st.data, canSign = Boolean(books.review?.canSignOff);
   const r = s.report;
+  const mayReverse = books.canPost && mayDo(books, 'journal.reverse');
+  /** For each problem: what is behind it, and the button that fixes it or takes the person straight to where it is fixed. */
+  const fix = (p: string, r: Report) => {
+    const link = (key: Key, page: string, sub?: string, id?: string) => <button className="b" id={id} onClick={() => go(page, sub)}>{t(key)}</button>;
+    if (p === 'golive.p.noOpening') return (
+      <div className="actions" style={{ marginTop: 6 }}>
+        {link('golive.fx.importOpening', 'Ledger', 'import-data', 'golive-fix-import')}
+        {s.state === 'migrating' && books.canPost && <button className="b" id="golive-fix-noopening" disabled={busy} onClick={() => void tick('no_opening', true)}>{t('golive.fx.noOpening')}</button>}
+      </div>);
+    if (p === 'golive.p.receivables' || p === 'golive.p.payables') {
+      const recv = p === 'golive.p.receivables', u = recv ? r.receivables.unassigned : r.payables.unassigned;
+      if (!u) return null;
+      if (!u.count) return <div className="small mut" style={{ marginTop: 6 }}>{t('golive.fx.noneFound')}</div>;
+      return (
+        <div id={recv ? 'golive-fix-recv' : 'golive-fix-pay'} style={{ marginTop: 6 }}>
+          <div className="small">{t(recv ? 'golive.fx.recvWhy' : 'golive.fx.payWhy', { n: u.count, amount: fmt(u.amount) })}</div>
+          <table className="mini"><thead><tr><th>{t('golive.fx.date')}</th><th>{t('golive.fx.memo')}</th><th className="num">{t('golive.fx.amount')}</th><th /></tr></thead><tbody>
+            {u.entries.map((e) => {
+              const byHand = !e.sourceType || e.sourceType === 'manual';
+              return (<tr key={e.entryId} data-entry={e.entryId}>
+                <td className="ltr">{e.date}</td><td>{e.memo || '—'}</td><td className="num ltr">{fmt(e.amount)}</td>
+                <td style={{ paddingInlineStart: 14 }}>{byHand ? (mayReverse && s.state === 'migrating' ? (revId === e.entryId
+                  ? <button className="b p" disabled={busy} onClick={() => void reverse(e.entryId, e.date)}>{t('golive.fx.reverseSure')}</button>
+                  : <button className="b" onClick={() => setRevId(e.entryId)}>{t('golive.fx.reverse')}</button>) : null)
+                  : <span className="small mut">{t('golive.fx.docMade')}</span>}</td></tr>);
+            })}
+          </tbody></table>
+          {u.count > u.entries.length && <div className="small mut">{t('golive.fx.more', { n: u.count - u.entries.length })}</div>}
+          <div className="actions" style={{ marginTop: 6 }}>{link('golive.fx.postAgain', 'Journal', 'new')}{link('golive.fx.openJournal', 'Journal')}</div>
+        </div>);
+    }
+    if (p === 'golive.p.bank') return <div className="actions" style={{ marginTop: 6 }}>{link('golive.fx.bank', 'Bank', 'reconcile')}</div>;
+    if (p === 'golive.p.assetsCost' || p === 'golive.p.assetsDep') {
+      const a = r.assets, f = p === 'golive.p.assetsCost' ? a?.cost : a?.depreciation;
+      return (<div style={{ marginTop: 6 }}>
+        {f && <div className="small ltr">{t('golive.fx.assetsFig', { register: fmt(f.register), ledger: fmt(f.ledger), diff: fmt(fromMinor(toMinor(f.register) - toMinor(f.ledger))) })}</div>}
+        <div className="actions" style={{ marginTop: 6 }}>{link('golive.fx.assets', 'Assets', 'register')}{link('golive.fx.tb', 'Reports', 'trial-balance')}</div></div>);
+    }
+    if (p === 'golive.p.reference' || p === 'golive.p.unbalanced') return <div className="actions" style={{ marginTop: 6 }}>{link('golive.fx.tb', 'Reports', 'trial-balance')}</div>;
+    if (p === 'golive.p.zatca') return <div className="actions" style={{ marginTop: 6 }}>{link('golive.fx.zatca', 'Settings', 'zatca-integration')}</div>;
+    return null;
+  };
   const left = s.daysLeft === null ? null : s.daysLeft > 1 ? t('golive.daysLeft', { n: s.daysLeft }) : s.daysLeft === 1 ? t('golive.dayLeft') : s.daysLeft === 0 ? t('golive.targetToday') : t('golive.targetPassed');
   return (
     <>
@@ -116,18 +168,19 @@ export function GoLive({ books }: { books: CompanyBooks }) {
           </tbody></table>
           {!!r.banks?.length && (
             <div id="golive-banks"><h4>{t('golive.rep.bankTitle')}</h4>
-              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.bankStatement')}</th><th className="num">{t('golive.rep.refLedger')}</th></tr></thead><tbody>
-                {r.banks.map((d) => (<tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.statement)}</td><td className="num ltr">{fmt(d.ledger)}</td></tr>))}
+              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.bankStatement')}</th><th className="num">{t('golive.rep.refLedger')}</th><th className="num">{t('golive.fx.diff')}</th></tr></thead><tbody>
+                {r.banks.map((d) => (<tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.statement)}</td><td className="num ltr">{fmt(d.ledger)}</td><td className="num ltr">{fmt(fromMinor(toMinor(d.statement) - toMinor(d.ledger)))}</td></tr>))}
               </tbody></table></div>)}
           {r.reference?.provided && (r.reference.differences.length ? (
             <div id="golive-reference"><h4>{t('golive.rep.refTitle')}</h4>
-              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.refLedger')}</th><th className="num">{t('golive.rep.refOld')}</th></tr></thead><tbody>
+              <table className="mini"><thead><tr><th></th><th className="num">{t('golive.rep.refLedger')}</th><th className="num">{t('golive.rep.refOld')}</th><th className="num">{t('golive.fx.diff')}</th></tr></thead><tbody>
                 {r.reference.differences.slice(0, 200).map((d) => (
-                  <tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.ledger)}</td><td className="num ltr">{fmt(d.reference)}</td></tr>))}
+                  <tr key={d.code}><td><span className="ltr">{d.code}</span> {d.name}</td><td className="num ltr">{fmt(d.ledger)}</td><td className="num ltr">{fmt(d.reference)}</td><td className="num ltr">{fmt(fromMinor(toMinor(d.ledger) - toMinor(d.reference)))}</td></tr>))}
               </tbody></table></div>
           ) : <div className="notice" id="golive-reference-ok">{t('golive.rep.refOk')}</div>)}
           {r.ok ? <div className="notice" id="golive-ready">{t('golive.rep.ready')}</div> : (
-            <div className="notice warn" id="golive-problems"><b>{t('golive.rep.notReady')}</b><ul>{r.problems.map((p) => <li key={p}>{t(p as Key)}</li>)}</ul></div>)}
+            <div className="notice warn" id="golive-problems"><b>{t('golive.rep.notReady')}</b>
+              <ul className="golive-fix">{r.problems.map((p) => <li key={p} data-problem={p}><div>{t(p as Key)}</div>{fix(p, r)}</li>)}</ul></div>)}
         </div>
       )}
 

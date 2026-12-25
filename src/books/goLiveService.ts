@@ -25,12 +25,15 @@ export interface Step {
   canSkip?: boolean; skipped?: boolean;
   /** where in the books the step is done */ where: [string, string] | null;
 }
+/** Entries that post to Receivables or Payables without a customer or supplier: the usual reason the account and the people's balances differ. */
+export interface Unassigned { count: number; amount: string; entries: { entryId: string; date: string; memo: string; sourceType: string | null; amount: string }[] }
 export interface Report {
   date: string;                               // the go-live date; the figures are as at the day before
   asOf: string;
   trial: { debit: string; credit: string; balanced: boolean; accounts: number };
-  receivables: { ledger: string; customers: string; agrees: boolean };
-  payables: { ledger: string; suppliers: string; agrees: boolean };
+  /** When the control account and the people's balances differ, `unassigned` names the entries behind the difference: lines on the account that carry no customer or supplier. */
+  receivables: { ledger: string; customers: string; agrees: boolean; unassigned?: Unassigned };
+  payables: { ledger: string; suppliers: string; agrees: boolean; unassigned?: Unassigned };
   /** The fixed asset register must agree with the books: cost against the asset accounts, accumulated depreciation against account 1590. */
   assets: { count: number; cost: { register: string; ledger: string; agrees: boolean }; depreciation: { register: string; ledger: string; agrees: boolean } };
   /** Saudi VAT-registered companies must have a ZATCA Production device before sign-off, wherever Production is available on this site. */
@@ -54,6 +57,20 @@ async function zatcaState(db: Db, companyId: string): Promise<{ required: boolea
   const c = (await db.query(`SELECT country, vat_status::text AS vs FROM companies WHERE id = $1`, [companyId])).rows[0];
   const connected = (await db.query(`SELECT 1 FROM einvoice_devices WHERE company_id = $1 AND environment = 'production' AND status = 'active' LIMIT 1`, [companyId])).rows.length > 0;
   return { required: Boolean(productionAllowed() && c?.country === 'SA' && c?.vs === 'registered'), connected };
+}
+
+/** The lines on a control account (Receivables 1100, Payables 2000) that belong to no customer or supplier: not named on the line, and not from a document or payment that has one.
+ *  Their total is exactly the difference between the account and the sum of the people's balances. Amounts are in the account's own direction (receivables: debit less credit). */
+export async function unassignedLines(db: Db, companyId: string, code: string, asOf: string, credit: boolean): Promise<Unassigned> {
+  const rows = (await db.query(
+    `SELECT e.id AS "entryId", e.entry_date::text AS date, coalesce(e.memo, '') AS memo, e.source_type AS "sourceType",
+            (${credit ? '-' : ''}sum(l.debit - l.credit))::numeric(18,2)::text AS amount
+     FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id AND a.code = $3
+     WHERE e.company_id = $1 AND e.entry_date <= $2 AND l.contact_id IS NULL
+       AND NOT coalesce(e.source_id IN (SELECT id FROM documents WHERE contact_id IS NOT NULL) OR e.source_id IN (SELECT id FROM payments WHERE contact_id IS NOT NULL), false)
+       AND e.reverses_entry_id IS NULL AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_entry_id = e.id)   -- a reversed entry and its reversal cancel: nothing to fix
+     GROUP BY e.id HAVING sum(l.debit - l.credit) <> 0 ORDER BY e.entry_date, e.id`, [companyId, asOf, code])).rows;
+  return { count: rows.length, amount: fromMinor(rows.reduce((a, x) => a + toMinor(x.amount), 0n)), entries: rows.slice(0, 10) };
 }
 
 export async function report(db: Db, companyId: string): Promise<Report> {
@@ -128,6 +145,8 @@ export async function report(db: Db, companyId: string): Promise<Report> {
       if (l !== st) r.banks.push({ code: x.code, name: x.name, statement: fromMinor(st), ledger: fromMinor(l) });
     }
   }
+  if (!r.receivables.agrees) r.receivables.unassigned = await unassignedLines(db, companyId, SYSTEM_ACCOUNTS.receivables, asOf, false);
+  if (!r.payables.agrees) r.payables.unassigned = await unassignedLines(db, companyId, SYSTEM_ACCOUNTS.payables, asOf, true);
   if (r.banks.length) r.problems.push('golive.p.bank');
   if (r.reference.differences.length) r.problems.push('golive.p.reference');
   const noOpening = (await db.query(`SELECT done FROM go_live_ticks WHERE company_id = $1 AND key = 'no_opening'`, [companyId])).rows[0]?.done === true;

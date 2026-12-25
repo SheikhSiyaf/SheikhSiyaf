@@ -59,7 +59,7 @@ export function describe(r: RawRow): Omit<Event, 'userName'> | null {
     case 'journal_entries': {
       if (r.action === 'reverse') return ev('journals', 'reversed', 'journal', { detail: str(after.memo)?.slice(0, 80) ?? null });
       const source = after.source_type ?? null;
-      if (r.action === 'insert' && (source === null || source === 'manual') && !after.reverses_entry_id) return ev('journals', 'posted', 'journal', { detail: str(after.memo)?.slice(0, 80) ?? null });
+      if (r.action === 'insert' && (source === null || source === 'manual' || source === 'vat_settlement') && !after.reverses_entry_id) return ev('journals', 'posted', 'journal', { detail: str(after.memo)?.slice(0, 80) ?? null });
       return null;
     }
     case 'periods': {

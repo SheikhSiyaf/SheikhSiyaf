@@ -2,6 +2,7 @@
 //   Sales - Cost of sales = Gross profit; Gross profit - Indirect expenses + Indirect income = Net profit.
 // Each income and expense account sits on one of these lines (accounts.pnl_group, db/migrations/0016).
 import type { Db } from '../db/session.js';
+import { settlementOf } from './vatSettlement.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError } from '../api/errors.js';
 
@@ -234,9 +235,10 @@ export async function vatReturn(db: Db, companyId: string, from: string, to: str
     const t = m.acct === '2100' ? sales : purchases;
     t.standard = { net: fromMinor(toMinor(t.standard.net) + toMinor(m.net)), vat: fromMinor(toMinor(t.standard.vat) + toMinor(m.vat)), adjust: fromMinor(toMinor(t.standard.adjust) + toMinor(m.adjust)) };
   }
+  // A settlement (Pay VAT) moves VAT to the bank: it is not VAT of the period, so it stays out of the comparison with the worksheet.
   const books = async (code: string) => toMinor((await db.query(
     `SELECT coalesce(sum(l.credit - l.debit), 0)::numeric(18,2)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
-     WHERE a.company_id = $1 AND a.code = $2 AND e.entry_date BETWEEN $3 AND $4`, [companyId, code, from, to])).rows[0].v);
+     WHERE a.company_id = $1 AND a.code = $2 AND e.entry_date BETWEEN $3 AND $4 AND e.source_type IS DISTINCT FROM 'vat_settlement'`, [companyId, code, from, to])).rows[0].v);
   const outputBooks = await books('2100'), inputBooks = -(await books('1200'));
   const outVat = (Object.values(sales) as { vat: string }[]).reduce((t, x) => t + toMinor(x.vat), 0n);
   const inVat = (Object.values(purchases) as { vat: string }[]).reduce((t, x) => t + toMinor(x.vat), 0n);
@@ -252,7 +254,7 @@ export async function vatReturn(db: Db, companyId: string, from: string, to: str
        AND (l.debit <> 0 OR l.credit <> 0)
      ORDER BY e.entry_date, e.id LIMIT 20`, [companyId, from, to])).rows as { entryId: string; date: string; memo: string; account: string; vat: string }[];
   const country = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0].country;
-  return { from, to, country, sales, purchases, unplaced, outputVat: fromMinor(outVat), inputVat: fromMinor(inVat), netVat: fromMinor(outVat - inVat),
+  return { from, to, country, sales, purchases, unplaced, settled: await settlementOf(db, companyId, from, to), outputVat: fromMinor(outVat), inputVat: fromMinor(inVat), netVat: fromMinor(outVat - inVat),
     books: { outputVat: fromMinor(outputBooks), inputVat: fromMinor(inputBooks), netVat: fromMinor(outputBooks - inputBooks) },
     agreesWithBooks: outVat === outputBooks && inVat === inputBooks };
 }

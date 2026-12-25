@@ -1,12 +1,14 @@
 // Statements: owner summary (one page), balance sheet, cash flow, the P&L in columns, and the VAT return worksheet.
 // Every account name opens its ledger (drill-down to the transactions).
 import { useState, type ReactNode } from 'react';
+import { mayDo } from '../may.ts';
 import { treeRows, visibleRows, type TreeRow } from './accountTree.ts';
-import { useApi, type CompanyBooks } from '../api.ts';
+import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
+import { settlementLines } from '../../../src/books/vatSettlement.ts';
 import { fmt, toMinor, fromMinor } from '../money.ts';
 import { today, queryDate } from '../router.ts';
-import { ErrorNote, Loading } from '../ui.tsx';
+import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
 
 interface Line { accountId: string; code?: string; name: string; nameAr: string | null; amount: string; group?: string }
@@ -289,7 +291,63 @@ export function PnlStatement({ books, from, to }: { books: CompanyBooks; from: s
 interface VatRow { net: string; vat: string; adjust: string }
 interface VatReturn { from: string; to: string; country: string; sales: Record<string, VatRow>; purchases: Record<string, VatRow>; outputVat: string; inputVat: string; netVat: string;
   books: { outputVat: string; inputVat: string; netVat: string }; agreesWithBooks: boolean;
-  unplaced?: { entryId: string; date: string; memo: string; account: string; vat: string }[] }
+  unplaced?: { entryId: string; date: string; memo: string; account: string; vat: string }[]; settled?: { id: string; date: string } | null }
+
+/** Pay VAT: the settlement of the period recorded in the books (not a payment to ZATCA). Shows the entry that will be posted, and posts it on one press. */
+function PayVat({ books, d, from, to, onDone }: { books: CompanyBooks; d: VatReturn; from: string; to: string; onDone: () => void }) {
+  const { t, has } = useI18n();
+  const local = useLocalName();
+  const go = useGo(books.company.id);
+  const banks = books.accounts.filter((a) => a.isBank && a.type === 'asset');
+  const [account, setAccount] = useState(banks.length === 1 ? banks[0]!.id : '');
+  const [date, setDate] = useState(today());
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
+  if (import.meta.env.VITE_DEMO === '1' || !books.canPost || !mayDo(books, 'journal.post')) return null;
+  if (d.settled) return (
+    <div className="notice" id="vat-paid" style={{ marginTop: 10 }}>{t('vatpay.already', { date: d.settled.date })}{' '}
+      <button className="link" onClick={() => go('Journal', 'entries')}>{t('vatpay.view')}</button></div>);
+  const output = toMinor(d.books.outputVat), input = toMinor(d.books.inputVat), net = output - input;
+  if (output === 0n && input === 0n) return null;
+  const byCode = (c: string) => books.accounts.find((a) => a.code === c);
+  const out = byCode('2100'), inn = byCode('1200'), bank = banks.find((a) => a.id === account);
+  if (!out || !inn) return null;
+  const lines = settlementLines(output, input, { output: out.id, input: inn.id }, net !== 0n ? (bank?.id ?? 'bank') : null);
+  const name = (id: string) => id === out.id ? local(out.name, out.nameAr) : id === inn.id ? local(inn.name, inn.nameAr) : bank ? local(bank.name, bank.nameAr) : t('vatpay.chooseAccount');
+  const refund = net < 0n;
+  const record = async () => {
+    setBusy(true); setMsg({});
+    try { await api(`/api/companies/${books.company.id}/vat-settlements`, { body: { from, to, date, accountId: net !== 0n ? account : undefined } }); setMsg({ ok: t('vatpay.done') }); onDone(); }
+    catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card" id="vat-pay" style={{ marginTop: 10 }}>
+      <h3 style={{ margin: '0 0 4px' }}>{t(refund ? 'vatpay.titleRefund' : 'vatpay.title')}</h3>
+      <div className="small mut">{t('vatpay.intro')}</div>
+      <div style={{ margin: '8px 0' }}><b>{t(net === 0n ? 'vatpay.even' : refund ? 'vatpay.refundable' : 'vatpay.payable', { amount: fmt(fromMinor(refund ? -net : net)) })}</b></div>
+      {net !== 0n && (
+        <div className="actions" style={{ marginBottom: 8 }}>
+          <label className="f">{t(refund ? 'vatpay.receivedInto' : 'vatpay.paidFrom')}
+            <select id="vat-pay-account" value={account} onChange={(e) => setAccount(e.target.value)}>
+              <option value="">{t('vatpay.chooseAccount')}</option>
+              {banks.map((a) => <option key={a.id} value={a.id}>{local(a.name, a.nameAr)}</option>)}
+            </select></label>
+          <label className="f">{t('vatpay.date')}<input id="vat-pay-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>
+        </div>)}
+      {net === 0n && <label className="f" style={{ marginBottom: 8 }}>{t('vatpay.date')}<input id="vat-pay-date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>}
+      <div className="small mut" style={{ marginBottom: 4 }}>{t('vatpay.entry')}</div>
+      <div className="wrap"><table className="mini" id="vat-pay-entry"><thead><tr><th>{t('journal.account')}</th><th className="num">{t('debit')}</th><th className="num">{t('credit')}</th></tr></thead><tbody>
+        {lines.map((l, i) => (<tr key={i}><td>{name(l.accountId)}</td><td className="num ltr">{l.debit ? fmt(l.debit) : ''}</td><td className="num ltr">{l.credit ? fmt(l.credit) : ''}</td></tr>))}
+      </tbody></table></div>
+      {msg.bad && <div className="notice bad" role="alert" style={{ marginTop: 8 }}>{msg.bad}</div>}
+      {msg.ok && <div className="notice" style={{ marginTop: 8 }}>{msg.ok}</div>}
+      <div className="actions" style={{ marginTop: 8 }}>
+        <button className="b p" id="vat-pay-record" disabled={busy || (net !== 0n && !account)} onClick={() => void record()}>{t(net === 0n ? 'vatpay.recordClear' : refund ? 'vatpay.recordRefund' : 'vatpay.record')}</button>
+      </div>
+      <p className="small mut" style={{ marginBottom: 0 }}>{t('vatpay.note')}</p>
+    </div>
+  );
+}
 
 /** VAT typed into the Journal with no taxable amount: the worksheet cannot place it in a box. Listed with what to do, so the person need not hunt for it. */
 function UnplacedVat({ rows, go }: { rows: NonNullable<VatReturn['unplaced']>; go: (module: string, sub?: string) => void }) {
@@ -350,6 +408,7 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
           {d.agreesWithBooks ? t('rep.vatAgrees') : t('rep.vatDiffers', { output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
         </div>
         {!d.agreesWithBooks && d.unplaced && <UnplacedVat rows={d.unplaced} go={go} />}
+        <PayVat books={books} d={d} from={from} to={to} onDone={r.reload} />
         <p className="mut small">{t('rep.vatNoteSA')}</p>
       </>}
     </div>

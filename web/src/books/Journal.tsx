@@ -291,7 +291,8 @@ function EntryCard({ entry, books, onReversed, onEdit }: { entry: Entry; books: 
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   // An entry an invoice, bill, payment or payroll run made belongs to that document: undo it from its own screen.
-  const madeByDocument = !!entry.sourceType && entry.sourceType !== 'manual';
+  const madeByDocument = !!entry.sourceType && entry.sourceType !== 'manual' && entry.sourceType !== 'vat_settlement';
+  const editable = !entry.sourceType || entry.sourceType === 'manual';   // a VAT settlement is reversed and recorded again from the VAT return, not edited
   return (
     <div className="card" style={{ background: 'transparent' }}>
       <div className="entry-head">
@@ -303,7 +304,7 @@ function EntryCard({ entry, books, onReversed, onEdit }: { entry: Entry; books: 
         {entry.replacesEntryId && <span className="badge">{t('journal.replaces')}</span>}
         <span className="spacer" />
         {madeByDocument && !entry.reversedById && !entry.reversesEntryId && <span className="mut small" title={t('journal.reverseSystemHint')}>{t('journal.reverseSystem')}</span>}
-        {books.canPost && mayDo(books, 'journal.post') && mayDo(books, 'journal.reverse') && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && import.meta.env.VITE_DEMO !== '1' && (
+        {books.canPost && mayDo(books, 'journal.post') && mayDo(books, 'journal.reverse') && editable && !entry.reversedById && !entry.reversesEntryId && !confirming && import.meta.env.VITE_DEMO !== '1' && (
           <button className="b entry-edit" disabled={busy} onClick={onEdit}>{t('journal.editBtn')}</button>
         )}
         {books.canPost && mayDo(books, 'journal.reverse') && !madeByDocument && !entry.reversedById && !entry.reversesEntryId && !confirming && (

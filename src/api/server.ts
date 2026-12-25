@@ -14,6 +14,7 @@ const brotli = promisify(brotliCompress), gzip = promisify(gzipCb);
 const staticCompressed = new Map<string, Buffer>();
 import { withUser, type Db } from '../db/session.js';
 import { reverseFromJournal } from '../books/ledgerService.js';
+import { settleVat } from '../books/vatSettlement.js';
 import { editJournalEntry } from '../books/editPosted.js';
 import { reversibleEntries, reverseMany, type ReverseManyInput } from '../books/journalReverseMany.js';
 import { checkEntry, postEntry, setPeriodLock, trialBalance, type EntryInput } from '../ledger/ledger.js';
@@ -286,6 +287,11 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
     const input = parseEntry(uuidParam(req.params.id), req.body);
     const entryId = await as(req, (db) => postEntry(db, input));
     return { id: entryId };
+  });
+  // Pay VAT: the settlement of a return period recorded in the books (src/books/vatSettlement.ts). Nothing is sent to ZATCA.
+  app.post<{ Params: { id: string }; Body: { from?: string; to?: string; date?: string; accountId?: string } }>('/api/companies/:id/vat-settlements', async (req) => {
+    const companyId = uuidParam(req.params.id), b = req.body ?? {};
+    return as(req, (db) => settleVat(db, companyId, { from: dateParam(b.from, ''), to: dateParam(b.to, ''), date: dateParam(b.date, ''), accountId: b.accountId ? uuidParam(String(b.accountId)) : undefined }));
   });
   // Edit a hand-made entry: the original is reversed and the corrected one posted in one step (src/books/editPosted.ts).
   app.post<{ Params: { id: string }; Body: Omit<EntryInput, 'companyId'> }>('/api/entries/:id/edit', async (req) => as(req, async (db) => {

@@ -7453,3 +7453,36 @@ describe('Bank statement upload: the software names what it cannot read', () => 
     expect(await page.locator('#st-guessed').innerText()).toContain('filled in the columns we could recognise');
   }, 90000);
 });
+
+describe('VAT return: Pay VAT records the settlement', () => {
+  it('shows the entry that will be posted, records it on one press with the bank chosen, and the return then says the VAT is settled', async () => {
+    const id = async (code: string) => (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = $2`, [company, code])).rows[0].id as string;
+    const [outVat, inVat, rev, exp] = [await id('2100'), await id('1200'), (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' ORDER BY code LIMIT 1`, [company])).rows[0].id as string, (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' ORDER BY code LIMIT 1`, [company])).rows[0].id as string];
+    const a = await call(page, `/api/companies/${company}/entries`, { entryDate: '2027-01-15', memo: 'Pay VAT test sale', lines: [{ accountId: bank, debit: '1150.00' }, { accountId: rev, credit: '1000.00' }, { accountId: outVat, credit: '150.00', vatNet: '1000.00' }] });
+    expect(a.status, JSON.stringify(a.json)).toBe(200);
+    const b = await call(page, `/api/companies/${company}/entries`, { entryDate: '2027-01-20', memo: 'Pay VAT test cost', lines: [{ accountId: exp, debit: '400.00' }, { accountId: inVat, debit: '60.00', vatNet: '400.00' }, { accountId: bank, credit: '460.00' }] });
+    expect(b.status, JSON.stringify(b.json)).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Reports/vat-return?from=2027-01-01&to=2027-03-31`, { waitUntil: 'networkidle' });
+    await page.locator('#vat-pay').waitFor({ timeout: 15000 });
+    expect(await page.locator('#vat-pay').innerText()).toContain('Net VAT payable for this period: 90.00');
+    expect(await page.locator('#vat-pay-record').isDisabled()).toBe(true);           // the bank is not chosen yet
+    const bankName = (await db.query(`SELECT name FROM accounts WHERE id = $1`, [bank])).rows[0].name as string;
+    await page.locator('#vat-pay-account').selectOption({ label: bankName });
+    const entry = await page.locator('#vat-pay-entry').innerText();
+    for (const want of ['Output VAT', 'Input VAT', bankName, '150.00', '60.00', '90.00']) expect(entry, want).toContain(want);
+    await page.locator('#vat-pay-date').fill('2027-04-20');
+    await screenshotTo(page, 'vat-pay');
+    await page.locator('#vat-pay-record').click();
+    await page.locator('#vat-paid').waitFor({ timeout: 15000 });
+    expect(await page.locator('#vat-paid').innerText()).toContain('settled in the books on 2027-04-20');
+    const posted = (await db.query(`SELECT e.id, e.memo FROM journal_entries e WHERE e.company_id = $1 AND e.source_type = 'vat_settlement' AND e.entry_date = '2027-04-20'`, [company])).rows;
+    expect(posted).toHaveLength(1);
+    expect(posted[0].memo).toBe('VAT settlement 2027-01-01 to 2027-03-31');
+    expect(Number((await db.query(`SELECT coalesce(sum(l.debit - l.credit), 0)::numeric(18,2)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id WHERE e.id = $1`, [posted[0].id])).rows[0].v)).toBe(0);
+    // reloaded, the return still agrees with the books and does not offer the payment again
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('#vat-paid').waitFor({ timeout: 15000 });
+    expect(await page.locator('#vat-pay').count()).toBe(0);
+    expect(await page.locator('body').innerText()).toContain('agrees with the VAT accounts');
+  }, 90000);
+});

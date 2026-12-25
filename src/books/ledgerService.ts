@@ -163,7 +163,7 @@ export async function reverseFromJournal(db: Db, entryId: string, date: string):
   const { rows } = await db.query<{ source_type: string | null }>('SELECT source_type FROM journal_entries WHERE id = $1', [entryId]);
   if (!rows[0]) notFound();
   const kind = rows[0]!.source_type;
-  if (kind && kind !== 'manual') {
+  if (kind && kind !== 'manual' && kind !== 'vat_settlement') {
     throw new HttpError(409, 'This entry was made by a document or payment, so it cannot be reversed from the Journal. Undo it from its own screen: a credit note for an invoice or bill, or void the payment.', 'err.reverseSystemEntry');
   }
   return reverseEntry(db, entryId, date);

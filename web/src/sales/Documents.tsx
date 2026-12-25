@@ -166,7 +166,7 @@ const parseDiscount = (s: string): { pct?: string; amount?: string } => { const 
 const showDiscount = (pct: string | null | undefined, amount: string | null | undefined) => (pct && Number(pct) > 0 ? `${Number(pct)}%` : amount && Number(amount) > 0 ? amount : '');
 
 /** `correctOf`: the id of an issued expense or bill to correct. The form opens with its values; saving posts the corrected record in its place (db/migrations/0184). */
-export function DocEditor({ books, type, id, presetContactId, onChanged, correctOf, onCancel }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void }) {
+export function DocEditor({ books, type, id, presetContactId, onChanged, correctOf, onCancel, onCorrected }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void; onCorrected?: () => void }) {
   const { t, has } = useI18n();
   const local = useLocalName();
   const go = useGo(books.company.id);
@@ -371,7 +371,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
     setBusy(true); setError(undefined);
     try {
       const r = await api<{ id: string }>(`/api/documents/${correctOf}/correct`, { body: body() });
-      go(m, page, r.id);
+      if (onCorrected) onCorrected(); else go(m, page, r.id);   // the same record: it keeps its number
     } catch (e) { setError(errorText(t, has, e)); window.scrollTo(0, 0); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -633,7 +633,7 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   if (d.error) return <ErrorNote error={d.error} onRetry={d.reload} />;
   if (!d.data) return <Loading />;
   const x = d.data;
-  if (correcting && books.canPost) return <DocEditor books={books} type={x.type} correctOf={x.id} onCancel={() => setCorrecting(false)} />;
+  if (correcting && books.canPost) return <DocEditor books={books} type={x.type} correctOf={x.id} onCancel={() => setCorrecting(false)} onCorrected={() => { setCorrecting(false); d.reload(); }} />;
   if (x.status === 'draft' && books.canPost) return <DocEditor books={books} type={x.type} id={x.id} onChanged={d.reload} />;
   const side = sideOf(x.type);
   const m = moduleForType(x.type);
@@ -831,7 +831,20 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
 
       {x.type === 'invoice' && x.status === 'issued' && <CommissionCard books={books} documentId={x.id} draft={false} />}
       {x.type === 'invoice' && x.status === 'issued' && !x.currency && <WriteOffCard books={books} documentId={x.id} amountDue={x.amountDue} contactId={x.contactId} />}
-      <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={books.canPost && !!x.replacedBy} hint={x.replacedBy ? t('att.replacedHint') : side === 'purchases' ? t('att.billHint') : undefined} />
+      <AttachmentsCard owner="documents" id={x.id} canAdd={books.canPost} canRemove={books.canPost && (!!x.replacedBy || (x.versions?.length ?? 0) > 0)} hint={x.replacedBy ? t('att.replacedHint') : (x.versions?.length ?? 0) > 0 ? t('att.editedHint') : side === 'purchases' ? t('att.billHint') : undefined} />
+      {(x.versions?.length ?? 0) > 0 && (
+        <div className="card" id="doc-history">
+          <h2>{t('doc.history.title')}</h2>
+          <p className="mut small">{t('doc.history.note')}</p>
+          {x.versions!.map((v) => (
+            <details key={v.versionNo} className="small" style={{ marginBottom: 6 }}>
+              <summary>{t('doc.history.version', { n: v.versionNo })} · {v.issueDate} · {fmt(v.grossTotal)} {cur} · {t('doc.history.by', { name: v.editedBy ?? '—', when: v.editedAt.slice(0, 16).replace('T', ' ') })}</summary>
+              <table className="mini"><thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th><th className="num">{t('doc.subtotal')}</th></tr></thead>
+                <tbody>{v.lines.map((l, i) => <tr key={i}><td>{l.description}</td><td className="num ltr">{l.quantity}</td><td className="num ltr">{fmt(l.unitPrice)}</td><td className="num ltr">{fmt(l.net)}</td></tr>)}</tbody></table>
+            </details>
+          ))}
+        </div>
+      )}
       {x.payments.length > 0 && (
         <div className="card">
           <h2>{t(side === 'sales' ? 'sub.payments-received' : 'sub.payments-made')}</h2>

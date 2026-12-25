@@ -1542,3 +1542,14 @@ No table or column changes. The rights are stored inside the existing `client_ro
 | `before_attachment_change()` (the 0095 version) treats the attachments of a **voided document that has a replacement** (`documents.replaces_document_id`) like those of a draft: they may be removed. Every other issued document, and every other kind of attachment, keeps the rule that attachments are kept (added to, never removed) | An edit leaves the attachments where they were and copies none to the corrected record; the owner asked that the person may then remove them from the replaced one if they want. The removal is audit-logged by the existing `attachments_audit` trigger |
 | Code, not schema: the replaced record's view lets a user who may post remove its attachments (string `att.replacedHint`) | The button appears only on a record that has been replaced |
 
+## Edit an expense or supplier bill in place, keeping its number (2026-12-25, migration 0186)
+
+The owner's call: editing expense 0025 leaves 0025, and the old version no longer appears as a separate voided record. Ledger entries and lines are still never edited: the original entry is reversed and the corrected entry replaces it (`journal_entries.replaces_entry_id`, 0184).
+
+| Change | Why |
+|---|---|
+| New table `document_versions` (company, document, version number, number, the entry and the reversal of that version, `snapshot` jsonb of the header and lines, editor, time), RLS read-only for the company, audit trigger, and `forbid_change` on update and delete | The earlier version of an edited document is kept, read-only, with who and when |
+| `begin_document_edit(p_id, p_reversal)` (SECURITY DEFINER, execute for `nusuh_app`, revoked from PUBLIC): needs posting rights, an issued expense or bill, a reversal of its entry, no live payment or issued credit/debit note on a bill, no spread; stores the version and reopens the document as a draft with a transaction-local flag `app.editing_document` | The one controlled way back to a draft |
+| `before_document_update()` allows `issued` to `draft` only for an expense or bill, only while that flag names the document, and only when nothing but status, number, entry and issue fields change | No other path can reopen a posted document; invoices, credit notes and debit notes still cannot be changed |
+| `before_attachment_change()` also lets the attachments of an expense or bill that has versions be removed | The person may remove an attachment after editing; all other issued documents keep theirs |
+| Code, not schema: `correctDocument` and `rebookBankLine` in `src/books/editPosted.ts` edit in place; `issueDocument` takes an optional `keep` (number and replaced entry); `getDocument` returns `versions`; History card and strings `doc.history.*`, `att.editedHint` | Same-number editing and its screen |

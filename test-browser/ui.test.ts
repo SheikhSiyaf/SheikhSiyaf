@@ -7326,6 +7326,55 @@ describe('The retail till at the counter', () => {
   }, 240000);
 });
 
+describe('Editing a supplier bill from the screen keeps its number', () => {
+  it('Edit opens the recorded bill, saving changes the same record (same number, one row), History shows the earlier figures, and Arabic fits a phone', async () => {
+    const stamp = String(Date.now()).slice(-8);
+    const supp = (await db.query(`INSERT INTO contacts (company_id, is_supplier, name) VALUES ($1, true, $2) RETURNING id`, [company, `Edit Supplier ${stamp}`])).rows[0].id as string;
+    const expense = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    const day = new Date().toISOString().slice(0, 10);
+    const made = await call(q, `/api/companies/${company}/documents`, { type: 'bill', contactId: supp, issueDate: day, dueDate: day, reference: `SUP-${stamp}`,
+      lines: [{ description: 'Edit probe', quantity: '1', unitPrice: '100.00', accountId: expense, vatCode: 'standard' }] });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    const id = (made.json as { id: string }).id;
+    expect((await call(q, `/api/documents/${id}/issue`, {})).status).toBe(200);
+    const number = (await db.query(`SELECT number FROM documents WHERE id = $1`, [id])).rows[0].number as string;
+    expect(number).toBeTruthy();
+
+    await q.goto(`${BASE}/c/${company}/Purchases/bills/${id}`, { waitUntil: 'networkidle' });
+    await q.locator('#doc-correct').click();
+    await q.locator('#doc-correct-note').waitFor({ timeout: 15000 });
+    expect(await q.locator('#doc-correct-note').innerText()).toContain('keeps its number');
+    await q.locator('.dl-price input').first().fill('250.00');
+    await screenshotTo(q, 'bill-edit-same-number');
+    await q.locator('#doc-correct-save').click();
+
+    // the same record: same id, same number, the new total; nothing was voided and no second bill exists
+    await expect.poll(async () => (await db.query(`SELECT gross_total::text AS g FROM documents WHERE id = $1`, [id])).rows[0].g, { timeout: 15000 }).toBe('287.50');
+    expect((await db.query(`SELECT number, status FROM documents WHERE id = $1`, [id])).rows[0]).toEqual({ number, status: 'issued' });
+    expect((await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'bill' AND contact_id = $2`, [company, supp])).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM document_versions WHERE document_id = $1`, [id])).rows[0].n).toBe(1);
+    // the screen is still that bill, with its History
+    await q.locator('#doc-history').waitFor({ timeout: 15000 });
+    expect(await q.locator('#doc-history').innerText()).toContain('Before edit 1');
+    await q.locator('#doc-history summary').first().click();
+    expect(await q.locator('#doc-history').innerText()).toContain('115.00');
+    expect(await q.locator('body').innerText()).toContain(number);
+    await screenshotTo(q, 'bill-edit-same-number-history');
+    await q.context().close();
+
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Purchases/bills/${id}`, { waitUntil: 'networkidle' });
+    await ph.locator('#doc-history').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await screenshotTo(ph, 'bill-edit-same-number-ar-phone');
+    await ph.context().close();
+  }, 120000);
+});
+
 describe('Editing a posted journal entry from the screen', () => {
   it('Edit opens the posted entry, saving replaces it, both stay in the books, and the list shows Replaced; Arabic fits a phone', async () => {
     const stamp = String(Date.now()).slice(-8);

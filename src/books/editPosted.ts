@@ -1,6 +1,6 @@
 // Edit a posted record (phase 1: manual journal entries, expenses, supplier bills, bank bookings).
-// A posted record is never changed. "Edit" reverses the original and posts the corrected one in the same step (the same database
-// transaction), then links the two: the old one reads "replaced by", the new one "replaces". The reversal is dated the day of the
+// Posted ledger entries are never changed. "Edit" reverses the original entry and posts the corrected one in the same database transaction and links the two.
+// A manual journal entry is replaced by a new entry; an expense or supplier bill is edited in place and keeps its number, with the earlier version kept as history (0186). The reversal is dated the day of the
 // original when that month is open and today when it is closed, so a closed month never changes. Everything is in the audit log.
 import type { Db } from '../db/session.js';
 import { checkEntry, postEntry, reverseEntry, type EntryInput } from '../ledger/ledger.js';
@@ -67,7 +67,15 @@ async function blocker(db: Db, d: { id: string; type: string }): Promise<{ messa
   return null;
 }
 
-/** Edits a recorded expense or supplier bill: the original is voided (reversed) and the corrected one is recorded in its place. Returns the new document. */
+/** Reverses a recorded expense or bill's entry and reopens the document inside this transaction, keeping its number (migration 0186). The earlier version is stored as history by the database. */
+async function reopen(db: Db, d: { id: string; company_id: string; journal_entry_id: string; entry_date: string; number: string | null }): Promise<{ number: string; oldEntryId: string }> {
+  const rev = await reverseEntry(db, d.journal_entry_id, await reversalDay(db, d.company_id, d.entry_date), `Edited ${d.number ?? ''}`.trim());
+  const number = (await db.query('SELECT begin_document_edit($1, $2) AS n', [d.id, rev])).rows[0].n as string;
+  return { number, oldEntryId: d.journal_entry_id };
+}
+
+/** Edits a recorded expense or supplier bill in place: it keeps its number and its id. The entry it posted is reversed and the corrected entry replaces it, and the version
+ *  it had is kept as read-only history (document_versions). All of it happens in one transaction: if anything is refused, nothing has changed. */
 export async function correctDocument(db: Db, id: string, input: S.DocumentInput): Promise<{ id: string }> {
   const { rows } = await db.query(
     `SELECT d.id, d.company_id, d.type, d.status, d.number, d.journal_entry_id, e.entry_date::text AS entry_date
@@ -82,11 +90,10 @@ export async function correctDocument(db: Db, id: string, input: S.DocumentInput
   const matched = (await db.query(
     `SELECT l.id, l.amount::text AS amount, l.bank_account_id, (l.booked_entry_id = $1) AS booked
        FROM bank_statement_lines l JOIN journal_lines jl ON jl.id = l.journal_line_id WHERE jl.entry_id = $1`, [d.journal_entry_id])).rows;
-  await voidForReplacement(db, d);
-  const newId = await S.saveDraft(db, d.company_id, { ...input, type: d.type, originalId: null });
-  await db.query('UPDATE documents SET replaces_document_id = $2 WHERE id = $1', [newId, id]);
-  await S.issueDocument(db, newId);
-  const entryId = (await db.query('SELECT journal_entry_id FROM documents WHERE id = $1', [newId])).rows[0].journal_entry_id as string;
+  const { number, oldEntryId } = await reopen(db, d);
+  await S.saveDraft(db, d.company_id, { ...input, type: d.type, originalId: null }, id);
+  await S.issueDocument(db, id, { number, replacesEntryId: oldEntryId });
+  const entryId = (await db.query('SELECT journal_entry_id FROM documents WHERE id = $1', [id])).rows[0].journal_entry_id as string;
   for (const l of matched) {
     const amount = String(l.amount).replace('-', '');
     const side = String(l.amount).startsWith('-') ? 'credit' : 'debit';
@@ -96,7 +103,7 @@ export async function correctDocument(db: Db, id: string, input: S.DocumentInput
     if (target) await db.query('UPDATE bank_statement_lines SET journal_line_id = $2, booked_entry_id = CASE WHEN $3::boolean THEN $4::uuid ELSE booked_entry_id END WHERE id = $1', [l.id, target.id, l.booked, entryId]);
     else await db.query(`UPDATE bank_statement_lines SET status = 'open' WHERE id = $1`, [l.id]);
   }
-  return { id: newId };
+  return { id };
 }
 
 // ------------------------------------------------------------------ bank bookings
@@ -115,6 +122,13 @@ export async function rebookBankLine(db: Db, lineId: string, b: BookInput): Prom
   if (old.reversed_by) bad('This booking has already been reversed.', 'err.editAlreadyReversed');
   await db.query(`UPDATE bank_statement_lines SET status = 'open' WHERE id = $1`, [lineId]);   // the match and the booking mark are cleared by the database
   if (old.doc_id) {
+    // An expense that is booked again as an expense is edited in place: same number. Booked as anything else, the expense is voided and the line is booked as a plain entry.
+    const target = (await db.query(`SELECT type FROM accounts WHERE id = $1 AND company_id = $2`, [b.accountId, line.company_id])).rows[0];
+    const money = (await db.query(`SELECT amount::text AS a FROM bank_statement_lines WHERE id = $1`, [lineId])).rows[0].a as string;
+    if (old.doc_status === 'issued' && target?.type === 'expense' && money.startsWith('-')) {
+      const { number, oldEntryId } = await reopen(db, { id: old.doc_id, company_id: line.company_id, journal_entry_id: old.id, entry_date: old.date, number: old.doc_number });
+      return bookLine(db, lineId, { ...b, remember: null, inPlace: { docId: old.doc_id, number, replacesEntryId: oldEntryId } });
+    }
     await voidForReplacement(db, { id: old.doc_id, company_id: line.company_id, journal_entry_id: old.id, entry_date: old.date, number: old.doc_number });
   } else {
     await reverseEntry(db, old.id, await reversalDay(db, line.company_id, old.date), 'Edited bank booking');

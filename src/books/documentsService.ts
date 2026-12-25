@@ -418,7 +418,8 @@ async function advancePosting(db: Db, companyId: string, documentId: string) {
   return [...out, { accountId: sys.receivables, credit: fromMinor(toMinor(x.net) + toMinor(x.vat) + rec) }];
 }
 
-export async function issueDocument(db: Db, id: string): Promise<void> {
+/** `keep` is used only when a recorded expense or bill is edited in place (src/books/editPosted.ts): the document keeps its number, and its new entry replaces the reversed one. */
+export async function issueDocument(db: Db, id: string, keep?: { number: string; replacesEntryId: string }): Promise<void> {
   const d = await lockDoc(db, id);
   if (d.status !== 'draft') bad('This document has already been issued.', 'err.alreadyIssued');
   if (d.type === 'quotation') bad('Quotations are sent, not issued.', 'err.format');
@@ -443,13 +444,13 @@ export async function issueDocument(db: Db, id: string): Promise<void> {
       d.issue_day = today;
     }
   }
-  const number = await nextNumber(db, d.company_id, d.type, numberPrefix(d.type, company.invoicePrefix));
+  const number = keep?.number ?? await nextNumber(db, d.company_id, d.type, numberPrefix(d.type, company.invoicePrefix));
   // A line spread over months (0177): its net goes to Prepaid expenses except the share of this month and any earlier one, which is expensed now.
   const sys = await systemAccounts(db, d.company_id);
   const spreads = planDocument(lines, d.issue_day);
   if (spreads.size && !sys.prepaid) bad(`This client's chart of accounts has no Prepaid expenses account.`, 'err.chart');
   const entryId = await postEntry(db, {
-    companyId: d.company_id, entryDate: d.issue_day,
+    companyId: d.company_id, entryDate: d.issue_day, replacesEntryId: keep?.replacesEntryId ?? null,
     memo: `${number} · ${d.contact_name}`, sourceType: d.type, sourceId: d.id,
     lines: [...postingFor(d.type, lines, sys, d.paid_from_account_id ?? undefined, new Map([...spreads].map(([i, p]) => [i, p.immediate]))), ...(await advancePosting(db, d.company_id, id))],
   });
@@ -605,6 +606,15 @@ export async function getDocument(db: Db, id: string) {
      FROM companies c LEFT JOIN LATERAL (SELECT bank_name, iban FROM bank_accounts WHERE company_id = c.id AND kind = 'bank' AND status = 'active' AND iban IS NOT NULL
                                          ORDER BY created_at LIMIT 1) b ON true
      WHERE c.id = $1`, [d.companyId, d.originalId]);
+  // Edited in place (0186): the versions this record had before each edit, newest last, read-only.
+  const versions = (await db.query(
+    `SELECT v.version_no AS "versionNo", v.number, v.edited_at AS "editedAt", u.full_name AS "editedBy",
+            v.snapshot->'document'->>'issue_date' AS "issueDate", v.snapshot->'document'->>'payee' AS payee, v.snapshot->'document'->>'reference' AS reference,
+            v.snapshot->'document'->>'net_total' AS "netTotal", v.snapshot->'document'->>'vat_total' AS "vatTotal", v.snapshot->'document'->>'gross_total' AS "grossTotal",
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('description', l->>'description', 'quantity', l->>'quantity', 'unitPrice', l->>'unit_price',
+                                                          'net', l->>'net_amount', 'vat', l->>'vat_amount') ORDER BY (l->>'line_no')::int), '[]'::jsonb)
+               FROM jsonb_array_elements(v.snapshot->'lines') l) AS lines
+       FROM document_versions v LEFT JOIN users u ON u.id = v.edited_by WHERE v.document_id = $1 ORDER BY v.version_no`, [id])).rows;
   // Edited records (0184): the document this one replaces, and the one that replaced it.
   const replaces = (await db.query(`SELECT o.id, o.number FROM documents o WHERE o.id = (SELECT replaces_document_id FROM documents WHERE id = $1)`, [id])).rows[0] ?? null;
   const replacedBy = (await db.query(`SELECT n.id, n.number FROM documents n WHERE n.replaces_document_id = $1`, [id])).rows[0] ?? null;
@@ -622,7 +632,7 @@ export async function getDocument(db: Db, id: string) {
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
   // The moment of issue, on the company's own clock (what the printed copy shows beside the date; the ZATCA XML and QR carry the same moment).
   const issuedTime = d.issuedAt ? localNow(sellerRow?.country ?? 'SA', new Date(d.issuedAt), sellerRow?.timezone).time : null;
-  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, replaces, replacedBy, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, replaces, replacedBy, versions, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

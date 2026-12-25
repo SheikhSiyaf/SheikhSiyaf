@@ -39,6 +39,8 @@ export interface DocLine {
 export interface DocDetail extends DocRow {
   /** Edited records (0184): the document this one replaces, and the one that replaced it. */
   replaces?: { id: string; number: string | null } | null; replacedBy?: { id: string; number: string | null } | null;
+  /** Edited in place (0186): what this record said before each edit, read-only. */
+  versions?: { versionNo: number; number: string; editedAt: string; editedBy: string | null; issueDate: string; payee: string | null; reference: string | null; netTotal: string; vatTotal: string; grossTotal: string; lines: { description: string; quantity: string; unitPrice: string; net: string; vat: string }[] }[];
   lines: DocLine[];
   /** The time of issue on the company's clock (HH:MM:SS); null on a draft. ZATCA stamps it beside the date. */
   issuedTime?: string | null;

@@ -257,7 +257,9 @@ export async function ignoreLine(db: Db, lineId: string): Promise<void> {
 
 export interface BookInput { accountId?: string; costCentreId?: string | null; vatCode?: VatCode; description?: string; remember?: string | null;
   /** Set only when a booking is being corrected (editPosted.ts): the entry and the expense the earlier booking made. */
-  replacesEntryId?: string | null; replacesDocumentId?: string | null }
+  replacesEntryId?: string | null; replacesDocumentId?: string | null;
+  /** An expense booked from this line, edited in place: the document keeps its number and id (src/books/editPosted.ts). */
+  inPlace?: { docId: string; number: string; replacesEntryId: string } }
 
 /**
  * Books a statement line that is not in the books yet.
@@ -282,9 +284,9 @@ export async function bookLine(db: Db, lineId: string, b: BookInput): Promise<st
       issueDate: line.date, reference: line.reference ?? undefined,
       lines: [{ description, quantity: '1', unitPrice: fromMinor(split.net), accountId: target.id, costCentreId: b.costCentreId || null, vatCode },
         ...(split.rounding > 0n ? [{ description: 'VAT rounding', quantity: '1', unitPrice: fromMinor(split.rounding), accountId: target.id,
-          costCentreId: b.costCentreId || null, vatCode: 'out_of_scope' as const }] : [])] });
+          costCentreId: b.costCentreId || null, vatCode: 'out_of_scope' as const }] : [])] }, b.inPlace?.docId);
     if (b.replacesDocumentId) await db.query('UPDATE documents SET replaces_document_id = $2 WHERE id = $1', [docId, b.replacesDocumentId]);
-    await S.issueDocument(db, docId);
+    await S.issueDocument(db, docId, b.inPlace ? { number: b.inPlace.number, replacesEntryId: b.inPlace.replacesEntryId } : undefined);
     entryId = (await db.query('SELECT journal_entry_id FROM documents WHERE id = $1', [docId])).rows[0].journal_entry_id;
   } else {
     const a = fromMinor(amount < 0n ? -amount : amount);

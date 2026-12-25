@@ -110,35 +110,55 @@ describe('Editing a posted journal entry', () => {
 });
 
 describe('Editing a recorded expense', () => {
-  it('voids the original and records the corrected one in its place; the expense total is the corrected one', async () => {
+  it('changes the expense itself: same id, same number, no second record, the corrected figures, and the earlier version kept as history', async () => {
     const before = await balanceOf('5000');
     const id = await expense();
+    const original = await doc(id);
     expect(await balanceOf('5000')).toBe(before + 10000n);
     const r = await as(f.staff, (db) => correctDocument(db, id, { payee: 'Corner shop', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line({ unitPrice: '100.00' })] }));
+    expect(r.id).toBe(id);
     expect(await balanceOf('5000')).toBe(before + 20000n);
-    const oldDoc = await doc(id); const newDoc = await doc(r.id);
-    expect(oldDoc).toMatchObject({ status: 'voided', grossTotal: '115.00' });
-    expect(newDoc).toMatchObject({ status: 'issued', netTotal: '200.00', vatTotal: '30.00', grossTotal: '230.00' });
-    expect((await row(`SELECT replaces_document_id FROM documents WHERE id = $1`, [r.id])).replaces_document_id).toBe(id);
-    expect((await row(`SELECT status FROM documents WHERE id = $1`, [id])).status).toBe('voided');
-    // the input VAT in the books is the corrected one too
-    const vat = await balanceOf('1200');
-    expect(vat >= 3000n).toBe(true);
+    const now = await doc(id);
+    expect(now).toMatchObject({ status: 'issued', number: original.number, netTotal: '200.00', vatTotal: '30.00', grossTotal: '230.00' });
+    // there is one record, not two: nothing was voided and no other expense was made
+    expect((await row(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'expense' AND number = $2`, [f.a.id, original.number])).n).toBe(1);
+    expect((await row(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND status = 'voided' AND replaces_document_id IS NOT NULL`, [f.a.id])).n).toBe(0);
+    // the earlier version is kept, read-only, with who and when
+    expect(now.versions).toHaveLength(1);
+    expect(now.versions[0]).toMatchObject({ versionNo: 1, number: original.number, grossTotal: '115.00', editedBy: expect.any(String) });
+    expect(now.versions[0].lines[0]).toMatchObject({ description: 'Paper', unitPrice: '50.00' });
+    await expect(owner.query(`UPDATE document_versions SET number = 'X' WHERE document_id = $1`, [id])).rejects.toThrow(/Post a reversal/);
+    await expect(owner.query(`DELETE FROM document_versions WHERE document_id = $1`, [id])).rejects.toThrow(/Post a reversal/);
+    // the ledger: the old entry is reversed and the corrected one replaces it (entries are never edited)
+    const entries = (await owner.query(`SELECT id, reverses_entry_id, replaces_entry_id FROM journal_entries WHERE source_type = 'expense' AND source_id = $1 AND reverses_entry_id IS NULL ORDER BY created_at`, [id])).rows;
+    expect(entries).toHaveLength(2);   // the original and the corrected one (the reversal is counted below)
+    expect(entries[1].replaces_entry_id).toBe(entries[0].id);
+    expect((await row(`SELECT count(*)::int AS n FROM journal_entries WHERE reverses_entry_id = $1`, [entries[0].id])).n).toBe(1);
+    expect(now.journalEntryId).toBe(entries[1].id);
+    // it can be edited again: version 2, still the same number
+    await as(f.staff, (db) => correctDocument(db, id, { payee: 'Corner shop', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line({ unitPrice: '60.00' })] }));
+    const again = await doc(id);
+    expect(again.number).toBe(original.number);
+    expect(again.versions.map((v: { versionNo: number }) => v.versionNo)).toEqual([1, 2]);
   });
 
-  it('cannot be edited twice from the same original, and a draft is edited directly', async () => {
+  it('an edit that is refused leaves the expense exactly as it was; a draft is edited directly; a missing bank account is caught', async () => {
     const id = await expense();
-    await as(f.staff, (db) => correctDocument(db, id, { payee: 'Corner shop', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line({ unitPrice: '60.00' })] }));
-    await expect(as(f.staff, (db) => correctDocument(db, id, { payee: 'X', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line()] }))).rejects.toThrow(/already been replaced/);
+    const before = await doc(id);
+    await expect(as(f.staff, (db) => correctDocument(db, id, { payee: 'Corner shop', issueDate: '2026-03-10', lines: [line()] }))).rejects.toThrow(/bank or cash/);
+    const after = await doc(id);
+    expect(after).toMatchObject({ status: 'issued', number: before.number, journalEntryId: before.journalEntryId, grossTotal: before.grossTotal });
+    expect(after.versions).toHaveLength(0);   // the history row was rolled back with the rest
+    expect(await row(`SELECT 1 FROM journal_entries WHERE reverses_entry_id = $1`, [before.journalEntryId])).toBeUndefined();
     const draft = await as(f.staff, (db) => S.saveDraft(db, f.a.id, { type: 'expense', payee: 'Z', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line()] }));
     await expect(as(f.staff, (db) => correctDocument(db, draft, { payee: 'Z', paidFromAccountId: bankAcct, issueDate: '2026-03-10', lines: [line()] }))).rejects.toThrow(/Edit the draft/);
   });
 
-  it('a mistake in the correction leaves the original exactly as it was', async () => {
+  it('nothing else can reopen a recorded document: not an invoice, not a bill with the flag missing, and not another company\'s expense', async () => {
     const id = await expense();
-    await expect(as(f.staff, (db) => correctDocument(db, id, { payee: 'Corner shop', issueDate: '2026-03-10', lines: [line()] }))).rejects.toThrow(/bank or cash/);
-    expect((await doc(id)).status).toBe('issued');
-    expect(await row(`SELECT 1 FROM journal_entries WHERE reverses_entry_id = $1`, [(await doc(id)).journalEntryId])).toBeUndefined();
+    await expect(owner.query(`UPDATE documents SET status = 'draft', number = NULL, journal_entry_id = NULL, issued_at = NULL, issued_by = NULL WHERE id = $1`, [id])).rejects.toThrow(/never changed|cannot be changed|credit note/);
+    await expect(as(f.b.clientAccountant, (db) => db.query(`SELECT begin_document_edit($1, $1)`, [id]))).rejects.toThrow(/Not found/);
+    await expect(as(f.a.clientViewer, (db) => db.query(`SELECT begin_document_edit($1, $1)`, [id]))).rejects.toThrow(/Not found/);
   });
 
   it('a sales invoice cannot be edited this way, and another company cannot reach the expense', async () => {
@@ -171,14 +191,16 @@ describe('Editing a recorded expense', () => {
 });
 
 describe('Editing a supplier bill', () => {
-  it('replaces the bill: the supplier owes only the corrected amount, and the supplier\'s own number stays', async () => {
+  it('changes the bill itself: the supplier owes only the corrected amount, and our number and the supplier\'s own number stay', async () => {
     const id = await bill();
+    const original = await doc(id);
     const r = await as(f.staff, (db) => correctDocument(db, id, { contactId: supplier, reference: 'SUP-77', issueDate: '2026-03-10', lines: [line({ quantity: '3' })] }));
-    expect(await doc(id)).toMatchObject({ status: 'voided' });
-    expect(await doc(r.id)).toMatchObject({ status: 'issued', grossTotal: '172.50', reference: 'SUP-77' });
+    expect(r.id).toBe(id);
+    expect(await doc(id)).toMatchObject({ status: 'issued', number: original.number, grossTotal: '172.50', reference: 'SUP-77' });
     const open = await as(f.staff, (db) => S.openDocuments(db, f.a.id, supplier, 'made'));
-    expect(open.filter((d) => d.id === id)).toHaveLength(0);
-    expect(open.find((d) => d.id === r.id)).toMatchObject({ amountDue: '172.50' });
+    expect(open.filter((d) => d.id === id)).toHaveLength(1);
+    expect(open.find((d) => d.id === id)).toMatchObject({ amountDue: '172.50' });
+    expect((await doc(id)).versions[0]).toMatchObject({ grossTotal: '115.00' });
   });
 
   it('is refused while the bill has a payment, and works again once the payment is voided', async () => {
@@ -189,7 +211,8 @@ describe('Editing a supplier bill', () => {
     expect((await doc(id)).status).toBe('issued');
     await as(f.partner, (db) => S.voidPayment(db, pay, '2026-03-13'));
     const r = await as(f.staff, (db) => correctDocument(db, id, input));
-    expect((await doc(r.id)).grossTotal).toBe('230.00');
+    expect(r.id).toBe(id);
+    expect((await doc(id)).grossTotal).toBe('230.00');
   });
 
   it('is refused while the bill has a supplier credit', async () => {
@@ -243,6 +266,18 @@ describe('Editing a bank booking', () => {
     expect(await balanceOf('5400')).toBe(before - 10000n + 11500n);
   });
 
+  it('re-books an expense line as another expense: the same expense is edited, keeping its number', async () => {
+    const lineId = await importOne('2026-07-06', 'GARAGE VISIT', '-115.00');
+    await as(f.a.clientAccountant, (db) => B.bookLine(db, lineId, { accountId: fuel, vatCode: 'standard' }));
+    const first = await row(`SELECT d.id, d.number, d.journal_entry_id FROM bank_statement_lines l JOIN documents d ON d.journal_entry_id = l.booked_entry_id WHERE l.id = $1`, [lineId]);
+    const entryId = await as(f.a.clientAccountant, (db) => rebookBankLine(db, lineId, { accountId: fuel, vatCode: 'out_of_scope', description: 'Garage visit, no VAT' }));
+    const same = await row(`SELECT id, number, status, journal_entry_id, vat_total::text AS vat FROM documents WHERE id = $1`, [first.id]);
+    expect(same).toMatchObject({ number: first.number, status: 'issued', journal_entry_id: entryId, vat: '0.00' });
+    expect((await row(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'expense' AND payee = 'GARAGE VISIT'`, [f.a.id])).n).toBe(1);
+    expect((await row(`SELECT status, booked_entry_id FROM bank_statement_lines WHERE id = $1`, [lineId]))).toMatchObject({ status: 'matched', booked_entry_id: entryId });
+    expect((await row(`SELECT count(*)::int AS n FROM document_versions WHERE document_id = $1`, [first.id])).n).toBe(1);
+  });
+
   it('refuses a line that was matched to something else, or is still open', async () => {
     const open = await importOne('2026-07-03', 'STILL OPEN', '-5.00');
     await expect(as(f.a.clientAccountant, (db) => rebookBankLine(db, open, { accountId: fuel }))).rejects.toThrow(/Only a line booked from this screen/);
@@ -266,20 +301,19 @@ describe('Attachments and the documents that stay out of Edit', () => {
   const pdf = { fileName: 'receipt.pdf', contentType: 'application/pdf', data: Buffer.from('%PDF-1.4 test').toString('base64') };
   const attachments = (docId: string) => owner.query(`SELECT id FROM attachments WHERE document_id = $1`, [docId]).then((r) => r.rows.map((x) => x.id as string));
 
-  it('an attachment stays on the replaced record, is not copied to the new one, and can then be removed from the replaced one', async () => {
+  it('an attachment stays on the record through an edit, and once the record has been edited the person may remove it', async () => {
     const id = await bill({ reference: 'SUP-90' });
     const att = await as(f.staff, (db) => U.addAttachment(db, { documentId: id }, pdf));
-    // while the bill stands, its attachments are kept
+    // while the bill has never been edited, its attachments are kept
     await expect(as(f.staff, (db) => U.removeAttachment(db, att))).rejects.toThrow(/are kept/);
-    const r = await as(f.staff, (db) => correctDocument(db, id, { contactId: supplier, reference: 'SUP-90', issueDate: '2026-03-10', lines: [line({ quantity: '3' })] }));
+    await as(f.staff, (db) => correctDocument(db, id, { contactId: supplier, reference: 'SUP-90', issueDate: '2026-03-10', lines: [line({ quantity: '3' })] }));
     expect(await attachments(id)).toEqual([att]);        // unchanged where it was
-    expect(await attachments(r.id)).toEqual([]);         // not carried to the new record
     await as(f.staff, (db) => U.removeAttachment(db, att));   // now the person may remove it, if they want
     expect(await attachments(id)).toEqual([]);
     expect((await row(`SELECT count(*)::int AS n FROM attachment_files WHERE attachment_id = $1`, [att])).n).toBe(0);
   });
 
-  it('an attachment of a record that was not replaced is still kept, and so is one on an invoice', async () => {
+  it('an attachment of a record that was never edited is still kept, and so is one on an invoice', async () => {
     const id = await expense();
     const att = await as(f.staff, (db) => U.addAttachment(db, { documentId: id }, pdf));
     await expect(as(f.staff, (db) => U.removeAttachment(db, att))).rejects.toThrow(/are kept/);

@@ -93,7 +93,8 @@ const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWe
 export async function newPage(width = 1280, phone = false): Promise<{ page: Page; errors: string[] }> {
   const b = await openBrowser();
   // deviceScaleFactor is left alone on a phone width: a screenshot nobody looks at does not need to be sharp.
-  const ctx = await b.newContext({ viewport: { width, height: 1000 }, ...(width > 500 ? { deviceScaleFactor: 2 } : {}), ...(phone ? { userAgent: PHONE_UA, isMobile: true, hasTouch: true } : {}) });
+  // The browser keeps Riyadh time, as a person in Saudi Arabia's does: the server's "today" is Riyadh's, and a browser on UTC is a day behind it from 21:00 to midnight UTC.
+  const ctx = await b.newContext({ timezoneId: 'Asia/Riyadh', viewport: { width, height: 1000 }, ...(width > 500 ? { deviceScaleFactor: 2 } : {}), ...(phone ? { userAgent: PHONE_UA, isMobile: true, hasTouch: true } : {}) });
   const page = await ctx.newPage();
   // Google is never contacted: its script is replaced by a stand-in that signs a token for whoever the check names (test-browser/googleDouble.ts).
   await page.route('https://accounts.google.com/gsi/client', (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE_GOOGLE_SCRIPT }));

@@ -889,6 +889,49 @@ describe('Owner sees the customer Administrator among its users', () => {
   });
 });
 
+// Oman e-invoicing (db/migrations/0188): the company's own Administrator sees the tab only when the company is in Oman, and a Saudi one never does.
+describe('Oman e-invoicing tab', () => {
+  it("shows for an Omani company's Administrator (set up, test invoice, counts) and never for a Saudi one", async () => {
+    const t = (await db.query(`SELECT f.id AS firm, a.email, c.id AS company, c.country, c.currency, c.vat_status, c.vat_number, c.vat_rate::text AS vat_rate
+      FROM firms f JOIN users a ON a.firm_id = f.id AND a.kind = 'admin' AND a.status = 'active' AND a.removed_at IS NULL
+      JOIN companies c ON c.firm_id = f.id WHERE f.kind = 'company' AND f.status = 'active' AND f.removed_at IS NULL AND c.country = 'SA' ORDER BY f.created_at DESC LIMIT 1`)).rows[0];
+    expect(t, 'a company with its own Administrator').toBeTruthy();
+    const { page: p } = await newPage(1280);
+    await signIn(p, t.email);
+    await p.goto(`${BASE}/admin`, { waitUntil: 'networkidle' });
+    await p.locator('nav.side').waitFor({ timeout: 15000 });
+    const saudiMenu = await p.locator('nav.side').innerText();
+    expect(saudiMenu).toContain('ZATCA');
+    expect(saudiMenu).not.toContain('Oman');
+    expect((await call(p, `/api/companies/${t.company}/oman`)).status).toBe(200);          // the Administrator may read it...
+    expect((await call(p, `/api/companies/${t.company}/oman/settings`, { enabled: true })).status).toBe(400);   // ...but a Saudi company can never switch it on
+    try {
+      await db.query(`UPDATE companies SET country = 'OM', currency = 'OMR', vat_status = 'registered', vat_number = 'OM1234567', vat_rate = 5 WHERE id = $1`, [t.company]);
+      await p.goto(`${BASE}/admin/oman`, { waitUntil: 'networkidle' });
+      await p.locator('#om-panel').waitFor({ timeout: 15000 });
+      expect(await p.locator('nav.side').innerText()).toContain('Oman');
+      await p.locator('#om-enabled').check();
+      await p.locator('#om-scheme').fill('0000');
+      await p.locator('#om-pid').fill('OM1234567');
+      await p.locator('#om-save').click();
+      await p.locator('#om-uuid:not(:has-text("Made when you first save"))').waitFor({ timeout: 15000 });
+      expect(await p.locator('#om-uuid').innerText()).toMatch(/^[0-9a-f-]{36}$/);
+      await p.locator('#om-test-send').click();
+      await p.locator('#om-tests td:has-text("TEST-0001")').waitFor({ timeout: 15000 });
+      expect(await p.locator('#om-tests').innerText()).toContain('Accepted');
+      expect(await p.locator('#om-count-accepted').innerText()).toBe('0');                    // a test invoice is never counted for billing
+      await screenshotTo(p, 'admin-oman');
+    } finally {
+      await db.query(`DELETE FROM oman_einvoices WHERE company_id = $1`, [t.company]).catch(async () => {
+        await db.query(`ALTER TABLE oman_einvoices DISABLE TRIGGER USER`); await db.query(`DELETE FROM oman_einvoices WHERE company_id = $1`, [t.company]); await db.query(`ALTER TABLE oman_einvoices ENABLE TRIGGER USER`);
+      });
+      await db.query(`DELETE FROM oman_einvoice_settings WHERE company_id = $1`, [t.company]);
+      await db.query(`UPDATE companies SET country = $2, currency = $3, vat_status = $4, vat_number = $5, vat_rate = $6 WHERE id = $1`, [t.company, t.country, t.currency, t.vat_status, t.vat_number, t.vat_rate]);
+    }
+    await p.context().close();
+  }, 120000);
+});
+
 // The approval hierarchy (db/migrations/0179): the Administrator places people in a line; a request goes to the person above; nobody else sees the line.
 describe('Approval hierarchy', () => {
   let co: { firm: string; company: string; owner: string };

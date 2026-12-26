@@ -24,6 +24,7 @@ import { HttpError, toHttpError } from './errors.js';
 import { dateParam, today, uuidParam, type Ctx, type ServerOptions, encryptionKeyOf } from './context.js';
 import { registerAuthRoutes } from './auth.js';
 import { registerAdminRoutes } from './admin.js';
+import { registerOmanRoutes } from './oman.js';
 import { registerSalesRoutes } from './sales.js';
 import { registerExpenseRoutes } from './expenses.js';
 import { registerLedgerRoutes } from './ledger.js';
@@ -360,6 +361,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   }));
 
   registerAdminRoutes(app, ctx);
+  registerOmanRoutes(app, ctx);
   registerSalesRoutes(app, ctx);
   registerExpenseRoutes(app, ctx);
   registerLedgerRoutes(app, ctx);

@@ -42,8 +42,8 @@ export function checkOmanInvoice(d: OmanInvoiceData): Finding[] {
   if (!foreign && d.exchangeRate) err('IBR-CUR-3', 'exchangeRate', 'An OMR invoice must not carry an exchange rate.', 'Remove the exchange rate.');
 
   // parties
-  if (!d.buyer) err('IBR-007', 'buyer', 'The invoice has no customer.', 'Choose the customer.');
-  else if (d.transaction.kind === 'full' && !d.buyer.vatNumber && !d.buyer.crNumber) err('IBR-008', 'buyer', 'A full tax invoice needs the customer\'s VAT number or commercial registration number.', 'Add the customer\'s VAT number, or issue a simplified invoice.');
+  if (!d.buyer && d.transaction.kind === 'full') err('IBR-007', 'buyer', 'The invoice has no customer.', 'Choose the customer, or issue a simplified invoice.');
+  else if (d.buyer && d.transaction.kind === 'full' && !d.buyer.vatNumber && !d.buyer.crNumber) err('IBR-008', 'buyer', 'A full tax invoice needs the customer\'s VAT number or commercial registration number.', 'Add the customer\'s VAT number, or issue a simplified invoice.');
 
   // lines
   if (d.lines.length === 0) err('IBR-009', 'lines', 'The invoice has no lines.', 'Add at least one line.');

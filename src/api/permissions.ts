@@ -273,6 +273,10 @@ const RULES: Rule[] = [
   // What an invoice screen asks (the mode) and each document's own e-invoice stay with Sales and Restaurant.
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing(?!/mode$)(/.*)?|einvoices(/send-pending)?)$`), c([])],
   ['*', new RegExp(`^/api/einvoicing/devices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoice_devices', m[1]!, [])],
+  // Oman e-invoicing (Fawtara): its setup, counts and test invoice are the company Administrator's, whatever modules the role has (the route itself checks the
+  // Administrator); checking, sending and retrying an invoice stay with Sales and Restaurant, like a document's own e-invoice.
+  ['*', new RegExp(`^/api/companies/${UUID}/oman(/settings|/test-invoice)?$`), c([])],
+  ['*', new RegExp(`^/api/companies/${UUID}/oman/(invoices|check/[^/]+|send/[^/]+|send-pending|retry)$`), inv(['Sales', 'Restaurant'])],
   // e-invoicing on a document belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],

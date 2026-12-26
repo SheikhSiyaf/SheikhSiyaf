@@ -40,6 +40,28 @@ describe('Production demo', () => {
     expect(Number(before)).toBeGreaterThan(0); expect(after.length).toBeGreaterThan(0);
     expect(call('POST', `/api/production-orders/${draft.id}/complete`, { date: new Date().toISOString().slice(0, 10), goodQty: '1', scrapQty: '0' }).status).toBe(400);
   });
+  it('a formula can make several grades and share the cost: the shares add up, each grade gets a lot, and a plain formula is unchanged', () => {
+    signIn('mansour@najdfoods.example');
+    const pick = call('GET', `${P()}/pick`).data as { items: { id: string; name: string; unit: string | null }[] };
+    const units = new Map<string, typeof pick.items>();
+    for (const i of pick.items) units.set(i.unit ?? '', [...(units.get(i.unit ?? '') ?? []), i]);
+    const same = [...units.values()].find((v) => v.length >= 4)!;
+    const [feed, a, b2, c2] = same as [typeof same[0], typeof same[0], typeof same[0], typeof same[0]];
+    const bad = call('POST', `${P()}/boms`, { name: 'Graded run', itemId: a.id, batchQty: '1000', trackLots: true, lines: [{ itemId: feed.id, quantity: '1000' }], costSplit: 'percent', mainSharePct: '50', coProducts: [{ itemId: b2.id, sharePct: '30' }] });
+    expect(bad.status).toBe(400);   // the shares do not add up to 100
+    const ok = call('POST', `${P()}/boms`, { name: 'Graded run', itemId: a.id, batchQty: '1000', normalScrapPct: '5', trackLots: true, lines: [{ itemId: feed.id, quantity: '1000' }], costSplit: 'weight', coProducts: [{ itemId: b2.id }, { itemId: c2.id }] });
+    expect(ok.status).toBe(200);
+    const ord = call('POST', `${P()}/orders`, { bomId: ok.data.id, plannedQty: '100', orderDate: new Date().toISOString().slice(0, 10) });
+    const o = call('GET', `/api/production-orders/${ord.data.id}`).data;
+    expect(o.coProducts).toHaveLength(2);
+    const need = Number(o.lines[0].plannedQty);
+    const done = call('POST', `/api/production-orders/${ord.data.id}/complete`, { date: new Date().toISOString().slice(0, 10), goodQty: '45', scrapQty: '5', lotNo: 'GR-1', coProducts: [{ id: o.coProducts[0].id, quantity: '35' }, { id: o.coProducts[1].id, quantity: '15' }] });
+    expect(done.status).toBe(200); expect(need).toBeGreaterThan(0);
+    const total = (done.data.grades as { value: string }[]).reduce((t, g) => t + Number(g.value), 0).toFixed(2);
+    expect(total).toBe(done.data.finishedValue); expect(done.data.grades).toHaveLength(3);
+    const after = call('GET', `/api/production-orders/${ord.data.id}`).data;
+    expect(after.lots).toHaveLength(3); expect(after.coProducts.every((k: { value: string }) => Number(k.value) > 0)).toBe(true);
+  });
   it('the people see what their job allows', () => {
     const perms = (email: string) => { signIn(email); return call('GET', `/api/companies/${fid}`).data.access.permissions as Record<string, string>; };
     expect(perms('mansour@najdfoods.example').Production).toBe('edit');

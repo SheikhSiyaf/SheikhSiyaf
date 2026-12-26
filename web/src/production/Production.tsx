@@ -11,12 +11,14 @@ interface Pick { items: { id: string; sku: string; name: string; nameAr: string 
   expenseAccounts: { id: string; code: string; name: string; nameAr: string | null }[]; suppliers: { id: string; name: string; nameAr: string | null }[] }
 interface BomRow { id: string; name: string; itemId: string; itemName: string; unit: string | null; batchQty: string; status: string; lineCount: number }
 interface BomLine { itemId: string; quantity: string; wastagePct: string; itemName?: string; unit?: string | null }
-interface Bom { id: string; name: string; itemId: string; batchQty: string; normalScrapPct: string; trackLots: boolean; shelfLifeDays: number | null; notes: string | null; status: string; lines: BomLine[] }
+interface Bom { id: string; name: string; itemId: string; batchQty: string; normalScrapPct: string; trackLots: boolean; shelfLifeDays: number | null; notes: string | null; status: string; lines: BomLine[]; costSplit?: string; mainUnitPrice?: string | null; mainSharePct?: string | null; coProducts?: BomGrade[] }
+interface BomGrade { itemId: string; unitPrice: string; sharePct: string }
+interface OGrade { id: string; itemId: string; itemName: string; unit: string | null; warehouseName: string; unitPrice: string | null; sharePct: string | null; quantity: string; value: string | null }
 interface OrderRow { id: string; number: string; bomName: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; status: string; goodQty: string | null; warehouseName: string }
 interface OLine { id: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; actualQty: string; value: string | null; available: string; short: boolean }
 interface LotRow { lotNo: string; producedQty: string; usedQty?: string; expiryDate: string | null; producedDate?: string }
 interface LotUse { id: string; lotNo: string; itemName: string; unit: string | null; qty: string; expiryDate: string | null; madeBy: string }
-interface Order { plannedStart: string | null; plannedEnd: string | null; processorId: string | null; processorName: string | null; trackLots: boolean; shelfLifeDays: number | null; lot: LotRow | null; lotUses: LotUse[]; id: string; number: string; bomId: string; bomName: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; warehouseId: string; outputWarehouseId: string;
+interface Order { plannedStart: string | null; plannedEnd: string | null; processorId: string | null; processorName: string | null; trackLots: boolean; shelfLifeDays: number | null; lot: LotRow | null; lots?: (LotRow & { itemName: string })[]; coProducts?: OGrade[]; mainValue?: string | null; costSplit?: string; lotUses: LotUse[]; id: string; number: string; bomId: string; bomName: string; itemId: string; itemName: string; unit: string | null; plannedQty: string; orderDate: string; warehouseId: string; outputWarehouseId: string;
   costCentreId: string | null; status: string; notes: string | null; completedDate: string | null; goodQty: string | null; scrapQty: string | null; materialValue: string | null; finishedValue: string | null;
   lossValue: string | null; recoveredValue: string | null; conversionValue: string | null; excessValue: string | null; abnormalScrapValue: string | null; normalScrapPct: string; anyShort: boolean; lines: OLine[]; costs: OCost[]; outputs: OOut[] }
 interface OOut { id?: string; itemId: string; itemName?: string; unit?: string | null; warehouseId: string; warehouseName?: string; quantity: string; unitValue: string | null; value?: string | null }
@@ -121,7 +123,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
     setWarn('');
     void run(async () => {
       const r = await api<{ expiredLots?: string[] }>(`/api/production-orders/${id}/complete`, { body: { date: val(e, 'date'), goodQty: val(e, 'goodQty') || '0', scrapQty: val(e, 'scrapQty') || '0', lines,
-        lotNo: val(e, 'lotNo') || undefined, expiryDate: val(e, 'expiryDate') || null, ...(costsHidden ? {} : { costs: costBody() }), outputs: outBody() } });
+        lotNo: val(e, 'lotNo') || undefined, expiryDate: val(e, 'expiryDate') || null, coProducts: (o!.coProducts ?? []).map((k) => ({ id: k.id, quantity: val(e, `co-${k.id}`) || '0' })), ...(costsHidden ? {} : { costs: costBody() }), outputs: outBody() } });
       if (r.expiredLots?.length) setWarn(t('pr.expiredSkipped', { lots: r.expiredLots.join(', ') }));
     },
       t('pr.completedOk'), () => { setCompleting(false); setCostRows(null); setOutRows(null); onChange(); one.reload(); });
@@ -243,9 +245,22 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
           <tr><td>{t('pr.recoveredValue')}</td><td dir="ltr">{o.recoveredValue === null ? '—' : fmt(o.recoveredValue)}</td></tr>
           <tr><td>{t('pr.finishedValue')}</td><td dir="ltr">{o.finishedValue === null ? '—' : fmt(o.finishedValue)}</td></tr>
           <tr><td>{t('pr.lossValue')}</td><td dir="ltr">{o.lossValue === null ? '—' : fmt(o.lossValue)}</td></tr></tbody></table>)}
-      {o?.status === 'completed' && o.lot && (
+      {o && (o.coProducts ?? []).length > 0 && (
+        <div id="pr-grades"><h4>{t('pr.grades')}</h4>
+          <p className="muted small">{o.costSplit === 'value' ? t('pr.splitNote.value') : o.costSplit === 'percent' ? t('pr.splitNote.percent') : t('pr.splitNote.weight')}</p>
+          <div className="wrap"><table className="stack"><thead><tr><th>{t('pr.item')}</th><th>{t('pr.good')}</th>{o.status === 'completed' && <th>{t('pr.gradeValue')}</th>}{o.status === 'completed' && <th>{t('pr.gradeUnitCost')}</th>}</tr></thead>
+            <tbody>
+              <tr><td data-label={t('pr.item')}>{o.itemName}</td><td data-label={t('pr.good')} dir="ltr">{o.status === 'completed' ? o.goodQty : '—'} {o.unit ?? ''}</td>
+                {o.status === 'completed' && <td data-label={t('pr.gradeValue')} dir="ltr">{o.mainValue == null ? '—' : fmt(o.mainValue)}</td>}
+                {o.status === 'completed' && <td data-label={t('pr.gradeUnitCost')} dir="ltr">{o.mainValue == null || !Number(o.goodQty) ? '—' : fmt(String(Math.round(Number(o.mainValue) / Number(o.goodQty) * 100) / 100))}</td>}</tr>
+              {(o.coProducts ?? []).map((k) => (<tr key={k.id}><td data-label={t('pr.item')}>{k.itemName}</td><td data-label={t('pr.good')} dir="ltr">{o.status === 'completed' ? k.quantity : '—'} {k.unit ?? ''}</td>
+                {o.status === 'completed' && <td data-label={t('pr.gradeValue')} dir="ltr">{k.value == null ? '—' : fmt(k.value)}</td>}
+                {o.status === 'completed' && <td data-label={t('pr.gradeUnitCost')} dir="ltr">{k.value == null || !Number(k.quantity) ? '—' : fmt(String(Math.round(Number(k.value) / Number(k.quantity) * 100) / 100))}</td>}</tr>))}
+            </tbody></table></div></div>)}
+      {o?.status === 'completed' && (o.lots ?? (o.lot ? [{ ...o.lot, itemName: o.itemName }] : [])).length > 0 && (
         <div id="pr-lot"><h4>{t('pr.lotMade')}</h4>
-          <p dir="ltr">{o.lot.lotNo} · {o.lot.producedQty} {o.unit ?? ''}{o.lot.expiryDate ? ` · ${t('pr.lotExpiry')} ${o.lot.expiryDate}` : ''}</p></div>)}
+          {(o.lots ?? (o.lot ? [{ ...o.lot, itemName: o.itemName }] : [])).map((l) => (
+            <p dir="ltr" key={`${l.itemName}-${l.lotNo}`}>{(o.coProducts ?? []).length > 0 ? `${l.itemName} · ` : ''}{l.lotNo} · {l.producedQty} {o.unit ?? ''}{l.expiryDate ? ` · ${t('pr.lotExpiry')} ${l.expiryDate}` : ''}</p>))}</div>)}
       {o?.status === 'completed' && o.lotUses.length > 0 && (
         <div id="pr-lot-uses"><h4>{t('pr.lotsUsed')}</h4>
           <div className="wrap"><table className="stack"><thead><tr><th>{t('pr.material')}</th><th>{t('pr.lotNo')}</th><th>{t('pr.lotQty')}</th><th>{t('pr.lotExpiry')}</th></tr></thead>
@@ -257,6 +272,7 @@ function OrderForm({ base, id, pick, boms, onClose, onChange }: { base: string; 
           <label className="f">{t('pr.completedOn')}<input name="date" type="date" dir="ltr" defaultValue={today()} required /></label>
           <label className="f">{t('pr.good')}<input name="goodQty" id="pr-good" inputMode="decimal" dir="ltr" defaultValue={o!.plannedQty} required /></label>
           <label className="f">{t('pr.scrap')}<input name="scrapQty" id="pr-scrap" inputMode="decimal" dir="ltr" defaultValue="0" /></label>
+          {(o!.coProducts ?? []).map((k) => <label className="f" key={k.id}>{t('pr.goodOf', { item: k.itemName })}<input name={`co-${k.id}`} className="pr-co-qty" inputMode="decimal" dir="ltr" defaultValue="0" /></label>)}
           {o!.trackLots && <label className="f">{t('pr.lotNo')}<input name="lotNo" id="pr-lot-no" dir="ltr" placeholder={o!.number} aria-describedby="pr-lot-no-hint" /><span id="pr-lot-no-hint" className="muted small">{t('pr.lotNoHint')}</span></label>}
           {o!.trackLots && <label className="f">{t('pr.lotExpiry')}<input name="expiryDate" id="pr-lot-expiry" type="date" dir="ltr" /><span className="muted small">{o!.shelfLifeDays ? t('pr.lotExpiryHint', { days: String(o!.shelfLifeDays) }) : t('pr.lotExpiryNone')}</span></label>}
         </div>)}
@@ -308,9 +324,14 @@ function FormulaForm({ base, id, pick, onClose, onChange }: { base: string; id: 
   const { run, busy, note } = useAction();
   const [rows, setRows] = useState<BomLine[] | null>(null);
   const [trackSel, setTrackSel] = useState<boolean | null>(null);
+  const [gradeRows, setGradeRows] = useState<BomGrade[] | null>(null);
+  const [splitSel, setSplitSel] = useState<string | null>(null);
   if (one.error) return <ErrorNote error={one.error} onRetry={one.reload} />;
   if (!one.data) return <Loading />;
   const b = isNew ? null : one.data;
+  const grades = gradeRows ?? b?.coProducts ?? [];
+  const split = splitSel ?? b?.costSplit ?? 'weight';
+  const setGrade = (i: number, patch: Partial<BomGrade>) => setGradeRows(grades.map((g, n) => (n === i ? { ...g, ...patch } : g)));
   const lines = rows ?? b?.lines ?? [{ itemId: '', quantity: '', wastagePct: '0' }];
   const track = trackSel ?? b?.trackLots ?? false;
   const setTrack = (v: boolean) => setTrackSel(v);
@@ -318,8 +339,10 @@ function FormulaForm({ base, id, pick, onClose, onChange }: { base: string; id: 
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const body = { name: val(e, 'name'), itemId: val(e, 'itemId'), batchQty: val(e, 'batchQty'), normalScrapPct: val(e, 'normalScrapPct') || '0', notes: val(e, 'notes') || null, status: val(e, 'status') || 'active', trackLots: track, shelfLifeDays: track ? val(e, 'shelfLifeDays') || null : null,
-      lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, wastagePct: l.wastagePct || '0' })) };
-    void run(() => api(isNew ? `${base}/boms` : `/api/boms/${id}`, { body }), t('pr.saved'), () => { onChange(); if (isNew) onClose(); else { setRows(null); setTrackSel(null); one.reload(); } });
+      lines: lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, wastagePct: l.wastagePct || '0' })),
+      costSplit: grades.length ? split : 'weight', mainUnitPrice: grades.length && split === 'value' ? val(e, 'mainUnitPrice') || null : null, mainSharePct: grades.length && split === 'percent' ? val(e, 'mainSharePct') || null : null,
+      coProducts: grades.map((g) => ({ itemId: g.itemId, unitPrice: split === 'value' ? g.unitPrice || null : null, sharePct: split === 'percent' ? g.sharePct || null : null })) };
+    void run(() => api(isNew ? `${base}/boms` : `/api/boms/${id}`, { body }), t('pr.saved'), () => { onChange(); if (isNew) onClose(); else { setRows(null); setTrackSel(null); setGradeRows(null); setSplitSel(null); one.reload(); } });
   };
   return (
     <form className="card" id="pr-formula-form" onSubmit={save}>
@@ -347,6 +370,24 @@ function FormulaForm({ base, id, pick, onClose, onChange }: { base: string; id: 
               <td data-label={t('pr.wastage')}><input aria-label={t('pr.wastage')} className="pr-line-waste" inputMode="decimal" dir="ltr" value={l.wastagePct} onChange={(e) => setLine(i, { wastagePct: e.target.value })} /></td>
               <td><button type="button" className="b small" onClick={() => setRows(lines.filter((_, n) => n !== i))} disabled={lines.length === 1}>{t('pr.removeLine')}</button></td></tr>))}</tbody></table></div>
         <button type="button" className="b" id="pr-add-line" onClick={() => setRows([...lines, { itemId: '', quantity: '', wastagePct: '0' }])}>{t('pr.addMaterial')}</button>
+        <h4>{t('pr.otherGrades')}</h4>
+        <p className="muted small" id="pr-grades-hint">{t('pr.otherGradesHint')}</p>
+        {grades.length > 0 && (
+          <div className="grid2">
+            <label className="f">{t('pr.splitBy')}<select id="pr-split" value={split} onChange={(e) => setSplitSel(e.target.value)}>
+              <option value="weight">{t('pr.split.weight')}</option><option value="value">{t('pr.split.value')}</option><option value="percent">{t('pr.split.percent')}</option></select></label>
+            {split === 'value' && <label className="f">{t('pr.mainPrice')}<input name="mainUnitPrice" id="pr-main-price" inputMode="decimal" dir="ltr" defaultValue={b?.mainUnitPrice ?? ''} /></label>}
+            {split === 'percent' && <label className="f">{t('pr.mainShare')}<input name="mainSharePct" id="pr-main-share" inputMode="decimal" dir="ltr" defaultValue={b?.mainSharePct ?? ''} /></label>}
+          </div>)}
+        {grades.length > 0 && (
+          <div className="wrap"><table className="stack" id="pr-grade-lines"><thead><tr><th>{t('pr.item')}</th>{split === 'value' && <th>{t('pr.gradePrice')}</th>}{split === 'percent' && <th>{t('pr.gradeShare')}</th>}<th /></tr></thead>
+            <tbody>{grades.map((g, i) => (
+              <tr key={i}><td data-label={t('pr.item')}><select aria-label={t('pr.item')} className="pr-grade-item" value={g.itemId} onChange={(e) => setGrade(i, { itemId: e.target.value })} required><option value="">—</option>
+                {pick.items.map((it) => <option key={it.id} value={it.id}>{it.name} ({it.sku})</option>)}</select></td>
+                {split === 'value' && <td data-label={t('pr.gradePrice')}><input aria-label={t('pr.gradePrice')} className="pr-grade-price" inputMode="decimal" dir="ltr" value={g.unitPrice ?? ''} onChange={(e) => setGrade(i, { unitPrice: e.target.value })} /></td>}
+                {split === 'percent' && <td data-label={t('pr.gradeShare')}><input aria-label={t('pr.gradeShare')} className="pr-grade-share" inputMode="decimal" dir="ltr" value={g.sharePct ?? ''} onChange={(e) => setGrade(i, { sharePct: e.target.value })} /></td>}
+                <td><button type="button" className="b small" onClick={() => setGradeRows(grades.filter((_, n) => n !== i))}>{t('pr.removeLine')}</button></td></tr>))}</tbody></table></div>)}
+        <button type="button" className="b" id="pr-add-grade" onClick={() => setGradeRows([...grades, { itemId: '', unitPrice: '', sharePct: '' }])}>{t('pr.addGrade')}</button>
       </fieldset>
       <div className="actions">
         <button className="b p" id="pr-formula-save" disabled={busy}>{t('save')}</button>

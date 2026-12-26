@@ -5870,6 +5870,46 @@ describe('Production (formulas and production orders)', () => {
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await p.screenshot({ path: 'test-browser/output/production-plan-phone-ar.png', fullPage: true });
   });
+
+  it('a formula with several grades is written from its screen, and completing the order shares the cost among the grades', async () => {
+    const coarse = (await post(`/api/companies/${company}/items`, { sku: `PG1-${stamp}`, name: `Prod grade coarse ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    const fine = (await post(`/api/companies/${company}/items`, { sku: `PG2-${stamp}`, name: `Prod grade fine ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    const feed = (await post(`/api/companies/${company}/items`, { sku: `PG0-${stamp}`, name: `Prod grade feed ${stamp}`, unit: 'kg', salePrice: '0' })).json.id!;
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0].id;
+    expect((await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: '2026-11-03', otherAccountId: other, lines: [{ itemId: feed, quantity: '200', unitCost: '2.00' }] })).status).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Production/pr-formulas`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-new-formula').click();
+    await page.locator('#pr-formula-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-formula-form [name=name]').fill(`Graded run ${stamp}`);
+    await page.locator('#pr-formula-form [name=itemId]').selectOption(coarse);
+    await page.locator('#pr-formula-form [name=batchQty]').fill('100');
+    await page.locator('.pr-line-item').first().selectOption(feed);
+    await page.locator('.pr-line-qty').first().fill('100');
+    await page.locator('#pr-add-grade').click();
+    await page.locator('.pr-grade-item').first().selectOption(fine);
+    await screenshotTo(page, 'production-grades-formula');
+    await page.locator('#pr-formula-save').click();
+    await expect.poll(async () => (await db.query(`SELECT count(*)::int AS n FROM bom_co_products WHERE company_id = $1`, [company])).rows[0].n, { timeout: 15000 }).toBe(1);
+    const bomId = (await db.query(`SELECT id FROM boms WHERE company_id = $1 AND name = $2`, [company, `Graded run ${stamp}`])).rows[0].id;
+    expect((await post(`/api/companies/${company}/production/orders`, { bomId, plannedQty: '100', orderDate: '2026-11-20' })).status).toBe(200);
+    await page.goto(`${BASE}/c/${company}/Production/pr-orders`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-orders tbody tr', { hasText: `Prod grade coarse ${stamp}` }).first().getByRole('button', { name: /^Open$/ }).click();
+    await page.locator('#pr-grades').waitFor({ timeout: 15000 });
+    await page.locator('#pr-complete').click();
+    await page.locator('#pr-complete-box').waitFor({ timeout: 15000 });
+    await page.locator('#pr-good').fill('60');
+    await page.locator('#pr-scrap').fill('0');
+    await page.locator('.pr-co-qty').first().fill('40');
+    await screenshotTo(page, 'production-grades-complete');
+    await page.locator('#pr-complete-go').click();
+    await page.locator('#pr-result').waitFor({ timeout: 20000 });
+    // 100 kg of feed at 2.00 = 200.00, shared by weight: 60 kg takes 120.00 and 40 kg takes 80.00
+    expect(await stockOf(coarse)).toEqual({ q: '60.000', v: '120.00' });
+    expect(await stockOf(fine)).toEqual({ q: '40.000', v: '80.00' });
+    const grades = await page.locator('#pr-grades').innerText();
+    expect(grades).toContain('120.00'); expect(grades).toContain('80.00');
+    await screenshotTo(page, 'production-grades-done');
+  });
 });
 
 describe('Bank charges on a payment', () => {

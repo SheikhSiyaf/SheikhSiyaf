@@ -111,3 +111,39 @@ export function maxMakeable(lines: { quantity: string; wastagePct: string; avail
   }
   return milliToString(best ?? 0n);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Step P6: joint products (IAS 2.14). When one run makes several grades, the cost of the run (materials and conversion costs, less abnormal waste) is shared among the
+// grades that were made: by WEIGHT (the quantities), by selling VALUE (quantity x the usual price) or by a fixed PERCENTAGE. A grade that made nothing takes no share.
+// The shares are rounded to the cent and always add up to the cost of the run: the rounding left over goes to the main grade, or to the largest grade when the main made none.
+// The database trigger production_orders_before_change does the same arithmetic for real; this is the same rule written once more so a test can compare the two.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+export const COST_SPLITS = ['weight', 'value', 'percent'] as const;
+export type CostSplit = (typeof COST_SPLITS)[number];
+export interface Grade { key: string; qty: string; unitPrice?: string | null; sharePct?: string | null }
+/** The cost share of each grade, in the order given (the main grade first). Throws when the cost cannot be shared. */
+export function splitJointCost(finished: string, method: CostSplit, grades: Grade[]): { key: string; qty: string; value: string; unitCost: string | null }[] {
+  const total = toMinor(finished);
+  const weight = (g: Grade): bigint => {
+    const q = scaled(g.qty, 3);
+    if (q <= 0n) return 0n;
+    if (method === 'weight') return q;
+    if (method === 'value') return q * toMinor(g.unitPrice ?? '0');
+    return scaled(g.sharePct ?? '0', 2);
+  };
+  const w = grades.map(weight);
+  const sum = w.reduce((a, b) => a + b, 0n);
+  if (total === 0n) return grades.map((g) => ({ key: g.key, qty: milliToString(scaled(g.qty, 3)), value: '0.00', unitCost: null }));   // nothing to share (a run that made nothing good)
+  if (sum <= 0n) throw new Error('The cost of the run cannot be shared: give every grade its selling price or its share.');
+  const shares = w.map((x, i) => (i === 0 ? 0n : divRoundHalfUp(total * x, sum)));
+  const others = shares.reduce((a, b) => a + b, 0n);
+  const residual = total - others;
+  const mainMade = (w[0] ?? 0n) > 0n;
+  if (mainMade) shares[0] = residual;
+  else {
+    let top = -1, best = -1n;
+    for (let i = 1; i < w.length; i++) if (w[i]! > best) { best = w[i]!; top = i; }
+    shares[top] = (shares[top] ?? 0n) + residual;
+  }
+  return grades.map((g, i) => ({ key: g.key, qty: milliToString(scaled(g.qty, 3)), value: fromMinor(shares[i]!), unitCost: unitCost(fromMinor(shares[i]!), g.qty) }));
+}

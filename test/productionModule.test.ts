@@ -76,20 +76,20 @@ describe('Production needs Inventory and nothing else', () => {
   // (a document). Both are optional: a company without Purchases has no bills, the picker is empty, and everything else still works.
   const ALLOWED = new Set(['companies', 'users', 'cost_centres', 'accounts', 'journal_entries', 'items', 'warehouses', 'contacts', 'documents']);
   it('its tables exist, and each points only at those or at another Production table', async () => {
-    const tables = (await owner.query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'production\\_%' OR tablename = 'boms' OR tablename = 'bom_lines' ORDER BY 1`)).rows.map((r) => r.tablename as string);
-    for (const t of ['boms', 'bom_lines', 'production_orders', 'production_order_lines']) expect(tables).toContain(t);
+    const tables = (await owner.query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'production\\_%' OR tablename = 'boms' OR tablename = 'bom_lines' OR tablename = 'bom_co_products' ORDER BY 1`)).rows.map((r) => r.tablename as string);
+    for (const t of ['boms', 'bom_lines', 'bom_co_products', 'production_orders', 'production_order_lines']) expect(tables).toContain(t);
     const fks = (await owner.query(
       `SELECT c.conrelid::regclass::text AS from_table, c.confrelid::regclass::text AS to_table FROM pg_constraint c
-       WHERE c.contype = 'f' AND (c.conrelid::regclass::text IN ('boms', 'bom_lines') OR c.conrelid::regclass::text LIKE 'production\\_%')`)).rows;
+       WHERE c.contype = 'f' AND (c.conrelid::regclass::text IN ('boms', 'bom_lines', 'bom_co_products') OR c.conrelid::regclass::text LIKE 'production\\_%')`)).rows;
     expect(fks.length).toBeGreaterThan(0);
-    const own = (t: string) => t === 'boms' || t === 'bom_lines' || t.startsWith('production_');
+    const own = (t: string) => t === 'boms' || t === 'bom_lines' || t === 'bom_co_products' || t.startsWith('production_');
     expect(fks.filter((r) => !ALLOWED.has(r.to_table) && !own(r.to_table))).toEqual([]);
   });
   it('no other module\'s table points at a Production table', async () => {
     const fks = (await owner.query(
       `SELECT c.conrelid::regclass::text AS from_table FROM pg_constraint c
-       WHERE c.contype = 'f' AND (c.confrelid::regclass::text IN ('boms', 'bom_lines') OR c.confrelid::regclass::text LIKE 'production\\_%')
-         AND c.conrelid::regclass::text NOT IN ('boms', 'bom_lines') AND c.conrelid::regclass::text NOT LIKE 'production\\_%'`)).rows;
+       WHERE c.contype = 'f' AND (c.confrelid::regclass::text IN ('boms', 'bom_lines', 'bom_co_products') OR c.confrelid::regclass::text LIKE 'production\\_%')
+         AND c.conrelid::regclass::text NOT IN ('boms', 'bom_lines', 'bom_co_products') AND c.conrelid::regclass::text NOT LIKE 'production\\_%'`)).rows;
     expect(fks).toEqual([]);
   });
 });

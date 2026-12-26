@@ -3,7 +3,7 @@
 // and the calendar. The arithmetic is the real rules of src/production/rules.ts, so the quantities and costs the client sees add up exactly as they do in the app:
 // materials come out of stock at the average cost, the finished goods go in at that cost plus the conversion costs, and only abnormal waste is written off.
 // Stock is held per item for the company here (the demo has no warehouse tables); the two warehouses only name where a run takes from and puts to.
-import { requiredQty, maxMakeable, runFigures, absorbedCost, unitCost, COST_KINDS, FIXED_KINDS, type CostKind } from '../../../src/production/rules.js';
+import { requiredQty, maxMakeable, runFigures, absorbedCost, unitCost, splitJointCost, COST_SPLITS, COST_KINDS, FIXED_KINDS, type CostKind } from '../../../src/production/rules.js';
 import { divRoundHalfUp, fromMinor, toMinor } from '../../../src/money.js';
 import { milliToString } from '../../../src/books/documents.js';
 
@@ -31,7 +31,8 @@ export interface PH {
 
 interface Wh { id: string; name: string; nameAr: string; isDefault: boolean }
 interface BomLine { id: string; itemId: string; quantity: string; wastagePct: string }
-interface Bom { id: string; companyId: string; name: string; itemId: string; batchQty: string; normalScrapPct: string; notes: string | null; status: 'active' | 'archived'; trackLots: boolean; shelfLifeDays: number | null; lines: BomLine[] }
+interface Bom { id: string; companyId: string; name: string; itemId: string; batchQty: string; normalScrapPct: string; notes: string | null; status: 'active' | 'archived'; trackLots: boolean; shelfLifeDays: number | null; lines: BomLine[]; costSplit?: string; mainUnitPrice?: string | null; mainSharePct?: string | null; coProducts?: { itemId: string; unitPrice: string | null; sharePct: string | null }[] }
+interface OCo { id: string; itemId: string; unitPrice: string | null; sharePct: string | null; quantity: string; value: string | null }
 interface OLine { id: string; itemId: string; plannedQty: string; actualQty: string; stdQty: string; wastagePct: string; value: string | null }
 interface OCost { id: string; kind: CostKind; description: string | null; accountId: string; poolAmount: string; normalCapacity: string | null; amount: string | null; billId: string | null }
 interface Lot { id: string; companyId: string; orderId: string; itemId: string; lotNo: string; producedQty: string; usedQty: string; producedDate: string; expiryDate: string | null; warehouseId: string }
@@ -40,6 +41,7 @@ interface Order {
   costCentreId: string | null; status: 'draft' | 'completed' | 'cancelled'; notes: string | null; plannedStart: string | null; plannedEnd: string | null; trackLots: boolean; shelfLifeDays: number | null;
   completedDate: string | null; goodQty: string | null; scrapQty: string | null; materialValue: string | null; finishedValue: string | null; lossValue: string | null; conversionValue: string | null;
   excessValue: string | null; abnormalScrapValue: string | null; recoveredValue: string | null; journalEntryId: string | null; lines: OLine[]; costs: OCost[];
+  costSplit?: string; mainUnitPrice?: string | null; mainSharePct?: string | null; co?: OCo[];
 }
 
 const st = { warehouses: [] as Wh[], boms: [] as Bom[], orders: [] as Order[], lots: [] as Lot[], seq: new Map<string, number>() };
@@ -137,7 +139,7 @@ export function productionRoutes(h: PH): Route[] {
   const R = (re: string) => new RegExp(`${B}${re}$`);
 
   const bomRow = (b: Bom) => { const it = itemOf(b.companyId, b.itemId); return { id: b.id, name: b.name, itemId: b.itemId, itemName: it.name, itemSku: it.sku, unit: it.unit, batchQty: b.batchQty, normalScrapPct: b.normalScrapPct,
-    notes: b.notes, status: b.status, trackLots: b.trackLots, shelfLifeDays: b.shelfLifeDays, lineCount: b.lines.length }; };
+    notes: b.notes, status: b.status, trackLots: b.trackLots, shelfLifeDays: b.shelfLifeDays, lineCount: b.lines.length, coCount: (b.coProducts ?? []).length, costSplit: b.costSplit ?? 'weight', mainUnitPrice: b.mainUnitPrice ?? null, mainSharePct: b.mainSharePct ?? null }; };
   const lotOf = (o: Order) => st.lots.find((l) => l.orderId === o.id) ?? null;
   const orderRow = (o: Order) => { const it = itemOf(o.companyId, o.itemId), b = st.boms.find((x) => x.id === o.bomId)!;
     return { id: o.id, number: o.number, bomId: o.bomId, bomName: b.name, itemId: o.itemId, itemName: it.name, itemSku: it.sku, unit: it.unit, plannedQty: o.plannedQty, orderDate: o.orderDate,
@@ -153,7 +155,11 @@ export function productionRoutes(h: PH): Route[] {
     const costs = o.costs.map((k) => { const a = accounts.find((x) => x.id === k.accountId); return { id: k.id, kind: k.kind, description: k.description, accountId: k.accountId, accountCode: a?.code ?? '', accountName: a?.name ?? '',
       poolAmount: k.poolAmount, normalCapacity: k.normalCapacity, amount: k.amount, billId: k.billId, billNumber: null }; });
     const lot = lotOf(o);
-    return { ...orderRow(o), lines, costs, outputs: [], lot: lot ? { id: lot.id, lotNo: lot.lotNo, producedQty: lot.producedQty, usedQty: lot.usedQty, producedDate: lot.producedDate, expiryDate: lot.expiryDate } : null,
+    const lots = st.lots.filter((l) => l.orderId === o.id).map((l) => ({ id: l.id, itemId: l.itemId, itemName: itemOf(o.companyId, l.itemId).name, lotNo: l.lotNo, producedQty: l.producedQty, usedQty: l.usedQty, producedDate: l.producedDate, expiryDate: l.expiryDate }));
+    const coProducts = (o.co ?? []).map((k) => { const it = itemOf(o.companyId, k.itemId);
+      return { id: k.id, itemId: k.itemId, itemName: it.name, itemSku: it.sku, unit: it.unit, warehouseId: o.outputWarehouseId, warehouseName: wh(o.outputWarehouseId)?.name ?? '', unitPrice: k.unitPrice, sharePct: k.sharePct, quantity: k.quantity, value: k.value }; });
+    const mainValue = o.status === 'completed' ? fromMinor(toMinor(o.finishedValue ?? '0') - (o.co ?? []).reduce((t, k) => t + toMinor(k.value ?? '0'), 0n)) : null;
+    return { ...orderRow(o), costSplit: o.costSplit ?? 'weight', mainUnitPrice: o.mainUnitPrice ?? null, mainSharePct: o.mainSharePct ?? null, coProducts, mainValue, lots, lines, costs, outputs: [], lot: lot ? { id: lot.id, lotNo: lot.lotNo, producedQty: lot.producedQty, usedQty: lot.usedQty, producedDate: lot.producedDate, expiryDate: lot.expiryDate } : null,
       lotUses: [], anyShort: o.status === 'draft' && lines.some((l) => l.short) };
   };
 
@@ -182,7 +188,7 @@ export function productionRoutes(h: PH): Route[] {
     ['GET', R('\\/boms'), (m) => { const id = co(m); return st.boms.filter((b) => b.companyId === id).sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || a.name.localeCompare(b.name)).map(bomRow); }],
     ['POST', R('\\/boms'), (m, b) => { const id = co(m); h.can(id, true); return { id: saveBom(id, b ?? {}) }; }],
     ['GET', /^\/api\/boms\/([\w-]+)$/, (m) => { const b = bomOf(m[1]!);
-      return { ...bomRow(b), lines: b.lines.map((l) => { const it = itemOf(b.companyId, l.itemId); return { id: l.id, itemId: l.itemId, quantity: l.quantity, wastagePct: l.wastagePct, itemName: it.name, itemSku: it.sku, unit: it.unit }; }) }; }],
+      return { ...bomRow(b), coProducts: (b.coProducts ?? []).map((g) => { const it = itemOf(b.companyId, g.itemId); return { id: g.itemId, itemId: g.itemId, unitPrice: g.unitPrice, sharePct: g.sharePct, itemName: it.name, itemSku: it.sku, unit: it.unit }; }), lines: b.lines.map((l) => { const it = itemOf(b.companyId, l.itemId); return { id: l.id, itemId: l.itemId, quantity: l.quantity, wastagePct: l.wastagePct, itemName: it.name, itemSku: it.sku, unit: it.unit }; }) }; }],
     ['POST', /^\/api\/boms\/([\w-]+)$/, (m, b) => { const x = bomOf(m[1]!); h.can(x.companyId, true); saveBom(x.companyId, b ?? {}, x.id); return { id: x.id }; }],
     ['GET', R('\\/availability'), (m, _b, q) => { const id = co(m);
       const bm = st.boms.find((x) => x.id === q.get('bomId') && x.companyId === id) ?? nf();
@@ -255,8 +261,29 @@ export function productionRoutes(h: PH): Route[] {
       if (seen.has(lid)) fail(400, 'Each material can be listed once.', 'err.bomDuplicate');
       seen.add(lid); lines.push({ id: h.uid(), itemId: lid, quantity: q, wastagePct: w });
     }
+    // the other grades of the run and how the cost is shared (as src/books/productionService.ts cleanGrades)
+    const split = (COST_SPLITS as readonly string[]).includes(String(i.costSplit ?? 'weight')) ? String(i.costSplit ?? 'weight') : fail(400, 'Choose how the cost is shared: by weight, by selling value or by percentage.', 'err.bomSplit');
+    const money = (v: unknown) => { const t = String(v ?? '').replace(/,/g, '').trim(); if (t === '') return null; if (!/^\d+(\.\d{1,2})?$/.test(t) || Number(t) <= 0) fail(400, 'Enter the selling price per unit as an amount more than 0.', 'err.bomGradePrice'); return t; };
+    const pctOf = (v: unknown) => { const t = String(v ?? '').replace(/,/g, '').trim(); if (t === '') return null; if (!/^\d+(\.\d{1,2})?$/.test(t) || Number(t) <= 0 || Number(t) > 100) fail(400, 'A share is a percentage more than 0 and up to 100.', 'err.bomSharePct'); return t; };
+    const gradeSeen = new Set<string>(); const grades: { itemId: string; unitPrice: string | null; sharePct: string | null }[] = [];
+    for (const g of (Array.isArray(i.coProducts) ? (i.coProducts as Record<string, unknown>[]) : [])) {
+      const gid = String(g.itemId ?? ''); if (!gid) fail(400, 'Choose the item of each grade.', 'err.bomGradeItem');
+      const gi = itemOf(companyId, gid);
+      if (gid === itemId) fail(400, 'A grade cannot be the item the formula already makes.', 'err.bomGradeSelf');
+      if (gradeSeen.has(gid)) fail(400, 'Each grade can be listed once.', 'err.bomGradeDuplicate');
+      if (seen.has(gid)) fail(400, 'A grade of the run cannot also be one of its materials.', 'err.bomGradeMaterial');
+      if (gi.unit !== itemOf(companyId, itemId).unit) fail(400, 'The grades of one run must use the same unit as the main item.', 'err.bomGradeUnit');
+      gradeSeen.add(gid); grades.push({ itemId: gid, unitPrice: split === 'value' ? money(g.unitPrice) : null, sharePct: split === 'percent' ? pctOf(g.sharePct) : null });
+    }
+    const mainPrice = split === 'value' ? money(i.mainUnitPrice) : null, mainPct = split === 'percent' ? pctOf(i.mainSharePct) : null;
+    if (grades.length > 0 && split === 'value' && (!mainPrice || grades.some((g) => !g.unitPrice))) fail(400, 'To share the cost by selling value, give every grade, the main item included, its selling price.', 'err.bomSplitPrices');
+    if (grades.length > 0 && split === 'percent') {
+      if (!mainPct || grades.some((g) => !g.sharePct)) fail(400, 'To share the cost by percentage, give every grade, the main item included, its share.', 'err.bomSplitShares');
+      if (grades.reduce((t, g) => t + Math.round(Number(g.sharePct) * 100), Math.round(Number(mainPct) * 100)) !== 10000) fail(400, 'The shares must add up to 100%.', 'err.bomSplitTotal');
+    }
     if (st.boms.some((b) => b.companyId === companyId && b.id !== id && b.name.toLowerCase() === name.toLowerCase())) fail(400, 'A formula with this name already exists.', 'err.bomDuplicateName');
-    const v = { name, itemId, batchQty: batch, normalScrapPct: scrap, notes: text(i.notes, 1000), status: (i.status === 'archived' ? 'archived' : 'active') as Bom['status'], trackLots, shelfLifeDays: shelf, lines };
+    const v = { name, itemId, batchQty: batch, normalScrapPct: scrap, notes: text(i.notes, 1000), status: (i.status === 'archived' ? 'archived' : 'active') as Bom['status'], trackLots, shelfLifeDays: shelf, lines,
+      costSplit: grades.length ? split : 'weight', mainUnitPrice: mainPrice, mainSharePct: mainPct, coProducts: grades };
     if (id) { Object.assign(st.boms.find((b) => b.id === id) ?? nf(), v); return id; }
     const nid = h.uid(); st.boms.push({ id: nid, companyId, ...v }); return nid;
   }
@@ -275,7 +302,9 @@ export function productionRoutes(h: PH): Route[] {
     const lines: OLine[] = bm.lines.map((l) => { const need = requiredQty(l.quantity, l.wastagePct, planned, bm.batchQty); return { id: h.uid(), itemId: l.itemId, plannedQty: need, actualQty: need, stdQty: l.quantity, wastagePct: l.wastagePct, value: null }; });
     const costs = i.costs === undefined ? undefined : cleanCosts(companyId, i.costs as Record<string, unknown>[]);
     const v = { bomId: bm.id, itemId: bm.itemId, plannedQty: planned, batchQty: bm.batchQty, normalScrapPct: bm.normalScrapPct, orderDate: date, warehouseId: whId, outputWarehouseId: outId,
-      costCentreId: typeof i.costCentreId === 'string' && i.costCentreId ? i.costCentreId : null, notes: text(i.notes, 1000), plannedStart: ps, plannedEnd: pe, trackLots: bm.trackLots, shelfLifeDays: bm.shelfLifeDays, lines };
+      costCentreId: typeof i.costCentreId === 'string' && i.costCentreId ? i.costCentreId : null, notes: text(i.notes, 1000), plannedStart: ps, plannedEnd: pe, trackLots: bm.trackLots, shelfLifeDays: bm.shelfLifeDays, lines,
+      costSplit: bm.costSplit ?? 'weight', mainUnitPrice: bm.mainUnitPrice ?? null, mainSharePct: bm.mainSharePct ?? null,
+      co: (bm.coProducts ?? []).map((g) => ({ id: h.uid(), itemId: g.itemId, unitPrice: g.unitPrice, sharePct: g.sharePct, quantity: '0.000', value: null })) };
     if (id) {
       const cur = st.orders.find((o) => o.id === id) ?? nf();
       if (cur.status !== 'draft') fail(400, 'Only a draft order can be changed.', 'err.orderNotDraft');
@@ -319,7 +348,14 @@ function completeOrder(h: PH, o: Order, c: Record<string, unknown>, seed: boolea
   }
   const qtyIn = (v: unknown) => { const s = String(v ?? '0').replace(/,/g, '').trim() || '0'; return /^\d+(\.\d{1,3})?$/.test(s) ? s : fail(400, 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', 'err.prodOutput'); };
   const good = qtyIn(c.goodQty), scrap = qtyIn(c.scrapQty);
-  if (toQ(good) + toQ(scrap) === 0n) fail(400, 'Enter the good quantity or the scrapped quantity.', 'err.prodOutput');
+  // the good quantity of each other grade counts as good output with the main grade's
+  for (const g of (c.coProducts as { id?: string; quantity?: unknown }[] | undefined) ?? []) {
+    const k = (o.co ?? []).find((x) => x.id === g.id) ?? fail(404, 'Not found.', 'err.notFound');
+    k.quantity = qtyIn(g.quantity);
+  }
+  const made = (o.co ?? []).filter((k) => toQ(k.quantity) > 0n);
+  const totalGood = milliToString(made.reduce((t, k) => t + toQ(k.quantity), toQ(good)));
+  if (toQ(totalGood) + toQ(scrap) === 0n) fail(400, 'Enter the good quantity or the scrapped quantity.', 'err.prodOutput');
   for (const l of (c.lines as { id?: string; actualQty?: unknown }[] | undefined) ?? []) {
     const line = o.lines.find((x) => x.id === l.id) ?? fail(404, 'Not found.', 'err.notFound');
     const a = String(l.actualQty ?? '0').replace(/,/g, '').trim();
@@ -327,7 +363,7 @@ function completeOrder(h: PH, o: Order, c: Record<string, unknown>, seed: boolea
     line.actualQty = a;
   }
   // The conversion costs of the run, shared out on the units made (good and scrapped) as the database function does
-  const units = milliToString(toQ(good) + toQ(scrap));
+  const units = milliToString(toQ(totalGood) + toQ(scrap));
   const rawCosts = c.costs as Record<string, unknown>[] | undefined;
   const costs: OCost[] = rawCosts === undefined ? o.costs : rawCosts.map((k) => {
     const kind = (COST_KINDS as readonly string[]).includes(String(k.kind)) ? (k.kind as CostKind) : fail(400, 'Choose what kind of cost this is.', 'err.costKind');
@@ -345,7 +381,7 @@ function completeOrder(h: PH, o: Order, c: Record<string, unknown>, seed: boolea
     if (q > it.q) fail(400, `Not enough stock of ${it.name}: the run uses ${l.actualQty} and the store holds ${milliToString(it.q)}.`, 'err.prodNotEnough');
     return { l, it, q, value: it.q === 0n ? 0n : divRoundHalfUp(it.v * q, it.q) }; });
   const f = runFigures({ lines: used.map((u) => ({ value: fromMinor(u.value), actualQty: u.l.actualQty, allowedQty: u.l.plannedQty })), costs: costs.map((k) => ({ absorbed: k.amount! })),
-    goodQty: good, scrapQty: scrap, normalScrapPct: o.normalScrapPct, recovered: '0' });
+    goodQty: totalGood, scrapQty: scrap, normalScrapPct: o.normalScrapPct, recovered: '0' });
 
   // The books: the conversion costs move into stock, and the abnormal loss goes to Production wastage. Materials and finished goods are both on Inventory.
   let entryId: string | null = null;
@@ -357,12 +393,18 @@ function completeOrder(h: PH, o: Order, c: Record<string, unknown>, seed: boolea
     entryId = h.post(o.companyId, date, `${o.number} · production`, lines, seed);
   }
   for (const u of used) { u.it.q -= u.q; u.it.v -= u.value; u.l.value = fromMinor(u.value); }
-  fgItem.q += toQ(good); fgItem.v += toMinor(f.finished);
+  // share the cost of the run among the grades (the same rule as the database), each grade into stock at its own share
+  const shares = toQ(totalGood) > 0n ? splitJointCost(f.finished, (o.costSplit ?? 'weight') as 'weight' | 'value' | 'percent', [{ key: 'main', qty: good, unitPrice: o.mainUnitPrice, sharePct: o.mainSharePct },
+    ...made.map((k) => ({ key: k.id, qty: k.quantity, unitPrice: k.unitPrice, sharePct: k.sharePct }))]) : [{ key: 'main', qty: good, value: '0.00', unitCost: null }];
+  const mainShare = shares[0]!.value;
+  fgItem.q += toQ(good); fgItem.v += toMinor(mainShare);
+  for (const k of made) { const it = stock.find((i) => i.id === k.itemId)!; const sh = shares.find((x) => x.key === k.id)!; k.value = sh.value; it.q += toQ(k.quantity); it.v += toMinor(sh.value); }
   Object.assign(o, { status: 'completed' as const, completedDate: date, goodQty: good, scrapQty: scrap, materialValue: f.material, finishedValue: f.finished, lossValue: f.loss, conversionValue: f.conversion,
     excessValue: f.excess, abnormalScrapValue: f.abnormalScrap, recoveredValue: f.recovered, journalEntryId: entryId, costs });
+  if (o.trackLots) for (const k of made) st.lots.push({ id: h.uid(), companyId: o.companyId, orderId: o.id, itemId: k.itemId, lotNo: lotNo!, producedQty: k.quantity, usedQty: '0.000', producedDate: date, expiryDate: expiry, warehouseId: o.outputWarehouseId });
   if (o.trackLots && toQ(good) > 0n) st.lots.push({ id: h.uid(), companyId: o.companyId, orderId: o.id, itemId: o.itemId, lotNo: lotNo!, producedQty: good, usedQty: '0.000', producedDate: date, expiryDate: expiry, warehouseId: o.outputWarehouseId });
   return { materialValue: f.material, conversionValue: f.conversion, excessValue: f.excess, abnormalScrapValue: f.abnormalScrap, lossValue: f.loss, recoveredValue: f.recovered, finishedValue: f.finished,
-    unitCost: unitCost(f.finished, good), journalEntryId: entryId, lotNo: o.trackLots && toQ(good) > 0n ? lotNo : null, expiryDate: o.trackLots && toQ(good) > 0n ? expiry : null, expiredLots: [] as string[] };
+    unitCost: shares[0]!.unitCost, grades: shares.map((x) => ({ itemId: x.key === 'main' ? o.itemId : (o.co ?? []).find((k) => k.id === x.key)!.itemId, qty: x.qty, value: x.value, unitCost: x.unitCost })), journalEntryId: entryId, lotNo: o.trackLots && toQ(good) > 0n ? lotNo : null, expiryDate: o.trackLots && toQ(good) > 0n ? expiry : null, expiredLots: [] as string[] };
 
   function text(v: unknown, max = 200) { return typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null; }
 }

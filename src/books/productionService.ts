@@ -9,7 +9,7 @@ import { HttpError } from '../api/errors.js';
 import { fromMinor, toMinor } from '../money.js';
 import { postEntry } from '../ledger/ledger.js';
 import { nextNumber } from './documentsService.js';
-import { requiredQty, maxMakeable, unitCost, COST_KINDS, FIXED_KINDS, type CostKind } from '../production/rules.js';
+import { requiredQty, maxMakeable, unitCost, splitJointCost, COST_SPLITS, COST_KINDS, FIXED_KINDS, type CostKind, type CostSplit } from '../production/rules.js';
 
 const bad = (message: string, key: string): never => { throw new HttpError(400, message, key); };
 const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notFound'); };
@@ -67,14 +67,16 @@ export async function pickLists(db: Db, companyId: string) {
 
 // ------------------------------------------------------------------ formulas
 export interface BomLineInput { itemId?: string; quantity?: string | number; wastagePct?: string | number | null }
-export interface BomInput { trackLots?: boolean; shelfLifeDays?: string | number | null; name?: string; itemId?: string; batchQty?: string | number; normalScrapPct?: string | number | null; notes?: string | null; status?: string; lines?: BomLineInput[] }
-const BOM_COLS = `b.id, b.name, b.item_id AS "itemId", b.batch_qty::text AS "batchQty", b.normal_scrap_pct::text AS "normalScrapPct", b.notes, b.status, b.track_lots AS "trackLots", b.shelf_life_days AS "shelfLifeDays"`;
+export interface BomCoInput { itemId?: string; unitPrice?: string | number | null; sharePct?: string | number | null }
+export interface BomInput { costSplit?: string; mainUnitPrice?: string | number | null; mainSharePct?: string | number | null; coProducts?: BomCoInput[]; trackLots?: boolean; shelfLifeDays?: string | number | null; name?: string; itemId?: string; batchQty?: string | number; normalScrapPct?: string | number | null; notes?: string | null; status?: string; lines?: BomLineInput[] }
+const BOM_COLS = `b.id, b.name, b.item_id AS "itemId", b.batch_qty::text AS "batchQty", b.normal_scrap_pct::text AS "normalScrapPct", b.notes, b.status, b.track_lots AS "trackLots", b.shelf_life_days AS "shelfLifeDays",
+  b.cost_split AS "costSplit", b.main_unit_price::text AS "mainUnitPrice", b.main_share_pct::text AS "mainSharePct"`;
 
 export async function listBoms(db: Db, companyId: string) {
   if (!(await moduleOn(db, companyId))) return [];
   return (await db.query(
     `SELECT ${BOM_COLS}, i.name AS "itemName", i.sku AS "itemSku", i.unit,
-            (SELECT count(*)::int FROM bom_lines l WHERE l.bom_id = b.id) AS "lineCount"
+            (SELECT count(*)::int FROM bom_lines l WHERE l.bom_id = b.id) AS "lineCount", (SELECT count(*)::int FROM bom_co_products k WHERE k.bom_id = b.id) AS "coCount"
        FROM boms b JOIN items i ON i.id = b.item_id WHERE b.company_id = $1 ORDER BY (b.status = 'archived'), lower(b.name)`, [companyId])).rows;
 }
 
@@ -85,7 +87,45 @@ export async function getBom(db: Db, id: string, companyId?: string) {
   const lines = (await db.query(
     `SELECT l.id, l.item_id AS "itemId", l.quantity::text AS quantity, l.wastage_pct::text AS "wastagePct", i.name AS "itemName", i.sku AS "itemSku", i.unit
        FROM bom_lines l JOIN items i ON i.id = l.item_id WHERE l.bom_id = $1 ORDER BY l.line_no`, [id])).rows;
-  return { ...b, lines };
+  const coProducts = (await db.query(
+    `SELECT k.id, k.item_id AS "itemId", k.unit_price::text AS "unitPrice", k.share_pct::text AS "sharePct", i.name AS "itemName", i.sku AS "itemSku", i.unit
+       FROM bom_co_products k JOIN items i ON i.id = k.item_id WHERE k.bom_id = $1 ORDER BY k.line_no`, [id])).rows;
+  return { ...b, lines, coProducts };
+}
+
+/** The other grades of a formula and how the cost is shared (0187). Several grades need the sharing basis to be complete: every price, or every share (adding up to 100). */
+function cleanGrades(i: BomInput, mainItemId: string): { split: CostSplit; mainPrice: string | null; mainPct: string | null; grades: { itemId: string; price: string | null; pct: string | null }[] } {
+  const split = (COST_SPLITS as readonly string[]).includes(String(i.costSplit ?? 'weight')) ? (String(i.costSplit ?? 'weight') as CostSplit) : bad('Choose how the cost is shared: by weight, by selling value or by percentage.', 'err.bomSplit');
+  const raw = Array.isArray(i.coProducts) ? i.coProducts : [];
+  const money = (v: unknown, key: string, message: string): string | null => {
+    const t = String(v ?? '').replace(/,/g, '').trim();
+    if (t === '') return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(t) || Number(t) <= 0) bad(message, key);
+    return t;
+  };
+  const pct = (v: unknown): string | null => {
+    const t = String(v ?? '').replace(/,/g, '').trim();
+    if (t === '') return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(t) || Number(t) <= 0 || Number(t) > 100) bad('A share is a percentage more than 0 and up to 100.', 'err.bomSharePct');
+    return t;
+  };
+  const seen = new Set<string>();
+  const grades = raw.map((g) => {
+    if (!isId(g.itemId)) bad('Choose the item of each grade.', 'err.bomGradeItem');
+    if (g.itemId === mainItemId) bad('A grade cannot be the item the formula already makes.', 'err.bomGradeSelf');
+    if (seen.has(g.itemId as string)) bad('Each grade can be listed once.', 'err.bomGradeDuplicate');
+    seen.add(g.itemId as string);
+    return { itemId: g.itemId as string, price: money(g.unitPrice, 'err.bomGradePrice', 'Enter the selling price per unit as an amount more than 0.'), pct: pct(g.sharePct) };
+  });
+  const mainPrice = money(i.mainUnitPrice, 'err.bomGradePrice', 'Enter the selling price per unit as an amount more than 0.'), mainPct = pct(i.mainSharePct);
+  if (grades.length === 0) return { split: 'weight', mainPrice: null, mainPct: null, grades };
+  if (split === 'value' && (!mainPrice || grades.some((g) => !g.price))) bad('To share the cost by selling value, give every grade, the main item included, its selling price.', 'err.bomSplitPrices');
+  if (split === 'percent') {
+    if (!mainPct || grades.some((g) => !g.pct)) bad('To share the cost by percentage, give every grade, the main item included, its share.', 'err.bomSplitShares');
+    const total = grades.reduce((t, g) => t + Math.round(Number(g.pct) * 100), Math.round(Number(mainPct) * 100));
+    if (total !== 10000) bad('The shares must add up to 100%.', 'err.bomSplitTotal');
+  }
+  return { split, mainPrice: split === 'value' ? mainPrice : null, mainPct: split === 'percent' ? mainPct : null, grades: grades.map((g) => ({ ...g, price: split === 'value' ? g.price : null, pct: split === 'percent' ? g.pct : null })) };
 }
 
 export async function saveBom(db: Db, companyId: string, i: BomInput, id?: string): Promise<string> {
@@ -122,17 +162,24 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
   }
   await itemIn(db, companyId, i.itemId as string);
   for (const l of clean) await itemIn(db, companyId, l.itemId);
+  const joint = cleanGrades(i, i.itemId as string);
+  for (const g of joint.grades) { await itemIn(db, companyId, g.itemId); if (seen.has(g.itemId)) bad('A grade of the run cannot also be one of its materials.', 'err.bomGradeMaterial'); }
+  if (joint.grades.length > 0) {
+    const units = (await db.query(`SELECT unit FROM items WHERE id = ANY ($1::uuid[])`, [[i.itemId, ...joint.grades.map((g) => g.itemId)]])).rows.map((r) => r.unit as string | null);
+    if (new Set(units).size > 1) bad('The grades of one run must use the same unit as the main item.', 'err.bomGradeUnit');
+  }
   let bomId: string;
   try {
     if (!id) {
       bomId = (await db.query(
-        `INSERT INTO boms (company_id, name, item_id, batch_qty, normal_scrap_pct, notes, status, track_lots, shelf_life_days, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, app_user_id()) RETURNING id`,
-        [companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status, trackLots, shelf])).rows[0].id;
+        `INSERT INTO boms (company_id, name, item_id, batch_qty, normal_scrap_pct, notes, status, track_lots, shelf_life_days, cost_split, main_unit_price, main_share_pct, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, app_user_id()) RETURNING id`,
+        [companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status, trackLots, shelf, joint.split, joint.mainPrice, joint.mainPct])).rows[0].id;
     } else {
       if (!isId(id)) notFound();
-      const r = await db.query(`UPDATE boms SET name = $3, item_id = $4, batch_qty = $5, normal_scrap_pct = $6, notes = $7, status = $8, track_lots = $9, shelf_life_days = $10 WHERE id = $1 AND company_id = $2 RETURNING id`,
-        [id, companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status, trackLots, shelf]);
+      const r = await db.query(`UPDATE boms SET name = $3, item_id = $4, batch_qty = $5, normal_scrap_pct = $6, notes = $7, status = $8, track_lots = $9, shelf_life_days = $10, cost_split = $11, main_unit_price = $12, main_share_pct = $13 WHERE id = $1 AND company_id = $2 RETURNING id`,
+        [id, companyId, name, i.itemId, batch, scrapPct, txt(i.notes, 1000), status, trackLots, shelf, joint.split, joint.mainPrice, joint.mainPct]);
       bomId = r.rows[0]?.id ?? notFound();
+      await db.query(`DELETE FROM bom_co_products WHERE bom_id = $1`, [bomId]);
       await db.query(`DELETE FROM bom_lines WHERE bom_id = $1`, [bomId]);   // the materials are replaced; orders already made keep their own copy
     }
   } catch (e) {
@@ -141,6 +188,8 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
   }
   for (const [n, l] of clean.entries())
     await db.query(`INSERT INTO bom_lines (company_id, bom_id, line_no, item_id, quantity, wastage_pct) VALUES ($1,$2,$3,$4,$5,$6)`, [companyId, bomId, n + 1, l.itemId, l.quantity, l.wastage]);
+  for (const [n, g] of joint.grades.entries())
+    await db.query(`INSERT INTO bom_co_products (company_id, bom_id, line_no, item_id, unit_price, share_pct) VALUES ($1,$2,$3,$4,$5,$6)`, [companyId, bomId, n + 1, g.itemId, g.price, g.pct]);
   return bomId;
 }
 
@@ -148,7 +197,7 @@ export async function saveBom(db: Db, companyId: string, i: BomInput, id?: strin
 export interface CostInput { billId?: string | null; kind?: string; description?: string | null; accountId?: string; amount?: string | number; normalCapacity?: string | number | null }
 export interface OutputInput { id?: string; itemId?: string; quantity?: string | number; unitValue?: string | number | null; warehouseId?: string | null }
 export interface OrderInput { plannedStart?: string | null; plannedEnd?: string | null; processorId?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; bomId?: string; plannedQty?: string | number; orderDate?: string; warehouseId?: string | null; outputWarehouseId?: string | null; costCentreId?: string | null; notes?: string | null }
-export interface CompleteInput { lotNo?: string; expiryDate?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
+export interface CompleteInput { coProducts?: { id?: string; quantity?: string | number }[]; lotNo?: string; expiryDate?: string | null; costs?: CostInput[]; outputs?: OutputInput[]; date?: string; goodQty?: string | number; scrapQty?: string | number; lines?: { id?: string; actualQty?: string | number }[] }
 
 async function defaultWarehouse(db: Db, companyId: string): Promise<string> {
   const r = (await db.query(`SELECT id FROM warehouses WHERE company_id = $1 AND status = 'active' ORDER BY is_default DESC, created_at LIMIT 1`, [companyId])).rows[0];
@@ -217,7 +266,7 @@ async function saveOutputs(db: Db, companyId: string, orderId: string, orderItem
 export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: string): Promise<string> {
   await requireModule(db, companyId);
   if (!isId(i.bomId)) notFound();
-  const bom = (await db.query(`SELECT id, item_id, batch_qty::text AS batch, normal_scrap_pct::text AS scrap, status, track_lots AS "trackLots", shelf_life_days AS shelf FROM boms WHERE id = $1 AND company_id = $2`, [i.bomId, companyId])).rows[0] ?? notFound();
+  const bom = (await db.query(`SELECT id, item_id, batch_qty::text AS batch, normal_scrap_pct::text AS scrap, status, track_lots AS "trackLots", shelf_life_days AS shelf, cost_split AS split, main_unit_price::text AS "mainPrice", main_share_pct::text AS "mainPct" FROM boms WHERE id = $1 AND company_id = $2`, [i.bomId, companyId])).rows[0] ?? notFound();
   // the outside company that does the work, if any (0164): a supplier of this company
   const processor = optId(i.processorId);
   if (processor && !(await db.query(`SELECT 1 FROM contacts WHERE id = $1 AND company_id = $2 AND is_supplier`, [processor, companyId])).rows[0]) bad('Choose one of your suppliers as the processor.', 'err.processor');
@@ -259,6 +308,12 @@ export async function saveOrder(db: Db, companyId: string, i: OrderInput, id?: s
     const need = requiredQty(l.q, l.w, planned, bom.batch);
     await db.query(`INSERT INTO production_order_lines (company_id, order_id, line_no, item_id, planned_qty, actual_qty, std_qty, wastage_pct) VALUES ($1,$2,$3,$4,$5,$5,$6,$7)`, [companyId, orderId, n + 1, l.item_id, need, l.q, l.w]);
   }
+  // The other grades of the formula (0187): the order keeps its own copy of them and of how the cost is shared, so editing the formula later changes no order already made.
+  await db.query(`UPDATE production_orders SET cost_split = $2, main_unit_price = $3, main_share_pct = $4 WHERE id = $1`, [orderId, bom.split, bom.mainPrice, bom.mainPct]);
+  await db.query(`DELETE FROM production_order_co_products WHERE order_id = $1`, [orderId]);
+  const grades = (await db.query(`SELECT item_id, unit_price::text AS price, share_pct::text AS pct FROM bom_co_products WHERE bom_id = $1 ORDER BY line_no`, [bom.id])).rows;
+  for (const [n, g] of grades.entries())
+    await db.query(`INSERT INTO production_order_co_products (company_id, order_id, line_no, item_id, warehouse_id, unit_price, share_pct) VALUES ($1,$2,$3,$4,$5,$6,$7)`, [companyId, orderId, n + 1, g.item_id, out, g.price, g.pct]);
   if (costs) await writeCosts(db, companyId, orderId, costs);
   if (i.outputs !== undefined) await saveOutputs(db, companyId, orderId, bom.item_id, out, i.outputs);
   return orderId;
@@ -268,7 +323,9 @@ const ORDER_COLS = `o.id, o.number, o.bom_id AS "bomId", b.name AS "bomName", o.
   o.planned_qty::text AS "plannedQty", o.order_date::text AS "orderDate", o.warehouse_id AS "warehouseId", o.output_warehouse_id AS "outputWarehouseId", o.cost_centre_id AS "costCentreId",
   o.status, o.notes, o.planned_start::text AS "plannedStart", o.planned_end::text AS "plannedEnd", o.processor_id AS "processorId", (SELECT c.name FROM contacts c WHERE c.id = o.processor_id) AS "processorName", o.track_lots AS "trackLots", o.shelf_life_days AS "shelfLifeDays", o.completed_date::text AS "completedDate", o.good_qty::text AS "goodQty", o.scrap_qty::text AS "scrapQty",
   o.material_value::text AS "materialValue", o.finished_value::text AS "finishedValue", o.loss_value::text AS "lossValue", o.conversion_value::text AS "conversionValue",
-  o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.recovered_value::text AS "recoveredValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId"`;
+  o.excess_value::text AS "excessValue", o.abnormal_scrap_value::text AS "abnormalScrapValue", o.recovered_value::text AS "recoveredValue", o.normal_scrap_pct::text AS "normalScrapPct", o.batch_qty::text AS "batchQty", o.journal_entry_id AS "journalEntryId",
+  o.cost_split AS "costSplit", o.main_unit_price::text AS "mainUnitPrice", o.main_share_pct::text AS "mainSharePct",
+  (SELECT count(*)::int FROM production_order_co_products k WHERE k.order_id = o.id) AS "coCount"`;
 
 export async function listOrders(db: Db, companyId: string, q?: string) {
   if (!(await moduleOn(db, companyId))) return [];
@@ -298,15 +355,22 @@ export async function getOrder(db: Db, id: string, companyId?: string) {
   const outputs = (await db.query(
     `SELECT r.id, r.item_id AS "itemId", i.name AS "itemName", i.sku AS "itemSku", i.unit, r.warehouse_id AS "warehouseId", w.name AS "warehouseName", r.quantity::text AS quantity, r.unit_value::text AS "unitValue", r.value::text AS value
        FROM production_order_outputs r JOIN items i ON i.id = r.item_id JOIN warehouses w ON w.id = r.warehouse_id WHERE r.order_id = $1 ORDER BY r.line_no`, [id])).rows;
-  const lot = (await db.query(
-    `SELECT l.id, l.lot_no AS "lotNo", l.produced_qty::text AS "producedQty", l.used_qty::text AS "usedQty", l.produced_date::text AS "producedDate", l.expiry_date::text AS "expiryDate"
-       FROM production_lots l WHERE l.order_id = $1`, [id])).rows[0] ?? null;
+  const lots = (await db.query(
+    `SELECT l.id, l.item_id AS "itemId", i.name AS "itemName", i.unit, l.lot_no AS "lotNo", l.produced_qty::text AS "producedQty", l.used_qty::text AS "usedQty", l.produced_date::text AS "producedDate", l.expiry_date::text AS "expiryDate"
+       FROM production_lots l JOIN items i ON i.id = l.item_id WHERE l.order_id = $1 ORDER BY (l.item_id <> $2), i.name`, [id, o.itemId])).rows;
+  const lot = lots.find((l) => l.itemId === o.itemId) ?? null;
+  // the other grades of the run, and what each took of the cost (the main grade took the rest)
+  const coProducts = (await db.query(
+    `SELECT k.id, k.item_id AS "itemId", i.name AS "itemName", i.sku AS "itemSku", i.unit, k.warehouse_id AS "warehouseId", w.name AS "warehouseName", k.unit_price::text AS "unitPrice", k.share_pct::text AS "sharePct",
+            k.quantity::text AS quantity, k.value::text AS value
+       FROM production_order_co_products k JOIN items i ON i.id = k.item_id JOIN warehouses w ON w.id = k.warehouse_id WHERE k.order_id = $1 ORDER BY k.line_no`, [id])).rows;
+  const mainValue = o.status === 'completed' ? fromMinor(toMinor(o.finishedValue ?? '0') - coProducts.reduce((t, k) => t + toMinor(k.value ?? '0'), 0n)) : null;
   const lotUses = (await db.query(
     `SELECT u.id, l.lot_no AS "lotNo", i.name AS "itemName", i.unit, u.qty::text AS qty, l.expiry_date::text AS "expiryDate", o2.number AS "madeBy"
        FROM production_lot_uses u JOIN production_lots l ON l.id = u.lot_id JOIN items i ON i.id = l.item_id JOIN production_orders o2 ON o2.id = l.order_id
       WHERE u.order_id = $1 ORDER BY i.name, l.expiry_date NULLS LAST`, [id])).rows;
   const open = o.status === 'draft';
-  return { ...o, lines, costs, outputs, lot, lotUses, anyShort: open && lines.some((l) => l.short) };
+  return { ...o, lines, costs, outputs, lot, lots, coProducts, mainValue, lotUses, anyShort: open && lines.some((l) => l.short) };
 }
 
 export async function cancelOrder(db: Db, id: string): Promise<void> {
@@ -321,7 +385,7 @@ export async function cancelOrder(db: Db, id: string): Promise<void> {
 export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   const companyId = await companyOfRow(db, 'production_orders', id);
   const o = (await db.query(
-    `SELECT id, number, status, item_id AS "itemId", output_warehouse_id AS "outWh", warehouse_id AS "fromWh", cost_centre_id AS cc, track_lots AS "trackLots", shelf_life_days AS shelf FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
+    `SELECT id, number, status, cost_split AS split, main_unit_price::text AS "mainPrice", main_share_pct::text AS "mainPct", item_id AS "itemId", output_warehouse_id AS "outWh", warehouse_id AS "fromWh", cost_centre_id AS cc, track_lots AS "trackLots", shelf_life_days AS shelf FROM production_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId])).rows[0] ?? notFound();
   if (o.status !== 'draft') bad('Only a draft order can be completed.', 'err.orderNotDraft');
   const date = c.date && DATE.test(String(c.date)) ? String(c.date) : bad('Enter the date the production was completed.', 'err.orderDate');
   // The lot of the good output (0164): the number given or the order's own, and an expiry date from the shelf life unless one is given.
@@ -334,11 +398,21 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
     } else if (o.shelf) {
       expiry = (await db.query(`SELECT ($1::date + $2::int)::text AS d`, [date, o.shelf])).rows[0].d as string;
     }
-    if ((await db.query(`SELECT 1 FROM production_lots WHERE company_id = $1 AND item_id = $2 AND lot_no = $3`, [companyId, o.itemId, lotNo])).rows[0]) bad('That lot number is already used for this item.', 'err.lotDuplicate');
+    for (const itemId of [o.itemId, ...(await db.query(`SELECT item_id FROM production_order_co_products WHERE order_id = $1`, [id])).rows.map((r) => r.item_id as string)])
+      if ((await db.query(`SELECT 1 FROM production_lots WHERE company_id = $1 AND item_id = $2 AND lot_no = $3`, [companyId, itemId, lotNo])).rows[0]) bad('That lot number is already used for this item.', 'err.lotDuplicate');
   }
   const good = qty(c.goodQty ?? '0', 'err.prodOutput', 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', true);
   const scrap = qty(c.scrapQty ?? '0', 'err.prodOutput', 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', true);
-  if (Number(good) + Number(scrap) <= 0) bad('Enter the good quantity or the scrapped quantity.', 'err.prodOutput');
+  // the good quantity of each other grade (0187): they count as good output with the main grade's
+  const gradeRows = (await db.query(`SELECT id FROM production_order_co_products WHERE order_id = $1`, [id])).rows.map((r) => r.id as string);
+  for (const g of c.coProducts ?? []) {
+    if (!isId(g.id) || !gradeRows.includes(g.id)) notFound();
+    const q = qty(g.quantity ?? '0', 'err.prodOutput', 'Enter the good quantity and the scrapped quantity as numbers (up to 3 decimals).', true);
+    await db.query(`UPDATE production_order_co_products SET quantity = $2 WHERE id = $1`, [g.id, q]);
+  }
+  const madeGrades = (await db.query(`SELECT k.id, k.item_id AS "itemId", k.warehouse_id AS "wh", k.quantity::text AS q, k.unit_price::text AS price, k.share_pct::text AS pct FROM production_order_co_products k WHERE k.order_id = $1 AND k.quantity > 0 ORDER BY k.line_no`, [id])).rows;
+  const totalGood = madeGrades.reduce((t, g) => t + toMilliQ(g.q), toMilliQ(good));
+  if (totalGood + toMilliQ(scrap) <= 0n) bad('Enter the good quantity or the scrapped quantity.', 'err.prodOutput');
   if ((await db.query(`SELECT 1 FROM periods WHERE company_id = $1 AND $2::date BETWEEN start_date AND end_date AND locked_at IS NOT NULL LIMIT 1`, [companyId, date])).rows[0])
     bad('This period is locked. Choose a date in an open period.', 'err.periodLocked');
 
@@ -356,7 +430,7 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
   // what the run costs: one function, shared with the database trigger that checks the posting
   let f: Figures;
   try {
-    f = (await db.query(`SELECT production_figures(o, $2::numeric, $3::numeric) AS f FROM production_orders o WHERE o.id = $1`, [id, good, scrap])).rows[0].f as Figures;
+    f = (await db.query(`SELECT production_figures(o, $2::numeric, $3::numeric) AS f FROM production_orders o WHERE o.id = $1`, [id, milliToDecimal(totalGood), scrap])).rows[0].f as Figures;
   } catch (e) {
     const msg = String((e as { message?: string })?.message ?? '');
     if (/Not enough stock/i.test(msg)) throw new HttpError(400, msg, 'err.prodNotEnough');
@@ -404,13 +478,24 @@ export async function completeOrder(db: Db, id: string, c: CompleteInput) {
     await db.query(`INSERT INTO production_lots (company_id, order_id, item_id, warehouse_id, lot_no, produced_qty, produced_date, expiry_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
       [companyId, id, o.itemId, o.outWh, lotNo, good, date, expiry]);
   }
+  if (o.trackLots) for (const g of madeGrades)   // every other grade gets a lot with the same number and the same expiry rule
+    await db.query(`INSERT INTO production_lots (company_id, order_id, item_id, warehouse_id, lot_no, produced_qty, produced_date, expiry_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [companyId, id, g.itemId, g.wh, lotNo, g.q, date, expiry]);
+  // what each grade took of the cost (the same rule the database used)
+  const shares = splitJointCost(f.finished, o.split as CostSplit, [{ key: 'main', qty: good, unitPrice: o.mainPrice, sharePct: o.mainPct },
+    ...madeGrades.map((g) => ({ key: g.id as string, qty: g.q as string, unitPrice: g.price as string | null, sharePct: g.pct as string | null }))]);
+  const names = new Map((await db.query(`SELECT id, name FROM items WHERE company_id = $1`, [companyId])).rows.map((r) => [r.id as string, r.name as string]));
+  const grades = shares.map((x) => ({ itemId: x.key === 'main' ? o.itemId : madeGrades.find((g) => g.id === x.key)!.itemId as string, itemName: '', qty: x.qty, value: x.value, unitCost: x.unitCost }))
+    .map((x) => ({ ...x, itemName: names.get(x.itemId) ?? '' }));
   return {
+    grades,
     materialValue: f.material, conversionValue: f.conversion, excessValue: f.excess, abnormalScrapValue: f.abnormal_scrap, lossValue: f.loss, recoveredValue: f.recovered, finishedValue: f.finished,
-    unitCost: unitCost(f.finished, good), journalEntryId: entryId, lotNo: o.trackLots && Number(good) > 0 ? lotNo : null, expiryDate: o.trackLots && Number(good) > 0 ? expiry : null, expiredLots,
+    unitCost: grades[0]?.unitCost ?? null, journalEntryId: entryId, lotNo: o.trackLots && Number(good) > 0 ? lotNo : null, expiryDate: o.trackLots && Number(good) > 0 ? expiry : null, expiredLots,
   };
 }
 
 const milli = (s: string): bigint => BigInt(String(s).replace('.', ''));
+const toMilliQ = (v: string): bigint => { const [w = '0', fr = ''] = String(v).split('.'); return BigInt(w) * 1000n + BigInt(fr.padEnd(3, '0').slice(0, 3)); };   // a quantity of any decimals, in thousandths
+const milliToDecimal = (n: bigint): string => `${n / 1000n}.${String(n % 1000n).padStart(3, '0')}`;
 const fromMilli = (n: bigint): string => `${n / 1000n}.${String(n % 1000n).padStart(3, '0')}`;
 
 /** Matches what an order used to the lots of earlier production in the same warehouse: earliest expiry first, a lot without an expiry last, never an expired lot.

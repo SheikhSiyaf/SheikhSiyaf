@@ -2024,3 +2024,16 @@ nav.side .side-items { padding-top: 6px; -webkit-mask-image: linear-gradient(to 
 /* A solid colour under the "Up next" gradient, so text on it always has a known background. */
 .ckd .ckd-next { background-color: #0b5a57; }
 .pdf.report { --pl: color-mix(in srgb, var(--pc) 12%, #fff); }
+
+/* A bill line: the "spread over months" option under the account (0177) is a small, tidy block, not a full-width box; and a read-only field (the due date from the terms) lines up like the inputs. */
+table.doclines input[type="checkbox"] { width: 18px; min-height: 0; flex: none; }
+table.doclines td.dl-acct { min-width: 200px; }
+.dl-spread { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line, rgba(11,59,58,.16)); border-radius: 10px; background: rgba(11,59,58,.04); }
+.dl-spread .dl-spread-toggle { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; font-weight: 600; color: var(--ink); cursor: pointer; }
+.dl-spread-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; color: var(--mut); }
+.dl-spread-row input { min-height: 36px; width: auto; }
+.dl-spread-row input.dl-spread-n { width: 64px; text-align: center; }
+.dl-spread-row input[type="month"] { flex: 1 1 100%; min-width: 0; width: 100%; font-size: 13px; padding-inline: 8px; }
+.dl-spread-row > span { white-space: nowrap; }
+div.f.static { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--mut); min-width: 0; }
+div.f.static > b { display: flex; align-items: center; min-height: 40px; padding: 0 2px; font-size: 15px; font-weight: 600; color: var(--ink); }

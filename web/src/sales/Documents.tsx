@@ -442,7 +442,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
                   <input id="doc-due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value, dueTouched: true })} />
                 </label>
               ) : (
-                <div className="f"><span>{t(type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}</span>
+                <div className="f static"><span>{t(type === 'quotation' ? 'doc.validUntil' : 'doc.dueDate')}</span>
                   <b id="doc-due-shown" className="ltr">{form.dueDate || '—'}</b>
                 </div>
               )}
@@ -526,11 +526,11 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
                       {side === 'purchases' && acct?.type === 'asset' && <div className="notice warn small" role="note" id={`doc-asset-warn-${i}`}>{t('doc.assetWarn', { account: `${acct.code} ${local(acct.name, acct.nameAr)}` })}</div>}
                       {canSpread && acct?.type === 'expense' && (
                         <div className="dl-spread small" id={`doc-spread-${i}`}>
-                          <label><input type="checkbox" checked={Boolean(l.spreadMonths || l.spreadFrom)} aria-label={t('spread.label')}
+                          <label className="dl-spread-toggle"><input type="checkbox" checked={Boolean(l.spreadMonths || l.spreadFrom)} aria-label={t('spread.label')}
                             onChange={(e) => setLine(i, e.target.checked ? { spreadMonths: '3', spreadFrom: form.issueDate.slice(0, 7) } : { spreadMonths: '', spreadFrom: '' })} /> {t('spread.label')}</label>
                           {Boolean(l.spreadMonths || l.spreadFrom) && (
-                            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 4 }}>
-                              <input inputMode="numeric" className="num ltr" style={{ width: 56 }} value={l.spreadMonths} aria-label={t('spread.months')} onChange={(e) => setLine(i, { spreadMonths: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+                            <div className="dl-spread-row">
+                              <input inputMode="numeric" className="num ltr dl-spread-n" value={l.spreadMonths} aria-label={t('spread.months')} onChange={(e) => setLine(i, { spreadMonths: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
                               <span>{t('spread.monthsUnit')}</span>
                               <input type="month" className="ltr" value={l.spreadFrom} aria-label={t('spread.from')} onChange={(e) => setLine(i, { spreadFrom: e.target.value })} />
                             </div>

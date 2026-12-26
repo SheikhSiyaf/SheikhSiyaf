@@ -1,4 +1,4 @@
-// The Retail storekeeper (db/migrations/0180): a counter-only title that runs the warehouse desk and sells goods over the counter to a walk-in customer: the sale makes the goods
+// The Retail storekeeper (db/migrations/0180, now in the Retail module, 0188): a counter-only title that sells goods over the counter to a walk-in customer: the sale makes the goods
 // delivered note, the simplified tax invoice and the payment in one step, and the receipt of it is printed on 80 mm paper. The receipt has its own route under the counter, because a
 // counter-only title cannot open /api/documents/:id/pdf; it reads only a document a counter sale made, only in the company of the person asking.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -38,7 +38,7 @@ beforeAll(async () => {
   await owner.query(`UPDATE accounts SET is_bank = true WHERE id = $1`, [f.a.cash]);
   for (const [code, name, type] of [['1100', 'Receivables', 'asset'], ['1200', 'Input VAT', 'asset'], ['1300', 'Inventory', 'asset'], ['2000', 'Payables', 'liability'], ['2050', 'Goods received not yet billed', 'liability']])
     await owner.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [f.a.id, code, name, type]);
-  await owner.query(`UPDATE companies SET modules = ARRAY['Inventory'] WHERE id = $1`, [f.a.id]);
+  await owner.query(`UPDATE companies SET modules = ARRAY['Inventory', 'Retail'] WHERE id = $1`, [f.a.id]);
   tea = await as(f.staff, (db) => I.saveItem(db, f.a.id, { sku: 'TEA-1', name: 'Karak tea 500 g', unit: 'pack', salePrice: '20.00' }));
   await as(f.staff, async (db) => {
     const id = await I.saveNoteDraft(db, f.a.id, { type: 'grn', date: '2026-03-01', lines: [{ itemId: tea, quantity: '50', unitCost: '12.00' }] });
@@ -59,15 +59,15 @@ const sale = async (who = 'shop', payload: object = {}) => {
 };
 
 describe('the Retail storekeeper title', () => {
-  it('is a standard title: Inventory and Sales, counter only, the amounts on, nothing else', async () => {
+  it('is a standard title: Retail and Sales, counter only, the amounts on, nothing else (the warehouse is the Storekeeper\'s)', async () => {
     const r = (await owner.query(`SELECT permissions, limits, requires_module, can_approve, pos_mode FROM client_roles WHERE firm_id = $1 AND name = 'Retail storekeeper'`, [firm])).rows[0];
     expect(r.pos_mode).toBe(true);
-    expect(r.requires_module).toBe('Inventory');
+    expect(r.requires_module).toBe('Retail');
     expect(r.can_approve).toBe(false);
     expect(r.limits?.hideAmounts ?? []).toEqual([]);                                   // a sale needs the prices
-    expect(r.permissions.Inventory).toBe('edit');
+    expect(r.permissions.Retail).toBe('edit');
     expect(r.permissions.Sales).toBe('edit');
-    for (const m of ['Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger', 'Reports', 'Ownership', 'OwnerReports', 'HRM']) expect(r.permissions[m], m).toBe('none');
+    for (const m of ['Inventory', 'Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger', 'Reports', 'Ownership', 'OwnerReports', 'HRM']) expect(r.permissions[m], m).toBe('none');
   });
 });
 

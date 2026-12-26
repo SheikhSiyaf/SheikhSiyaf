@@ -1,6 +1,6 @@
 // The counter layout for POS users (a client role with "counter only" on): a store keeper or cashier signs in and
 // lands on their counter, with no books menu. Which counters they get follows the role's modules:
-// the warehouse desk (Inventory or Restaurant materials) and, in a restaurant, the order pad.
+// the warehouse desk (Inventory or Restaurant materials), in a restaurant the order pad, and in a shop the Retail till (its own module, db/migrations/0188).
 import { useState } from 'react';
 import type { CompanyBooks, Me } from '../api.ts';
 import { useI18n, useLocalName } from '../i18n.tsx';
@@ -24,8 +24,8 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
   const tabs: Tab[] = [];
   if (accessTo(perms, stockMod) !== 'none' && (mods.includes(stockMod))) tabs.push('desk');
   if (mods.includes('Restaurant') && accessTo(perms, 'Restaurant') !== 'none') tabs.push('orders');
-  // The retail till: a title with Inventory and Sales (the Retail storekeeper) sells goods over the counter; it opens first, like the restaurant's order pad.
-  if (mods.includes('Inventory') && accessTo(perms, 'Inventory') === 'edit' && accessTo(perms, 'Sales') === 'edit') tabs.push('retail');
+  // The retail till: the Retail module with Sales (the Retail storekeeper) sells goods over the counter; it opens first, like the restaurant's order pad. It has no warehouse desk unless the title also has Inventory.
+  if (mods.includes('Retail') && accessTo(perms, 'Retail') === 'edit' && accessTo(perms, 'Sales') === 'edit') tabs.push('retail');
   const [tab, setTab] = useState<Tab | undefined>(tabs.includes('orders') ? 'orders' : tabs.includes('retail') ? 'retail' : tabs[0]);
   const canPost = (m: string) => books.canPost && accessTo(perms, m) === 'edit';
   return (

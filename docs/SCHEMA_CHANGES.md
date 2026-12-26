@@ -1553,3 +1553,14 @@ The owner's call: editing expense 0025 leaves 0025, and the old version no longe
 | `before_document_update()` allows `issued` to `draft` only for an expense or bill, only while that flag names the document, and only when nothing but status, number, entry and issue fields change | No other path can reopen a posted document; invoices, credit notes and debit notes still cannot be changed |
 | `before_attachment_change()` also lets the attachments of an expense or bill that has versions be removed | The person may remove an attachment after editing; all other issued documents keep theirs |
 | Code, not schema: `correctDocument` and `rebookBankLine` in `src/books/editPosted.ts` edit in place; `issueDocument` takes an optional `keep` (number and replaced entry); `getDocument` returns `versions`; History card and strings `doc.history.*`, `att.editedHint` | Same-number editing and its screen |
+
+## Retail as its own module (2026-12-26, migration 0188)
+
+| Change | Why |
+|---|---|
+| `companies_modules_check` also allows `'Retail'`; new `companies_retail_needs_inventory` check (Retail needs Inventory) | Retail sells from Inventory's items and stock; the database refuses it without Inventory, as it does for Production |
+| `client_roles_requires_module_check` also allows `'Retail'` | A title can be offered only where Retail is on |
+| The nine functions that spell the list of modules are rewritten from their own definitions with `'Retail'` added | Billing, trial orders, setup and the role lists see the new module |
+| `add_default_client_roles` is rewritten: the Retail storekeeper has Retail and Sales (no Inventory) and requires Retail; the accounting titles can look at Retail | The shop's counter is separate from the warehouse |
+| Data: companies whose people already hold the Retail storekeeper title get Retail switched on; existing Retail storekeeper titles become Retail and Sales; the standard titles get a Retail level | Nobody loses the till they have |
+| Code, not schema: `Retail` in `OPTIONAL_MODULES`, `ROLE_MODULES`, `DEFAULT_MODULES.retail`; the counter and item-read routes accept Retail in `src/api/permissions.ts`; the Retail pages (`web/src/retail/Retail.tsx`), menu, owner console and trial order | The module's screens and rights |

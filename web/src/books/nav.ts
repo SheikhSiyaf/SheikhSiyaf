@@ -26,6 +26,7 @@ export const NAV: Module[] = [
   // Warehouses, transfers, counts and price lists need the live database; the browser demo keeps the simple stock pages.
   { key: 'Inventory', subs: [s('items'), h('warehouse-desk'), s('grn'), s('gdn'), ...(DEMO ? [] : [s('gate-pass'), s('stock-transfers'), s('stock-counts'), h('warehouses'), h('price-lists')]), s('stock-value')] },
   { key: 'Restaurant', subs: [s('food-sales'), s('menu'), s('materials'), h('pos-import'), h('stock-desk'), h('materials-in'), h('wastage'), s('material-value')] },
+  { key: 'Retail', subs: [s('rt-till', true, 'Sales'), s('rt-sales', true, 'Sales')] },
   { key: 'Assets', subs: [s('register'), s('depreciation')] },
   { key: 'Rooms', subs: [s('front-desk'), s('room-calendar'), s('bookings'), s('room-contracts'), h('room-setup')] },
   { key: 'Rentals', subs: [s('rental-board'), s('rental-contracts'), h('equipment')] },
@@ -53,7 +54,7 @@ export const NAV: Module[] = [
 export const GROUPS: [string, string[]][] = [
   ['today', ['Home', 'Portal', 'Calendar', 'Approvals']],
   ['money', ['Sales', 'Purchases', 'Expenses', 'Bank']],
-  ['operations', ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Manpower', 'Logistics', 'Production', 'Projects']],
+  ['operations', ['Inventory', 'Restaurant', 'Retail', 'Rooms', 'Assets', 'Rentals', 'Manpower', 'Logistics', 'Production', 'Projects']],
   ['people', ['HRM', 'CRM']],
   ['books', ['Journal', 'Ledger', 'Ownership', 'Reports', 'Review', 'Settings']],
 ];

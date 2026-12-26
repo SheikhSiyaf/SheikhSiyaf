@@ -7342,7 +7342,7 @@ describe('The restaurant counter records waste with a reason', () => {
   }, 240000);
 });
 
-// The retail till: a Retail storekeeper (counter only, Inventory and Sales) taps items, takes cash, and the receipt of the counter sale is printed from a hidden frame, like the restaurant's.
+// The retail till: a Retail storekeeper (counter only, Retail and Sales) taps items, takes cash, and the receipt of the counter sale is printed from a hidden frame, like the restaurant's.
 // Printing itself needs a real printer; this checks the screen asks for the receipt after each sale when the device is set to, never when it is not, and again on the button and from today's sales.
 describe('The retail till at the counter', () => {
   it('sells from the counter with a tap, prints the receipt after the sale, and prints again from the button and from today\'s sales', async () => {
@@ -7355,6 +7355,7 @@ describe('The retail till at the counter', () => {
     await page.context().clearCookies();
     await signIn(page, accountant);
     await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Retail') WHERE id = $1 AND NOT ('Retail' = ANY (modules))`, [company]);   // the till is the Retail module (it needs Inventory, switched on above)
     const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
       const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
       return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
@@ -7417,6 +7418,102 @@ describe('The retail till at the counter', () => {
       await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
         WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
       await page.evaluate(() => { try { localStorage.removeItem('nusuh.autoPrintReceipt'); } catch { /* nothing to clear */ } });
+      if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
+    }
+  }, 240000);
+});
+
+// Retail is its own module: the till and the day's sales have their own menu entry, apart from the warehouse desk; a Retail storekeeper sees the till only, a Storekeeper the warehouse only, and
+// when the platform owner switches Retail off for the company the till is gone. The warehouse and the till are never on one screen.
+describe('Retail is its own module', () => {
+  it('has its own menu pages (Till, Sales and receipts), the counter titles are kept apart, and switching Retail off removes the till; Arabic fits a phone', async () => {
+    const stamp = Date.now();
+    const einv = (await db.query(`SELECT enabled FROM einvoice_settings WHERE company_id = $1`, [company])).rows[0] as { enabled: boolean } | undefined;
+    if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = false WHERE company_id = $1`, [company]);
+    const firm = (await db.query(`SELECT firm_id FROM companies WHERE id = $1`, [company])).rows[0].firm_id as string;
+    await db.query(`SELECT add_default_client_roles($1)`, [firm]);
+    const setTitle = (title: string) => db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = $3`, [accountant, company, title]);
+    await setTitle('Client accountant');
+    await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['Inventory', 'Retail']) m) WHERE id = $1`, [company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+      const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+      return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+    }, [url, body] as const);
+    await page.goto(`${BASE}/c/${company}/Retail/rt-till`, { waitUntil: 'networkidle' });
+    const cash = await post(`/api/companies/${company}/bank-accounts`, { kind: 'cash', name: `Retail module cash ${stamp}` });
+    expect(cash.status).toBe(200);
+    const name = `Retail module item ${stamp}`;
+    const item = await post(`/api/companies/${company}/items`, { sku: `RM-${stamp}`, name, unit: 'pcs', salePrice: '30.00' });
+    expect(item.status).toBe(200);
+    const today = new Date().toISOString().slice(0, 10);
+    expect((await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: today, lines: [{ itemId: item.json.id, quantity: '20', unitCost: '18.00' }] })).status).toBe(200);
+    // the till pays into the ledger account of a cash or bank account (its accountId in the list), as the screen does
+    const till = await page.evaluate(async (u) => (await (await fetch(u)).json()) as { accountId: string; name: string }[], `/api/companies/${company}/bank-accounts`);
+    const cashAccount = till.find((a) => a.name === `Retail module cash ${stamp}`);
+    expect(cashAccount, 'the cash account is listed').toBeTruthy();
+    const sale = await post(`/api/companies/${company}/counter/sale`, { date: today, paidToAccountId: cashAccount!.accountId, method: 'cash', lines: [{ itemId: item.json.id, quantity: '1', unitPrice: '30.00' }] });
+    expect(sale.status, JSON.stringify(sale.json)).toBe(200);
+    const sold = (await db.query(`SELECT d.number FROM counter_links cl JOIN documents d ON d.id = cl.document_id WHERE cl.company_id = $1 ORDER BY cl.created_at DESC LIMIT 1`, [company])).rows[0].number as string;
+
+    try {
+      // the office user: the Retail pages exist, apart from the warehouse; the till and the day's sales
+      await page.goto(`${BASE}/c/${company}/Retail/rt-till`, { waitUntil: 'networkidle' });
+      await page.locator('#rt-sell').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-scan').count(), 'no warehouse desk on the till').toBe(0);
+      expect(await page.locator('nav.side button', { hasText: /^Sales and receipts$/ }).count(), 'the Retail menu lists its pages').toBeGreaterThan(0);
+      expect(await page.locator('nav.side button', { hasText: /^Till$/ }).count(), 'the Retail menu lists its till').toBeGreaterThan(0);
+      await page.goto(`${BASE}/c/${company}/Retail/rt-sales`, { waitUntil: 'networkidle' });
+      await page.locator('#rts-list').waitFor({ timeout: 15000 });
+      expect(await page.locator('#rts-list').innerText()).toContain(sold);
+      expect(await page.locator('#rts-total').innerText()).toMatch(/\d/);
+      await screenshotTo(page, 'retail-sales-and-receipts');
+      const asked: string[] = [];
+      page.on('request', (rq) => { if (/\/counter\/sales\/[0-9a-f-]{36}\/receipt$/.test(rq.url())) asked.push(rq.url()); });
+      await page.locator('#rts-list button', { hasText: 'Print receipt' }).first().click();
+      await expect.poll(() => asked.length, { timeout: 15000 }).toBeGreaterThan(0);
+
+      // the Retail storekeeper: the till only
+      await setTitle('Retail storekeeper');
+      await page.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      await page.locator('.counter').waitFor({ timeout: 15000 });
+      await page.locator('#rt-sell').waitFor({ timeout: 15000 });
+      expect(await page.locator('#wh-scan, #counter-desk').count(), 'a Retail storekeeper has no warehouse desk').toBe(0);
+      await screenshotTo(page, 'retail-storekeeper-counter');
+
+      // the Storekeeper: the warehouse only
+      await setTitle('Storekeeper');
+      await page.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      await page.locator('#wh-scan').waitFor({ timeout: 15000 });
+      expect(await page.locator('#rt-sell, #counter-retail').count(), 'a Storekeeper has no till').toBe(0);
+
+      // the platform owner switches Retail off for the company: the Retail storekeeper has no counter any more
+      await setTitle('Retail storekeeper');
+      await db.query(`UPDATE companies SET modules = array_remove(modules, 'Retail') WHERE id = $1`, [company]);
+      await page.goto(`${BASE}/c/${company}`, { waitUntil: 'networkidle' });
+      await page.locator('h1, h2, .counter').first().waitFor({ timeout: 15000 });
+      await page.waitForTimeout(1500);
+      expect(await page.locator('#rt-sell').count(), `no till once Retail is off; the page shows: ${(await page.locator('body').innerText()).slice(0, 200)}`).toBe(0);
+      expect(await page.locator('#wh-scan').count(), 'and no warehouse desk either').toBe(0);
+      await db.query(`UPDATE companies SET modules = array_append(modules, 'Retail') WHERE id = $1`, [company]);
+
+      // Arabic on a phone: the sales page fits and is read right to left
+      await setTitle('Client accountant');
+      const { page: ph } = await newPage(390, true);
+      await signIn(ph, accountant);
+      await ph.evaluate(() => { try { localStorage.setItem('nb.lang', 'ar'); } catch { /* none */ } });
+      await ph.goto(`${BASE}/c/${company}/Retail/rt-sales`, { waitUntil: 'networkidle' });
+      await ph.locator('#rts-list').waitFor({ timeout: 15000 });
+      expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+      expect(await ph.locator('h2').first().innerText()).toMatch(/[\u0600-\u06FF]/);
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+      await ph.screenshot({ path: 'test-browser/output/retail-sales-phone-ar.png', fullPage: true });
+      await ph.context().close();
+    } finally {
+      await setTitle('Client accountant');
+      await db.query(`UPDATE companies SET modules = (SELECT array_agg(DISTINCT m) FROM unnest(modules || ARRAY['Inventory', 'Retail']) m) WHERE id = $1`, [company]);
       if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
     }
   }, 240000);

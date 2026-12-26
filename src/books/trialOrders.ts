@@ -20,7 +20,7 @@ const modulesOf = (v: unknown): string[] => {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v) || v.some((m) => !(SELLABLE_MODULES as readonly string[]).includes(String(m)))) bad('Choose optional modules from the list.', 'err.orderModules');
   const list = [...new Set((v as unknown[]).map(String))];
-  return list.includes('Production') && !list.includes('Inventory') ? [...list, 'Inventory'] : list;   // Production works on stock
+  return (list.includes('Production') || list.includes('Retail')) && !list.includes('Inventory') ? [...list, 'Inventory'] : list;   // Production and Retail work on stock
 };
 
 // ------------------------------------------------------------------ the customer

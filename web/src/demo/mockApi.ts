@@ -11,6 +11,7 @@ import { periodsFor, pct as rpct } from '../../../src/books/reportsService.ts';
 import { CHART_TEMPLATE, SYSTEM_ACCOUNTS } from '../../../src/books/chartTemplate.ts';
 import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
 import { logisticsRoutes, seedLogistics } from './logisticsDemo.ts';
+import { productionRoutes, seedProduction } from './productionDemo.ts';
 import { DEMO_LINE, EXTRA_NOTES, TEAM_ROLES, TEAM_USERS } from './demoTeams.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
@@ -72,12 +73,17 @@ const GULF = { key: 'gulfstaff', name: 'Gulf Staffing Services', nameAr: 'الخ
 // A freight and storage company for the Logistics module (demo only).
 const FREIGHT = { key: 'gulffreight', name: 'Gulf Freight Co', nameAr: 'الخليج للنقل والشحن', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010556677', vatNumber: '310777888900003',
   legalForm: 'LLC', address: 'Dry Port Road, Riyadh', city: 'Riyadh', invoicePrefix: 'GF-', industry: 'logistics' as const };
-const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT] as typeof DEMO_COMPANIES;
-const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight'] } : u)),
+// A food factory for the Production module (demo only): date spread, tahini and sesame bars made from formulas, with lots and expiry dates.
+const FACTORY = { key: 'najdfoods', name: 'Najd Foods Factory', nameAr: 'مصنع نجد للأغذية', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010334455', vatNumber: '310999000100003',
+  legalForm: 'LLC', address: 'Second Industrial City, Riyadh', city: 'Riyadh', invoicePrefix: 'NF-', industry: 'manufacturing' as const };
+const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT, FACTORY] as typeof DEMO_COMPANIES;
+const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight', 'najdfoods'] } : u)),
   { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', companies: ['gulffreight'], company: 'Gulf Freight Co' },
   { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' },
+  { name: 'Hind Al Subaie', email: 'hind@najdfoods.example', kind: 'client', role: 'client_accountant', companies: ['najdfoods'], company: 'Najd Foods Factory' },
+  { name: 'Ziyad Al Khalidi', email: 'ziyad@najdfoods.example', kind: 'client', role: 'client_viewer', companies: ['najdfoods'], company: 'Najd Foods Factory' },
   ...TEAM_USERS] as typeof DEMO_USERS;
 
 const defaultRole = (base: Role, firmId: string) => rolesDb.find((r) => r.firmId === firmId && r.status === 'active' && roleBase(r.permissions) === base) ?? null;
@@ -2345,6 +2351,7 @@ const PATH_MODULES: [RegExp, string[]][] = [
   [/^(assets|asset-summary|depreciation)/, ['Assets']],
   [/^projects/, ['Projects']],
   [/^logistics/, ['Logistics']],
+  [/^production/, ['Production']],
 ];
 const RANK: Record<AccessLevel, number> = { none: 0, view: 1, edit: 2 };
 function checkAccess(method: string, path: string, body: Body, q: URLSearchParams) {
@@ -5344,6 +5351,39 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
   const lgH: Parameters<typeof seedLogistics>[0] = { fail, inCo, today, uid, addCustomer: mpH.addCustomer, contactName: mpH.contactName };
   seedLogistics(lgH, freight.id);
   routes.push(...logisticsRoutes(lgH));
+  // Production: Najd Foods Factory's formulas, orders, lots, plan and calendar.
+  const factory = db.companies.find((c) => c.name === FACTORY.name)!;
+  if (!db.accounts.some((a) => a.companyId === factory.id && a.code === '5360'))
+    db.accounts.push({ id: uid(), companyId: factory.id, code: '5360', name: 'Production wastage', nameAr: 'هدر الإنتاج', type: 'expense', costCentreRequired: false, isBank: false });
+  const factoryPoster = () => db.memberships.find((m) => m.companyId === factory.id && m.role === 'client_accountant')!.userId;
+  const prH: Parameters<typeof seedProduction>[0] = {
+    fail, inCo,
+    can: (companyId, write) => { const r = clientRoleIn(companyId); if (!r) return;
+      if (RANK[accessTo(r.permissions, 'Production')] < RANK[write ? 'edit' : 'view']) fail(403, 'Your role does not allow this.', 'err.roleNoAccess'); },
+    moduleOn: (companyId) => Boolean(db.companies.find((c) => c.id === companyId)?.modules.includes('Production')),
+    today, uid,
+    stock: (companyId) => odb.items.filter((i) => i.companyId === companyId),
+    addItem: (companyId, i) => { const id = uid();
+      odb.items.push({ id, companyId, sku: i.sku, barcode: internalEan(++barcodeSeq), name: i.name, nameAr: i.nameAr, unit: i.unit, salePrice: i.salePrice, reorderLevel: i.reorderLevel, q: i.q, v: i.v, status: 'active' });
+      return id; },
+    // The system makes these entries (the live database does it with a trigger), so they post as the company's accountant whoever completes the run.
+    post: (companyId, date, memo, lines, seeding) => { const centre = db.costCentres.find((x) => x.companyId === companyId)?.id ?? null;
+      // While the demo is built the older months are already locked; the runs of the past are written into them, then the locks go back.
+      const locked = seeding ? db.periods.filter((x) => x.companyId === companyId && x.lockedAt) : [];
+      const was = locked.map((x) => x.lockedAt); for (const x of locked) x.lockedAt = null;
+      const signed = seeding ? rvdb.signoffs.filter((x) => x.companyId === companyId && !x.withdrawnAt) : []; for (const x of signed) x.withdrawnAt = 'seeding';
+      const closed = seeding ? yeDb.years.filter((y) => y.companyId === companyId && y.status === 'closed') : []; for (const y of closed) y.status = 'reopened';
+      try {
+        return post(factoryPoster(), companyId, date, memo, lines.map((l) => { const a = l.accountId ? db.accounts.find((x) => x.id === l.accountId)! : acctBy(companyId, l.code!);
+          return { accountId: a.id, costCentreId: a.costCentreRequired ? centre : null, debit: l.debit ?? 0n, credit: l.credit ?? 0n }; }));
+      } finally { locked.forEach((x, i) => { x.lockedAt = was[i]!; }); for (const x of signed) x.withdrawnAt = null; for (const y of closed) y.status = 'closed'; }
+    },
+    costCentres: (companyId) => db.costCentres.filter((x) => x.companyId === companyId).map((x) => ({ id: x.id, name: x.name })),
+    expenseAccounts: (companyId) => db.accounts.filter((a) => a.companyId === companyId && a.type === 'expense').sort((a, b) => a.code.localeCompare(b.code)).map((a) => ({ id: a.id, code: a.code, name: a.name, nameAr: a.nameAr })),
+    suppliers: (companyId) => sdb.contacts.filter((c) => c.companyId === companyId && c.isSupplier).map((c) => ({ id: c.id, name: c.name, nameAr: c.nameAr })),
+  };
+  seedProduction(prH, factory.id);
+  routes.push(...productionRoutes(prH));
 }
 
 // Ownership (sample data held in the page, per company). Mirrors src/books/ownershipService.ts without the ledger:

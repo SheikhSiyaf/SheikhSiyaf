@@ -27,6 +27,8 @@ export const TEAM_ROLES: TeamRole[] = [
   { name: 'Kitchen manager', nameAr: 'مدير المطبخ', description: 'Recipes, kitchen stock and the menu. No sales figures.', permissions: mix(['Restaurant', 'Inventory'], []), canApprove: false, tenants: ['firm'] },
   { name: 'Dispatcher', nameAr: 'منسق النقل', description: 'Jobs, drivers and trips. Sees invoices, cannot raise them.', permissions: mix(['Logistics'], ['Sales']), canApprove: false, tenants: ['firm'] },
   { name: 'Workforce coordinator', nameAr: 'منسق العمالة', description: 'Contracts, workers and timesheets. Sees staff files.', permissions: mix(['Manpower'], ['HRM']), canApprove: false, tenants: ['firm'] },
+  { name: 'Production manager', nameAr: 'مدير الإنتاج', description: 'Formulas, production orders and lots. Sees stock and purchases, cannot see sales or the bank.', permissions: mix(['Production', 'Inventory'], ['Purchases', 'Reports']), canApprove: false, tenants: ['firm'] },
+  { name: 'Factory store keeper', nameAr: 'أمين مخزن المصنع', description: 'Receives materials, moves stock and counts it. Sees the production plan, cannot complete a run.', permissions: mix(['Inventory'], ['Production']), canApprove: false, tenants: ['firm'] },
   { name: 'Project manager', nameAr: 'مدير مشروع', description: 'Projects, site purchases and costs. Sees reports.', permissions: mix(['Projects', 'Purchases'], ['Expenses', 'Reports']), canApprove: false, tenants: ['firm'] },
 ];
 
@@ -37,7 +39,7 @@ export interface TeamUser {
 const u = (name: string, email: string, company: string, key: string, clientRole: string, note: string, noteAr: string, tenant?: 'self'): TeamUser =>
   ({ name, email, kind: 'client', role: 'client_accountant', companies: [key], company, clientRole, note, noteAr, ...(tenant ? { tenant } : {}) });
 
-const NOOR = 'Al Noor Trading', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
+const NOOR = 'Al Noor Trading', FACTORY = 'Najd Foods Factory', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
 
 export const TEAM_USERS: TeamUser[] = [
   // Trading company: the sales, purchasing, stock and finance chain
@@ -56,6 +58,12 @@ export const TEAM_USERS: TeamUser[] = [
   u('Turki Al Anazi', 'turki@gulffreight.example', FREIGHT, 'gulffreight', 'Dispatcher', 'Jobs, drivers and trips. Sees invoices, cannot raise them.', 'المهام والسائقون والرحلات. يرى الفواتير ولا يصدرها.'),
   u('Waleed Bakr', 'waleed@gulffreight.example', FREIGHT, 'gulffreight', 'Operations manager', 'Fleet, price lists and storage. Sees trip profit.', 'الأسطول وقوائم الأسعار والتخزين. يرى ربح الرحلات.'),
   u('Abeer Saleh', 'abeer@gulffreight.example', FREIGHT, 'gulffreight', 'Finance controller', 'Invoices, supplier bills and reports for the freight business.', 'الفواتير وفواتير الموردين والتقارير لنشاط الشحن.'),
+  // Production
+  u('Mansour Al Qahtani', 'mansour@najdfoods.example', FACTORY, 'najdfoods', 'Production manager', 'Plans and completes the runs. Sees stock and purchases, no sales and no bank.', 'يخطط ويكمل أوامر الإنتاج. يرى المخزون والمشتريات دون المبيعات والبنك.'),
+  u('Fatima Al Zahrani', 'fatima@najdfoods.example', FACTORY, 'najdfoods', 'Factory store keeper', 'Receives materials and counts stock. Sees the plan, cannot complete a run.', 'يستلم المواد ويجرد المخزون. يرى الخطة ولا يكمل أمر إنتاج.'),
+  u('Badr Al Ghamdi', 'badr@najdfoods.example', FACTORY, 'najdfoods', 'Operations manager', 'Stock, formulas and the production calendar. Sees purchases and reports.', 'المخزون والتركيبات وتقويم الإنتاج. يرى المشتريات والتقارير.'),
+  u('Lina Al Harthi', 'lina@najdfoods.example', FACTORY, 'najdfoods', 'Finance controller', 'Costs of production, supplier bills and reports. Reviews and approves.', 'تكاليف الإنتاج وفواتير الموردين والتقارير. تراجع وتعتمد.'),
+  u('Yasir Al Dossary', 'yasir@najdfoods.example', FACTORY, 'najdfoods', 'Sales representative', 'Invoices the shops that stock the jars. Cannot see costs or production.', 'يصدر فواتير المحلات التي تبيع المنتجات. لا يرى التكاليف ولا الإنتاج.'),
   // The company that runs its own books: the approval line (Faris and Ali send, Tamer and Noura decide)
   u('Faris Al Amri', 'faris@desertrose.example', ROSE, 'desertrose', 'Sales representative', 'Sends credit notes up the line. His request goes to Tamer, never to anyone else.', 'يرفع الإشعارات الدائنة إلى الأعلى. طلبه يذهب إلى تامر فقط.', 'self'),
   u('Tamer Nasr', 'tamer@desertrose.example', ROSE, 'desertrose', 'Commercial manager', 'Decides Faris\'s requests. His own go to Noura.', 'يقرر طلبات فارس. وطلباته تذهب إلى نورة.', 'self'),

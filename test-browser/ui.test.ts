@@ -910,6 +910,12 @@ describe('Oman e-invoicing tab', () => {
       await p.goto(`${BASE}/admin/oman`, { waitUntil: 'networkidle' });
       await p.locator('#om-panel').waitFor({ timeout: 15000 });
       expect(await p.locator('nav.side').innerText()).toContain('Oman');
+      expect(await p.locator('nav.side').innerText()).not.toContain('ZATCA');                 // ZATCA is Saudi only: no tab, so no "for Saudi companies" error
+      await p.goto(`${BASE}/admin/zatca`, { waitUntil: 'networkidle' });                       // the address falls back to the first tab
+      await p.locator('nav.side').waitFor({ timeout: 15000 });
+      expect(await p.locator('main').innerText()).not.toContain('Saudi companies');
+      await p.goto(`${BASE}/admin/oman`, { waitUntil: 'networkidle' });
+      await p.locator('#om-panel').waitFor({ timeout: 15000 });
       await p.locator('#om-enabled').check();
       await p.locator('#om-scheme').fill('0000');
       await p.locator('#om-pid').fill('OM1234567');

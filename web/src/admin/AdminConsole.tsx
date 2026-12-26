@@ -64,7 +64,9 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
   // Oman e-invoicing (Fawtara): only a company's own Administrator whose company is in Oman. Every other console, and Saudi companies, never see it.
   const own = useApi<{ country: string }[]>(tenant.self ? '/api/admin/companies' : null);
   const omani = Boolean(tenant.self) && own.data?.[0]?.country === 'OM';
-  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles', 'Approvals', 'Company', 'Numbering', 'ZATCA', 'Security', 'Activity', 'Billing', 'Notifications', ...(omani ? ['Oman' as const] : [])] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company') && !(['ZATCA', 'Company', 'Numbering', 'Security', 'Notifications', 'Approvals'].includes(x)) && x !== 'Oman');
+  // ZATCA is Saudi only: a company in another country does not get the tab at all (it would only answer "for Saudi companies"). Hidden until the country is known.
+  const saudi = own.data?.[0]?.country === 'SA';
+  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles', 'Approvals', 'Company', 'Numbering', ...(saudi ? ['ZATCA' as const] : []), 'Security', 'Activity', 'Billing', 'Notifications', ...(omani ? ['Oman' as const] : [])] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company') && !(['ZATCA', 'Company', 'Numbering', 'Security', 'Notifications', 'Approvals'].includes(x)) && x !== 'Oman');
   const tab = (tabs.find((x) => x.toLowerCase() === seg[2]) ?? 'Clients');
   const clientId = tab === 'Clients' && seg[3] && seg[3] !== 'new' ? seg[3] : null;
   const adding = tab === 'Clients' && seg[3] === 'new' && tenant.kind !== 'company';   // never for a company's own books

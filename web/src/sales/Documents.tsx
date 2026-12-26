@@ -493,8 +493,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
 
       <div className="card">
         <div className="wrap">
-          <table className="doclines">
-            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th>{discountOk && <th className="num">{t('doc.discount')}</th>}<th>{t('doc.vat')}</th><th>{t('journal.account')}</th><th>{t('journal.costCentre')}</th><th className="num">{t('doc.amount')}</th><th /></tr></thead>
+          <table className={`doclines${canSpread ? ' spreadable' : ''}`}>
+            <thead><tr><th>{t('doc.description')}</th><th className="num">{t('doc.qty')}</th><th className="num">{t('doc.price')}</th>{discountOk && <th className="num">{t('doc.discount')}</th>}<th>{t('doc.vat')}</th><th>{t('journal.account')}</th><th>{t('journal.costCentre')}</th>{canSpread && <th>{t('spread.label')}</th>}<th className="num">{t('doc.amount')}</th><th /></tr></thead>
             <tbody>
               {form.lines.map((l, i) => {
                 const acct = books.accounts.find((a) => a.id === l.accountId);
@@ -524,7 +524,17 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
                           : accounts.map((a) => <option key={a.id} value={a.id}>{a.code} {local(a.name, a.nameAr)}{a.costCentreRequired ? ' *' : ''}</option>)}
                       </select>
                       {side === 'purchases' && acct?.type === 'asset' && <div className="notice warn small" role="note" id={`doc-asset-warn-${i}`}>{t('doc.assetWarn', { account: `${acct.code} ${local(acct.name, acct.nameAr)}` })}</div>}
-                      {canSpread && acct?.type === 'expense' && (
+                    </td>
+                    <td className="dl-cc">
+                      <select value={l.costCentreId} onChange={(e) => setLine(i, { costCentreId: e.target.value })} aria-label={t('journal.costCentre')}
+                        style={acct?.costCentreRequired && !l.costCentreId ? { borderColor: 'var(--bad)' } : undefined}>
+                        <option value="">{t('journal.costCentre')}: —</option>
+                        {books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}
+                      </select>
+                    </td>
+                    {canSpread && (
+                      <td className="dl-spread-cell">
+                      {acct?.type === 'expense' && (
                         <div className="dl-spread small" id={`doc-spread-${i}`}>
                           <label className="dl-spread-toggle"><input type="checkbox" checked={Boolean(l.spreadMonths || l.spreadFrom)} aria-label={t('spread.label')}
                             onChange={(e) => setLine(i, e.target.checked ? { spreadMonths: '3', spreadFrom: form.issueDate.slice(0, 7) } : { spreadMonths: '', spreadFrom: '' })} /> {t('spread.label')}</label>
@@ -537,14 +547,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
                           )}
                         </div>
                       )}
-                    </td>
-                    <td className="dl-cc">
-                      <select value={l.costCentreId} onChange={(e) => setLine(i, { costCentreId: e.target.value })} aria-label={t('journal.costCentre')}
-                        style={acct?.costCentreRequired && !l.costCentreId ? { borderColor: 'var(--bad)' } : undefined}>
-                        <option value="">{t('journal.costCentre')}: —</option>
-                        {books.costCentres.map((c) => <option key={c.id} value={c.id}>{local(c.name, c.nameAr)}</option>)}
-                      </select>
-                    </td>
+                      </td>
+                    )}
                     <td className="num ltr dl-amt">{priced[i] ? fmt(fromMinor(priced[i]!.net)) : '—'}</td>
                     <td className="dl-x"><button className="b small" disabled={form.lines.length <= 1} onClick={() => set({ lines: form.lines.filter((_, j) => j !== i) })} aria-label={t('journal.removeLine')}>×</button></td>
                   </tr>

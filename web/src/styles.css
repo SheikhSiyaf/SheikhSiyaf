@@ -226,12 +226,13 @@ input.amount { min-width: 150px; }
   table.doclines:not(.notelines), table.doclines:not(.notelines) tbody { display: block; }
   table.doclines:not(.notelines) tr { display: grid; gap: 8px; padding-block: 10px; border-bottom: 1px solid var(--line); align-items: center;
     grid-template-columns: minmax(0, 1fr) 150px 180px 170px 40px;
-    grid-template-areas: "desc qty price amt x" "vat acct cc cc ."; }
+    grid-template-areas: "desc qty price amt x" "vat acct cc disc ."; }
   table.doclines:not(.notelines) td { border: 0; padding: 0; min-width: 0 !important; width: auto !important; }
   table.doclines:not(.notelines) td.dl-desc { grid-area: desc; } table.doclines:not(.notelines) td.dl-qty { grid-area: qty; }
   table.doclines:not(.notelines) td.dl-price { grid-area: price; } table.doclines:not(.notelines) td.dl-amt { grid-area: amt; font-weight: 600; text-align: end; }
   table.doclines:not(.notelines) td.dl-vat { grid-area: vat; } table.doclines:not(.notelines) td.dl-acct { grid-area: acct; }
   table.doclines:not(.notelines) td.dl-cc { grid-area: cc; } table.doclines:not(.notelines) td.dl-x { grid-area: x; }
+  table.doclines:not(.notelines) td.dl-disc { grid-area: disc; }
 }
 @media (max-width: 760px) {
   table.doclines thead { display: none; }
@@ -2037,3 +2038,28 @@ table.doclines td.dl-acct { min-width: 200px; }
 .dl-spread-row > span { white-space: nowrap; }
 div.f.static { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--mut); min-width: 0; }
 div.f.static > b { display: flex; align-items: center; min-height: 40px; padding: 0 2px; font-size: 15px; font-weight: 600; color: var(--ink); }
+
+/* The spread-over-months option sits at the side of the line, in its own cell after the cost centre, so the account field stays one tidy select (0177). */
+table.doclines td.dl-spread-cell { min-width: 190px; vertical-align: top; }
+table.doclines .dl-spread { margin-top: 0; }
+table.doclines td.dl-spread-cell:empty { display: none; }
+/* Bills have one more cell, so their two-row line layout is kept up to wider screens than for invoices, with a wider last column for the option. */
+@media (min-width: 761px) and (max-width: 1899px) {
+  table.doclines.spreadable:not(.notelines) { min-width: 0; }
+  table.doclines.spreadable:not(.notelines) thead { display: none; }
+  table.doclines.spreadable:not(.notelines), table.doclines.spreadable:not(.notelines) tbody { display: block; }
+  table.doclines.spreadable:not(.notelines) tr { display: grid; gap: 8px; padding-block: 10px; border-bottom: 1px solid var(--line); align-items: start;
+    grid-template-columns: minmax(0, 1fr) 150px 180px 170px 190px 40px;
+    grid-template-areas: "desc qty price amt amt x" "vat acct cc disc sp sp"; }
+  table.doclines.spreadable:not(.notelines) td { border: 0; padding: 0; min-width: 0 !important; width: auto !important; }
+  table.doclines.spreadable:not(.notelines) td.dl-desc { grid-area: desc; } table.doclines.spreadable:not(.notelines) td.dl-qty { grid-area: qty; }
+  table.doclines.spreadable:not(.notelines) td.dl-price { grid-area: price; } table.doclines.spreadable:not(.notelines) td.dl-disc { grid-area: disc; }
+  table.doclines.spreadable:not(.notelines) td.dl-amt { grid-area: amt; font-weight: 600; text-align: end; align-self: center; }
+  table.doclines.spreadable:not(.notelines) td.dl-vat { grid-area: vat; } table.doclines.spreadable:not(.notelines) td.dl-acct { grid-area: acct; }
+  table.doclines.spreadable:not(.notelines) td.dl-cc { grid-area: cc; } table.doclines.spreadable:not(.notelines) td.dl-spread-cell { grid-area: sp; }
+  table.doclines.spreadable:not(.notelines) td.dl-x { grid-area: x; align-self: center; }
+}
+@media (max-width: 760px) { table.doclines td.dl-spread-cell { grid-column: 1 / -1; } }
+@media (min-width: 761px) and (max-width: 1439px) {
+  table.doclines.spreadable:not(.notelines) tr { grid-template-columns: minmax(0, 1fr) 130px 150px 130px 170px 40px; }
+}

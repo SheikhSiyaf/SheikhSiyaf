@@ -387,6 +387,12 @@ label.chip.on { border-color: var(--teal); background: var(--tealbg); color: var
 .pdf-lines td:first-child { text-align: center; color: var(--pm); width: 22px; }
 .pdf-lines tbody tr:nth-child(even) td { background: #f7f8fa; }
 .pdf-lines tr { break-inside: avoid; }
+/* A long description wraps inside its own column. The number columns keep their width (a header is two short lines, a figure is one line), so the description
+   gives way and the table never squeezes the headings into four lines or pushes a figure into the next column. */
+.pdf:not(.payslip) .pdf-lines th:not(.desc), .pdf:not(.payslip) .pdf-lines td:not(.desc) { white-space: nowrap; }
+.pdf:not(.payslip) .pdf-lines th:not(.desc) .bi { align-items: flex-end; }
+.pdf-lines td.desc { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.pdf-lines th.desc { min-width: 90px; }
 .pdf .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pdf-totals { width: auto !important; min-width: 270px; margin-inline-start: auto; }
 .pdf-totals th, .pdf-totals td { padding: 5px 8px; border-bottom: 1px solid var(--pb); font-size: 9.5pt; }

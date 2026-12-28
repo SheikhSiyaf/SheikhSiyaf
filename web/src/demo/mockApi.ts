@@ -76,14 +76,19 @@ const FREIGHT = { key: 'gulffreight', name: 'Gulf Freight Co', nameAr: 'الخل
 // A food factory for the Production module (demo only): date spread, tahini and sesame bars made from formulas, with lots and expiry dates.
 const FACTORY = { key: 'najdfoods', name: 'Najd Foods Factory', nameAr: 'مصنع نجد للأغذية', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010334455', vatNumber: '310999000100003',
   legalForm: 'LLC', address: 'Second Industrial City, Riyadh', city: 'Riyadh', invoicePrefix: 'NF-', industry: 'manufacturing' as const };
-const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT, FACTORY] as typeof DEMO_COMPANIES;
-const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight', 'najdfoods'] } : u)),
+// A neighbourhood shop for the Retail module (demo only): groceries sold over the counter, with a till, a cashier and a shop manager.
+const SHOP = { key: 'alwaha', name: 'Al Waha Mini-Market', nameAr: 'بقالة الواحة', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010778899', vatNumber: '310555666700003',
+  legalForm: 'LLC', address: 'Al Malqa District, Riyadh', city: 'Riyadh', invoicePrefix: 'AW-', industry: 'retail' as const };
+const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT, FACTORY, SHOP] as typeof DEMO_COMPANIES;
+const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight', 'najdfoods', 'alwaha'] } : u)),
   { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', companies: ['gulffreight'], company: 'Gulf Freight Co' },
   { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' },
   { name: 'Hind Al Subaie', email: 'hind@najdfoods.example', kind: 'client', role: 'client_accountant', companies: ['najdfoods'], company: 'Najd Foods Factory' },
   { name: 'Ziyad Al Khalidi', email: 'ziyad@najdfoods.example', kind: 'client', role: 'client_viewer', companies: ['najdfoods'], company: 'Najd Foods Factory' },
+  { name: 'Reema Al Fahad', email: 'reema@alwaha.example', kind: 'client', role: 'client_accountant', companies: ['alwaha'], company: 'Al Waha Mini-Market' },
+  { name: 'Osama Al Jaber', email: 'osama@alwaha.example', kind: 'client', role: 'client_viewer', companies: ['alwaha'], company: 'Al Waha Mini-Market' },
   ...TEAM_USERS] as typeof DEMO_USERS;
 
 const defaultRole = (base: Role, firmId: string) => rolesDb.find((r) => r.firmId === firmId && r.status === 'active' && roleBase(r.permissions) === base) ?? null;
@@ -1219,7 +1224,10 @@ const counterLinks: { noteId: string; documentId: string; paymentId: string | nu
 const acctCodeM = (companyId: string, code: string) => db.accounts.find((a) => a.companyId === companyId && a.code === code)?.id ?? fail(400, `This client's chart of accounts has no account ${code}.`, 'err.chart');
 const termsM = (companyId: string, contactId: string): number => sdb.contacts.find((c) => c.id === contactId)?.paymentTermsDays ?? (Number(db.companies.find((c) => c.id === companyId)!.fields.paymentTermsDays) || 30);
 const plusDaysM = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-function counterSaleM(companyId: string, b: Record<string, unknown>) {
+function counterSaleM(companyId: string, b0: Record<string, unknown>) {
+  // As on the live counter: a sale paid now with no named customer is made to the company's one walk-in customer; an unpaid sale still needs a customer.
+  const b = !b0.contactId && b0.paidToAccountId ? { ...b0, contactId: sdb.contacts.find((c) => c.companyId === companyId && c.isCustomer && c.name === 'Walk-in customer')?.id
+    ?? saveContactM(companyId, { isCustomer: true, name: 'Walk-in customer', nameAr: 'عميل نقدي', paymentTermsDays: 0 }) } : b0;
   if (!b.contactId) fail(400, 'Choose the customer to make the invoice.', 'err.counterCustomer');
   const lines = ((b.lines ?? []) as { itemId?: string; quantity?: string; unitPrice?: string }[]).filter((l) => l.itemId);
   const priced = lines.map((l) => { const it = odb.items.find((x) => x.id === l.itemId && x.companyId === companyId) ?? fail(400, 'Choose the item.', 'err.noteItem');
@@ -1514,7 +1522,7 @@ function salesM(companyId: string, from: string, to: string) {
   const rows = rdb.sales.filter((x) => x.companyId === companyId).map((x) => {
     const d = sdb.docs.find((y) => y.id === x.documentId)!; const c = sdb.contacts.find((y) => y.id === d.contactId)!; const t = docTotals(d);
     const n = odb.notes.find((y) => y.id === x.noteId);
-    return { id: x.id, method: x.method, createdAt: x.createdAt, orderNo: x.orderNo, tableNo: x.tableNo, invoiceId: d.id, number: d.number, date: d.issueDate, contactName: c.name, contactNameAr: c.nameAr,
+    return { id: x.id, method: x.method, createdAt: x.createdAt, orderNo: x.orderNo, tableNo: x.tableNo, invoiceId: d.id, number: d.number ?? '', date: d.issueDate, contactName: c.name, contactNameAr: c.nameAr,
       netTotal: s(t.net), vatTotal: s(t.vat), grossTotal: s(t.gross), foodCost: s(n?.total ?? 0n), amountDue: s(amountDue(d)),
       items: d.lines.map((l) => `${Number(l.quantity)} × ${l.description}`).join(', ') };
   }).filter((x) => x.date >= from && x.date <= to).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
@@ -1619,7 +1627,8 @@ function seedOps(companyId: string, poster: string, c: { country: string }, cont
     usefulLifeMonths: x.life, openingDepreciation: s(opening[i]!), costCentreId: cc(x.centre), serialNo: x.serial }));
   for (let m = monthEnd(booksStart); m <= previousMonthEnd(today()); m = nextMonthEnd(m)) runM(companyId, m);
 
-  if (db.companies.find((x) => x.id === companyId)!.industry === 'restaurant') {
+  const industryOf = db.companies.find((x) => x.id === companyId)!.industry;
+  if (industryOf === 'restaurant') {
     const mats: Record<string, string> = {};
     for (const m of DEMO_RESTAURANT.materials) mats[m.sku] = saveItemM(companyId, { sku: m.sku, name: m.name, nameAr: m.nameAr, unit: m.unit, reorderLevel: m.reorder });
     postNoteM(saveNoteM(companyId, { type: 'grn', date: daysAgo(20), contactId: contacts.najd, reference: 'Weekly delivery',
@@ -1631,6 +1640,30 @@ function seedOps(companyId: string, poster: string, c: { country: string }, cont
       sellM(companyId, { date: daysAgo(sale.ago), method: sale.method, accountId: sale.method === 'cash' ? acct('1010') : sale.method === 'card' ? acct('1000') : null,
         contactId: sale.method === 'on_account' ? contacts.faisal : null, costCentreId: cc('Head office'), lines: sale.items.map(([name, quantity]) => ({ recipeId: menu[name], quantity })) });
     }
+  } else if (industryOf === 'retail') {
+    // A neighbourhood shop: groceries with a selling price, the opening stock, a top-up from the wholesaler, and a fortnight of counter sales (cash and card).
+    const goods: [string, string, string, string, string, string, string, string][] = [   // sku, name, Arabic, unit, price, reorder level, cost, opening quantity
+      ['RC-01', 'Basmati rice 5 kg', 'أرز بسمتي 5 كجم', 'bag', '32.00', '15', '24.00', '60'], ['OL-02', 'Sunflower oil 1.5 L', 'زيت دوار الشمس 1.5 لتر', 'btl', '14.50', '20', '10.50', '90'],
+      ['SG-03', 'White sugar 2 kg', 'سكر أبيض 2 كجم', 'pack', '9.00', '20', '6.40', '80'], ['TE-04', 'Karak tea 500 g', 'شاي كرك 500 جم', 'pack', '20.00', '12', '12.00', '50'],
+      ['MK-05', 'Fresh milk 1 L', 'حليب طازج 1 لتر', 'btl', '7.50', '30', '5.60', '120'], ['DT-06', 'Ajwa dates 500 g', 'تمر عجوة 500 جم', 'box', '38.00', '10', '26.00', '40'],
+      ['WT-07', 'Drinking water 24 x 330 ml', 'مياه شرب 24×330 مل', 'case', '11.00', '20', '7.50', '70'], ['BR-08', 'Arabic bread (6)', 'خبز عربي (6)', 'pack', '3.00', '30', '1.90', '100'],
+      ['CF-09', 'Arabic coffee 250 g', 'قهوة عربية 250 جم', 'pack', '28.00', '12', '18.00', '30'], ['DW-10', 'Dishwashing liquid 1 L', 'سائل غسيل الصحون 1 لتر', 'btl', '12.00', '10', '7.80', '45'],
+    ];
+    const id: Record<string, string> = {};
+    for (const [sku, name, nameAr, unit, price, reorder] of goods) id[sku] = saveItemM(companyId, { sku, name, nameAr, unit, salePrice: price, reorderLevel: reorder });
+    postNoteM(saveNoteM(companyId, { type: 'grn', date: daysAgo(24), contactId: null, reference: 'Opening stock count', otherAccountId: acct('3000'),
+      lines: goods.map((g) => ({ itemId: id[g[0]], quantity: g[7], unitCost: g[6] })) }));
+    postNoteM(saveNoteM(companyId, { type: 'grn', date: daysAgo(8), contactId: contacts.najd, reference: 'NW-DN-6120',
+      lines: [['MK-05', '60', '5.70'], ['BR-08', '50', '1.90'], ['WT-07', '30', '7.60']].map(([k, q, c]) => ({ itemId: id[k!], quantity: q, unitCost: c })) }));
+    const rows: [number, 'cash' | 'card', [string, string][]][] = [
+      [13, 'cash', [['MK-05', '4'], ['BR-08', '3'], ['SG-03', '2']]], [13, 'card', [['RC-01', '1'], ['OL-02', '2']]], [11, 'cash', [['WT-07', '3'], ['TE-04', '1']]],
+      [10, 'card', [['DT-06', '2'], ['CF-09', '1']]], [9, 'cash', [['MK-05', '6'], ['BR-08', '4']]], [7, 'cash', [['RC-01', '2'], ['SG-03', '3'], ['OL-02', '1']]],
+      [6, 'card', [['DW-10', '2'], ['WT-07', '2']]], [5, 'cash', [['MK-05', '5'], ['BR-08', '5'], ['TE-04', '2']]], [4, 'cash', [['CF-09', '2'], ['DT-06', '1']]],
+      [3, 'card', [['RC-01', '3'], ['OL-02', '3'], ['SG-03', '2']]], [2, 'cash', [['MK-05', '8'], ['BR-08', '6']]], [1, 'cash', [['WT-07', '4'], ['DW-10', '1'], ['TE-04', '1']]],
+      [0, 'card', [['DT-06', '3'], ['CF-09', '2']]], [0, 'cash', [['MK-05', '3'], ['BR-08', '2'], ['SG-03', '1']]],
+    ];
+    for (const [ago, method, items] of rows) counterSaleM(companyId, { date: daysAgo(ago), paidToAccountId: acct(method === 'cash' ? '1010' : '1000'), method,
+      lines: items.map(([k, q]) => ({ itemId: id[k!], quantity: q })) });
   } else {
     const item = (sku: string, name: string, nameAr: string, unit: string, salePrice: string, reorderLevel: string) => saveItemM(companyId, { sku, name, nameAr, unit, salePrice, reorderLevel });
     const beam = item('ST-12', 'Steel beam 12m', 'عارضة حديد 12م', 'pcs', '650.00', '10');
@@ -2053,6 +2086,13 @@ const routes: [string, RegExp, Handler][] = [
   ['POST', /^\/api\/companies\/([\w-]+)\/stock-notes\/quick$/, (m, b) => quickNoteM(inCo(m[1]!), b ?? {})],
   ['POST', /^\/api\/companies\/([\w-]+)\/counter\/sale$/, (m, b) => counterSaleM(inCo(m[1]!), b ?? {})],
   ['POST', /^\/api\/companies\/([\w-]+)\/counter\/receive$/, (m, b) => counterReceiveM(inCo(m[1]!), b ?? {})],
+  ['GET', /^\/api\/companies\/([\w-]+)\/counter\/sales$/, (m, _b, q) => { const id = inCo(m[1]!); const from = q.get('from') || today(), to = q.get('to') || from;
+    const found = counterLinks.flatMap((k) => { const d = sdb.docs.find((x) => x.id === k.documentId), n = odb.notes.find((x) => x.id === k.noteId);
+      return d && n && d.companyId === id && d.type === 'invoice' && d.issueDate >= from && d.issueDate <= to ? [{ k, d, n }] : []; });
+    const sales = found.sort((a, b) => b.d.issueDate.localeCompare(a.d.issueDate) || (b.d.number ?? '').localeCompare(a.d.number ?? '')).slice(0, 200)
+      .map(({ k, d, n }) => { const c = sdb.contacts.find((x) => x.id === d.contactId);
+        return { invoiceId: d.id, number: d.number ?? '', date: d.issueDate, contactName: c?.name ?? '', contactNameAr: c?.nameAr ?? null, grossTotal: s(docTotals(d).gross), paid: k.paymentId !== null, noteNumber: n.number }; });
+    return { from, to, sales }; }],
   ['GET', /^\/api\/companies\/([\w-]+)\/counter\/orders$/, (m, _b, q) => { const id = inCo(m[1]!);
     return sdb.docs.filter((x) => x.companyId === id && x.contactId === q.get('contactId') && x.type === 'purchase_order' && ['sent', 'received'].includes(x.status))
       .sort((a, b) => a.issueDate.localeCompare(b.issueDate)).map((x) => ({ id: x.id, number: x.number, date: x.issueDate, total: s(docTotals(x).gross), status: x.status })); }],
@@ -2392,7 +2432,9 @@ function checkAccess(method: string, path: string, body: Body, q: URLSearchParam
     } else if (rest === 'refundable') mods = ['Sales', 'Purchases', 'Expenses'];
     else if (rest === 'overview') mods = [q.get('side') === 'purchases' ? 'Purchases' : 'Sales'];
     else if (rest === 'contacts' && method === 'POST') mods = body?.isEmployee ? ['HRM', 'Expenses'] : [...(body?.isCustomer ? ['Sales', 'Restaurant'] : []), ...(body?.isSupplier ? ['Purchases', 'Expenses'] : [])];
-    else if (rest === 'bank-accounts' && method === 'GET') mods = ['Bank', 'Restaurant'];
+    else if (rest === 'bank-accounts' && method === 'GET') mods = ['Bank', 'Restaurant', 'Retail'];
+    else if (rest === 'items' && method === 'GET') mods = ['Inventory', 'Restaurant', 'Retail'];
+    else if (/^counter\/sales?$/.test(rest)) mods = ['Inventory', 'Restaurant', 'Retail'];
     else mods = PATH_MODULES.find(([re]) => re.test(rest))?.[1];
   } else if (dm) {
     const d = sdb.docs.find((x) => x.id === dm[1]);

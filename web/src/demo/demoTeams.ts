@@ -21,7 +21,7 @@ export const TEAM_ROLES: TeamRole[] = [
   { name: 'Sales representative', nameAr: 'مندوب مبيعات', description: 'Quotations, invoices and customers. Sees no purchases and no bank.', permissions: mix(['Sales', 'CRM'], ['Reports']), canApprove: false, tenants: ['firm', 'self'] },
   { name: 'Commercial manager', nameAr: 'مدير تجاري', description: 'Sales and purchases, customers and suppliers. Approves bills and credit notes.', permissions: mix(['Sales', 'Purchases', 'CRM'], ['Inventory', 'Reports']), canApprove: true, tenants: ['firm', 'self'] },
   { name: 'Purchasing officer', nameAr: 'مسؤول المشتريات', description: 'Purchase orders and supplier bills. Sees stock levels.', permissions: mix(['Purchases'], ['Inventory', 'Expenses']), canApprove: false, tenants: ['firm'] },
-  { name: 'Finance controller', nameAr: 'المراقب المالي', description: 'Books, bank and reports. Approves and reviews.', permissions: mix(['Sales', 'Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger'], ['Inventory', 'Assets', 'HRM', 'Reports']), canApprove: true, tenants: ['firm'] },
+  { name: 'Finance controller', nameAr: 'المراقب المالي', description: 'Books, bank and reports. Approves and reviews.', permissions: mix(['Sales', 'Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger'], ['Inventory', 'Retail', 'Assets', 'HRM', 'Reports']), canApprove: true, tenants: ['firm'] },
   { name: 'Operations manager', nameAr: 'مدير العمليات', description: 'Stock, projects, fleet and production. Sees purchases and reports.', permissions: mix(['Inventory', 'Projects', 'Production', 'Logistics'], ['Purchases', 'Assets', 'Reports']), canApprove: false, tenants: ['firm'] },
   { name: 'Office administrator', nameAr: 'مسؤول إداري', description: 'Staff files, leave and office expenses. No sales and no bank.', permissions: mix(['HRM', 'Expenses'], ['Assets']), canApprove: false, tenants: ['firm'] },
   { name: 'Kitchen manager', nameAr: 'مدير المطبخ', description: 'Recipes, kitchen stock and the menu. No sales figures.', permissions: mix(['Restaurant', 'Inventory'], []), canApprove: false, tenants: ['firm'] },
@@ -29,6 +29,9 @@ export const TEAM_ROLES: TeamRole[] = [
   { name: 'Workforce coordinator', nameAr: 'منسق العمالة', description: 'Contracts, workers and timesheets. Sees staff files.', permissions: mix(['Manpower'], ['HRM']), canApprove: false, tenants: ['firm'] },
   { name: 'Production manager', nameAr: 'مدير الإنتاج', description: 'Formulas, production orders and lots. Sees stock and purchases, cannot see sales or the bank.', permissions: mix(['Production', 'Inventory'], ['Purchases', 'Reports']), canApprove: false, tenants: ['firm'] },
   { name: 'Factory store keeper', nameAr: 'أمين مخزن المصنع', description: 'Receives materials, moves stock and counts it. Sees the production plan, cannot complete a run.', permissions: mix(['Inventory'], ['Production']), canApprove: false, tenants: ['firm'] },
+  { name: 'Shop manager', nameAr: 'مدير المتجر', description: 'The till, the counter sales and the shop stock. Approves credit notes. Sees purchases and reports.', permissions: mix(['Retail', 'Inventory', 'Sales', 'CRM'], ['Purchases', 'Reports']), canApprove: true, tenants: ['firm'] },
+  { name: 'Retail cashier', nameAr: 'كاشير التجزئة', description: 'The till only: scans or taps items, takes cash or card, prints the receipt. No warehouse, purchases or reports.', permissions: edit('Retail', 'Sales'), canApprove: false, posMode: true, tenants: ['firm'] },
+  { name: 'Retail storekeeper', nameAr: 'أمين مخزن التجزئة', description: 'The till and the warehouse desk: receives goods, counts stock and sells over the counter. No reports.', permissions: edit('Inventory', 'Retail', 'Sales'), canApprove: false, posMode: true, tenants: ['firm'] },
   { name: 'Project manager', nameAr: 'مدير مشروع', description: 'Projects, site purchases and costs. Sees reports.', permissions: mix(['Projects', 'Purchases'], ['Expenses', 'Reports']), canApprove: false, tenants: ['firm'] },
 ];
 
@@ -39,7 +42,7 @@ export interface TeamUser {
 const u = (name: string, email: string, company: string, key: string, clientRole: string, note: string, noteAr: string, tenant?: 'self'): TeamUser =>
   ({ name, email, kind: 'client', role: 'client_accountant', companies: [key], company, clientRole, note, noteAr, ...(tenant ? { tenant } : {}) });
 
-const NOOR = 'Al Noor Trading', FACTORY = 'Najd Foods Factory', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
+const NOOR = 'Al Noor Trading', FACTORY = 'Najd Foods Factory', SHOP = 'Al Waha Mini-Market', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
 
 export const TEAM_USERS: TeamUser[] = [
   // Trading company: the sales, purchasing, stock and finance chain
@@ -64,6 +67,11 @@ export const TEAM_USERS: TeamUser[] = [
   u('Badr Al Ghamdi', 'badr@najdfoods.example', FACTORY, 'najdfoods', 'Operations manager', 'Stock, formulas and the production calendar. Sees purchases and reports.', 'المخزون والتركيبات وتقويم الإنتاج. يرى المشتريات والتقارير.'),
   u('Lina Al Harthi', 'lina@najdfoods.example', FACTORY, 'najdfoods', 'Finance controller', 'Costs of production, supplier bills and reports. Reviews and approves.', 'تكاليف الإنتاج وفواتير الموردين والتقارير. تراجع وتعتمد.'),
   u('Yasir Al Dossary', 'yasir@najdfoods.example', FACTORY, 'najdfoods', 'Sales representative', 'Invoices the shops that stock the jars. Cannot see costs or production.', 'يصدر فواتير المحلات التي تبيع المنتجات. لا يرى التكاليف ولا الإنتاج.'),
+  // Retail
+  u('Salma Al Harbi', 'salma@alwaha.example', SHOP, 'alwaha', 'Shop manager', 'Runs the shop: the till, counter sales and stock. Approves credit notes.', 'تدير المتجر: الكاشير ومبيعات المنصة والمخزون. تعتمد الإشعارات الدائنة.'),
+  u('Aisha Al Mutairi', 'aisha@alwaha.example', SHOP, 'alwaha', 'Retail cashier', 'Works the till only: sells and prints the receipt. Sees no stock, no purchases and no reports.', 'تعمل على الكاشير فقط: تبيع وتطبع الإيصال. لا ترى المخزون ولا المشتريات ولا التقارير.'),
+  u('Nawaf Al Subaie', 'nawaf@alwaha.example', SHOP, 'alwaha', 'Retail storekeeper', 'Receives deliveries and counts stock, and can also serve at the till.', 'يستلم الشحنات ويجرد المخزون، ويمكنه أيضاً البيع على الكاشير.'),
+  u('Lubna Al Qahtani', 'lubna@alwaha.example', SHOP, 'alwaha', 'Finance controller', 'Books, bank and reports for the shop. Reviews the takings and approves.', 'الدفاتر والبنك والتقارير للمتجر. تراجع المبيعات اليومية وتعتمد.'),
   // The company that runs its own books: the approval line (Faris and Ali send, Tamer and Noura decide)
   u('Faris Al Amri', 'faris@desertrose.example', ROSE, 'desertrose', 'Sales representative', 'Sends credit notes up the line. His request goes to Tamer, never to anyone else.', 'يرفع الإشعارات الدائنة إلى الأعلى. طلبه يذهب إلى تامر فقط.', 'self'),
   u('Tamer Nasr', 'tamer@desertrose.example', ROSE, 'desertrose', 'Commercial manager', 'Decides Faris\'s requests. His own go to Noura.', 'يقرر طلبات فارس. وطلباته تذهب إلى نورة.', 'self'),

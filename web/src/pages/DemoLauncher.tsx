@@ -19,6 +19,7 @@ const TOPICS: Topic[] = [
   { id: 'hierarchy', icon: 'Approvals', title: 'demo.t.hierarchy', desc: 'demo.d.hierarchy', emails: ['admin@desertrose.example', 'faris@desertrose.example', 'tamer@desertrose.example', 'ali@desertrose.example', 'noura@desertrose.example'], group: 'who' },
   { id: 'sales', icon: 'Sales', title: 'demo.t.sales', desc: 'demo.d.sales', emails: ['nasser@alnoor.example', 'dalia@alnoor.example', 'fahad@alnoor.example', 'rana@alnoor.example', 'sara@alnoor.example', 'faisal@alnoor.example', 'khalid@riyadhsupplies.example'], group: 'module' },
   { id: 'inventory', icon: 'Inventory', title: 'demo.t.inventory', desc: 'demo.d.inventory', emails: ['yousef@alnoor.example', 'tariq@alnoor.example', 'fahad@alnoor.example', 'sara@alnoor.example'], group: 'module' },
+  { id: 'retail', icon: 'Retail', title: 'demo.t.retail', desc: 'demo.d.retail', emails: ['salma@alwaha.example', 'aisha@alwaha.example', 'nawaf@alwaha.example', 'lubna@alwaha.example', 'reema@alwaha.example', 'osama@alwaha.example'], group: 'module' },
   { id: 'restaurant', icon: 'Restaurant', title: 'demo.t.restaurant', desc: 'demo.d.restaurant', emails: ['maya@marinacafe.example', 'bilal@marinacafe.example', 'hana@marinacafe.example'], group: 'module' },
   { id: 'rooms', icon: 'Rooms', title: 'demo.t.rooms', desc: 'demo.d.rooms', emails: [], group: 'module' },
   { id: 'hrm', icon: 'HRM', title: 'demo.t.hrm', desc: 'demo.d.hrm', emails: ['mona@alnoor.example', 'rana@alnoor.example', 'sara@alnoor.example'], group: 'module' },

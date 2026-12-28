@@ -345,7 +345,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
       {err && <div className="notice bad" role="alert">{err}</div>}
       <div className="card">
         <h2>{correcting ? t(type === 'grn' ? 'inv.editGrn' : 'inv.editGdn') : w(type === 'grn' ? 'inv.newGrn' : 'inv.newGdn')}{id && !correcting && <span className="badge" style={{ marginInlineStart: 8 }}>{t('state.draft')}</span>}</h2>
-        {correcting && <p className="small mut" id="nt-correct-note">{t('inv.correctNote')}</p>}
+        {correcting && <p className="small mut" id="nt-correct-note">{t('inv.editNoteHint')}</p>}
         <div className="row">
           <label className="f">{t('doc.date')}<input id="nt-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
             {locked && <span className="small bad">{t('err.periodLocked')}</span>}</label>

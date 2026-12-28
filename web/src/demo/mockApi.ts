@@ -2010,6 +2010,28 @@ const routes: [string, RegExp, Handler][] = [
     canPostIn(bankOf(f.bankId).companyId); f.status = 'disconnected'; return { ok: true }; }],
   ['POST', /^\/api\/bank-accounts\/([\w-]+)\/apply-rules$/, (m) => { const ls = linesM(m[1]!, 'open').filter((l) => l.suggestion?.kind === 'rule');
     for (const l of ls) { const x = l.suggestion as { accountId: string; costCentreId: string | null; vatCode: string; label: string | null }; bookM(l.id, { ...x, description: x.label }); } return { booked: ls.length }; }],
+  ['GET', /^\/api\/bank-accounts\/([\w-]+)\/review$/, (m) => {
+    const ls = linesM(m[1]!, 'open'); const brief = (l: (typeof ls)[number]) => ({ id: l.id, date: l.date, description: l.description, reference: l.reference, amount: l.amount });
+    const suggested = ls.flatMap((l) => { const sg = l.suggestion as Record<string, unknown> | null; if (!sg) return [];
+      const ev = sg.kind === 'match' ? { sameAmount: true, daysApart: Math.round(days(String(sg.date), l.date)), sameName: similarity(String(sg.memo ?? ''), l.description) >= 0.5 }
+        : sg.kind === 'pay' ? { sameAmount: true, daysApart: null, sameName: similarity(String(sg.contactName), l.description) >= 0.5 } : { sameAmount: false, daysApart: null, sameName: false };
+      return [{ ...brief(l), suggestion: sg, evidence: ev }]; });
+    return { total: ls.length, suggested, toAsk: ls.filter((l) => !l.suggestion).map((l) => ({ ...brief(l), exception: null })) }; }],
+  ['POST', /^\/api\/bank-accounts\/([\w-]+)\/accept-suggestions$/, (m, b) => {
+    const ids = Array.isArray(b?.lineIds) ? new Set(b!.lineIds as string[]) : null;
+    const kinds = new Set(Array.isArray(b?.kinds) && (b!.kinds as string[]).length ? (b!.kinds as string[]) : ['match', 'pay']);
+    const done = { match: 0, pay: 0, rule: 0 }; const failed: { lineId: string; message: string; key: string | null }[] = [];
+    for (const l of linesM(m[1]!, 'open')) {
+      const sg = l.suggestion as (Record<string, string | null> & { kind: 'match' | 'pay' | 'rule' }) | null;
+      if (!sg || !kinds.has(sg.kind) || (ids && !ids.has(l.id))) continue;
+      try {
+        if (sg.kind === 'match') matchToM(openLineOf(l.id), String(sg.journalLineId));
+        else if (sg.kind === 'pay') payLineM(l.id, String(sg.contactId));
+        else bookM(l.id, { accountId: sg.accountId, costCentreId: sg.costCentreId, vatCode: sg.vatCode, description: sg.label });
+        done[sg.kind]++;
+      } catch (e) { failed.push({ lineId: l.id, message: e instanceof Error ? e.message : 'This line could not be saved.', key: null }); }
+    }
+    return { done, failed }; }],
   ['GET', /^\/api\/bank-lines\/([\w-]+)\/candidates$/, (m) => { const l = lineOf(m[1]!); const b = odb.banks.find((x) => x.id === l.bankId)!;
     return unmatchedM(b.accountId).filter((x) => x.amount === l.amount).sort((x, y) => days(x.date, l.date) - days(y.date, l.date)).map((x) => ({ journalLineId: x.id, date: x.date, memo: x.memo, amount: s(x.amount) })); }],
   ['POST', /^\/api\/bank-lines\/([\w-]+)\/match$/, (m, b) => { matchToM(openLineOf(m[1]!), String(b?.journalLineId ?? '')); return { ok: true }; }],

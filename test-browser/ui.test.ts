@@ -7592,6 +7592,61 @@ describe('Bank statement upload: the software names what it cannot read', () => 
   }, 90000);
 });
 
+describe('Review statement: confirm the clear matches, answer for the rest, reconcile', () => {
+  it('shows what it matched with the facts behind it, confirms them together, asks about the other line, and ends reconciled', async () => {
+    const bban = `80${String(Date.now() + 7).padStart(18, '0').slice(-18)}`;          // a valid Saudi IBAN nobody else in the test data has
+    const iban = `SA${String(98n - (BigInt(`${bban}281000`) % 97n)).padStart(2, '0')}${bban}`;
+    const acct = (await call(page, `/api/companies/${company}/bank-accounts`, { kind: 'bank', name: 'Review Bank', iban })) as { status: number; json: { id: string } };
+    expect(acct.status, JSON.stringify(acct.json)).toBe(200);
+    const bankId = acct.json.id;
+    const ledger = (await db.query(`SELECT account_id FROM bank_accounts WHERE id = $1`, [bankId])).rows[0].account_id as string;
+    const rev = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const exp = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const e = await call(page, `/api/companies/${company}/entries`, { entryDate: '2027-02-02', memo: 'Deposit from walk-in', lines: [{ accountId: ledger, debit: '575.00' }, { accountId: rev, credit: '575.00' }] });
+    expect(e.status, JSON.stringify(e.json)).toBe(200);
+    const imp = await call(page, `/api/bank-accounts/${bankId}/import`, { fileName: 'february.csv', lines: [
+      { date: '2027-02-04', description: 'CHEQUE DEPOSIT 7781', reference: null, amount: '575.00', balance: '575.00' },
+      { date: '2027-02-05', description: 'SADAD FEE 5521', reference: null, amount: '-12.00', balance: '563.00' }] });
+    expect(imp.status, JSON.stringify(imp.json)).toBe(200);
+
+    await page.goto(`${BASE}/c/${company}/Bank/review/${bankId}`, { waitUntil: 'networkidle' });
+    await page.locator('#rv-matches').waitFor({ timeout: 15000 });
+    const matches = await page.locator('#rv-matches').innerText();
+    expect(matches).toContain('CHEQUE DEPOSIT 7781');
+    expect(matches).toContain('Already in your books: Deposit from walk-in');
+    expect(matches).toContain('Same amount');
+    expect(matches).toContain('2 days apart');
+    expect(await page.locator('#rv-open').innerText()).toBe('2');
+    expect(await page.locator('#rv-clear').innerText()).toBe('1');
+    expect(await page.locator('#rv-ask').innerText()).toBe('1');
+    expect(await page.locator('#rv-ask-card').innerText()).toContain('SADAD FEE 5521');
+    await screenshotTo(page, 'bank-review').catch(() => undefined);
+
+    await page.locator('#rv-confirm').click();
+    await page.locator('#rv-result').waitFor({ timeout: 15000 });
+    expect(await page.locator('#rv-result').innerText()).toContain('1 lines confirmed');
+    await page.locator('#rv-matches').waitFor({ state: 'detached', timeout: 15000 });
+
+    // the line nobody could name: say what it is
+    await page.locator('#rv-ask-card .bl-panel select').first().selectOption(exp);
+    await page.locator('#rv-ask-card .bl-panel button', { hasText: 'Book and match' }).click();
+    await page.locator('#rv-reconciled').waitFor({ timeout: 20000 });
+    expect(await page.locator('#rv-reconciled').innerText()).toContain('Reconciled');
+    expect((await db.query(`SELECT status FROM bank_statement_lines WHERE bank_account_id = $1 ORDER BY txn_date`, [bankId])).rows.map((r) => r.status)).toEqual(['matched', 'matched']);
+    await screenshotTo(page, 'bank-review-done').catch(() => undefined);
+
+    // phone width: nothing runs off the screen, in Arabic too
+    const { page: ph } = await newPage(390);
+    await signIn(ph, accountant);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Bank/review/${bankId}`, { waitUntil: 'networkidle' });
+    await ph.locator('#rv-recon').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await screenshotTo(ph, 'bank-review-ar-phone').catch(() => undefined);
+    await ph.context().close();
+  }, 150000);
+});
+
 describe('VAT return: Pay VAT records the settlement', () => {
   it('shows the entry that will be posted, records it on one press with the bank chosen, and the return then says the VAT is settled', async () => {
     const id = async (code: string) => (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = $2`, [company, code])).rows[0].id as string;

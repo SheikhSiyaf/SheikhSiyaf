@@ -43,7 +43,7 @@ import { EmployeeList, EmployeePage } from '../hrm/Employees.tsx';
 import { Activities, Campaigns, Leads, PipelinePage } from '../crm/Crm.tsx';
 import { Review } from '../review/Review.tsx';
 import { Attendance, EndOfService, HrDocuments, HrOverview, Leave, Loans, Payroll } from '../hrm/Hrm.tsx';
-import { BankAccountForm, BankAccountList, BankAccountPage, ImportStatement, Reconcile, Rules } from '../bank/Bank.tsx';
+import { BankAccountForm, BankAccountList, BankAccountPage, ImportStatement, Reconcile, ReviewStatement, Rules } from '../bank/Bank.tsx';
 import { ItemList, ItemPage, NoteEditor, NoteList, StockValue } from '../inventory/Inventory.tsx';
 import { GatePass } from '../inventory/GatePass.tsx';
 import { CountEditor, CountList, PriceListEditor, PriceLists, TransferEditor, TransferList, Warehouses } from '../inventory/StockDepth.tsx';
@@ -259,6 +259,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Bank':
       if (sub === 'import') return <ImportStatement key={item ?? ''} books={books} bankId={item} />;
       if (sub === 'reconcile') return <Reconcile key={item ?? ''} books={books} bankId={item} />;
+      if (sub === 'review') return <ReviewStatement key={item ?? ''} books={books} bankId={item} />;
       if (sub === 'rules') return <Rules books={books} />;
       if (item === 'new') return <BankAccountForm books={books} />;
       return item ? <BankAccountPage key={item} books={books} id={item} filter={extra} /> : <BankAccountList books={books} />;

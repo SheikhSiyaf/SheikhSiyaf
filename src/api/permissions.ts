@@ -172,7 +172,7 @@ const RULES: Rule[] = [
   // bank
   ['GET', new RegExp(`^/api/companies/${UUID}/bank-accounts$`), c(['Bank', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(bank-accounts|bank-rules)(/.*)?$`), c(['Bank'])],
-  ['*', new RegExp(`^/api/bank-accounts/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_accounts', m[1]!, ['Bank']), (p) => (/\/(import|apply-rules)$/.test(p) ? ['bank.reconcile'] : undefined))],
+  ['*', new RegExp(`^/api/bank-accounts/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_accounts', m[1]!, ['Bank']), (p) => (/\/(import|apply-rules|accept-suggestions)$/.test(p) ? ['bank.reconcile'] : undefined))],
   ['*', new RegExp(`^/api/bank-lines/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_statement_lines', m[1]!, ['Bank']), () => ['bank.reconcile'])],
   ['*', new RegExp(`^/api/bank-imports/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_imports', m[1]!, ['Bank']), () => ['bank.reconcile'])],
   ['*', new RegExp(`^/api/bank-rules/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_rules', m[1]!, ['Bank'])],

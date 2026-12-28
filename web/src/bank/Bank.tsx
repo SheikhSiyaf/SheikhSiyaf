@@ -169,6 +169,7 @@ export function BankAccountPage({ books, id, filter }: { books: CompanyBooks; id
         <button className="b" onClick={() => go('Bank', 'accounts')}>{t('bank.back')}</button>
         <span className="spacer" />
         {books.canPost && b.status === 'active' && <button className="b p" onClick={() => go('Bank', 'import', id)}>{t('sub.import')}</button>}
+        {books.canPost && b.openLines > 0 && <button className="b" id="acct-review" onClick={() => go('Bank', 'review', id)}>{t('sub.review')}</button>}
         <button className="b" onClick={() => go('Bank', 'reconcile', id)}>{t('sub.reconcile')}</button>
         {books.canPost && <button className="b" onClick={() => setEditing(!editing)}>{t('bank.editDetails')}</button>}
       </div>
@@ -467,6 +468,7 @@ export function ImportStatement({ books, bankId }: { books: CompanyBooks; bankId
       {done && (
         <div className="notice">
           {t('bank.imported', { n: done.imported })}{done.skipped > 0 && ` ${t('bank.skipped', { n: done.skipped })}`}{' '}
+          {books.canPost && <button id="st-review" className="b p small" onClick={() => go('Bank', 'review', done.bank)}>{t('sub.review')}</button>}{' '}
           <button className="link" onClick={() => go('Bank', 'accounts', done.bank)}>{t('bank.reviewNow')}</button>
         </div>
       )}
@@ -650,6 +652,174 @@ export function Reconcile({ books, bankId }: { books: CompanyBooks; bankId?: str
         )
       )}
     </>
+  );
+}
+
+// ------------------------------------------------------------------ review: confirm the clear matches, answer for the rest, then reconcile
+interface ReviewRow { id: string; date: string; description: string; reference: string | null; amount: string }
+interface Review {
+  total: number;
+  suggested: (ReviewRow & { suggestion: Suggestion; evidence: { sameAmount: boolean; daysApart: number | null; sameName: boolean } })[];
+  toAsk: (ReviewRow & { exception: LineException | null })[];
+}
+interface Accepted { done: { match: number; pay: number; rule: number }; failed: { lineId: string; message: string; key: string | null }[] }
+
+export function ReviewStatement({ books, bankId }: { books: CompanyBooks; bankId?: string }) {
+  const { t, has } = useI18n();
+  const local = useLocalName();
+  const go = useGo(books.company.id);
+  const accounts = useAccounts(books);
+  const id = bankId ?? accounts.data?.find((a) => a.kind === 'bank' && a.status === 'active')?.id ?? accounts.data?.[0]?.id;
+  const rev = useApi<Review>(id ? `/api/bank-accounts/${id}/review` : null);
+  const recon = useApi<Recon>(id ? `/api/bank-accounts/${id}/reconciliation` : null);
+  const [off, setOff] = useState<Set<string>>(new Set());   // lines the person unticked
+  const [pos, setPos] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Accepted>();
+  const [err, setErr] = useState<string>();
+  const may = books.canPost && mayDo(books, 'bank.reconcile');
+  const reload = () => { rev.reload(); recon.reload(); accounts.reload(); };
+  if (accounts.error) return <ErrorNote error={accounts.error} onRetry={accounts.reload} />;
+  if (!accounts.data) return <Loading />;
+  const acct = accounts.data.find((a) => a.id === id);
+  const sug = rev.data?.suggested ?? [];
+  const ask = rev.data?.toAsk ?? [];
+  const chosen = sug.filter((x) => !off.has(x.id));
+  const cur = ask.length ? ask[Math.min(pos, ask.length - 1)]! : undefined;
+  const curIndex = cur ? ask.indexOf(cur) : 0;
+  const confirm = async () => {
+    if (!id || !chosen.length) return;
+    setBusy(true); setErr(undefined); setResult(undefined);
+    try {
+      setResult(await api<Accepted>(`/api/bank-accounts/${id}/accept-suggestions`, { body: { lineIds: chosen.map((x) => x.id), kinds: ['match', 'pay', 'rule'] } }));
+      setOff(new Set()); reload();
+    } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+  };
+  const act = async (path: string, body: unknown = {}) => {
+    setBusy(true); setErr(undefined);
+    try { await api(path, { body }); reload(); } catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+  };
+  const toggle = (lid: string) => setOff((p) => { const n = new Set(p); if (n.has(lid)) n.delete(lid); else n.add(lid); return n; });
+  const what = (x: (typeof sug)[number]) => {
+    const sg = x.suggestion;
+    if (sg.kind === 'match') return t('rv.matchTo', { memo: sg.memo ?? '', date: sg.date });
+    if (sg.kind === 'pay') return t(toMinor(x.amount) > 0n ? 'bank.sugReceived' : 'bank.sugPaid', { name: sg.contactName, doc: sg.documentNumber });
+    return t('bank.sugRule', { account: `${sg.accountCode} ${local(sg.accountName, sg.accountNameAr)}` });
+  };
+  const asLine = (x: ReviewRow & { exception: LineException | null }): Line => ({ ...x, balance: null, status: 'open', matchedMemo: null, suggestion: null });
+  const difference = recon.data?.difference ?? null;
+  const settled = rev.data && rev.data.total === 0;
+  return (
+    <div id="rv-page">
+      <div className="top" style={{ marginBottom: 10 }}>
+        <label className="f" style={{ flex: '1 1 260px' }}>{t('bank.account')}
+          <select id="rv-account" value={id ?? ''} onChange={(e) => { setPos(0); setOff(new Set()); setResult(undefined); go('Bank', 'review', e.target.value); }}>
+            {accounts.data.map((a) => <option key={a.id} value={a.id}>{local(a.name, a.nameAr)}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="card rv-head">
+        <h2>{t('rv.title')}{acct ? ` · ${local(acct.name, acct.nameAr)}` : ''}</h2>
+        <p className="mut small">{t('rv.intro')}</p>
+        <div className="grid" style={{ marginTop: 8 }}>
+          <div className="fig"><small>{t('rv.tile.open')}</small><b id="rv-open">{rev.data?.total ?? '—'}</b></div>
+          <div className="fig"><small>{t('rv.tile.clear')}</small><b id="rv-clear" className="good">{rev.data ? sug.length : '—'}</b></div>
+          <div className="fig"><small>{t('rv.tile.ask')}</small><b id="rv-ask">{rev.data ? ask.length : '—'}</b></div>
+        </div>
+      </div>
+      {rev.error && <ErrorNote error={rev.error} onRetry={rev.reload} />}
+      {err && <div className="notice bad" role="alert">{err}</div>}
+      {result && (
+        <div className="notice" id="rv-result">
+          {t('rv.confirmed', { n: result.done.match + result.done.pay + result.done.rule })}
+          {result.failed.length > 0 && (
+            <div className="bad" style={{ marginTop: 6 }}><b>{t('rv.failedTitle', { n: result.failed.length })}</b>
+              <ul style={{ margin: '4px 0 0', paddingInlineStart: 18 }}>{result.failed.map((f) => {
+                const row = sug.find((x) => x.id === f.lineId);
+                return <li key={f.lineId} className="small">{row ? `${row.description}: ` : ''}{f.key && has(f.key as Key) ? t(f.key as Key) : f.message}</li>;
+              })}</ul></div>
+          )}
+        </div>
+      )}
+      {!rev.data ? <Loading /> : settled ? (
+        <div className="card mut" id="rv-nothing">{recon.data?.statementDate ? t('rv.allAnswered') : t('bank.importFirst')}</div>
+      ) : (
+        <>
+          {sug.length > 0 && (
+            <div className="card rv-step" id="rv-matches">
+              <div className="rv-stephead"><span className="rv-n">1</span><div><h3>{t('rv.step1')}</h3><div className="small mut">{t('rv.step1Hint')}</div></div></div>
+              <label className="actions small" style={{ margin: '4px 0 8px' }}>
+                <input type="checkbox" id="rv-all" checked={chosen.length === sug.length} disabled={!may}
+                  onChange={(e) => setOff(e.target.checked ? new Set() : new Set(sug.map((x) => x.id)))} />
+                <span>{t('rv.selectAll')}</span>
+              </label>
+              {sug.map((x) => (
+                <div key={x.id} className="bankline rv-match" data-on={!off.has(x.id) ? '1' : '0'}>
+                  <div className="bl-main">
+                    <div className="bl-date ltr small mut">{x.date}</div>
+                    <label className="bl-desc rv-pick"><input type="checkbox" checked={!off.has(x.id)} disabled={!may} onChange={() => toggle(x.id)} />
+                      <span>{x.description}{x.reference && <span className="small mut ltr"> · {x.reference}</span>}</span></label>
+                    <div className="bl-amt"><Amount v={x.amount} /></div>
+                  </div>
+                  <div className="bl-sugg">
+                    <span className="small">{what(x)}</span>
+                    {x.evidence.sameAmount && <span className="badge good">{t('rv.ev.amount')}</span>}
+                    {x.evidence.daysApart !== null && <span className={`badge ${x.evidence.daysApart > 7 ? 'warn' : ''}`}>{x.evidence.daysApart === 0 ? t('rv.ev.sameDay') : t('rv.ev.days', { n: x.evidence.daysApart })}</span>}
+                    {x.evidence.sameName && <span className="badge good">{t('rv.ev.name')}</span>}
+                  </div>
+                </div>
+              ))}
+              <div className="actions" style={{ marginTop: 12 }}>
+                <button id="rv-confirm" className="b p" disabled={busy || !may || !chosen.length} onClick={confirm}>{t('rv.confirm', { n: chosen.length })}</button>
+              </div>
+            </div>
+          )}
+          {ask.length > 0 && cur && (
+            <div className="card rv-step" id="rv-ask-card">
+              <div className="rv-stephead"><span className="rv-n">2</span><div><h3>{t('rv.step2')}</h3><div className="small mut">{t('rv.askIntro')}</div></div></div>
+              <div className="rv-cur">
+                <div className="small mut">{t('rv.lineOf', { i: curIndex + 1, n: ask.length })}</div>
+                <div className="rv-line">
+                  <div><div className="rv-desc">{cur.description}</div>
+                    <div className="small mut ltr">{cur.date}{cur.reference ? ` · ${cur.reference}` : ''}</div></div>
+                  <div className="rv-amt"><Amount v={cur.amount} /></div>
+                </div>
+                {cur.exception?.kind === 'mismatch' && <div className="small bad" style={{ marginTop: 6 }}>{t(cur.exception.reason === 'short' ? 'bank.excShort' : 'bank.excOver',
+                  { doc: cur.exception.documentNumber, name: cur.exception.contactName, due: fmt(cur.exception.due), diff: fmt(cur.exception.difference.replace('-', '')) })}</div>}
+                {cur.exception?.kind !== 'mismatch' && <div className="small mut" style={{ marginTop: 6 }}>{t('bank.excUnmatched')}</div>}
+                {may && <LineActions key={cur.id} books={books} line={asLine(cur)} busy={busy} act={act} />}
+                {ask.length > 1 && (
+                  <div className="actions" style={{ marginTop: 10 }}>
+                    <button className="b small" disabled={busy || curIndex === 0} onClick={() => setPos(curIndex - 1)}>{t('rv.prev')}</button>
+                    <button className="b small" disabled={busy || curIndex >= ask.length - 1} onClick={() => setPos(curIndex + 1)}>{t('rv.skip')}</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      <div className="card rv-step" id="rv-recon">
+        <div className="rv-stephead"><span className="rv-n">3</span><div><h3>{t('rv.step3')}</h3></div></div>
+        {!recon.data ? <Loading /> : !recon.data.statementDate ? <p className="mut small">{t('bank.importFirst')}</p> : (
+          <>
+            <div className="grid">
+              <div className="fig"><small>{t('bank.statementBalance')} · {recon.data.statementDate}</small><b className="ltr">{recon.data.statementBalance ? fmt(recon.data.statementBalance) : '—'}</b></div>
+              <div className="fig"><small>{t('bank.booksBalance')}</small><b className="ltr">{fmt(recon.data.booksBalance)}</b></div>
+              <div className="fig"><small>{t('bank.difference')}</small><b id="rv-diff" className={`ltr ${difference && toMinor(difference) !== 0n ? 'bad' : 'good'}`}>{difference ? fmt(difference) : '—'}</b></div>
+            </div>
+            {difference === null ? <p className="small mut">{t('bank.noBalanceColumn')}</p>
+              : toMinor(difference) === 0n && !(rev.data?.total) ? <div className="notice" id="rv-reconciled">{t('bank.reconciled')}</div>
+              : toMinor(difference) === 0n ? <div className="notice">{t('rv.stillOpen', { n: rev.data?.total ?? 0 })}</div>
+              : <div className="notice warn">{rev.data?.total ? t('rv.stillOpen', { n: rev.data.total }) : t('bank.notReconciled')}</div>}
+          </>
+        )}
+        <div className="actions" style={{ marginTop: 10 }}>
+          <button className="b" onClick={() => go('Bank', 'reconcile', id)}>{t('rv.openFull')}</button>
+          {id && <button className="b" onClick={() => go('Bank', 'accounts', id)}>{t('rv.backAccount')}</button>}
+        </div>
+      </div>
+    </div>
   );
 }
 

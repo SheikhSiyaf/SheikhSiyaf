@@ -45,6 +45,8 @@ export function registerBankRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P; Querystring: { status?: string; from?: string; to?: string } }>('/api/bank-accounts/:id/lines', async (req) =>
     as(req, (db) => B.statementLines(db, uuidParam(req.params.id), req.query)));
   app.get<{ Params: P }>('/api/bank-accounts/:id/reconciliation', async (req) => as(req, (db) => B.reconciliation(db, uuidParam(req.params.id))));
+  app.get<{ Params: P }>('/api/bank-accounts/:id/review', async (req) => as(req, (db) => B.reviewStatement(db, uuidParam(req.params.id))));
+  app.post<{ Params: P; Body: B.AcceptInput }>('/api/bank-accounts/:id/accept-suggestions', async (req) => as(req, (db) => B.acceptSuggestions(db, uuidParam(req.params.id), req.body ?? {})));
   app.post<{ Params: P }>('/api/bank-accounts/:id/apply-rules', async (req) => as(req, async (db) => ({ booked: await B.applyRules(db, uuidParam(req.params.id)) })));
 
   app.get<{ Params: P }>('/api/bank-lines/:id/candidates', async (req) => as(req, (db) => B.matchCandidates(db, uuidParam(req.params.id))));

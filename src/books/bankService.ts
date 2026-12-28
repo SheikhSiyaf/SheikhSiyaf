@@ -391,3 +391,55 @@ export async function applyRules(db: Db, bankAccountId: string): Promise<number>
   }
   return lines.length;
 }
+
+// ------------------------------------------------------------------ review: confirm what is clear, ask about the rest
+/** What the guided review shows for each open statement line: the ones with a suggestion (with the facts behind it) and the ones a person must say what they are. */
+export async function reviewStatement(db: Db, bankAccountId: string) {
+  const lines = await statementLines(db, bankAccountId, { status: 'open' });
+  const brief = (l: (typeof lines)[number]) => ({ id: l.id, date: l.date, description: l.description, reference: l.reference, amount: l.amount });
+  const suggested = lines.flatMap((l) => {
+    const s = l.suggestion;
+    if (!s) return [];
+    // Facts, not a score: the amount always agrees for a match or a payment; the date gap and the name are what a person checks.
+    const evidence = s.kind === 'match' ? { sameAmount: true, daysApart: Math.round(daysBetween(s.date, l.date)), sameName: similarity(s.memo ?? '', l.description) >= 0.5 }
+      : s.kind === 'pay' ? { sameAmount: true, daysApart: null, sameName: similarity(s.contactName, l.description) >= 0.5 }
+      : { sameAmount: false, daysApart: null, sameName: false };
+    return [{ ...brief(l), suggestion: s, evidence }];
+  });
+  const toAsk = lines.filter((l) => !l.suggestion).map((l) => ({ ...brief(l), exception: l.exception }));
+  return { total: lines.length, suggested, toAsk };
+}
+
+export interface AcceptInput { lineIds?: unknown; kinds?: unknown }
+/**
+ * Confirms suggestions in one go: matches a line to the entry already in the books, records the payment for a line that settles an invoice or bill,
+ * and (when asked for) books a line by its rule. Each line stands alone: one that cannot be saved is reported and the others are kept.
+ */
+export async function acceptSuggestions(db: Db, bankAccountId: string, input: AcceptInput) {
+  const ids = input.lineIds === undefined ? null : new Set(listOf<string>(input.lineIds, 'lines'));
+  const kinds = new Set(listOf<string>(input.kinds, 'kinds').length ? listOf<string>(input.kinds, 'kinds') : ['match', 'pay']);
+  const open = (await statementLines(db, bankAccountId, { status: 'open' })).filter((l) => l.suggestion && kinds.has(l.suggestion.kind) && (!ids || ids.has(l.id)));
+  const done = { match: 0, pay: 0, rule: 0 };
+  const failed: { lineId: string; message: string; key: string | null }[] = [];
+  const settled = new Set<string>();   // two lines must not both settle the same document
+  let n = 0;
+  for (const l of open) {
+    const s = l.suggestion!;
+    if (s.kind === 'pay' && settled.has(s.documentNumber)) {
+      failed.push({ lineId: l.id, message: `${s.documentNumber} is already settled by another line in this batch.`, key: 'err.reviewDocTaken' }); continue;
+    }
+    const sp = `accept_${n++}`;
+    await db.query(`SAVEPOINT ${sp}`);
+    try {
+      if (s.kind === 'match') await matchLine(db, l.id, s.journalLineId);
+      else if (s.kind === 'pay') { await payFromLine(db, l.id, s.contactId); settled.add(s.documentNumber); }
+      else await bookLine(db, l.id, { accountId: s.accountId, costCentreId: s.costCentreId, vatCode: s.vatCode as VatCode, description: s.label ?? undefined });
+      await db.query(`RELEASE SAVEPOINT ${sp}`);
+      done[s.kind as 'match' | 'pay' | 'rule']++;
+    } catch (e) {
+      await db.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+      failed.push({ lineId: l.id, message: e instanceof HttpError ? e.message : 'This line could not be saved.', key: e instanceof HttpError ? e.key ?? null : null });
+    }
+  }
+  return { done, failed };
+}

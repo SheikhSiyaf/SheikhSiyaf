@@ -165,7 +165,9 @@ const parseDiscount = (s: string): { pct?: string; amount?: string } => { const 
 /** The stored discount as it is typed: the percentage when one was entered, otherwise the amount, otherwise nothing. */
 const showDiscount = (pct: string | null | undefined, amount: string | null | undefined) => (pct && Number(pct) > 0 ? `${Number(pct)}%` : amount && Number(amount) > 0 ? amount : '');
 
-/** `correctOf`: the id of an issued expense or bill to correct. The form opens with its values; saving posts the corrected record in its place (db/migrations/0184). */
+/** Documents that post to the books when recorded (an edit reverses and re-posts) as against a quotation or purchase order, which post nothing. */
+const isPostedKind = (type: DocType): boolean => type === 'expense' || type === 'bill' || type === 'supplier_credit';
+/** `correctOf`: the id of an issued expense, bill or supplier credit, or a sent quotation or purchase order, to edit. The form opens with its values; saving posts the corrected record in its place (db/migrations/0184). */
 export function DocEditor({ books, type, id, presetContactId, onChanged, correctOf, onCancel, onCorrected }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void; onCorrected?: () => void }) {
   const { t, has } = useI18n();
   const local = useLocalName();
@@ -385,8 +387,8 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, page)}>{t(`doc.back.${type}` as Key)}</button>
-        <h2 style={{ margin: 0, flex: '1 1 auto' }}>{correctOf ? t('doc.correct.title') : id ? t(`doc.edit.${type}` as Key) : t(`doc.new.${type}` as Key).replace(/^\+\s*/, '')}</h2>
-        <StateBadge state="draft" />
+        <h2 style={{ margin: 0, flex: '1 1 auto' }}>{correctOf ? (isPostedKind(type) ? t('doc.correct.title') : t(`doc.editSent.${type}` as Key)) : id ? t(`doc.edit.${type}` as Key) : t(`doc.new.${type}` as Key).replace(/^\+\s*/, '')}</h2>
+        {correctOf ? null : <StateBadge state="draft" />}
       </div>
       {error && <div className="notice bad" role="alert">{error}</div>}
       {isCreditDoc && <div className="notice">{t('doc.creditEditHint', { ref: form.reference })}</div>}
@@ -577,7 +579,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
         onYes={() => { setConfirmIssue(false); void save(true); }} onNo={() => setConfirmIssue(false)} /></div>}
       {confirmDelete && <ConfirmBar message={t('doc.deleteConfirm')} busy={busy} onYes={() => void remove()} onNo={() => setConfirmDelete(false)} />}
       {id && approvable && <ApprovalPanel books={books} documentId={id} reload={() => { request.reload(); existing.reload(); onChanged?.(); }} />}
-      {correctOf && <div className="notice" id="doc-correct-note">{t('doc.correct.note')}</div>}
+      {correctOf && <div className="notice" id="doc-correct-note">{t(isPostedKind(type) ? 'doc.correct.note' : 'doc.correct.noteSent')}</div>}
       {correctOf ? (
         <div className="actions">
           <button className="b p" id="doc-correct-save" disabled={busy || (tried && problems.length > 0)} onClick={() => void saveCorrection()}>{t('doc.correct.save')}</button>
@@ -657,6 +659,12 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   // pay it back (0055). The claim side is reimbursed through Approvals, not here.
   const canRefund = books.canPost && due && toMinor(x.amountDue) < 0n;
   const title = t(docTitle(x));
+  // Edit in place (0186, 0191): a recorded expense, bill or supplier credit is reversed and re-posted under the same number; a sent quotation or purchase order
+  // posts nothing and is simply saved again. Tax invoices, credit notes and debit notes are never edited: they are reported to the tax authority.
+  const editKind: 'posted' | 'sent' | null =
+    (isExpense || x.type === 'bill' || x.type === 'supplier_credit') && x.status === 'issued' ? 'posted'
+    : (x.type === 'quotation' && ['sent', 'accepted', 'declined'].includes(x.status)) || (x.type === 'purchase_order' && ['sent', 'received'].includes(x.status)) ? 'sent' : null;
+  const blockedEdit = editKind === 'posted' && (x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued'));
   return (
     <>
       {['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'].includes(x.type) && <DocFieldsView id={x.id} />}
@@ -670,9 +678,9 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
           const r = await api<{ id: string }>(`/api/documents/${x.id}/credit`, { body: {} });
           go(m, x.type === 'invoice' ? 'credit-notes' : 'supplier-credits', r.id);
         })}>{t(x.type === 'invoice' ? 'doc.createCredit' : 'doc.createSupplierCredit')}</button>}
-        {books.canPost && (isExpense || x.type === 'bill') && x.status === 'issued' && !x.replacedBy && mayDo(books, docRight(x.type, 'issue')) && import.meta.env.VITE_DEMO !== '1' && (
-          <button className="b" id="doc-correct" disabled={busy || x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued')}
-            title={x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued') ? t('doc.correct.blocked') : undefined} onClick={() => setCorrecting(true)}>{t('doc.correct.btn')}</button>
+        {books.canPost && editKind !== null && !x.replacedBy && mayDo(books, docRight(x.type, 'issue')) && import.meta.env.VITE_DEMO !== '1' && (
+          <button className="b" id="doc-correct" disabled={busy || blockedEdit}
+            title={blockedEdit ? t('doc.correct.blocked') : undefined} onClick={() => setCorrecting(true)}>{t('doc.correct.btn')}</button>
         )}
         {books.canPost && isExpense && x.status === 'issued' && !confirmVoid && (
           <button className="b" disabled={busy || (isLocked(books, x.issueDate) && isLocked(books, todayIn(books.company.timezone)))} title={isLocked(books, x.issueDate) && isLocked(books, today()) ? t('journal.reverseLocked') : undefined}

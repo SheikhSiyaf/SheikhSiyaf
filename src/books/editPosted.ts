@@ -53,13 +53,15 @@ async function voidForReplacement(db: Db, d: { id: string; company_id: string; j
 
 /** Why a recorded expense or bill cannot be edited yet, in plain words (null when it can). */
 async function blocker(db: Db, d: { id: string; type: string }): Promise<{ message: string; key: string } | null> {
-  if (d.type === 'bill') {
+  if (d.type === 'bill' || d.type === 'supplier_credit') {
     if ((await db.query(`SELECT 1 FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.document_id = $1 AND p.voided_at IS NULL`, [d.id])).rowCount) {
-      return { message: 'This bill has a payment. Void the payment first, then edit the bill.', key: 'err.editHasPayment' };
+      return d.type === 'bill'
+        ? { message: 'This bill has a payment. Void the payment first, then edit the bill.', key: 'err.editHasPayment' }
+        : { message: 'A refund is recorded against this supplier credit. Void the refund first, then edit the credit.', key: 'err.editHasRefund' };
     }
-    if ((await db.query(`SELECT 1 FROM documents x WHERE x.original_id = $1 AND x.status = 'issued'`, [d.id])).rowCount) {
-      return { message: 'This bill has a credit or debit note. Edit it only after those are gone, or make a new credit note.', key: 'err.editHasNotes' };
-    }
+  }
+  if (d.type === 'bill' && (await db.query(`SELECT 1 FROM documents x WHERE x.original_id = $1 AND x.status = 'issued'`, [d.id])).rowCount) {
+    return { message: 'This bill has a credit or debit note. Edit it only after those are gone, or make a new credit note.', key: 'err.editHasNotes' };
   }
   if ((await db.query(`SELECT 1 FROM prepaid_schedule WHERE document_id = $1`, [d.id])).rowCount) {
     return { message: 'This cost is spread over months. Void it and record it again to change it.', key: 'err.editSpread' };
@@ -74,14 +76,27 @@ async function reopen(db: Db, d: { id: string; company_id: string; journal_entry
   return { number, oldEntryId: d.journal_entry_id };
 }
 
-/** Edits a recorded expense or supplier bill in place: it keeps its number and its id. The entry it posted is reversed and the corrected entry replaces it, and the version
+/** Edits a sent quotation or purchase order in place (0191). Nothing is posted for either, so nothing moves in the books: the version being replaced is stored
+ *  as history, the details are saved again, and the number and status stay as they were. One transaction: if anything is refused, nothing has changed. */
+async function editUnposted(db: Db, d: { id: string; company_id: string; type: string; status: string }, input: S.DocumentInput): Promise<{ id: string }> {
+  if (d.status === 'draft') bad('Only sent documents are edited this way. Edit the draft directly.', 'err.editNotIssued');
+  if (d.type === 'quotation' && d.status === 'invoiced') bad('This quotation has been turned into an invoice, so it is no longer changed.', 'err.editQuoteInvoiced');
+  if (d.type === 'purchase_order' && (d.status === 'billed' || d.status === 'cancelled')) bad('This purchase order has been billed or cancelled, so it is no longer changed.', 'err.editPoClosed');
+  await db.query('SELECT begin_unposted_edit($1)', [d.id]);
+  await S.saveDraft(db, d.company_id, { ...input, type: d.type as S.DocumentInput['type'], originalId: null }, d.id);
+  await db.query('SELECT finish_unposted_edit($1)', [d.id]);
+  return { id: d.id };
+}
+
+/** Edits a recorded expense, supplier bill or supplier credit in place: it keeps its number and its id. The entry it posted is reversed and the corrected entry replaces it, and the version
  *  it had is kept as read-only history (document_versions). All of it happens in one transaction: if anything is refused, nothing has changed. */
 export async function correctDocument(db: Db, id: string, input: S.DocumentInput): Promise<{ id: string }> {
   const { rows } = await db.query(
     `SELECT d.id, d.company_id, d.type, d.status, d.number, d.journal_entry_id, e.entry_date::text AS entry_date
        FROM documents d LEFT JOIN journal_entries e ON e.id = d.journal_entry_id WHERE d.id = $1 FOR UPDATE OF d`, [id]);
   const d = rows[0] ?? notFound();
-  if (d.type !== 'expense' && d.type !== 'bill') bad('Only expenses and supplier bills can be edited here for now. Use a credit note for the rest.', 'err.editType');
+  if (d.type === 'quotation' || d.type === 'purchase_order') return editUnposted(db, d, input);
+  if (d.type !== 'expense' && d.type !== 'bill' && d.type !== 'supplier_credit') bad('Tax invoices, credit notes and debit notes are never changed, because they are reported to the tax authority. Use a credit note to correct one.', 'err.editType');
   if (d.status === 'voided') bad('This one has already been replaced.', 'err.editAlreadyReplaced');
   if (d.status !== 'issued') bad('Only recorded documents are edited this way. Edit the draft directly.', 'err.editNotIssued');
   const stop = await blocker(db, d);

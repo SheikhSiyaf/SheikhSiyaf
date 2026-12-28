@@ -164,7 +164,7 @@ describe('Editing a recorded expense', () => {
   it('a sales invoice cannot be edited this way, and another company cannot reach the expense', async () => {
     const cust = await as(f.staff, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Some customer' }));
     const inv = await as(f.staff, async (db) => { const i = await S.saveDraft(db, f.a.id, { type: 'invoice', contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }); await S.issueDocument(db, i); return i; });
-    await expect(as(f.staff, (db) => correctDocument(db, inv, { contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }))).rejects.toThrow(/Only expenses and supplier bills/);
+    await expect(as(f.staff, (db) => correctDocument(db, inv, { contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }))).rejects.toThrow(/never changed/);
     const id = await expense();
     await expect(as(f.b.clientAccountant, (db) => correctDocument(db, id, { payee: 'X', paidFromAccountId: f.b.cash, issueDate: '2026-03-10', lines: [line()] }))).rejects.toThrow(/Not found/);
   });
@@ -329,7 +329,7 @@ describe('Attachments and the documents that stay out of Edit', () => {
     const credit = await as(f.staff, async (db) => { const c = await S.createCredit(db, inv); await S.issueDocument(db, c); return c; });
     const debit = await as(f.staff, async (db) => { const d = await S.createDebit(db, inv); await S.saveDraft(db, f.a.id, { type: 'debit_note', contactId: cust, originalId: inv, issueDate: '2026-03-11', lines: [line({ accountId: f.a.sales, unitPrice: '10.00', quantity: '1' })] }, d); await S.issueDocument(db, d); return d; });
     for (const d of [inv, credit, debit]) {
-      await expect(as(f.staff, (db) => correctDocument(db, d, { contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }))).rejects.toThrow(/Only expenses and supplier bills/);
+      await expect(as(f.staff, (db) => correctDocument(db, d, { contactId: cust, issueDate: '2026-03-10', lines: [line({ accountId: f.a.sales })] }))).rejects.toThrow(/never changed/);
       expect((await doc(d)).status).toBe('issued');
     }
   });

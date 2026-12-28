@@ -299,7 +299,7 @@ export async function saveDraft(db: Db, companyId: string, d: DocumentInput, id?
       `UPDATE documents SET contact_id=$2, issue_date=$3, due_date=$4, reference=$5, notes=$6, net_total=$7, vat_total=$8, gross_total=$9,
          payee=$10, paid_from_account_id=$11, currency=$12, fx_rate=$13, fx_net_total=$14, fx_vat_total=$15, fx_gross_total=$16,
          supply_date=$17, supply_from=$18, supply_to=$19, discount_pct=$20, discount_amount=$21
-       WHERE id = $1 AND company_id = $22 AND status = 'draft'`, [docId, ...head, companyId]);
+       WHERE id = $1 AND company_id = $22 AND (status = 'draft' OR id::text = current_setting('app.editing_document', true))`, [docId, ...head, companyId]);
     if (!rowCount) bad('Only drafts can be changed.', 'err.notDraft');
     await db.query('DELETE FROM document_lines WHERE document_id = $1', [docId]);
   } else {

@@ -7596,6 +7596,52 @@ describe('Editing a supplier bill from the screen keeps its number', () => {
   }, 120000);
 });
 
+describe('Editing a sent quotation from the screen keeps its number and status', () => {
+  it('Edit opens the sent quotation, saving changes the same record (same number and status, nothing posted), History shows the earlier figures; an invoice has no Edit button', async () => {
+    const stamp = String(Date.now()).slice(-8);
+    const cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, $2) RETURNING id`, [company, `Quote Customer ${stamp}`])).rows[0].id as string;
+    const income = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    const day = new Date().toISOString().slice(0, 10);
+    const made = await call(q, `/api/companies/${company}/documents`, { type: 'quotation', contactId: cust, issueDate: day, reference: `RFQ-${stamp}`,
+      lines: [{ description: 'Quote probe', quantity: '1', unitPrice: '100.00', accountId: income, vatCode: 'standard' }] });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    const id = (made.json as { id: string }).id;
+    expect((await call(q, `/api/documents/${id}/quotation-status`, { status: 'sent' })).status).toBe(200);
+    const number = (await db.query(`SELECT number FROM documents WHERE id = $1`, [id])).rows[0].number as string;
+    expect(number).toBeTruthy();
+    const entriesBefore = (await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`, [company])).rows[0].n as number;
+
+    await q.goto(`${BASE}/c/${company}/Sales/quotations/${id}`, { waitUntil: 'networkidle' });
+    await q.locator('#doc-correct').click();
+    await q.locator('#doc-correct-note').waitFor({ timeout: 15000 });
+    expect(await q.locator('#doc-correct-note').innerText()).toContain('Nothing is posted');
+    await q.locator('.dl-price input').first().fill('250.00');
+    await screenshotTo(q, 'quotation-edit-same-number');
+    await q.locator('#doc-correct-save').click();
+
+    await expect.poll(async () => (await db.query(`SELECT gross_total::text AS g FROM documents WHERE id = $1`, [id])).rows[0].g, { timeout: 15000 }).toBe('287.50');
+    expect((await db.query(`SELECT number, status FROM documents WHERE id = $1`, [id])).rows[0]).toEqual({ number, status: 'sent' });
+    expect((await db.query(`SELECT count(*)::int AS n FROM documents WHERE company_id = $1 AND type = 'quotation' AND contact_id = $2`, [company, cust])).rows[0].n).toBe(1);
+    expect((await db.query(`SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`, [company])).rows[0].n).toBe(entriesBefore);
+    await q.locator('#doc-history').waitFor({ timeout: 15000 });
+    expect(await q.locator('#doc-history').innerText()).toContain('Before edit 1');
+    expect(await q.locator('body').innerText()).toContain(number);
+    await screenshotTo(q, 'quotation-edit-same-number-history');
+
+    // a tax invoice has no Edit button: it is reported to the tax authority
+    const inv = await call(q, `/api/companies/${company}/documents`, { type: 'invoice', contactId: cust, issueDate: day, dueDate: day,
+      lines: [{ description: 'Invoice probe', quantity: '1', unitPrice: '10.00', accountId: income, vatCode: 'standard' }] });
+    const invId = (inv.json as { id: string }).id;
+    expect((await call(q, `/api/documents/${invId}/issue`, {})).status).toBe(200);
+    await q.goto(`${BASE}/c/${company}/Sales/invoices/${invId}`, { waitUntil: 'networkidle' });
+    await q.locator('#doc-pdf').waitFor({ timeout: 15000 });
+    expect(await q.locator('#doc-correct').count()).toBe(0);
+    await q.context().close();
+  }, 120000);
+});
+
 describe('Editing a posted journal entry from the screen', () => {
   it('Edit opens the posted entry, saving replaces it, both stay in the books, and the list shows Replaced; Arabic fits a phone', async () => {
     const stamp = String(Date.now()).slice(-8);

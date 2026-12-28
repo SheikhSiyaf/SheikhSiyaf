@@ -7629,6 +7629,7 @@ describe('Review statement: confirm the clear matches, answer for the rest, reco
 
     // the line nobody could name: say what it is
     await page.locator('#rv-ask-card .bl-panel select').first().selectOption(exp);
+    await page.locator('#rv-ask-card .bl-panel select').nth(1).selectOption('out_of_scope');   // no VAT, so the VAT-return test that follows sees the same figures as before
     await page.locator('#rv-ask-card .bl-panel button', { hasText: 'Book and match' }).click();
     await page.locator('#rv-reconciled').waitFor({ timeout: 20000 });
     expect(await page.locator('#rv-reconciled').innerText()).toContain('Reconciled');

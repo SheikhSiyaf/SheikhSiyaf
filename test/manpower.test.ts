@@ -54,7 +54,7 @@ describe('For sale', () => {
   it('is a module the buy panel and the website order offer like the others', () => {
     expect(OPTIONAL_MODULES).toContain('Manpower');
     expect(SELLABLE_MODULES).toContain('Manpower');
-    expect(SELLABLE_MODULES).toEqual(OPTIONAL_MODULES);
+    expect(SELLABLE_MODULES).toEqual(OPTIONAL_MODULES.filter((m) => m !== 'Retail'));   // Retail is switched on by the owner until it is priced
   });
 });
 

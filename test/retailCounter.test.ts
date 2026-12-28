@@ -38,7 +38,7 @@ beforeAll(async () => {
   await owner.query(`UPDATE accounts SET is_bank = true WHERE id = $1`, [f.a.cash]);
   for (const [code, name, type] of [['1100', 'Receivables', 'asset'], ['1200', 'Input VAT', 'asset'], ['1300', 'Inventory', 'asset'], ['2000', 'Payables', 'liability'], ['2050', 'Goods received not yet billed', 'liability']])
     await owner.query(`INSERT INTO accounts (company_id, code, name, type) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [f.a.id, code, name, type]);
-  await owner.query(`UPDATE companies SET modules = ARRAY['Inventory'] WHERE id = $1`, [f.a.id]);
+  await owner.query(`UPDATE companies SET modules = ARRAY['Inventory', 'Retail'] WHERE id = $1`, [f.a.id]);
   tea = await as(f.staff, (db) => I.saveItem(db, f.a.id, { sku: 'TEA-1', name: 'Karak tea 500 g', unit: 'pack', salePrice: '20.00' }));
   await as(f.staff, async (db) => {
     const id = await I.saveNoteDraft(db, f.a.id, { type: 'grn', date: '2026-03-01', lines: [{ itemId: tea, quantity: '50', unitCost: '12.00' }] });
@@ -46,6 +46,7 @@ beforeAll(async () => {
   });
   await person('shop', 'Retail storekeeper');
   await person('keeper', 'Storekeeper');
+  await person('till', 'Retail cashier');
   const hash = await hashPassword('pw-123456');
   emails.outsider = (await owner.query('UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING email', [hash, f.b.clientAccountant])).rows[0].email;
   server = buildServer({ pool: appPool, sessionSecret: 'test-secret' });
@@ -59,13 +60,14 @@ const sale = async (who = 'shop', payload: object = {}) => {
 };
 
 describe('the Retail storekeeper title', () => {
-  it('is a standard title: Inventory and Sales, counter only, the amounts on, nothing else', async () => {
+  it('is a standard title: Inventory, Retail and Sales, counter only, the amounts on, nothing else', async () => {
     const r = (await owner.query(`SELECT permissions, limits, requires_module, can_approve, pos_mode FROM client_roles WHERE firm_id = $1 AND name = 'Retail storekeeper'`, [firm])).rows[0];
     expect(r.pos_mode).toBe(true);
-    expect(r.requires_module).toBe('Inventory');
+    expect(r.requires_module).toBe('Retail');
     expect(r.can_approve).toBe(false);
     expect(r.limits?.hideAmounts ?? []).toEqual([]);                                   // a sale needs the prices
     expect(r.permissions.Inventory).toBe('edit');
+    expect(r.permissions.Retail).toBe('edit');
     expect(r.permissions.Sales).toBe('edit');
     for (const m of ['Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger', 'Reports', 'Ownership', 'OwnerReports', 'HRM']) expect(r.permissions[m], m).toBe('none');
   });
@@ -135,5 +137,35 @@ describe('today\'s counter sales', () => {
     expect(mine.paid).toBe(true);
     expect((await get('keeper', `${co()}/counter/sales?from=2026-03-06&to=2026-03-06`)).statusCode).toBe(403);
     expect((await get('outsider', `${co()}/counter/sales?from=2026-03-06&to=2026-03-06`)).statusCode).toBe(404);
+  });
+});
+
+// Retail is its own module (db/migrations/0190): the Retail cashier works the till and nothing of the warehouse.
+describe('the Retail cashier title (Retail and Sales, no warehouse)', () => {
+  it('is a standard counter title that needs the Retail module and has no Inventory, purchases or reports', async () => {
+    const r = (await owner.query(`SELECT permissions, limits, requires_module, pos_mode FROM client_roles WHERE firm_id = $1 AND name = 'Retail cashier'`, [firm])).rows[0];
+    expect(r.pos_mode).toBe(true);
+    expect(r.requires_module).toBe('Retail');
+    expect(r.limits?.hideAmounts ?? []).toEqual([]);                                    // a sale needs the prices
+    expect(r.permissions.Retail).toBe('edit');
+    expect(r.permissions.Sales).toBe('edit');
+    for (const m of ['Inventory', 'Purchases', 'Expenses', 'Bank', 'Journal', 'Ledger', 'Reports', 'Ownership', 'OwnerReports', 'HRM']) expect(r.permissions[m], m).toBe('none');
+  });
+  it('reads the item list, makes a counter sale, lists the counter sales and prints a receipt', async () => {
+    expect((await get('till', `${co()}/items`)).statusCode).toBe(200);
+    const res = await sale('till');
+    expect(res.statusCode, res.body).toBe(200);
+    const made = res.json() as { invoice: { id: string } };
+    expect((await get('till', `${co()}/counter/sales?from=2026-03-05&to=2026-03-05`)).statusCode).toBe(200);
+    expect((await get('till', `${co()}/counter/sales/${made.invoice.id}/receipt`)).statusCode).toBe(200);
+  });
+  it('cannot open the warehouse: stock notes, stock value, goods received at the counter, transfers or counts', async () => {
+    for (const url of [`${co()}/stock-notes`, `${co()}/stock-value`, `${co()}/warehouses`, `${co()}/stock-transfers`, `${co()}/stock-counts`, `${co()}/price-lists`])
+      expect((await get('till', url)).statusCode, url).toBe(403);
+    expect((await post('till', `${co()}/counter/receive`, { lines: [] })).statusCode).toBe(403);
+  });
+  it('the Retail storekeeper still reads the warehouse, and a Storekeeper (no Retail) cannot use the till', async () => {
+    expect((await get('shop', `${co()}/stock-value`)).statusCode).toBe(200);
+    expect((await post('keeper', `${co()}/counter/sale`, { date: '2026-03-05', paidToAccountId: f.a.cash, method: 'cash', lines: [{ itemId: tea, quantity: '1', unitPrice: '20.00' }] })).statusCode).toBe(403);
   });
 });

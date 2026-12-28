@@ -60,6 +60,7 @@ import { Settings } from '../settings/Settings.tsx';
 import { Manpower } from '../manpower/Manpower.tsx';
 import { Logistics } from '../logistics/Logistics.tsx';
 import { Production } from '../production/Production.tsx';
+import { Retail } from '../retail/Retail.tsx';
 import { MpReports } from '../manpower/ManpowerDemoPages.tsx';
 import { Ownership } from '../ownership/Ownership.tsx';
 import { useDemoSite } from '../pages/DemoSite.tsx';
@@ -303,6 +304,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Manpower': return <Manpower books={books} sub={sub} />;
     case 'Logistics': return <Logistics books={books} sub={sub} />;
     case 'Production': return <Production books={books} sub={sub} />;
+    case 'Retail': return <Retail books={books} sub={sub} />;
     case 'CRM':
       if (sub === 'leads') return <Leads books={books} id={item} />;
       if (sub === 'activities') return <Activities books={books} />;

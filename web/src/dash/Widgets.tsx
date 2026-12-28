@@ -81,6 +81,7 @@ function Shortcuts({ books, sample, go }: { books?: CompanyBooks; sample?: boole
     [!!can('Sales') && open('Sales/quotations'), 'Sales', 'quotations/new', 'ov.newQuotation'],
     [!!can('Sales') && open('Sales/invoices'), 'Sales', 'invoices/new', 'ov.newInvoice'], [!!can('Sales') && open('Sales/payments-received'), 'Sales', 'payments-received/new', 'ov.recordReceipt'],
     [!!can('Inventory'), 'Inventory', 'grn', 'sub.grn'], [!!can('Inventory'), 'Inventory', 'gdn', 'sub.gdn'], [!!can('Inventory'), 'Inventory', 'items', 'sub.items'],
+    [!!can('Retail'), 'Retail', 'till', 'sub.till'],
     [!!can('Restaurant'), 'Restaurant', 'food-sales', 'sub.food-sales'], [!!can('Rooms'), 'Rooms', 'front-desk', 'sub.front-desk'],
     [!!can('HRM'), 'HRM', 'attendance', 'sub.attendance'], [!!can('HRM'), 'HRM', 'leave', 'sub.leave'], [!!can('HRM'), 'HRM', 'employees', 'sub.employees'],
     [!!can('CRM'), 'CRM', 'leads', 'sub.leads'],

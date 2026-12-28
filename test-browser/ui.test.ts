@@ -7455,6 +7455,7 @@ describe('The retail till at the counter', () => {
     await page.context().clearCookies();
     await signIn(page, accountant);
     await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Retail') WHERE id = $1 AND NOT ('Retail' = ANY (modules))`, [company]);   // the till is the Retail module
     const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
       const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
       return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
@@ -7520,6 +7521,30 @@ describe('The retail till at the counter', () => {
       if (einv?.enabled) await db.query(`UPDATE einvoice_settings SET enabled = true WHERE company_id = $1`, [company]);
     }
   }, 240000);
+
+  // Retail is its own menu section, apart from Inventory (db/migrations/0190): the till and the list of counter sales, with the warehouse pages left in Inventory.
+  it('has its own Retail menu section with the Till and Counter sales, and the warehouse pages stay in Inventory', async () => {
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Retail') WHERE id = $1 AND NOT ('Retail' = ANY (modules))`, [company]);
+    const sold = (await db.query(`SELECT d.number FROM counter_links cl JOIN documents d ON d.id = cl.document_id WHERE cl.company_id = $1 ORDER BY cl.created_at DESC LIMIT 1`, [company])).rows[0] as { number: string } | undefined;
+    expect(sold, 'the till test above made a counter sale').toBeTruthy();
+    await page.goto(`${BASE}/c/${company}/Retail/till`, { waitUntil: 'networkidle' });
+    await page.locator('nav.side').waitFor({ timeout: 15000 });
+    const menu = await page.locator('nav.side').innerText();
+    expect(menu).toContain('Retail');
+    expect(menu).toContain('Counter sales');
+    await page.locator('#rt-find').waitFor({ timeout: 15000 });                               // the till itself, inside the books menu
+    await page.goto(`${BASE}/c/${company}/Retail/counter-sales`, { waitUntil: 'networkidle' });
+    await page.locator('#rt-sales').waitFor({ timeout: 15000 });
+    expect(await page.locator('#rt-sales').innerText()).toContain(sold!.number);
+    expect(await page.locator('#rt-sales-total').innerText()).toMatch(/\d/);
+    await screenshotTo(page, 'retail-counter-sales');
+    await page.goto(`${BASE}/c/${company}/Inventory/items`, { waitUntil: 'networkidle' });
+    await page.locator('nav.side').waitFor({ timeout: 15000 });
+    expect(await page.locator('nav.side').innerText()).toContain('Goods received');           // the warehouse pages are still Inventory's
+  }, 120000);
 });
 
 describe('Editing a supplier bill from the screen keeps its number', () => {

@@ -8,7 +8,7 @@ import { TopControls } from '../ui.tsx';
 import { accessTo } from '../../../src/books/modules.ts';
 import { FoodSale } from '../restaurant/Restaurant.tsx';
 import { WarehouseDesk } from './Warehouse.tsx';
-import { RetailSale } from './RetailSale.tsx';
+import { RetailSale } from '../retail/RetailSale.tsx';
 import { Icon } from '../icons.tsx';
 
 type Tab = 'desk' | 'orders' | 'retail';
@@ -24,8 +24,8 @@ export function Counter({ me, books, onSignOut }: { me: Me; books: CompanyBooks;
   const tabs: Tab[] = [];
   if (accessTo(perms, stockMod) !== 'none' && (mods.includes(stockMod))) tabs.push('desk');
   if (mods.includes('Restaurant') && accessTo(perms, 'Restaurant') !== 'none') tabs.push('orders');
-  // The retail till: a title with Inventory and Sales (the Retail storekeeper) sells goods over the counter; it opens first, like the restaurant's order pad.
-  if (mods.includes('Inventory') && accessTo(perms, 'Inventory') === 'edit' && accessTo(perms, 'Sales') === 'edit') tabs.push('retail');
+  // The retail till: a title with Retail and Sales (the Retail cashier, the Retail storekeeper) sells goods over the counter; it opens first, like the restaurant's order pad.
+  if (mods.includes('Retail') && accessTo(perms, 'Retail') === 'edit' && accessTo(perms, 'Sales') === 'edit') tabs.push('retail');
   const [tab, setTab] = useState<Tab | undefined>(tabs.includes('orders') ? 'orders' : tabs.includes('retail') ? 'retail' : tabs[0]);
   const canPost = (m: string) => books.canPost && accessTo(perms, m) === 'edit';
   return (

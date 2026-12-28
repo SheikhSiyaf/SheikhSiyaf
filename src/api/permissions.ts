@@ -178,11 +178,14 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/bank-rules/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_rules', m[1]!, ['Bank'])],
   // stock (inventory, or the restaurant's materials)
   // the counter's invoice needs Sales too, its supplier bill (and open purchase orders) Purchases
-  ['POST', new RegExp(`^/api/companies/${UUID}/counter/sale$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
-  ['GET', new RegExp(`^/api/companies/${UUID}/counter/sales(/.*)?$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Sales'] })],
+  // Retail is the shop counter (a till sale and today's counter sales); the warehouse desk (Inventory) and the restaurant make the same kind of sale
+  ['POST', new RegExp(`^/api/companies/${UUID}/counter/sale$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant', 'Retail'], also: ['Sales'] })],
+  ['GET', new RegExp(`^/api/companies/${UUID}/counter/sales(/.*)?$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant', 'Retail'], also: ['Sales'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/counter/(receive|orders)$`), (_db, m) => ({ companyId: m[1]!, modules: ['Inventory', 'Restaurant'], also: ['Purchases'] })],
   ['*', new RegExp(`^/api/companies/${UUID}/gate-visits(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/gate-visits/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'gate_visits', m[1]!, ['Inventory'])],
+  // the till reads the item list (names, prices, what is on hand) and nothing else of the warehouse: notes and stock value stay with Inventory
+  ['GET', new RegExp(`^/api/companies/${UUID}/items$`), c(['Inventory', 'Restaurant', 'Retail'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(items|stock-notes|stock-value)(/.*)?$`), c(['Inventory', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(items-priced|warehouses|warehouse-occupancy|stock-by-warehouse|stock-transfers|stock-counts|price-lists)(/.*)?$`), c(['Inventory'])],
   ['*', new RegExp(`^/api/warehouses/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'warehouses', m[1]!, ['Inventory'])],

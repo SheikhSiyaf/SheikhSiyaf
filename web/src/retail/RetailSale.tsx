@@ -1,4 +1,4 @@
-// The retail till: the Retail storekeeper (or any counter-only title with Inventory and Sales) sells goods over the counter. A scan or a tap adds an item at its selling price, the customer pays
+// The retail till: the Retail cashier or the Retail storekeeper (a counter title with Retail and Sales) sells goods over the counter. A scan or a tap adds an item at its selling price, the customer pays
 // cash or card, and one press makes the goods delivered note, the simplified tax invoice (to the walk-in customer, VAT added) and the payment, then the receipt is printed on 80 mm paper.
 // This is the warehouse desk's "goods out with the invoice" made quick: a named customer or a sale on account stays on the warehouse desk. Nothing here is a new kind of sale.
 import { useMemo, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { isLocked } from '../books/Workspace.tsx';
 import { printServerPdf } from '../print/serverPdf.ts';
 import { cleanBarcode } from '../../../src/books/barcode.ts';
-import { qty as showQty, type Item } from './Inventory.tsx';
+import { qty as showQty, type Item } from '../inventory/Inventory.tsx';
 import { priceLine, quantityToMilli } from '../../../src/books/documents.ts';
 
 const DEMO = import.meta.env.VITE_DEMO === '1';   // the demo has no server PDF to print

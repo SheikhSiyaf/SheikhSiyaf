@@ -7631,10 +7631,11 @@ describe('Editing a sent quotation from the screen keeps its number and status',
     await screenshotTo(q, 'quotation-edit-same-number-history');
 
     // a tax invoice has no Edit button: it is reported to the tax authority
-    const inv = await call(q, `/api/companies/${company}/documents`, { type: 'invoice', contactId: cust, issueDate: day, dueDate: day,
+    const inv = await call(q, `/api/companies/${company}/documents`, { type: 'invoice', contactId: customer, issueDate: day, dueDate: day,
       lines: [{ description: 'Invoice probe', quantity: '1', unitPrice: '10.00', accountId: income, vatCode: 'standard' }] });
     const invId = (inv.json as { id: string }).id;
-    expect((await call(q, `/api/documents/${invId}/issue`, {})).status).toBe(200);
+    const issuedInv = await call(q, `/api/documents/${invId}/issue`, {});
+    expect(issuedInv.status, JSON.stringify(issuedInv.json ?? issuedInv.text)).toBe(200);
     await q.goto(`${BASE}/c/${company}/Sales/invoices/${invId}`, { waitUntil: 'networkidle' });
     await q.locator('#doc-pdf').waitFor({ timeout: 15000 });
     expect(await q.locator('#doc-correct').count()).toBe(0);

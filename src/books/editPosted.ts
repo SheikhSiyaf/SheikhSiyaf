@@ -6,6 +6,7 @@ import type { Db } from '../db/session.js';
 import { checkEntry, postEntry, reverseEntry, type EntryInput } from '../ledger/ledger.js';
 import { HttpError } from '../api/errors.js';
 import * as S from './documentsService.js';
+import * as I from './inventoryService.js';
 import { bookLine, type BookInput } from './bankService.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
@@ -13,7 +14,7 @@ const notFound = (): never => { throw new HttpError(404, 'Not found.', 'err.notF
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** The day a correction reverses the original on: the original's own day while that month is open, otherwise today. */
-async function reversalDay(db: Db, companyId: string, entryDate: string): Promise<string> {
+export async function reversalDay(db: Db, companyId: string, entryDate: string): Promise<string> {
   const closed = (await db.query(
     `SELECT 1 FROM periods WHERE company_id = $1 AND $2::date BETWEEN start_date AND end_date AND locked_at IS NOT NULL`, [companyId, entryDate])).rowCount === 1;
   return closed ? today() : entryDate;
@@ -118,6 +119,40 @@ export async function correctDocument(db: Db, id: string, input: S.DocumentInput
     if (target) await db.query('UPDATE bank_statement_lines SET journal_line_id = $2, booked_entry_id = CASE WHEN $3::boolean THEN $4::uuid ELSE booked_entry_id END WHERE id = $1', [l.id, target.id, l.booked, entryId]);
     else await db.query(`UPDATE bank_statement_lines SET status = 'open' WHERE id = $1`, [l.id]);
   }
+  return { id };
+}
+
+// ------------------------------------------------------------------ goods received and goods delivered notes
+/** Edits a posted goods received (GRN) or goods delivered (GDN) note in place (0192). It keeps its number and its id: the stock it moved is taken back exactly as it was posted,
+ *  its entry on 1300 Inventory is reversed, and the corrected note is posted again under the same number with an entry that replaces the reversed one. The version it had is kept as
+ *  read-only history. One transaction: if anything is refused (a closed month, a receipt already partly delivered, not enough stock for the new delivery), nothing has changed. */
+export async function editNote(db: Db, id: string, input: I.NoteInput): Promise<{ id: string }> {
+  const { rows } = await db.query(
+    `SELECT n.id, n.company_id, n.type, n.status, n.adjustment, n.number, n.journal_entry_id, n.warehouse_id, n.note_date::text AS note_date
+       FROM stock_notes n WHERE n.id = $1 FOR UPDATE`, [id]);
+  const n = rows[0] ?? notFound();
+  if (n.status !== 'posted') bad('Only a posted goods note is edited this way. Edit the draft directly.', 'err.editNotIssued');
+  if (n.adjustment) bad('A stock adjustment is made by posting a stock count, so it is not edited here.', 'err.noteAdjustment');
+  if ((await db.query(
+    `SELECT 1 FROM counter_links WHERE stock_note_id = $1 UNION ALL SELECT 1 FROM restaurant_sales WHERE stock_note_id = $1`, [id])).rowCount) {
+    bad('This note was made together with a sale or a bill, so it is not edited on its own.', 'err.noteLinked');
+  }
+  if (n.type === 'grn') {
+    // Goods already delivered or used cannot be taken back: say which item, in plain words, before anything is touched.
+    const used = (await db.query(
+      `SELECT i.name, i.sku FROM stock_note_lines l JOIN items i ON i.id = l.item_id
+         LEFT JOIN item_stock s ON s.item_id = l.item_id AND s.warehouse_id = $2
+        WHERE l.note_id = $1 AND (coalesce(s.qty_on_hand, 0) < l.quantity OR coalesce(s.value_on_hand, 0) < l.value OR i.qty_on_hand < l.quantity OR i.value_on_hand < l.value
+              OR (coalesce(s.qty_on_hand, 0) = l.quantity AND coalesce(s.value_on_hand, 0) <> l.value))
+        ORDER BY l.line_no LIMIT 1`, [id, n.warehouse_id])).rows[0];
+    if (used) bad(`Part of what this note received of ${used.name} (${used.sku}) has already been delivered or used, so it cannot be taken back. Edit the later notes first, or record a new note.`, 'err.noteReceiptUsed');
+  }
+  const reversal = n.journal_entry_id
+    ? await reverseEntry(db, n.journal_entry_id, await reversalDay(db, n.company_id, n.note_date), `Edited ${n.number}`)
+    : null;
+  await db.query('SELECT begin_note_edit($1, $2)', [id, reversal]);
+  await I.saveNoteDraft(db, n.company_id, { ...input, type: n.type }, id);
+  await I.postNote(db, id, { number: n.number, replacesEntryId: n.journal_entry_id });
   return { id };
 }
 

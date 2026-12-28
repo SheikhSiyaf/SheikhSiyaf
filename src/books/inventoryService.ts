@@ -141,7 +141,13 @@ export async function getNote(db: Db, id: string) {
      WHERE l.note_id = $1 ORDER BY l.line_no`, [id])).rows;
   // The invoice or bill made with it at the counter (db/migrations/0036).
   const counter = (await db.query(`SELECT d.id, d.type, d.number, d.status FROM counter_links k JOIN documents d ON d.id = k.document_id WHERE k.stock_note_id = $1`, [id])).rows[0] ?? null;
-  return { ...note, lines, counter };
+  // The versions an edit in place replaced (0192), newest first.
+  const versions = (await db.query(
+    `SELECT v.version_no AS "versionNo", v.number, v.edited_at::text AS "editedAt", u.full_name AS "editedBy", v.snapshot->'note'->>'total_value' AS "totalValue", v.snapshot->'note'->>'note_date' AS date
+       FROM stock_note_versions v LEFT JOIN users u ON u.id = v.edited_by WHERE v.note_id = $1 ORDER BY v.version_no DESC`, [id])).rows;
+  // Made together with a sale or a bill (counter, restaurant): it is not edited on its own.
+  const linked = !!counter || (await db.query('SELECT 1 FROM restaurant_sales WHERE stock_note_id = $1', [id])).rowCount === 1;
+  return { ...note, lines, counter, versions, linked };
 }
 
 async function lockNote(db: Db, id: string) {
@@ -216,7 +222,7 @@ export async function deleteNoteDraft(db: Db, id: string): Promise<void> {
 }
 
 /** Posts a goods note: moves the stock at cost (GRN) or average cost (GDN), numbers it and posts its journal entry. */
-export async function postNote(db: Db, id: string): Promise<void> {
+export async function postNote(db: Db, id: string, again?: { number: string; replacesEntryId: string | null }): Promise<void> {
   const n = await lockNote(db, id);
   if (n.status !== 'draft') bad('This note has already been posted.', 'err.notePosted');
   const lines = (await db.query(
@@ -248,7 +254,8 @@ export async function postNote(db: Db, id: string): Promise<void> {
     const k = l.costCentreId ?? '';
     byCentre.set(k, (byCentre.get(k) ?? 0n) + value);
   }
-  const number = await nextNumber(db, n.companyId, n.type, notePrefix(n.type));
+  // A note edited in place (editNote) is posted again under the number it already had; a new note takes the next one.
+  const number = again?.number ?? await nextNumber(db, n.companyId, n.type, notePrefix(n.type));
   let entryId: string | null = null;
   if (total > 0n) {
     const inv = await accountByCode(db, n.companyId, SYSTEM_ACCOUNTS.inventory);
@@ -256,7 +263,7 @@ export async function postNote(db: Db, id: string): Promise<void> {
     const parts = [...byCentre.entries()].filter(([, v]) => v > 0n);
     const sideLines = parts.map(([cc, v]) => ({ accountId: n.type === 'grn' ? inv : n.otherAccountId, costCentreId: cc || null, debit: fromMinor(v) }));
     entryId = await postEntry(db, {
-      companyId: n.companyId, entryDate: n.date, memo: `${number}${contact ? ` · ${contact}` : ''}`, sourceType: n.type, sourceId: id,
+      companyId: n.companyId, entryDate: n.date, memo: `${number}${contact ? ` · ${contact}` : ''}`, sourceType: n.type, sourceId: id, replacesEntryId: again?.replacesEntryId ?? null,
       lines: n.type === 'grn'
         ? [...sideLines, { accountId: n.otherAccountId, credit: fromMinor(total) }]
         : [...sideLines, { accountId: inv, credit: fromMinor(total) }],

@@ -194,7 +194,7 @@ const RULES: Rule[] = [
   ['*', new RegExp(`^/api/price-lists/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'price_lists', m[1]!, ['Inventory'])],
   ['POST', new RegExp(`^/api/contacts/${UUID}/price-list$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['Inventory'])],
   ['*', new RegExp(`^/api/items/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'items', m[1]!, ['Inventory', 'Restaurant'])],
-  ['*', new RegExp(`^/api/stock-notes/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'stock_notes', m[1]!, ['Inventory', 'Restaurant']), (p) => (/\/post$/.test(p) ? ['stock.post'] : undefined))],
+  ['*', new RegExp(`^/api/stock-notes/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'stock_notes', m[1]!, ['Inventory', 'Restaurant']), (p) => (/\/(post|correct)$/.test(p) ? ['stock.post'] : undefined))],
   // restaurant
   ['*', new RegExp(`^/api/companies/${UUID}/(recipes|restaurant)(/.*)?$`), c(['Restaurant'])],
   ['*', new RegExp(`^/api/recipes/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'recipes', m[1]!, ['Restaurant'])],

@@ -31,6 +31,7 @@ interface NoteRow {
   warehouseId?: string; warehouseName?: string | null; warehouseNameAr?: string | null; adjustment?: boolean; countId?: string | null;
   gateVisitId?: string | null; gateNumber?: string | null; gateTruck?: string | null; gateDriver?: string | null;
   vehicleNumber?: string | null; driverName?: string | null; driverIdNumber?: string | null;
+  linked?: boolean; versions?: { versionNo: number; number: string; editedAt: string; editedBy: string | null; totalValue: string | null; date: string | null }[];
 }
 interface NoteLine { id: string; itemId: string; sku: string; name: string; nameAr: string | null; unit: string; quantity: string; unitCost: string | null; value: string;
   costCentreId: string | null; costCentre: string | null; costCentreAr: string | null }
@@ -271,6 +272,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   const [err, setErr] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [correcting, setCorrecting] = useState(false);   // a posted note being edited in place (0192)
   const others = books.accounts.filter((a) => (type === 'grn' ? ['liability', 'equity'].includes(a.type) : a.type === 'expense') && a.code !== '1300');
   const defaultOther = others.find((a) => a.code === (type === 'grn' ? '2050' : '5000'))?.id ?? others[0]?.id ?? '';
   if (!f && (!id || note.data)) {
@@ -281,7 +283,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   }
   if (note.error) return <ErrorNote error={note.error} onRetry={note.reload} />;
   if (!f || !items.data) return <Loading />;
-  if (note.data && note.data.status === 'posted') return <NoteView books={books} note={note.data} mod={mod} />;
+  if (note.data && note.data.status === 'posted' && !correcting) return <NoteView books={books} note={note.data} mod={mod} onEdit={() => setCorrecting(true)} />;
 
   const byId = new Map(items.data.map((i) => [i.id, i]));
   const activeWh = (whs.data ?? []).filter((x) => x.status === 'active');
@@ -318,6 +320,13 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
     try {
       const { truck, ...rest } = f;
       const body = { type, ...rest, ...(mod === 'Inventory' && !DEMO ? truckBody(truck) : {}), warehouseId: f.warehouseId || null, contactId: f.contactId || null, lines: f.lines.filter((l) => l.itemId).map((l) => ({ ...l, unitCost: type === 'grn' ? normalise(l.unitCost) : null, costCentreId: l.costCentreId || null })) };
+      if (correcting && id) {
+        // Edit in place: one request takes the old stock and entry back and posts the corrected note under the same number.
+        await api(`/api/stock-notes/${id}/correct`, { body });
+        setCorrecting(false); setConfirm(false); setF(undefined);
+        note.reload();
+        return;
+      }
       const r = await api<{ id: string }>(id ? `/api/stock-notes/${id}` : `/api/companies/${books.company.id}/stock-notes`, { body });
       if (andPost) await api(`/api/stock-notes/${r.id}/post`, { body: {} });
       go(mod, subOf(type, mod), r.id);
@@ -335,7 +344,8 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
       </div>
       {err && <div className="notice bad" role="alert">{err}</div>}
       <div className="card">
-        <h2>{w(type === 'grn' ? 'inv.newGrn' : 'inv.newGdn')}{id && <span className="badge" style={{ marginInlineStart: 8 }}>{t('state.draft')}</span>}</h2>
+        <h2>{correcting ? t(type === 'grn' ? 'inv.editGrn' : 'inv.editGdn') : w(type === 'grn' ? 'inv.newGrn' : 'inv.newGdn')}{id && !correcting && <span className="badge" style={{ marginInlineStart: 8 }}>{t('state.draft')}</span>}</h2>
+        {correcting && <p className="small mut" id="nt-correct-note">{t('inv.correctNote')}</p>}
         <div className="row">
           <label className="f">{t('doc.date')}<input id="nt-date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
             {locked && <span className="small bad">{t('err.periodLocked')}</span>}</label>
@@ -401,7 +411,13 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
         {type === 'gdn' && <p className="small mut">{w('inv.avgNote')}</p>}
         <label className="f">{t('doc.notes')}<textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
       </div>
-      {books.canPost && (confirm ? (
+      {books.canPost && correcting && (
+        <div className="actions">
+          <button id="nt-correct-save" className="b p" disabled={busy || !canSave} onClick={() => save(false)}>{t('inv.saveCorrection')}</button>
+          <button className="b" disabled={busy} onClick={() => { setCorrecting(false); setF(undefined); setErr(undefined); }}>{t('cancel')}</button>
+        </div>
+      )}
+      {books.canPost && !correcting && (confirm ? (
         <ConfirmBar message={w(type === 'grn' ? 'inv.confirmGrn' : 'inv.confirmGdn', { amount: fmt(fromMinor(total)) })} busy={busy} onYes={() => save(true)} onNo={() => setConfirm(false)} />
       ) : (
         <div className="actions">
@@ -415,7 +431,7 @@ export function NoteEditor({ books, type, id, presetItemId, mod = 'Inventory' }:
   );
 }
 
-function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & { lines: NoteLine[] }; mod: StockModule }) {
+function NoteView({ books, note, mod, onEdit }: { books: CompanyBooks; note: NoteRow & { lines: NoteLine[] }; mod: StockModule; onEdit: () => void }) {
   const { t } = useI18n();
   const w = useWords(mod);
   const local = useLocalName();
@@ -426,6 +442,9 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(mod, subOf(type, mod))}>{w(type === 'grn' ? 'inv.backGrn' : 'inv.backGdn')}</button>
         <span className="spacer" />
+        {books.canPost && mayDo(books, 'stock.post') && !note.adjustment && !note.linked && !DEMO && (
+          <button id="note-edit" className="b" onClick={onEdit}>{t('inv.editNote')}</button>
+        )}
         <PdfButton id="note-pdf" onPrint={() => printNote(books, note.id, mod === 'Restaurant')} />
       </div>
       <div className="card paper">
@@ -458,6 +477,17 @@ function NoteView({ books, note, mod }: { books: CompanyBooks; note: NoteRow & {
         {note.notes && <p className="small">{note.notes}</p>}
       </div>
       <AttachmentsCard owner="stock-notes" id={note.id} canAdd={books.canPost} canRemove={false} hint={t('att.noteHint')} />
+      {(note.versions?.length ?? 0) > 0 && (
+        <div className="card" id="note-history">
+          <h2>{t('doc.history.title')}</h2>
+          <p className="mut small">{t('doc.history.note')}</p>
+          {note.versions!.map((v) => (
+            <div key={v.versionNo} className="small" style={{ marginBottom: 6 }}>
+              {t('doc.history.version', { n: v.versionNo })} · {v.date ?? ''} · {fmt(v.totalValue ?? '0')} · {t('doc.history.by', { name: v.editedBy ?? '—', when: v.editedAt.slice(0, 16).replace('T', ' ') })}
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

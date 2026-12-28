@@ -5,6 +5,7 @@ import { as, owner, seed, type Fixture } from './helpers.js';
 import * as I from '../src/books/inventoryService.js';
 import * as S from '../src/books/documentsService.js';
 import * as G from '../src/books/gateService.js';
+import { editNote } from '../src/books/editPosted.js';
 import { cleanLimits, pagesHiddenBy } from '../src/books/roleLimits.js';
 
 let f: Fixture;
@@ -134,6 +135,14 @@ describe('a delivery note picks the truck, and the truck is Ready when every not
     await expect(gate((db) => G.cancelVisit(db, visit, 'oops'))).rejects.toMatchObject({ key: 'err.gateClosed' });
     await expect(gdnDraft(visit)).rejects.toThrow(/not inside the gate/);
     await expect(owner.query(`UPDATE gate_visits SET driver_name = 'X' WHERE id = $1`, [visit])).rejects.toThrow(/cannot be changed|Only the gate/);
+  });
+  it('a posted delivery note keeps its truck when it is edited in place after the truck has left (0192)', async () => {
+    const before = (await owner.query(`SELECT number, vehicle_number AS v, driver_name AS d FROM stock_notes WHERE id = $1`, [note])).rows[0];
+    await as(f.a.clientAccountant, (db) => editNote(db, note, { type: 'gdn', date: '2026-03-10', contactId: customer, gateVisitId: visit, reference: 'Corrected', lines: [{ itemId: steel, quantity: '1' }] }));
+    const after = (await owner.query(`SELECT number, status, reference, gate_visit_id AS g, vehicle_number AS v, driver_name AS d FROM stock_notes WHERE id = $1`, [note])).rows[0];
+    expect(after).toMatchObject({ number: before.number, status: 'posted', reference: 'Corrected', g: visit, v: before.v, d: before.d });
+    // the truck itself is still final
+    await expect(gdnDraft(visit)).rejects.toThrow(/not inside the gate/);
   });
   it('the same truck can come back as a new visit with the next number', async () => {
     const again = await gate((db) => G.registerVisit(db, f.a.id, { ...truck, truckNumber: 'GDN 555' }));

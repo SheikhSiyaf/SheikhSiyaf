@@ -7642,6 +7642,51 @@ describe('Editing a sent quotation from the screen keeps its number and status',
   }, 120000);
 });
 
+describe('Editing a posted goods received note from the screen keeps its number', () => {
+  it('Edit opens the posted note, saving changes the same note (same number, stock and entry moved in one step), History shows the earlier figures', async () => {
+    const stamp = String(Date.now()).slice(-8);
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id as string;
+    expect(other, 'the company has account 2050').toBeTruthy();
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    const it = await call(q, `/api/companies/${company}/items`, { sku: `NE-${stamp}`, name: `Note edit item ${stamp}`, unit: 'pcs', salePrice: '90.00' });
+    expect(it.status, JSON.stringify(it.json ?? it.text)).toBe(200);
+    const item = (it.json as { id: string }).id;
+    const made = await call(q, `/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: new Date().toISOString().slice(0, 10), otherAccountId: other, lines: [{ itemId: item, quantity: '10', unitCost: '40.00' }] });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    const { id, number } = made.json as { id: string; number: string };
+    const stock = async () => (await db.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM items WHERE id = $1`, [item])).rows[0];
+    expect(await stock()).toEqual({ q: '10.000', v: '400.00' });
+
+    await q.goto(`${BASE}/c/${company}/Inventory/grn/${id}`, { waitUntil: 'networkidle' });
+    await q.locator('#note-edit').click();
+    await q.locator('#nt-correct-note').waitFor({ timeout: 15000 });
+    await q.locator('.dl-qty input').first().fill('12');
+    await q.locator('.dl-price input').first().fill('45.00');
+    await screenshotTo(q, 'goods-received-edit-same-number');
+    await q.locator('#nt-correct-save').click();
+
+    await expect.poll(async () => (await stock()).v, { timeout: 15000 }).toBe('540.00');
+    expect(await stock()).toEqual({ q: '12.000', v: '540.00' });
+    expect((await db.query(`SELECT number, status, total_value::text AS t FROM stock_notes WHERE id = $1`, [id])).rows[0]).toEqual({ number, status: 'posted', t: '540.00' });
+    expect((await db.query(`SELECT count(*)::int AS n FROM stock_notes WHERE company_id = $1 AND number = $2`, [company, number])).rows[0].n).toBe(1);
+    await q.locator('#note-history').waitFor({ timeout: 15000 });
+    expect(await q.locator('#note-history').innerText()).toContain('Before edit 1');
+    expect(await q.locator('body').innerText()).toContain(number);
+    await screenshotTo(q, 'goods-received-edit-same-number-history');
+
+    // a receipt that has been partly delivered cannot be taken back: the screen says so and nothing changes
+    const out = await call(q, `/api/companies/${company}/stock-notes/quick`, { type: 'gdn', date: new Date().toISOString().slice(0, 10), lines: [{ itemId: item, quantity: '4' }] });
+    expect(out.status, JSON.stringify(out.json ?? out.text)).toBe(200);
+    await q.locator('#note-edit').click();
+    await q.locator('.dl-qty input').first().fill('13');
+    await q.locator('#nt-correct-save').click();
+    await q.locator('[role="alert"]').waitFor({ timeout: 15000 }).catch(() => undefined);
+    expect((await db.query(`SELECT total_value::text AS t FROM stock_notes WHERE id = $1`, [id])).rows[0].t).toBe('540.00');
+    await q.context().close();
+  }, 120000);
+});
+
 describe('Editing a posted journal entry from the screen', () => {
   it('Edit opens the posted entry, saving replaces it, both stay in the books, and the list shows Replaced; Arabic fits a phone', async () => {
     const stamp = String(Date.now()).slice(-8);

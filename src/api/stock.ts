@@ -5,6 +5,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { dateParam, uuidParam, type Ctx } from './context.js';
 import * as I from '../books/inventoryService.js';
+import * as E from '../books/editPosted.js';
 import * as F from '../books/assetsService.js';
 import * as R from '../books/restaurantService.js';
 import * as PI from '../books/posImportService.js';
@@ -58,6 +59,8 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P; Querystring: { contactId?: string } }>('/api/companies/:id/counter/orders', async (req) =>
     inCompany(req, req.params.id, (db, c) => K.openOrders(db, c, uuidParam(String(req.query.contactId ?? '')))));
   app.post<{ Params: P; Body: I.NoteInput }>('/api/companies/:id/stock-notes/quick', async (req) => inCompany(req, req.params.id, (db, c) => I.quickNote(db, c, req.body ?? {})));
+  // Edit a posted goods note in place (keeps its number; the stock and the entry are taken back and posted again in one transaction).
+  app.post<{ Params: P; Body: I.NoteInput }>('/api/stock-notes/:id/correct', async (req) => as(req, (db) => E.editNote(db, uuidParam(req.params.id), req.body ?? {})));
   app.post<{ Params: P }>('/api/stock-notes/:id/post', async (req) => as(req, async (db) => { await I.postNote(db, uuidParam(req.params.id)); return ok; }));
   app.post<{ Params: P }>('/api/stock-notes/:id/delete', async (req) => as(req, async (db) => { await I.deleteNoteDraft(db, uuidParam(req.params.id)); return ok; }));
 

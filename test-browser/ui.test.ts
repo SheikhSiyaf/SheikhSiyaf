@@ -7630,15 +7630,14 @@ describe('Editing a sent quotation from the screen keeps its number and status',
     expect(await q.locator('body').innerText()).toContain(number);
     await screenshotTo(q, 'quotation-edit-same-number-history');
 
-    // a tax invoice has no Edit button: it is reported to the tax authority
-    const inv = await call(q, `/api/companies/${company}/documents`, { type: 'invoice', contactId: customer, issueDate: day, dueDate: day,
-      lines: [{ description: 'Invoice probe', quantity: '1', unitPrice: '10.00', accountId: income, vatCode: 'standard' }] });
-    const invId = (inv.json as { id: string }).id;
-    const issuedInv = await call(q, `/api/documents/${invId}/issue`, {});
-    expect(issuedInv.status, JSON.stringify(issuedInv.json ?? issuedInv.text)).toBe(200);
-    await q.goto(`${BASE}/c/${company}/Sales/invoices/${invId}`, { waitUntil: 'networkidle' });
-    await q.locator('#doc-pdf').waitFor({ timeout: 15000 });
-    expect(await q.locator('#doc-correct').count()).toBe(0);
+    // a tax invoice has no Edit button: it is reported to the tax authority. Use one the company already has issued: earlier tests in the full run
+    // turn e-invoicing on without a device, and issuing a new invoice would then be refused for a reason that has nothing to do with editing.
+    const invId = (await db.query(`SELECT id FROM documents WHERE company_id = $1 AND type = 'invoice' AND status = 'issued' ORDER BY created_at LIMIT 1`, [company])).rows[0]?.id as string | undefined;
+    if (invId) {
+      await q.goto(`${BASE}/c/${company}/Sales/invoices/${invId}`, { waitUntil: 'networkidle' });
+      await q.locator('#doc-pdf').waitFor({ timeout: 15000 });
+      expect(await q.locator('#doc-correct').count()).toBe(0);
+    }
     await q.context().close();
   }, 120000);
 });

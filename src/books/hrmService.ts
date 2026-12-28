@@ -10,6 +10,7 @@ import { nextNumber } from './documentsService.js';
 import { monthEnd } from './assets.js';
 import * as P from './payroll.js';
 import * as LT from './leaveTerms.js';
+import { SAUDI_RULES, parseHrRules, hrRulesToForm, RulesProblem, type HrRules } from './hrRules.js';
 import { accessTo } from './modules.js';
 import * as MA from './manpowerAdvances.js';
 import { rules as manpowerRules } from './manpowerService.js';
@@ -41,6 +42,41 @@ export async function saudiOnly(db: Db, companyId: string): Promise<void> {
   // Only a company the person can see and that is outside Saudi Arabia is refused; a company they cannot see keeps answering as before (row-level security shows them nothing).
   const row = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0];
   if (row && row.country !== 'SA') bad('This is for Saudi companies. In another country, leave is kept in days and staff pay is entered by hand.', 'err.saudiOnly');
+}
+
+/** Payroll, end of service, vacation pay and air tickets run for Saudi Arabia (the rules in the code) and for Oman (the rules its Administrator entered). */
+const HR_COUNTRIES = ['SA', 'OM'];
+export async function hrCountry(db: Db, companyId: string): Promise<void> {
+  const row = (await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0];
+  if (row && !HR_COUNTRIES.includes(row.country)) bad('This is for Saudi companies. In another country, leave is kept in days and staff pay is entered by hand.', 'err.saudiOnly');
+}
+/** The rules a company's payroll uses: Saudi Arabia's, or the ones an Omani company entered. Null when an Omani company has not entered them yet. */
+export async function companyHrRules(db: Db, companyId: string): Promise<HrRules | null> {
+  const country = await companyCountry(db, companyId);
+  if (country === 'SA') return SAUDI_RULES;
+  if (country !== 'OM') return null;
+  const row = (await db.query('SELECT rules FROM company_hr_rules WHERE company_id = $1', [companyId])).rows[0];
+  if (!row) return null;
+  try { return parseHrRules(row.rules); } catch { return null; }
+}
+/** The rules for a calculation: refuses another country, and an Omani company that has not entered its rules (nothing is assumed for it). */
+export async function hrRulesFor(db: Db, companyId: string): Promise<HrRules> {
+  await hrCountry(db, companyId);
+  return (await companyHrRules(db, companyId)) ?? bad('Enter the HR rules first: the company Administrator does this under HR rules.', 'err.hrRulesMissing');
+}
+/** What the Administrator's HR rules tab shows: the entered rules (null until saved) and whether the company is in Oman. */
+export async function hrRulesForm(db: Db, companyId: string) {
+  const country = await companyCountry(db, companyId);
+  const rules = await companyHrRules(db, companyId);
+  return { country, applies: country === 'OM', saved: country === 'OM' && rules !== null, rules: country === 'OM' && rules ? hrRulesToForm(rules) : null,
+    insuranceLabel: rules?.insurance.kind === 'rates' ? rules.insurance.label : country === 'SA' ? 'GOSI' : null };
+}
+/** The Administrator saves the company's HR rules (Oman only). Every field is checked; nothing is preset. */
+export async function saveHrRules(db: Db, companyId: string, input: unknown): Promise<void> {
+  if ((await companyCountry(db, companyId)) !== 'OM') bad('HR rules are for companies in Oman. A Saudi company uses the Saudi rules.', 'err.hrRulesOman');
+  let rules: HrRules;
+  try { rules = parseHrRules(input); } catch (e) { if (e instanceof RulesProblem) throw new HttpError(400, e.message, e.key, [e.field]); throw e; }
+  await db.query(`INSERT INTO company_hr_rules (company_id, rules) VALUES ($1, $2::jsonb) ON CONFLICT (company_id) DO UPDATE SET rules = EXCLUDED.rules`, [companyId, JSON.stringify(hrRulesToForm(rules))]);
 }
 async function bankAccount(db: Db, companyId: string, id: unknown) {
   if (!id || !(await db.query('SELECT 1 FROM accounts WHERE id = $1 AND company_id = $2 AND is_bank', [id, companyId])).rows[0])
@@ -102,7 +138,7 @@ export interface ProfileInput {
 export async function saveProfile(db: Db, contactId: string, p: ProfileInput): Promise<void> {
   const e = await employee(db, contactId);
   // Outside Saudi Arabia the staff details stay simple: no insurance (GOSI), WPS, end-of-service, contract vacation cycle, air ticket or family ticket details are kept.
-  if (e.country !== 'SA') p = { ...p, insuranceNo: null, insuranceRegistered: null, wpsPersonId: null, bankRouting: null, openingEos: '0', leaveCycleMonths: null, leaveCycleDays: null,
+  if (e.country !== 'SA' && e.country !== 'OM') p = { ...p, insuranceNo: null, insuranceRegistered: null, wpsPersonId: null, bankRouting: null, openingEos: '0', leaveCycleMonths: null, leaveCycleDays: null,
     ticketCycleMonths: null, ticketAmount: '0', ticketFamily: false, family: [], openingLeaveProvision: '0', openingTicketProvision: '0' } as ProfileInput;
   const nationality = String(p.nationality ?? '').trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(nationality)) bad('Choose the nationality.', 'err.nationality');
@@ -118,7 +154,7 @@ export async function saveProfile(db: Db, contactId: string, p: ProfileInput): P
   const problem = LT.leaveTermsProblem(cycleMonths, cycleDays);
   if (problem === 'both') bad('Enter both how often the vacation is due and how many days it is.', 'err.leaveTermsBoth');
   if (problem === 'range') bad('A vacation is due every 6 to 60 months and lasts 1 to 120 days.', 'err.leaveTermsRange');
-  if (problem === 'law') bad(`The contract cannot give less than the law: at least ${LT.legalMinDays(cycleMonths!)} days every ${cycleMonths} months (21 days a year).`, 'err.leaveTermsLaw');
+  if (problem === 'law' && e.country === 'SA') bad(`The contract cannot give less than the law: at least ${LT.legalMinDays(cycleMonths!)} days every ${cycleMonths} months (21 days a year).`, 'err.leaveTermsLaw');
   if (ticketMonths !== null && (!Number.isInteger(ticketMonths) || ticketMonths < 6 || ticketMonths > LT.MAX_CYCLE_MONTHS)) bad('An air ticket is due every 6 to 60 months.', 'err.ticketTermsRange');
   if (ticketAmount < 0n) bad('The ticket value cannot be negative.', 'err.amount');
   if (ticketAmount > 0n && ticketMonths === null) bad('Enter how often the air ticket is due.', 'err.ticketTermsRange');
@@ -216,12 +252,15 @@ export function leaveBalanceFrom(e: LeaveBasis, asOf: string, approved: { start:
 export async function leaveBalance(db: Db, e: Emp, asOf: string): Promise<{ earned: number; opening: number; taken: number; balance: number }> {
   const approved = (await db.query<{ start: string; end: string }>(
     `SELECT start_date::text AS start, end_date::text AS "end" FROM leave_requests WHERE contact_id = $1 AND kind = 'annual' AND status = 'approved'`, [e.id])).rows;
-  return leaveBalanceFrom(e, asOf, approved);
+  // Oman: when a person's own contract gives no days a year, the company's default from its HR rules applies.
+  const eff = e.country === 'OM' && e.annualLeaveDays == null ? { ...e, annualLeaveDays: (await companyHrRules(db, e.companyId))?.annualLeaveDays ?? null } : e;
+  return leaveBalanceFrom(eff, asOf, approved);
 }
 export async function leaveBalances(db: Db, companyId: string, asOf = today()) {
   const out = [];
+  const companyDays = (await companyHrRules(db, companyId))?.annualLeaveDays ?? 0;       // Oman: the company's default days a year
   for (const e of (await employees(db, companyId)).filter((x) => x.hasProfile && !x.settled)) {
-    out.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, perYear: e.annualLeaveDays ?? (e.country === 'SA' ? P.annualLeaveDays(e.country, e.joinDate!, asOf) : 0), ...(await leaveBalance(db, e, asOf)),
+    out.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, perYear: e.annualLeaveDays ?? (e.country === 'SA' ? P.annualLeaveDays(e.country, e.joinDate!, asOf) : companyDays), ...(await leaveBalance(db, e, asOf)),
       leaveCycleMonths: e.leaveCycleMonths, leaveCycleDays: e.leaveCycleDays, ticketAmount: fromMinor(ticketTotal(e)), ticketCycleMonths: e.ticketCycleMonths, wage: e.wage, ...(await vacationOutlook(db, e, asOf)) });
   }
   return out;
@@ -402,7 +441,7 @@ async function prepareVacation(db: Db, companyId: string, x: VacationInput) {
   const days = end < start ? bad('The last day is before the first day.', 'err.leaveDates') : P.daysBetween(start, end);
   const cost = x.ticketCost === undefined || x.ticketCost === null || x.ticketCost === '' ? ticketTotal(e) : money(x.ticketCost);
   if (cost < 0n) bad('The ticket cannot cost less than nothing.', 'err.amount');
-  const pay = P.leaveDaysPay(e.country, payOf(e), days * 100);
+  const pay = P.leaveDaysPay(e.country, payOf(e), days * 100, await hrRulesFor(db, e.companyId));
   return { e, start, end, days, cost, pay };
 }
 
@@ -410,7 +449,7 @@ async function prepareVacation(db: Db, companyId: string, x: VacationInput) {
  *  the air ticket (the employee and any family on the contract) is posted as an expense, out of the ticket provision first. The salary stops for the vacation days and
  *  starts again on the return day: payroll takes those days off the month. This is the last step: people reach it only through the two approvals (decideVacationRequest). */
 export async function recordVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const { e, start, end, days, cost, pay } = await prepareVacation(db, companyId, x);
   const leaveId = await saveLeave(db, companyId, { contactId: e.id, kind: 'annual', startDate: start, endDate: end, approve: true, reason: 'Vacation' });
   const id = randomUUID();
@@ -438,7 +477,7 @@ export async function recordVacation(db: Db, companyId: string, x: VacationInput
 // ------------------------------------------------------------------ vacation requests: HR asks, then the company's own approval steps, then it is posted (0141)
 /** Who is asked, step by step, to approve a vacation; set under Approvals > Rules by people who can approve. `people` are who can be chosen (members who can post). */
 export async function vacationSteps(db: Db, companyId: string) {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const canEdit = (await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a as boolean;
   const steps = (await db.query(`SELECT s.position, s.label, coalesce(json_agg(json_build_object('userId', a.user_id, 'name', person_name(a.user_id)) ORDER BY person_name(a.user_id)) FILTER (WHERE a.user_id IS NOT NULL), '[]') AS approvers
     FROM vacation_approval_steps s LEFT JOIN vacation_step_approvers a ON a.company_id = s.company_id AND a.position = s.position
@@ -447,7 +486,7 @@ export async function vacationSteps(db: Db, companyId: string) {
   return { canEdit, steps, people };
 }
 export async function saveVacationSteps(db: Db, companyId: string, input: unknown): Promise<void> {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   if (!(await db.query('SELECT app_can_approve($1) AS a', [companyId])).rows[0].a) throw new HttpError(403, 'Your role does not allow approving.', 'err.roleNoApprove');
   const list = Array.isArray(input) ? input as { label?: unknown; userIds?: unknown }[] : bad('Add the steps.', 'err.format');
   if (list.length > 5) bad('A vacation can have at most 5 approval steps.', 'err.vacationSteps');
@@ -478,7 +517,7 @@ export async function vacationAccess(db: Db, companyId: string) {
 }
 
 export async function requestVacation(db: Db, companyId: string, x: VacationInput): Promise<string> {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const { e, start, end, days, cost } = await prepareVacation(db, companyId, x);
   const bank = await bankAccount(db, companyId, x.bankAccountId);
   const note = typeof x.note === 'string' && x.note.trim() ? x.note.trim().slice(0, 300) : null;
@@ -489,7 +528,7 @@ export async function requestVacation(db: Db, companyId: string, x: VacationInpu
 /** Asks for a vacation. Approval is never mandatory: when the company has set approval steps (Approvals > Rules) the request waits for them; when it has set none,
  *  the vacation is recorded straight away, exactly as it was before approval steps existed (the owner's decision of 2026-12-10). */
 export async function submitVacation(db: Db, companyId: string, x: VacationInput): Promise<{ id: string; posted: boolean }> {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const steps = (await db.query('SELECT count(*)::int AS n FROM vacation_approval_steps WHERE company_id = $1', [companyId])).rows[0].n as number;
   if (steps === 0) return { id: await recordVacation(db, companyId, x), posted: true };
   return { id: await requestVacation(db, companyId, x), posted: false };
@@ -515,7 +554,7 @@ function withRights<T extends { status: string; mine: boolean; currentStep: numb
 }
 
 export async function listVacationRequests(db: Db, companyId: string) {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const a = await vacationAccess(db, companyId);
   if (!a.maySee) throw new HttpError(403, 'Your role does not allow this.', 'err.roleNoAccess');
   const rows = (await db.query(`SELECT ${REQUEST_COLS} FROM vacation_requests r JOIN contacts c ON c.id = r.contact_id WHERE r.company_id = $1 ORDER BY r.requested_at DESC`, [companyId])).rows;
@@ -524,7 +563,7 @@ export async function listVacationRequests(db: Db, companyId: string) {
   const out = [];
   for (const r of rows) {
     let vacationPay: string | null = null;
-    if (r.status === 'requested') { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100)); } catch { vacationPay = null; } }
+    if (r.status === 'requested') { try { const e = await employee(db, String(r.contactId)); vacationPay = fromMinor(P.leaveDaysPay(e.country, payOf(e), Number(r.days) * 100, await hrRulesFor(db, e.companyId))); } catch { vacationPay = null; } }
     const p = posted.get(String(r.id));
     out.push({ ...withRights(r), vacationPay, vacationId: p?.vacationId ?? null, vacationCancelReason: p?.cancelReason ?? null });
   }
@@ -567,7 +606,7 @@ export async function decideVacationRequest(db: Db, id: string, action: string, 
   return out;
 }
 export async function listVacations(db: Db, companyId: string) {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   return (await db.query(`SELECT v.id, v.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", v.start_date::text AS "startDate", v.end_date::text AS "endDate", v.days,
       v.vacation_pay::text AS "vacationPay", v.pay_from_provision::text AS "payFromProvision", v.ticket_cost::text AS "ticketCost", v.ticket_from_provision::text AS "ticketFromProvision", v.entry_id AS "entryId",
       x.reason AS "cancelReason", x.cancelled_at AS "cancelledAt", person_name(x.cancelled_by) AS "cancelledBy"
@@ -578,7 +617,7 @@ export async function listVacations(db: Db, companyId: string) {
 /** Cancels a recorded vacation: the vacation pay and air ticket entry is reversed on the date given (today by default), the leave is cancelled,
  *  and the salary for those days is paid by payroll again. The record itself stays, with the reason. A locked month refuses the reversal. */
 export async function cancelVacation(db: Db, companyId: string, id: string, x: { reason?: string; date?: string }): Promise<void> {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   const reason = String(x.reason ?? '').trim();
   if (!reason) bad('Say why the vacation is cancelled.', 'err.vacationCancelReason');
   if (reason.length > 300) bad('The reason can be at most 300 characters.', 'err.format');
@@ -596,13 +635,13 @@ export async function cancelVacation(db: Db, companyId: string, id: string, x: {
 
 /** End of service for everyone: what the law gives today (and on resignation) next to the provision in the books. */
 export async function eosSummary(db: Db, companyId: string, asOf = today()) {
-  await saudiOnly(db, companyId);
+  const rules = await hrRulesFor(db, companyId);
   const rows = [];
   for (const e of (await employees(db, companyId)).filter((x) => x.hasProfile && !x.settled && x.joinDate! <= asOf)) {
     const pay = payOf(e);
-    const full = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'termination' });
-    const resign = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'resignation' });
-    const accrued = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'termination' }, true);
+    const full = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'termination', national: e.national, rules });
+    const resign = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'resignation', national: e.national, rules });
+    const accrued = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: asOf, pay, reason: 'termination', national: e.national, rules }, true);
     rows.push({ contactId: e.id, name: e.name, nameAr: e.nameAr, employeeNo: e.employeeNo, joinDate: e.joinDate, serviceDays: full.serviceDays,
       basis: fromMinor(full.basis), full: fromMinor(full.amount), onResignation: fromMinor(resign.amount), accrued: fromMinor(accrued.amount), provision: fromMinor(await provisionHeld(db, e)) });
   }
@@ -614,17 +653,17 @@ export async function eosSummary(db: Db, companyId: string, asOf = today()) {
 /** What a final settlement would pay: end of service by the reason, unused leave, less a loan still open. */
 export async function settlementPreview(db: Db, contactId: string, x: { leavingDate?: string; reason?: string }) {
   const e = await employee(db, contactId);
-  await saudiOnly(db, e.companyId);
+  const rules = await hrRulesFor(db, e.companyId);
   if (!e.hasProfile) bad('Enter this person\'s HR details first.', 'err.noProfile');
   if (e.settled) bad('This person\'s final settlement is already done.', 'err.settled');
   const leavingDate = dateOrNull(x.leavingDate) ?? bad('Enter the leaving date.', 'err.date');
   if (leavingDate < e.joinDate!) bad('The leaving date is before the join date.', 'err.leavingDate');
   const reason = P.LEAVING_REASONS.includes(x.reason as P.LeavingReason) ? (x.reason as P.LeavingReason) : bad('Choose why the person is leaving.', 'err.leavingReason');
   const pay = payOf(e);
-  const eos = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: leavingDate, pay, reason });
+  const eos = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: leavingDate, pay, reason, national: e.national, rules });
   const leave = await leaveBalance(db, { ...e, leavingDate }, leavingDate);
   const leaveHundredths = Math.max(Math.round(leave.balance * 100), 0);
-  const leavePay = P.leaveDaysPay(e.country, pay, leaveHundredths);
+  const leavePay = P.leaveDaysPay(e.country, pay, leaveHundredths, rules);
   const loan = await openLoan(db, e.id);
   const loanRecovered = loan ? (loan.balance < eos.amount + leavePay ? loan.balance : eos.amount + leavePay) : 0n;
   const provision = await provisionHeld(db, e);
@@ -666,7 +705,7 @@ export async function settle(db: Db, contactId: string, x: { leavingDate?: strin
   return id;
 }
 export async function listSettlements(db: Db, companyId: string) {
-  await saudiOnly(db, companyId);
+  await hrCountry(db, companyId);
   return (await db.query(`SELECT s.id, s.contact_id AS "contactId", c.name, c.name_ar AS "nameAr", s.leaving_date::text AS "leavingDate", s.reason, s.service_days AS "serviceDays",
       s.eos_amount::text AS "eosAmount", s.leave_days::text AS "leaveDays", s.leave_pay::text AS "leavePay", s.loan_recovered::text AS "loanRecovered", s.total_due::text AS "totalDue", s.entry_id AS "entryId"
     FROM eos_settlements s JOIN contacts c ON c.id = s.contact_id WHERE s.company_id = $1 ORDER BY s.leaving_date DESC`, [companyId])).rows;
@@ -712,8 +751,9 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   const sickBefore = await leaveDaysIn(db, e.id, 'sick', yearAgo, prevDay(from));
   const loan = e.settled ? null : await openLoan(db, e.id);
   const pay = payOf(e);
-  const base: P.PayLineInput = { country: e.country, national: e.national, registeredOn: e.insuranceRegistered, pay, periodEnd, joinDate: e.joinDate!, endDate: e.leavingDate,
-    unpaidLeaveDays: unpaid + vacation, absentDays: (att?.absent_days ?? 0) + mp.days, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow),
+  const rules = await hrRulesFor(db, e.companyId);
+  const base: P.PayLineInput = { rules, country: e.country, national: e.national, registeredOn: e.insuranceRegistered, pay, periodEnd, joinDate: e.joinDate!, endDate: e.leavingDate,
+    unpaidLeaveDays: unpaid + vacation, absentDays: (att?.absent_days ?? 0) + mp.days, sickUnpaidHundredths: P.sickUnpaidHundredths(e.country, sickBefore, sickNow, rules),
     overtimeHundredths: P.hoursToHundredths(att?.ot ?? '0') + P.hoursToHundredths(mp.ot), bonus: kept.bonus + (adj > 0n ? adj : 0n), otherDeductions: kept.otherDeductions + (adj < 0n ? -adj : 0n), loanDeduction: 0n };
   const before = P.payLine(base);
   const loanDeduction = loan ? [loan.installment, loan.balance, before.net > 0n ? before.net : 0n].reduce((a, b) => (a < b ? a : b)) : 0n;
@@ -724,7 +764,7 @@ async function computeLine(db: Db, e: Emp, periodEnd: string, kept: { bonus: Min
   let eos = 0n;
   if (!e.settled) {
     const end = e.leavingDate && e.leavingDate < periodEnd ? e.leavingDate : periodEnd;
-    const target = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: end, pay, reason: 'termination' }, true).amount;
+    const target = P.endOfService({ country: e.country, joinDate: e.joinDate!, endDate: end, pay, reason: 'termination', national: e.national, rules }, true).amount;
     eos = target - await provisionHeld(db, e);
   }
   const prov = await provisionAccruals(db, e, periodEnd);                    // leave and air ticket: booked by payroll, never on the payslip
@@ -760,8 +800,8 @@ async function writeLines(db: Db, runId: string, companyId: string, periodEnd: s
 
 /** Prepares (or brings up to date) the draft payroll for a month. */
 export async function prepareRun(db: Db, companyId: string, periodEnd: string): Promise<string> {
-  // Payroll here is built on Saudi rules (GOSI, end of service, the labour-law leave tiers), so only a Saudi company runs it.
-  if ((await db.query('SELECT country FROM companies WHERE id = $1', [companyId])).rows[0]?.country !== 'SA') bad('Payroll is for Saudi companies. This company\'s staff pay is entered by hand.', 'err.saudiOnly');
+  // Payroll runs on the Saudi rules (GOSI, end of service, the labour-law tiers) for a Saudi company, and on the rules its Administrator entered for an Omani one.
+  await hrRulesFor(db, companyId);
   checkMonth(periodEnd);
   if (periodEnd > monthEnd(today())) bad('Payroll cannot be prepared for a future month.', 'err.payrollFuture');
   const existing = (await db.query('SELECT id, status FROM payroll_runs WHERE company_id = $1 AND period_end = $2', [companyId, periodEnd])).rows[0];

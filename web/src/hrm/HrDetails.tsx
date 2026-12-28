@@ -51,7 +51,8 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
   const familyTotal = members.reduce((s, m) => { try { return s + toMinor((m.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return s; } }, 0n);
   const ticketAlone = (() => { try { return toMinor((form.ticketAmount ?? '').replace(/,/g, '') || '0'); } catch { return 0n; } })();
   const national = form.nationality === country;
-  const sa = country === 'SA';                         // Saudi labour-law details (GOSI, contract vacation and ticket terms, end of service) are for Saudi companies only
+  const sa = country === 'SA';                         // Saudi labour-law details (GOSI and its registration date, the legal leave floor) are for Saudi companies only
+  const hrOn = sa || country === 'OM';                 // an Omani company keeps the contract vacation and ticket terms, the opening balances and its registration number (its rules are the Administrator's)
   const amount = (k: string, label: Key) => (
     <label className="f">{t(label)} ({books.company.currency})<input id={`hr-${k}`} inputMode="decimal" className="num ltr amount" value={form[k]} onChange={(ev) => set(k, ev.target.value)} /></label>
   );
@@ -88,12 +89,12 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           <div className="row">
             <label className="f">{t('hr.iban')}<input id="hr-iban" dir="ltr" value={form.iban} onChange={(ev) => set('iban', ev.target.value.toUpperCase())} /></label>
           </div>
-          {sa && (<>
-          <h3>{t('hr.gosiTitle')}</h3>
-          <div className="small mut" style={{ marginBottom: 6 }}>{t(national ? 'hr.gosiSaudi' : 'hr.gosiOther')}</div>
+          {hrOn && (<>
+          <h3>{t(sa ? 'hr.gosiTitle' : 'hr.insTitleOm')}</h3>
+          <div className="small mut" style={{ marginBottom: 6 }}>{t(sa ? (national ? 'hr.gosiSaudi' : 'hr.gosiOther') : 'hr.insHintOm')}</div>
           <div className="row">
             <label className="f">{t('hr.insuranceNo')}<input id="hr-ins-no" dir="ltr" value={form.insuranceNo} onChange={(ev) => set('insuranceNo', ev.target.value)} /></label>
-            {national && <label className="f">{t('hr.insuranceRegistered')}<input id="hr-ins-date" type="date" value={form.insuranceRegistered} onChange={(ev) => set('insuranceRegistered', ev.target.value)} /></label>}
+            {sa && national && <label className="f">{t('hr.insuranceRegistered')}<input id="hr-ins-date" type="date" value={form.insuranceRegistered} onChange={(ev) => set('insuranceRegistered', ev.target.value)} /></label>}
           </div>
           <h3 style={{ margin: '12px 0 4px' }}>{t('hr.contractTerms')}</h3>
           <div className="small mut" style={{ margin: '0 0 6px' }}>{t('hr.contractHint')}</div>
@@ -125,14 +126,14 @@ export function HrDetails({ books, id, settling }: { books: CompanyBooks; id: st
           </>)}
           <details style={{ margin: '8px 0 12px' }}>
             <summary className="small">{t('hr.openingTitle')}</summary>
-            <div className="small mut" style={{ margin: '6px 0' }}>{t(sa ? 'hr.openingHint' : 'hr.openingHintLeave')}</div>
+            <div className="small mut" style={{ margin: '6px 0' }}>{t(hrOn ? 'hr.openingHint' : 'hr.openingHintLeave')}</div>
             <div className="row">
               <label className="f">{t('hr.annualLeaveDays')}<input id="hr-leave-days" inputMode="numeric" className="num ltr" placeholder={sa ? t('hr.byLaw') : '0'} value={form.annualLeaveDays} onChange={(ev) => set('annualLeaveDays', ev.target.value.replace(/\D/g, ''))} /></label>
               <label className="f">{t('hr.openingLeave')}<input id="hr-open-leave" inputMode="decimal" className="num ltr" value={form.openingLeaveDays} onChange={(ev) => set('openingLeaveDays', ev.target.value)} /></label>
               <label className="f">{t('hr.openingAsOf')}<input id="hr-open-date" type="date" value={form.openingAsOf} onChange={(ev) => set('openingAsOf', ev.target.value)} /></label>
-              {sa && amount('openingEos', 'hr.openingEos')}
-              {sa && amount('openingLeaveProvision', 'hr.openingLeaveProv')}
-              {sa && amount('openingTicketProvision', 'hr.openingTicketProv')}
+              {hrOn && amount('openingEos', 'hr.openingEos')}
+              {hrOn && amount('openingLeaveProvision', 'hr.openingLeaveProv')}
+              {hrOn && amount('openingTicketProvision', 'hr.openingTicketProv')}
             </div>
           </details>
           {books.canPost && !x.settled && <button className="b p" id="hr-save" type="submit" disabled={busy}>{t('hr.saveDetails')}</button>}

@@ -26,6 +26,8 @@ export async function goLiveFinished(db: Db, companyId: string): Promise<boolean
 
 /** Pages that belong to Saudi companies only (multi-country, step M1). */
 export const SAUDI_ONLY_PAGES = ['HRM/payroll', 'HRM/loans', 'HRM/end-of-service', 'HRM/saudization', 'Settings/zatca-integration', 'Settings/zatca-monitor'];
+/** The Saudi-only pages an Omani company does use (payroll and end of service run on its own entered rules). */
+export const OMAN_HR_PAGES = ['HRM/payroll', 'HRM/end-of-service'];
 /** The ZATCA integration is the company Administrator's: the menu leaves it out for everyone else. */
 export const ZATCA_ADMIN_PAGES = ['Settings/zatca-integration', 'Settings/zatca-monitor'];
 
@@ -36,7 +38,9 @@ export async function hiddenPages(db: Db, companyId: string): Promise<string[]> 
   if (await goLiveFinished(db, companyId)) out.push('Ledger/go-live');
   // Saudi-only pages: payroll with GOSI and end of service, Saudization and ZATCA e-invoicing. A company in another country does not see them.
   // The Saudi VAT return and its simple VAT page give way to the plain tax summary (M2); a Saudi company does not see the tax summary.
-  if ((await db.query(`SELECT country FROM companies WHERE id = $1`, [companyId])).rows[0]?.country !== 'SA') out.push(...SAUDI_ONLY_PAGES, 'Reports/vat-return', 'Reports/vat-summary');
+  const country = (await db.query(`SELECT country FROM companies WHERE id = $1`, [companyId])).rows[0]?.country;
+  // An Omani company runs payroll, end of service, vacations and air tickets on the rules its Administrator enters; loans, Saudization and ZATCA stay Saudi-only.
+  if (country !== 'SA') out.push(...SAUDI_ONLY_PAGES.filter((p) => country !== 'OM' || !OMAN_HR_PAGES.includes(p)), 'Reports/vat-return', 'Reports/vat-summary');
   else out.push('Reports/tax-summary');
   // Manpower reports sit under Reports, only for a company that has the Manpower module on.
   if (!(await db.query(`SELECT 1 FROM companies WHERE id = $1 AND 'Manpower' = ANY (modules)`, [companyId])).rows[0]) out.push('Reports/manpower-reports');

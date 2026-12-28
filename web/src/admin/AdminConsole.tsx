@@ -14,6 +14,7 @@ import { CURRENCY_CODES, TIMEZONES, useCountryName, useCountryOptions, useCurren
 import { navigate } from '../router.ts';
 import { AdminBilling } from './Billing.tsx';
 import { AdminOman } from './AdminOman.tsx';
+import { AdminHrRules } from './AdminHrRules.tsx';
 import { AdminApprovals, AdminCompany, AdminNotifications, AdminNumbering, AdminSecurity } from './CompanyAdmin.tsx';
 import { EInvoicing } from '../sales/EInvoicing.tsx';
 import { BannerAction, ConfirmBar, ErrorNote, InviteBox, Loading, PhoneNav, Sidebar, TopControls, errorText, type Invite } from '../ui.tsx';
@@ -38,7 +39,7 @@ interface ClientDetail {
   staff: { id: string; name: string; role: string; status: string; assigned: boolean }[];
 }
 
-const TABS = ['Clients', 'Staff', 'Roles', 'Approvals', 'Company', 'Numbering', 'ZATCA', 'Security', 'Activity', 'EInvoices', 'Billing', 'Notifications', 'Settings', 'Oman'] as const;
+const TABS = ['Clients', 'Staff', 'Roles', 'Approvals', 'Company', 'Numbering', 'ZATCA', 'Security', 'Activity', 'EInvoices', 'Billing', 'Notifications', 'Settings', 'Oman', 'HrRules'] as const;
 const LEGAL_FORMS = ['LLC', 'Sole establishment', 'Joint stock company', 'Partnership', 'Branch of foreign company', 'Other'] as const;
 const DERIVED = { SA: { currency: 'SAR', rate: 15 } } as const;
 /** The Saudi wording or the general wording of a registration label: only Saudi Arabia has its own formats. */
@@ -66,7 +67,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
   const omani = Boolean(tenant.self) && own.data?.[0]?.country === 'OM';
   // ZATCA is Saudi only: a company in another country does not get the tab at all (it would only answer "for Saudi companies"). Hidden until the country is known.
   const saudi = own.data?.[0]?.country === 'SA';
-  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles', 'Approvals', 'Company', 'Numbering', ...(saudi ? ['ZATCA' as const] : []), 'Security', 'Activity', 'Billing', 'Notifications', ...(omani ? ['Oman' as const] : [])] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company') && !(['ZATCA', 'Company', 'Numbering', 'Security', 'Notifications', 'Approvals'].includes(x)) && x !== 'Oman');
+  const tabs: (typeof TABS)[number][] = limited ? ['Clients', 'Roles', 'Approvals', 'Company', 'Numbering', ...(saudi ? ['ZATCA' as const] : []), 'Security', 'Activity', 'Billing', 'Notifications', ...(omani ? ['Oman' as const, 'HrRules' as const] : [])] : TABS.filter((x) => !(x === 'Staff' && tenant.kind === 'company') && !(['ZATCA', 'Company', 'Numbering', 'Security', 'Notifications', 'Approvals'].includes(x)) && x !== 'Oman' && x !== 'HrRules');
   const tab = (tabs.find((x) => x.toLowerCase() === seg[2]) ?? 'Clients');
   const clientId = tab === 'Clients' && seg[3] && seg[3] !== 'new' ? seg[3] : null;
   const adding = tab === 'Clients' && seg[3] === 'new' && tenant.kind !== 'company';   // never for a company's own books
@@ -104,7 +105,7 @@ export function AdminConsole({ me, path, onSignOut, owner, selfService }: { me: 
           <TopControls />
         </div>}
         <TenantCtx.Provider value={tenant}>
-        {tab === 'Staff' ? <Staff /> : tab === 'Company' ? <AdminCompany member={Boolean(selfService && me.companies[0])} /> : tab === 'Approvals' ? <AdminApprovals /> : tab === 'Oman' ? <AdminOman /> : tab === 'Numbering' ? <AdminNumbering member={Boolean(selfService && me.companies[0])} /> : tab === 'Security' ? <AdminSecurity /> : tab === 'Notifications' ? <AdminNotifications /> : tab === 'ZATCA' ? <AdminZatca /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
+        {tab === 'Staff' ? <Staff /> : tab === 'Company' ? <AdminCompany member={Boolean(selfService && me.companies[0])} /> : tab === 'Approvals' ? <AdminApprovals /> : tab === 'Oman' ? <AdminOman /> : tab === 'HrRules' ? <AdminHrRules /> : tab === 'Numbering' ? <AdminNumbering member={Boolean(selfService && me.companies[0])} /> : tab === 'Security' ? <AdminSecurity /> : tab === 'Notifications' ? <AdminNotifications /> : tab === 'ZATCA' ? <AdminZatca /> : tab === 'Billing' ? <AdminBilling /> : tab === 'Roles' ? <Roles /> : tab === 'Activity' ? <Activity /> : tab === 'EInvoices' ? <UnsentEInvoices /> : tab === 'Settings' ? <Settings />
           : adding && tenant.owner ? <AddClient /> : clientId ? <ClientPage id={clientId} /> : ownCompany ? <OwnCompany /> : <Clients />}
         </TenantCtx.Provider>
       </main>

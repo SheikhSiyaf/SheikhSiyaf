@@ -2,8 +2,10 @@
 // Money is in minor units (bigint); rates are in basis points (1/100 of a percent). Days are whole days or
 // hundredths of a day. The rates below must be confirmed with GOSI before going live (docs/DECISIONS.md).
 import { divRoundHalfUp, type Minor } from '../money.js';
+import { SAUDI_RULES, type HrRules } from './hrRules.js';
 
-export type Country = 'SA';
+/** The company's country code. Saudi Arabia's rules are in the code (SAUDI_RULES); a company in Oman passes the rules its Administrator entered. */
+export type Country = string;
 export interface PayStructure { basic: Minor; housing: Minor; transport: Minor; other: Minor }
 export const monthlyWage = (p: PayStructure): Minor => p.basic + p.housing + p.transport + p.other;
 const pct = (amount: Minor, bp: number): Minor => divRoundHalfUp(amount * BigInt(bp), 10000n);
@@ -53,8 +55,8 @@ export const wholeYears = (sv: Service) => Math.floor(sv.months / 12);
 export const nextDay = (d: string) => iso(dayNo(d) + 1);
 
 // ------------------------------------------------------------------ social insurance
-export type Scheme = 'gosi' | 'none';
-export interface InsuranceInput { country: Country; national: boolean; registeredOn: string | null; pay: PayStructure; asOf: string }
+export type Scheme = 'gosi' | 'rates' | 'none';
+export interface InsuranceInput { country: Country; national: boolean; registeredOn: string | null; pay: PayStructure; asOf: string; rules?: HrRules }
 export interface Insurance { scheme: Scheme; base: Minor; employeeRate: number; employerRate: number; employee: Minor; employer: Minor }
 
 /** First date of the new GOSI annuity system (Social Insurance Law 2024): Saudis registered from then pay the rising rate. */
@@ -73,6 +75,15 @@ export function gosiAnnuityRate(registeredOn: string | null, asOf: string): numb
  * Non-Saudis: the employer pays 2% hazards only. Base: basic + housing, capped at SAR 45,000.
  */
 export function socialInsurance(i: InsuranceInput): Insurance {
+  const ir = i.rules?.insurance;
+  if (ir?.kind === 'rates') {
+    // The company's own scheme (Oman): rates for nationals and for expatriates on the base it chose, up to its ceiling.
+    const raw = ir.baseOn === 'basic' ? i.pay.basic : ir.baseOn === 'basic_housing' ? i.pay.basic + i.pay.housing : monthlyWage(i.pay);
+    const base = ir.cap != null ? min(raw, ir.cap) : raw;
+    const r = i.national ? ir.national : ir.expatriate;
+    return { scheme: 'rates', base, employeeRate: r.employeeBp, employerRate: r.employerBp, employee: pct(base, r.employeeBp), employer: pct(base, r.employerBp) };
+  }
+  if (ir?.kind === 'none') return { scheme: 'none', base: 0n, employeeRate: 0, employerRate: 0, employee: 0n, employer: 0n };
   if (i.country === 'SA') {
     const base = min(i.pay.basic + i.pay.housing, GOSI_CAP);
     if (!i.national) return { scheme: 'gosi', base, employeeRate: 0, employerRate: 200, employee: 0n, employer: pct(base, 200) };
@@ -97,22 +108,24 @@ export function hoursToHundredths(h: string | number): number {
  * Overtime pay for the hours (in hundredths), on a 30-day, 8-hour month (240 hours):
  * Saudi Arabia (Labour Law art. 107): the hourly wage plus 50% of the hourly basic wage.
  */
-export function overtimePay(country: Country, pay: PayStructure, hundredths: number): Minor {
+export function overtimePay(country: Country, pay: PayStructure, hundredths: number, rules: HrRules = SAUDI_RULES): Minor {
   if (hundredths <= 0) return 0n;
-  const h = BigInt(hundredths);
-  return divRoundHalfUp(h * (2n * monthlyWage(pay) + pay.basic), 240n * 2n * 100n);
+  const h = BigInt(hundredths), o = rules.overtime;
+  // an hour's wage plus the company's premium on its basis, over the hours of a month (Saudi: 240 hours, 50% of basic = (2 x wage + basic) / 480)
+  const base = o.premiumOn === 'basic' ? pay.basic : monthlyWage(pay);
+  return divRoundHalfUp(h * (monthlyWage(pay) * 10000n + BigInt(o.premiumBp) * base), 10000n * BigInt(o.hoursPerMonth) * 100n);
 }
 
 /** A monthly amount less days off on a 30-day month: amount x (30 - days) / 30. */
-export const lessDays = (amount: Minor, days: number): Minor =>
-  days >= 30 ? 0n : days <= 0 ? amount : amount - divRoundHalfUp(amount * BigInt(days), 30n);
+export const lessDays = (amount: Minor, days: number, divisor = 30): Minor =>
+  days >= divisor ? 0n : days <= 0 ? amount : amount - divRoundHalfUp(amount * BigInt(days), BigInt(divisor));
 
 /**
  * Sick leave: how much of each sick day is unpaid, in hundredths of a day, given the sick days already taken in the
  * past 12 months. Saudi Arabia (art. 117): 30 days full pay, 60 days at 75%, 30 unpaid. Days beyond that are unpaid.
  */
-export function sickUnpaidHundredths(country: Country, priorDays: number, days: number): number {
-  const tiers: [number, number][] = [[30, 0], [90, 25], [120, 100]];
+export function sickUnpaidHundredths(country: Country, priorDays: number, days: number, rules: HrRules = SAUDI_RULES): number {
+  const tiers = rules.sickTiers;
   let out = 0;
   for (let d = priorDays + 1; d <= priorDays + days; d++) out += tiers.find(([upTo]) => d <= upTo)?.[1] ?? 100;
   return out;
@@ -135,14 +148,15 @@ export function leaveEarnedHundredths(country: Country, joinDate: string, asOf: 
 }
 
 /** Pay for a number of leave days (hundredths): Saudi Arabia on the full wage, a day = 1/30 of a month. */
-export const leaveDaysPay = (country: Country, pay: PayStructure, hundredths: number): Minor =>
-  hundredths <= 0 ? 0n : divRoundHalfUp(monthlyWage(pay) * BigInt(hundredths), 3000n);
+export const leaveDaysPay = (country: Country, pay: PayStructure, hundredths: number, rules: HrRules = SAUDI_RULES): Minor =>
+  hundredths <= 0 ? 0n : divRoundHalfUp(monthlyWage(pay) * BigInt(hundredths), BigInt(rules.dayDivisor) * 100n);
 
 // ------------------------------------------------------------------ end of service
 export type LeavingReason = 'resignation' | 'termination' | 'contract_end' | 'retirement' | 'death' | 'other';
 export const LEAVING_REASONS: LeavingReason[] = ['resignation', 'termination', 'contract_end', 'retirement', 'death', 'other'];
-export interface EosInput { country: Country; joinDate: string; endDate: string; pay: PayStructure; reason: LeavingReason }
-export interface Eos { serviceDays: number; service: { years: number; months: number; days: number }; basis: Minor; full: Minor; share: '1' | '2/3' | '1/3' | '0'; amount: Minor }
+export interface EosInput { country: Country; joinDate: string; endDate: string; pay: PayStructure; reason: LeavingReason; national?: boolean; rules?: HrRules }
+export interface Eos { serviceDays: number; service: { years: number; months: number; days: number }; basis: Minor; full: Minor; share: string; amount: Minor }
+const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 
 /**
  * End of service benefit.
@@ -160,15 +174,23 @@ export function endOfService(i: EosInput, accrual = false): Eos {
   const sv = serviceBetween(i.joinDate, i.endDate);
   const service = { years: wholeYears(sv), months: sv.months % 12, days: sv.days };
   const { num, den } = yearsFraction(sv);
-  const five = 5n * den, first = num < five ? num : five, after = num > five ? num - five : 0n;
   const years = service.years;
-  const basis = monthlyWage(i.pay);
-  // Half a month for each of the first 5 years, a month for each year after: basis x (first / 2 + after) / den.
-  const exact = basis * (first + 2n * after), per = 2n * den;
+  const R = (i.rules ?? SAUDI_RULES), rule = R.eos;
+  const basis = rule.basisOn === 'wage' ? monthlyWage(i.pay) : i.pay.basic;
+  // Nothing for a person the company's rules leave out (none at all, or nationals when only expatriates get it).
+  if (rule.applies === 'none' || (rule.applies === 'expatriates' && i.national)) return { serviceDays: d, service, basis, full: 0n, share: '0', amount: 0n };
+  // Days of pay a year for the first years and a different number after, on a day = wage / divisor (Saudi: 15 days = half a month for 5 years, then 30 days).
+  // basis x (firstDays x first + laterDays x after) / (divisor x den), with first and after as exact fractions of years.
+  const firstCap = BigInt(rule.firstYears) * den, firstPart = num < firstCap ? num : firstCap, laterPart = num > firstCap ? num - firstCap : 0n;
+  const exact = basis * (BigInt(rule.firstDaysPerYear) * firstPart + BigInt(rule.laterDaysPerYear) * laterPart), per = BigInt(R.dayDivisor) * den;
   const full = divRoundHalfUp(exact, per);
-  let share: Eos['share'] = '1';
-  if (!accrual && i.reason === 'resignation') share = years < 2 ? '0' : years < 5 ? '1/3' : years < 10 ? '2/3' : '1';
-  const amount = share === '1' ? full : share === '0' ? 0n : divRoundHalfUp(exact * (share === '2/3' ? 2n : 1n), per * 3n);
+  let sn = 1, sd = 1;
+  if (!accrual && i.reason === 'resignation') {
+    const band = [...rule.resignation].reverse().find(([from]) => years >= from);
+    [sn, sd] = band ? [band[1], band[2]] : [0, 1];
+  }
+  const share = sn === sd ? '1' : sn === 0 ? '0' : `${sn / gcd(sn, sd)}/${sd / gcd(sn, sd)}`;
+  const amount = sn === sd ? full : sn === 0 ? 0n : divRoundHalfUp(exact * BigInt(sn), per * BigInt(sd));
   return { serviceDays: d, service, basis, full, share, amount };
 }
 
@@ -178,6 +200,8 @@ export interface PayLineInput {
   joinDate: string; endDate: string | null;
   unpaidLeaveDays: number; absentDays: number; sickUnpaidHundredths: number; overtimeHundredths: number;
   bonus: Minor; otherDeductions: Minor; loanDeduction: Minor;
+  /** The company's own rules (Oman); left out, the Saudi rules apply. */
+  rules?: HrRules;
 }
 export interface PayLine {
   daysOff: number; basic: Minor; housing: Minor; transport: Minor; other: Minor; overtime: Minor; bonus: Minor; gross: Minor;
@@ -192,17 +216,18 @@ export interface PayLine {
 export function payLine(i: PayLineInput): PayLine {
   const dim = daysInMonth(i.periodEnd);
   const employed = overlapDays(i.periodEnd, i.joinDate, i.endDate);
-  const notEmployed = employed === dim ? 0 : Math.min(30, Math.max(0, 30 - employed));
-  const off = Math.min(30, notEmployed);
-  const basic = lessDays(i.pay.basic, off), housing = lessDays(i.pay.housing, off), transport = lessDays(i.pay.transport, off), other = lessDays(i.pay.other, off);
+  const R = i.rules ?? SAUDI_RULES, D = R.dayDivisor;
+  const notEmployed = employed === dim ? 0 : Math.min(D, Math.max(0, D - employed));
+  const off = Math.min(D, notEmployed);
+  const basic = lessDays(i.pay.basic, off, D), housing = lessDays(i.pay.housing, off, D), transport = lessDays(i.pay.transport, off, D), other = lessDays(i.pay.other, off, D);
   const earned: PayStructure = { basic, housing, transport, other };
   const wage = monthlyWage(i.pay);
-  const absenceDays = Math.min(30 - off, i.unpaidLeaveDays + i.absentDays);
-  const absence = min(divRoundHalfUp(wage * BigInt(absenceDays), 30n), monthlyWage(earned));
-  const sick = min(divRoundHalfUp(wage * BigInt(i.sickUnpaidHundredths), 3000n), monthlyWage(earned) - absence);
-  const overtime = overtimePay(i.country, i.pay, i.overtimeHundredths);
+  const absenceDays = Math.min(D - off, i.unpaidLeaveDays + i.absentDays);
+  const absence = min(divRoundHalfUp(wage * BigInt(absenceDays), BigInt(D)), monthlyWage(earned));
+  const sick = min(divRoundHalfUp(wage * BigInt(i.sickUnpaidHundredths), BigInt(D) * 100n), monthlyWage(earned) - absence);
+  const overtime = overtimePay(i.country, i.pay, i.overtimeHundredths, R);
   const gross = monthlyWage(earned) + overtime + i.bonus;
-  const ins = socialInsurance({ country: i.country, national: i.national, registeredOn: i.registeredOn, pay: earned, asOf: i.periodEnd });
+  const ins = socialInsurance({ country: i.country, national: i.national, registeredOn: i.registeredOn, pay: earned, asOf: i.periodEnd, rules: i.rules });
   const net = gross - absence - sick - ins.employee - i.loanDeduction - i.otherDeductions;
   return { daysOff: off + absenceDays, basic, housing, transport, other, overtime, bonus: i.bonus, gross, absence, sick,
     insuranceEmployee: ins.employee, insuranceEmployer: ins.employer, loan: i.loanDeduction, otherDeductions: i.otherDeductions, net };

@@ -5,6 +5,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { uuidParam, type Ctx } from './context.js';
 import * as O from '../books/omanService.js';
+import { hrRulesForm, saveHrRules } from '../books/hrmService.js';
 
 type Id = { id: string };
 async function member(db: Db, companyId: string) {
@@ -25,6 +26,9 @@ export function registerOmanRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: Id }>('/api/companies/:id/oman', async (req) => inAdmin(req, req.params.id, (db, c) => O.overview(db, c)));
   app.post<{ Params: Id; Body: O.SettingsInput }>('/api/companies/:id/oman/settings', async (req) => inAdmin(req, req.params.id, (db, c) => O.saveSettings(db, c, req.body ?? {})));
   app.post<{ Params: Id }>('/api/companies/:id/oman/test-invoice', async (req) => inAdmin(req, req.params.id, (db, c) => O.sendTest(db, c)));
+  // HR rules (Oman): the Administrator enters the rates payroll, end of service and vacation pay use; the HR screens read them for their labels.
+  app.get<{ Params: Id }>('/api/companies/:id/hr-rules', async (req) => inCompany(req, req.params.id, (db, c) => hrRulesForm(db, c)));
+  app.put<{ Params: Id; Body: unknown }>('/api/companies/:id/hr-rules', async (req) => inAdmin(req, req.params.id, async (db, c) => { await saveHrRules(db, c, req.body); return hrRulesForm(db, c); }));
   // the books team
   app.get<{ Params: Id; Querystring: { status?: string } }>('/api/companies/:id/oman/invoices', async (req) => inCompany(req, req.params.id, (db, c) => O.list(db, c, req.query.status || undefined)));
   app.get<{ Params: Id & { doc: string } }>('/api/companies/:id/oman/check/:doc', async (req) => inCompany(req, req.params.id, (db, c) => O.check(db, c, uuidParam(req.params.doc))));

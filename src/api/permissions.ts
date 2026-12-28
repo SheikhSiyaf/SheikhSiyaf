@@ -277,6 +277,8 @@ const RULES: Rule[] = [
   // Administrator); checking, sending and retrying an invoice stay with Sales and Restaurant, like a document's own e-invoice.
   ['*', new RegExp(`^/api/companies/${UUID}/oman(/settings|/test-invoice)?$`), c([])],
   ['*', new RegExp(`^/api/companies/${UUID}/oman/(invoices|check/[^/]+|send/[^/]+|send-pending|retry)$`), inv(['Sales', 'Restaurant'])],
+  // HR rules (Oman): the Administrator's whatever modules the role has (the route checks the Administrator); the HR screens read them too.
+  ['*', new RegExp(`^/api/companies/${UUID}/hr-rules$`), c([])],
   // e-invoicing on a document belongs to Sales
   ['*', new RegExp(`^/api/companies/${UUID}/(einvoicing|einvoices)(/.*)?$`), inv(['Sales', 'Restaurant'])],
   ['*', new RegExp(`^/api/einvoices/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'einvoices', m[1]!, ['Sales', 'Restaurant'])],

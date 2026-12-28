@@ -938,6 +938,57 @@ describe('Oman e-invoicing tab', () => {
   }, 120000);
 });
 
+// HR rules (db/migrations/0189): an Omani company's Administrator enters the rates payroll uses; nothing is preset; a Saudi company never sees the tab.
+describe('HR rules tab (Oman)', () => {
+  it("shows for an Omani company's Administrator, refuses a half-filled form, saves a full one, and never shows for a Saudi company", async () => {
+    const t = (await db.query(`SELECT f.id AS firm, a.email, c.id AS company, c.country, c.currency, c.vat_status, c.vat_number, c.vat_rate::text AS vat_rate
+      FROM firms f JOIN users a ON a.firm_id = f.id AND a.kind = 'admin' AND a.status = 'active' AND a.removed_at IS NULL
+      JOIN companies c ON c.firm_id = f.id WHERE f.kind = 'company' AND f.status = 'active' AND f.removed_at IS NULL AND c.country = 'SA' ORDER BY f.created_at DESC LIMIT 1`)).rows[0];
+    expect(t, 'a company with its own Administrator').toBeTruthy();
+    const { page: p } = await newPage(1280);
+    await signIn(p, t.email);
+    await p.goto(`${BASE}/admin`, { waitUntil: 'networkidle' });
+    await p.locator('nav.side').waitFor({ timeout: 15000 });
+    expect(await p.locator('nav.side').innerText()).not.toContain('HR rules');                // a Saudi company never sees it
+    expect((await call(p, `/api/companies/${t.company}/hr-rules`)).status).toBe(200);
+    expect((await call(p, `/api/companies/${t.company}/hr-rules`, {}, 'PUT')).status).toBe(400);   // and can never save any
+    try {
+      await db.query(`UPDATE companies SET country = 'OM', currency = 'OMR', vat_status = 'registered', vat_number = 'OM1234567', vat_rate = 5 WHERE id = $1`, [t.company]);
+      await p.goto(`${BASE}/admin/hrrules`, { waitUntil: 'networkidle' });
+      await p.locator('#hrr-panel').waitFor({ timeout: 15000 });
+      expect(await p.locator('nav.side').innerText()).toContain('HR rules');
+      await p.locator('#hrr-missing').waitFor({ timeout: 15000 });                                // payroll stays off until saved
+      await p.locator('#hrr-divisor').fill('30');
+      await p.locator('#hrr-save').click();
+      await p.locator('#hrr-error').waitFor({ timeout: 15000 });                                  // the rest is missing: nothing is assumed
+      await p.locator('#hrr-leave').fill('30');
+      await p.locator('#hrr-ot-hours').fill('240'); await p.locator('#hrr-ot-pct').fill('25'); await p.locator('#hrr-ot-on').selectOption('wage');
+      await p.locator('#hrr-sick-add').click(); await p.locator('#hrr-sick-0-day').fill('10'); await p.locator('#hrr-sick-0-pct').fill('0');
+      await p.locator('#hrr-eos-applies').selectOption('expatriates');
+      await p.locator('#hrr-eos-basis').selectOption('basic'); await p.locator('#hrr-eos-first-years').fill('3');
+      await p.locator('#hrr-eos-first-days').fill('15'); await p.locator('#hrr-eos-later-days').fill('30');
+      await p.locator('#hrr-res-add').click(); await p.locator('#hrr-res-0-num').fill('0'); await p.locator('#hrr-res-0-den').fill('1');
+      await p.locator('#hrr-res-add').click(); await p.locator('#hrr-res-1-from').fill('3'); await p.locator('#hrr-res-1-num').fill('1'); await p.locator('#hrr-res-1-den').fill('2');
+      await p.locator('#hrr-ins-kind').selectOption('rates'); await p.locator('#hrr-ins-label').fill('Social protection');
+      await p.locator('#hrr-ins-base').selectOption('basic_housing');
+      await p.locator('#hrr-ins-nat-emp').fill('8'); await p.locator('#hrr-ins-nat-er').fill('10.5');
+      await p.locator('#hrr-ins-exp-emp').fill('0'); await p.locator('#hrr-ins-exp-er').fill('2');
+      await p.locator('#hrr-save').click();
+      await p.locator('#hrr-missing').waitFor({ state: 'detached', timeout: 15000 });
+      const saved = (await call(p, `/api/companies/${t.company}/hr-rules`)).json as { saved: boolean; rules: { insurance: { national: { employerPct: string } } } };
+      expect(saved.saved).toBe(true);
+      expect(saved.rules.insurance.national.employerPct).toBe('10.5');
+      await screenshotTo(p, 'admin-hrrules');
+    } finally {
+      await db.query(`DELETE FROM company_hr_rules WHERE company_id = $1`, [t.company]).catch(async () => {
+        await db.query(`ALTER TABLE company_hr_rules DISABLE TRIGGER USER`); await db.query(`DELETE FROM company_hr_rules WHERE company_id = $1`, [t.company]); await db.query(`ALTER TABLE company_hr_rules ENABLE TRIGGER USER`);
+      });
+      await db.query(`UPDATE companies SET country = $2, currency = $3, vat_status = $4, vat_number = $5, vat_rate = $6 WHERE id = $1`, [t.company, t.country, t.currency, t.vat_status, t.vat_number, t.vat_rate]);
+    }
+    await p.context().close();
+  }, 120000);
+});
+
 // The approval hierarchy (db/migrations/0179): the Administrator places people in a line; a request goes to the person above; nobody else sees the line.
 describe('Approval hierarchy', () => {
   let co: { firm: string; company: string; owner: string };

@@ -190,7 +190,7 @@ export function Leave({ books }: { books: CompanyBooks }) {
   const { t } = useI18n();
   const local = useLocalName();
   const [status, setStatus] = useState('');
-  const sa = books.company.country === 'SA';          // vacation pay, air tickets and contract vacation cycles follow Saudi labour law: only Saudi companies
+  const sa = books.company.country === 'SA' || books.company.country === 'OM';   // vacation pay, air tickets and contract vacation cycles: Saudi companies (the law) and Omani ones (the Administrator's rules)
   const [tab, setTab] = useState<'requests' | 'balances' | 'vacations'>('requests');
   const list = useApi<LeaveRow[]>(`/api/companies/${books.company.id}/hr/leave?status=${status}`);
   const bal = useApi<Balance[]>(tab === 'balances' ? `/api/companies/${books.company.id}/hr/leave-balances` : null);
@@ -510,7 +510,7 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
           <MpOutputsLive books={books} month={mpMonth} only="payroll" />
         </div>
       )}
-      <p className="mut small">{t('hr.rulesSA')}</p>
+      <p className="mut small">{t(books.company.country === 'SA' ? 'hr.rulesSA' : 'hr.rulesOm')}</p>
     </>
   );
 }

@@ -2,7 +2,7 @@
 // Pure functions of their input; src/books/documentPdf.ts gathers the data.
 import { PdfDoc } from './engine.js';
 import { banner, cardRow, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, stampBlock, tint, topStrip, totalBar, GREY as G2, RULE as R2, type PartyBox, type StampImage } from './design.js';
-import { amountInWords } from './words.js';
+import { amountInWords, amountInWordsOmr } from './words.js';
 import { money, clean } from './taxDocument.js';
 import { withTaxName } from './taxName.js';
 import { toCents } from '../einvoice/invoiceData.js';
@@ -59,10 +59,11 @@ export async function renderReceipt(i: ReceiptInput): Promise<Uint8Array> {
   doc.line(customerSide ? 'المبلغ المستلم' : 'المبلغ المدفوع', { x: X + 16, y: ay + 8, w: W / 2 - 30, size: 8.5, color: '#cfe6e1', dir: 'rtl', align: 'end' });
   doc.line(i.currency, { x: X + 16, y: ay + 30, w: 40, size: 10, weight: 600, color: '#cfe6e1' });
   doc.line(money(i.amount), { x: X + 52, y: ay + 22, w: 190, size: 24, weight: 700, color: '#ffffff' });
-  if (i.currency === 'SAR' && toCents(i.amount) > 0n) {
+  if ((i.currency === 'SAR' || i.currency === 'OMR') && toCents(i.amount) > 0n) {
     const c = toCents(i.amount);
-    doc.text(amountInWords(c, 'en'), { x: X + W / 2 + 20, y: ay + 12, w: W / 2 - 36, size: 8.5, color: '#ffffff', align: 'end', maxLines: 2 });
-    doc.text(amountInWords(c, 'ar'), { x: X + W / 2 + 20, y: ay + 36, w: W / 2 - 36, size: 9, color: '#ffffff', dir: 'rtl', align: 'start', maxLines: 2 });
+    const words = (lang: 'en' | 'ar') => (i.currency === 'OMR' ? amountInWordsOmr(i.amount, lang) : amountInWords(c, lang));
+    doc.text(words('en'), { x: X + W / 2 + 20, y: ay + 12, w: W / 2 - 36, size: 8.5, color: '#ffffff', align: 'end', maxLines: 2 });
+    doc.text(words('ar'), { x: X + W / 2 + 20, y: ay + 36, w: W / 2 - 36, size: 9, color: '#ffffff', dir: 'rtl', align: 'start', maxLines: 2 });
   }
   doc.y = ay + 72;
   if (i.allocations.length) {

@@ -111,3 +111,43 @@ export function amountInWords(halalas: bigint, lang: Lang): string {
   if (h > 0) parts.push(arHalalas(h));
   return `${parts.join(' و')} فقط`;
 }
+
+// ------------------------------------------------------------------ Omani rial: rials and baisa (1 rial = 1,000 baisa)
+/** The Omani rial part in Arabic: ريال عماني واحد, ريالان عمانيان, ثلاثة ريالات عمانية, أحد عشر ريالاً عمانياً, مائة ريال عماني. */
+function arOmaniRials(n: bigint): string {
+  if (n === 1n) return 'ريال عماني واحد';
+  if (n === 2n) return 'ريالان عمانيان';
+  const k = Number(n % 100n);
+  const words = arNumber(n, 'm');
+  if (k === 0) return `${words} ريال عماني`;
+  if (k >= 3 && k <= 10) return `${words} ريالات عمانية`;
+  return `${words} ريالاً عمانياً`;
+}
+/** The baisa part in Arabic (baisa is feminine, so its numerals take the opposite gender): بيسة واحدة, بيستان, ثلاث بيسات, خمسمائة بيسة. */
+function arBaisa(b: number): string {
+  if (b === 1) return 'بيسة واحدة';
+  if (b === 2) return 'بيستان';
+  if (b >= 3 && b <= 10) return `${A_UNITS.f[b]} بيسات`;
+  return `${arBelow1000(b, 'f')} بيسة`;
+}
+/**
+ * An Omani rial amount in words, from the amount as text with up to three decimals ("1150.500"; "1150" and "1150.50" are fine), exact: no decimal number is used.
+ * The sign is not written (the credit sign is shown elsewhere). The Arabic is a draft for a native speaker to review (docs/PDF_ARABIC_STRINGS.md).
+ */
+export function amountInWordsOmr(amount: string, lang: Lang): string {
+  const m = /^-?(\d+)(?:\.(\d{1,3}))?$/.exec(amount.trim());
+  if (!m) throw new RangeError(`Not an Omani rial amount with at most 3 decimals: "${amount}"`);
+  const rials = BigInt(m[1]!), baisa = Number((m[2] ?? '').padEnd(3, '0'));
+  if (rials > MAX_RIYALS) throw new RangeError('The amount is too large to write in words.');
+  if (lang === 'en') {
+    const parts: string[] = [];
+    if (rials > 0n || baisa === 0) parts.push(`${enNumber(rials)} Omani ${rials === 1n ? 'rial' : 'rials'}`);
+    if (baisa > 0) parts.push(`${enNumber(BigInt(baisa))} baisa`);
+    const s = `${parts.join(' and ')} only`;
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  const parts: string[] = [];
+  if (rials > 0n || baisa === 0) parts.push(rials === 0n ? 'صفر ريال عماني' : arOmaniRials(rials));
+  if (baisa > 0) parts.push(arBaisa(baisa));
+  return `${parts.join(' و')} فقط`;
+}

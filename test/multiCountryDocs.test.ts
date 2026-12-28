@@ -69,6 +69,12 @@ describe('a tax document printed for a company outside Saudi Arabia', () => {
     const r = await texts(await renderTaxDocument(input({ kind: 'simplified_invoice', paper: '80mm' })));
     expect(r).toContain('GST'); expect(r).not.toContain('Total VAT'); expect(r).not.toContain('ZATCA QR');
   });
+  it('an Omani rial invoice writes the amount in words in rials and baisa, and an AED one writes none', async () => {
+    const omr = await texts(await renderTaxDocument(input({ data: base({ currency: 'OMR', netTotal: '1000.00', vatTotal: '50.00', grossTotal: '1050.00' }) })));
+    expect(omr).toContain('One thousand fifty Omani rials only');
+    expect(omr).not.toContain('Saudi riyals');
+    expect(await texts(await renderTaxDocument(input()))).not.toContain('only');          // AED: no words, as before
+  });
   it('prints exactly as before when the company calls it VAT (or no name is given)', async () => {
     const a = await texts(await renderTaxDocument(input({ taxName: 'VAT' })));
     const b = await texts(await renderTaxDocument(input({ taxName: undefined })));

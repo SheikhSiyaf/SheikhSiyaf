@@ -4,7 +4,7 @@
 import QRCode from 'qrcode';
 import { PdfDoc, pageLabel, type Weight } from './engine.js';
 import { AMBER, TINT, banner, cardRow, notice, factsGrid, figureBoxes, footer, header, partyRow, shade, signatureBoxes, stampBlock, topStrip, totalBar, totalRow, type PartyBox, type Pair, type StampImage } from './design.js';
-import { amountInWords } from './words.js';
+import { amountInWords, amountInWordsOmr } from './words.js';
 import { withTaxName } from './taxName.js';
 import { addMoney, toCents, type EInvoiceData, type ELine, type VatCode } from '../einvoice/invoiceData.js';
 
@@ -205,10 +205,10 @@ async function a4(i: TaxDocInput): Promise<Uint8Array> {
     totalBar(doc, tx0, tw, i.accent, ['Amount due', 'المبلغ المستحق'], d.currency, money0(payable));
   } else totalBar(doc, tx0, tw, i.accent, BAR_LABEL[kind], d.currency, money0(payable));
   const totalsBottom = doc.y;
-  if (d.currency === 'SAR') {
+  if (d.currency === 'SAR' || d.currency === 'OMR') {
     const cents = BigInt(toCents(payable).toString());
     if (cents >= 0n) {
-      const en = amountInWords(cents, 'en'), ar = amountInWords(cents, 'ar');
+      const en = d.currency === 'OMR' ? amountInWordsOmr(payable, 'en') : amountInWords(cents, 'en'), ar = d.currency === 'OMR' ? amountInWordsOmr(payable, 'ar') : amountInWords(cents, 'ar');
       let wy = rowTop + 4;
       doc.line(L.words[0], { x: wordsX, y: wy, w: wordsW, size: 8.5, weight: 700, color: shade(i.accent, 0.85) });
       doc.line(L.words[1], { x: wordsX, y: wy, w: wordsW, size: 8.5, weight: 700, color: shade(i.accent, 0.85), dir: 'rtl', align: 'start' });

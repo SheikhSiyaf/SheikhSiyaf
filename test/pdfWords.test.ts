@@ -1,7 +1,7 @@
 // Amount in words (src/pdf/words.ts), English and Arabic, exact on whole halalas. The expected Arabic follows the accounting grammar described in
 // the file; it is listed for a native speaker to review (docs/PDF_ARABIC_STRINGS.md).
 import { describe, it, expect } from 'vitest';
-import { amountInWords, arNumber, enNumber } from '../src/pdf/words.js';
+import { amountInWords, amountInWordsOmr, arNumber, enNumber } from '../src/pdf/words.js';
 
 const h = (s: string) => { const [a, b = ''] = s.split('.'); return BigInt(a!.replace(/,/g, '')) * 100n + BigInt(b.padEnd(2, '0')); };
 
@@ -42,5 +42,24 @@ describe('Arabic', () => {
     expect(amountInWords(h('999,999,999,999.99'), 'ar')).toContain('تسع وتسعون هللة');
     expect(() => amountInWords(h('1,000,000,000,000'), 'ar')).toThrow(/too large/);
     expect(() => amountInWords(h('1,000,000,000,000'), 'en')).toThrow(/too large/);
+  });
+});
+
+describe('Omani rial (rials and baisa; the Arabic is a draft for a native speaker)', () => {
+  const en: [string, string][] = [
+    ['0', 'Zero Omani rials only'], ['1', 'One Omani rial only'], ['2', 'Two Omani rials only'], ['0.001', 'One baisa only'], ['0.375', 'Three hundred seventy-five baisa only'],
+    ['1150.500', 'One thousand one hundred fifty Omani rials and five hundred baisa only'], ['12.040', 'Twelve Omani rials and forty baisa only'], ['5.25', 'Five Omani rials and two hundred fifty baisa only'],
+    ['1000.005', 'One thousand Omani rials and five baisa only'], ['-15.000', 'Fifteen Omani rials only'],
+  ];
+  for (const [a, words] of en) it(`en ${a}`, () => expect(amountInWordsOmr(a, 'en')).toBe(words));
+  const ar: [string, string][] = [
+    ['0', 'صفر ريال عماني فقط'], ['1', 'ريال عماني واحد فقط'], ['2', 'ريالان عمانيان فقط'], ['3', 'ثلاثة ريالات عمانية فقط'], ['11', 'أحد عشر ريالاً عمانياً فقط'],
+    ['100', 'مائة ريال عماني فقط'], ['0.001', 'بيسة واحدة فقط'], ['0.002', 'بيستان فقط'], ['1000.005', 'ألف ريال عماني وخمس بيسات فقط'],
+    ['0.375', 'ثلاثمائة وخمس وسبعون بيسة فقط'], ['1150.500', 'ألف ومائة وخمسون ريالاً عمانياً وخمسمائة بيسة فقط'],
+  ];
+  for (const [a, words] of ar) it(`ar ${a}`, () => expect(amountInWordsOmr(a, 'ar')).toBe(words));
+  it('refuses more than three decimals and anything that is not an amount', () => {
+    expect(() => amountInWordsOmr('1.2345', 'en')).toThrow(/at most 3 decimals/);
+    expect(() => amountInWordsOmr('abc', 'ar')).toThrow(/at most 3 decimals/);
   });
 });

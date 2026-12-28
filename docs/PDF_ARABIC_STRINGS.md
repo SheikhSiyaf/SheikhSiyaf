@@ -154,3 +154,7 @@ Please check each Arabic line. The quotation and purchase order use the tax-docu
 | On a light page / On a dark page | على صفحة فاتحة / على صفحة داكنة | Logo preview |
 | PNG, JPG or SVG, up to 2 MB ... | ملف PNG أو JPG أو SVG حتى 2 ميغابايت ... | Logo hint and errors |
 
+
+## Omani rial amount in words (src/pdf/words.ts, `amountInWordsOmr`): draft, for a native speaker to review
+Rials: ريال عماني واحد · ريالان عمانيان · ثلاثة ريالات عمانية (3 to 10) · أحد عشر ريالاً عمانياً (11 to 99) · مائة ريال عماني (hundreds).
+Baisa (feminine): بيسة واحدة · بيستان · ثلاث بيسات (3 to 10) · خمسمائة بيسة (11 and above). Joined with و, ending فقط. English: "Omani rial(s)", "baisa" (same word for one and many).

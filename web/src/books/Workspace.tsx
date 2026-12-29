@@ -4,7 +4,7 @@ import { Checklists } from '../hrm/Checklists.tsx';
 import { StaffOverview } from '../hrm/StaffCosts.tsx';
 import { Saudization } from '../hrm/Saudization.tsx';
 import { SentClaims } from '../expenses/SentClaims.tsx';
-import { BalanceSheet, CashFlow, OwnerSummary, TaxSummary, VatReturnSheet } from './Statements.tsx';
+import { BalanceSheet, CashFlow, OmanVatReturn, OwnerSummary, TaxSummary, VatReturnSheet } from './Statements.tsx';
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useApi, type CompanyBooks, type Me } from '../api.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
@@ -239,7 +239,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
       if (sub === 'budgets') return <Budgets key={item ?? ''} books={books} id={item} />;
       const page = sub === 'owner-summary' ? <OwnerSummary books={books} /> : sub === 'balance-sheet' ? <BalanceSheet books={books} /> : sub === 'cash-flow' ? <CashFlow books={books} />
         : sub === 'vat-return' ? <VatReturnSheet books={books} />
-        : sub === 'tax-summary' ? <TaxSummary books={books} />
+        : sub === 'tax-summary' ? (books.company.country === 'OM' ? <OmanVatReturn books={books} /> : <TaxSummary books={books} />)
         : sub === 'vat-summary' ? <Vat books={books} /> : sub === 'expenses-by-category' ? <ExpensesByCategory books={books} />
         : sub === 'expenses-by-payee' ? <ExpensesByPayee books={books} /> : <Reports books={books} sub={sub} />;
       return <ReportFrame key={sub} books={books} title={t(`sub.${sub}` as Key)} kind={sub}>{page}</ReportFrame>;

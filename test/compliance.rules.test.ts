@@ -26,6 +26,22 @@ describe('VAT returns', () => {
   });
 });
 
+describe('Oman VAT returns', () => {
+  const om: C.ComplianceCompany = { ...sa, country: 'OM' };
+  it('quarterly: due the 30th of the month after the quarter, and the last day when that month is shorter; no Saudi dates', () => {
+    const l = C.deadlinesBetween(om, C.defaultSettings(om), '2026-01-01', '2026-12-31');
+    expect(due(l, 'vat_return')).toEqual(['2025-12-31>2026-01-30', '2026-03-31>2026-04-30', '2026-06-30>2026-07-30', '2026-09-30>2026-10-30']);
+    expect(l.filter((d) => d.kind !== 'vat_return')).toEqual([]);
+    expect(due(C.deadlinesBetween(om, { ...C.defaultSettings(om), vatFrequency: 'monthly' }, '2026-02-01', '2026-03-31'), 'vat_return'))
+      .toEqual(['2026-01-31>2026-02-28', '2026-02-28>2026-03-30']);
+  });
+  it('an unregistered Omani company has no return, and Saudi dates do not change', () => {
+    expect(C.deadlinesBetween({ ...om, vatStatus: 'unregistered' }, C.defaultSettings(om), '2026-01-01', '2026-12-31')).toEqual([]);
+    expect(C.vatDue('SA', '2026-03-31')).toBe('2026-04-30');
+    expect(C.vatDue('SA', '2026-01-31')).toBe('2026-02-28');
+  });
+});
+
 describe('Payroll deadlines (only with HRM)', () => {
   it('Saudi: GOSI by the 15th of the next month', () => {
     const co = { ...sa, modules: ['HRM'] };

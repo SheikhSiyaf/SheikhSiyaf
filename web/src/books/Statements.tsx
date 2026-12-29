@@ -323,7 +323,7 @@ function PayVat({ books, d, from, to, onDone }: { books: CompanyBooks; d: VatRet
   return (
     <div className="card" id="vat-pay" style={{ marginTop: 10 }}>
       <h3 style={{ margin: '0 0 4px' }}>{t(refund ? 'vatpay.titleRefund' : 'vatpay.title')}</h3>
-      <div className="small mut">{t('vatpay.intro')}</div>
+      <div className="small mut">{t(books.company.country === 'OM' ? 'vatpay.introOM' : 'vatpay.intro')}</div>
       <div style={{ margin: '8px 0' }}><b>{t(net === 0n ? 'vatpay.even' : refund ? 'vatpay.refundable' : 'vatpay.payable', { amount: fmt(fromMinor(refund ? -net : net)) })}</b></div>
       {net !== 0n && (
         <div className="actions" style={{ marginBottom: 8 }}>
@@ -410,6 +410,59 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
         {!d.agreesWithBooks && d.unplaced && <UnplacedVat rows={d.unplaced} go={go} />}
         <PayVat books={books} d={d} from={from} to={to} onDone={r.reload} />
         <p className="mut small">{t('rep.vatNoteSA')}</p>
+      </>}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ VAT return worksheet (Oman)
+/** The boxes of the Omani VAT return that the books can fill from issued documents: 1a, 1b, 1c and 6a, with the VAT on sales and purchases. The other boxes (the GCC reverse charge, exports,
+ *  imports, adjustments) are not recorded separately, so the sheet says to complete them on the Tax Authority's portal. Same figures as the Saudi worksheet, from the same report. */
+export function OmanVatReturn({ books }: { books: CompanyBooks }) {
+  const { t } = useI18n();
+  const go = useGo(books.company.id);
+  const q = (() => { const d = new Date(); const m = d.getUTCMonth() - (d.getUTCMonth() % 3) - 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 1)).toISOString().slice(0, 10); })();
+  const [from, setFrom] = useState(queryDate('from') ?? q);
+  const [to, setTo] = useState(queryDate('to') ?? monthEnd(new Date(Date.UTC(+q.slice(0, 4), +q.slice(5, 7) + 1, 1)).toISOString().slice(0, 10)));
+  const r = useApi<VatReturn>(`/api/companies/${books.company.id}/reports/vat-return?from=${from}&to=${to}`);
+  if (r.error) return <ErrorNote error={r.error} onRetry={r.reload} />;
+  const d = r.data;
+  const row = (box: string, k: Key, x: VatRow | undefined, showVat = true): ReactNode => (
+    <tr><td className="ltr small mut">{box}</td><td>{t(k)}</td><td className="num"><Amt v={x?.net ?? '0.00'} /></td><td className="num"><Amt v={x?.adjust ?? '0.00'} /></td><td className="num">{showVat ? <Amt v={x?.vat ?? '0.00'} /> : '—'}</td></tr>
+  );
+  // 6a: the value of all purchases without VAT. Purchases outside the scope of VAT are not part of it.
+  const purchasesAll = (p: Record<string, VatRow>): VatRow => {
+    const kinds = ['standard', 'zero', 'exempt'] as const;
+    return { net: fromMinor(kinds.reduce((a, k) => a + toMinor(p[k]?.net ?? '0.00'), 0n)), adjust: fromMinor(kinds.reduce((a, k) => a + toMinor(p[k]?.adjust ?? '0.00'), 0n)), vat: p.standard?.vat ?? '0.00' };
+  };
+  return (
+    <div className="card" id="om-vat-return">
+      <div className="actions" style={{ marginBottom: 8 }}>
+        <h2 style={{ margin: 0 }}>{t('om.vat.title')}</h2><span className="spacer" />
+        <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
+        <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+      </div>
+      {!d ? <Loading /> : <>
+        <div className="wrap"><table>
+          <thead><tr><th>{t('rep.box')}</th><th>{t('reports.particulars')}</th><th className="num">{t('rep.amountExVat')}</th><th className="num">{t('rep.adjustments')}</th><th className="num">{t('rep.vatAmount')}</th></tr></thead>
+          <tbody>
+            <tr className="section"><td colSpan={5}><b>{t('rep.vatOnSales')}</b></td></tr>
+            {row('1a', 'om.vat.b1a', d.sales.standard)}
+            {row('1b', 'om.vat.b1b', d.sales.zero, false)}
+            {row('1c', 'om.vat.b1c', d.sales.exempt, false)}
+            <tr className="subtotal"><td /><td>{t('om.vat.outputTotal')}</td><td /><td /><td className="num"><Amt v={d.outputVat} strong /></td></tr>
+            <tr className="section"><td colSpan={5}><b>{t('rep.vatOnPurchases')}</b></td></tr>
+            {row('6a', 'om.vat.b6a', purchasesAll(d.purchases))}
+            <tr className="subtotal"><td /><td>{t('om.vat.inputTotal')}</td><td /><td /><td className="num"><Amt v={d.inputVat} strong /></td></tr>
+            <tr className="total grand"><td /><td>{t('rep.netVatDue')}</td><td /><td /><td className="num"><Amt v={d.netVat} strong /></td></tr>
+          </tbody>
+        </table></div>
+        <div className={`notice small ${d.agreesWithBooks ? '' : 'warn'}`} style={{ marginTop: 10 }}>
+          {d.agreesWithBooks ? t('rep.vatAgrees') : t('rep.vatDiffers', { output: fmt(d.books.outputVat), input: fmt(d.books.inputVat), net: fmt(d.books.netVat) })}
+        </div>
+        {!d.agreesWithBooks && d.unplaced && <UnplacedVat rows={d.unplaced} go={go} />}
+        <PayVat books={books} d={d} from={from} to={to} onDone={r.reload} />
+        <p className="mut small" id="om-vat-note">{t('om.vat.note')}</p>
       </>}
     </div>
   );

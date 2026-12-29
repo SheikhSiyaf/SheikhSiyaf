@@ -77,8 +77,10 @@ export function vatPeriods(s: ComplianceSettings, from: string, to: string, regi
 /** When the return for a VAT period is due (filing and payment). */
 export function vatDue(country: Country, periodEnd: string): string {
   const [y, m] = parts(periodEnd);
-  void country;
-  return endOf(y, m + 1);                                 // ZATCA: the last day of the month after the period
+  const last = endOf(y, m + 1);
+  // Oman: the Tax Authority's taxpayer guides give the 30th day of the month after the period (the last day when the month is shorter). Unverified against the portal's current form: check it there.
+  if (country === 'OM') return `${last.slice(0, 8)}${String(Math.min(30, Number(last.slice(8)))).padStart(2, '0')}`;
+  return last;                                            // ZATCA: the last day of the month after the period
 }
 
 // ------------------------------------------------------------------ the list
@@ -91,7 +93,7 @@ export function deadlinesBetween(co: ComplianceCompany, s: ComplianceSettings, f
   const before = endOf(fy, fm - 3).slice(0, 8) + '01';   // periods ending up to 3 months before `from` can fall due inside it
   const inside = (d: string) => d >= from && d <= to;
 
-  if (saudi && co.vatStatus === 'registered') {
+  if ((saudi || co.country === 'OM') && co.vatStatus === 'registered') {   // Oman has a quarterly (or monthly) VAT return too; its other dates are not built
     for (const p of vatPeriods(s, before, to, co.vatRegistrationDate)) {
       const due = vatDue(co.country, p.end);
       if (inside(due)) out.push({ key: `vat:${p.end}`, kind: 'vat_return', due, periodStart: p.start, periodEnd: p.end });

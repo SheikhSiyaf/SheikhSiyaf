@@ -7892,3 +7892,25 @@ describe('Editing a posted supplier payment from the screen keeps its number', (
     expect(await q.locator('#pay-edit').count()).toBe(0);
   });
 });
+
+describe('Oman VAT return worksheet', () => {
+  it('an Omani company sees the worksheet with the Omani boxes and the portal note; a Saudi company keeps the Saudi return', async () => {
+    const was = (await db.query(`SELECT country, currency, vat_status, vat_number, vat_rate FROM companies WHERE id = $1`, [company])).rows[0];
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    try {
+      await q.goto(`${BASE}/c/${company}/Reports/vat-return`, { waitUntil: 'networkidle' });
+      expect(await q.locator('main').innerText()).not.toContain('Oman');
+      await db.query(`UPDATE companies SET country = 'OM', currency = 'OMR', vat_status = 'registered', vat_number = 'OM1234567', vat_rate = 5 WHERE id = $1`, [company]);
+      await q.goto(`${BASE}/c/${company}/Reports/tax-summary`, { waitUntil: 'networkidle' });
+      await q.locator('#om-vat-return').waitFor({ timeout: 15000 });
+      const text = await q.locator('#om-vat-return').innerText();
+      for (const box of ['1a', '1b', '1c', '6a']) expect(text).toContain(box);
+      expect(await q.locator('#om-vat-note').innerText()).toContain('unverified');
+      expect(text).not.toContain('ZATCA');   // the Pay VAT card names the Tax Authority, not ZATCA
+      await screenshotTo(q, 'oman-vat-return');
+    } finally {
+      await db.query(`UPDATE companies SET country = $2, currency = $3, vat_status = $4, vat_number = $5, vat_rate = $6 WHERE id = $1`, [company, was.country, was.currency, was.vat_status, was.vat_number, was.vat_rate]);
+    }
+  });
+});

@@ -5012,6 +5012,12 @@ describe('Roles: only the modules in use', () => {
       await p.locator('#role-new').click();
       await p.locator('#role-form').waitFor({ timeout: 15000 });
       expect(await p.locator('#perm-Sales-edit').count()).toBe(1);                       // a core module is always there
+      await p.locator('#perm-Logistics-edit').count();
+      // the "hide amounts" choices follow the same rule: only modules the title has AND the company has
+      await p.locator('#perm-Sales-edit').check();
+      await p.locator('details.card.inset summary').first().click().catch(() => undefined);
+      expect(await p.locator('#lim-amt-Logistics').count()).toBe(0);
+      expect(await p.locator('#lim-amt-Rentals').count()).toBe(0);
       expect(await p.locator('#perm-Logistics-edit').count()).toBe(0);                   // not bought: no row
       expect(await p.locator('#perm-Rentals-view').count()).toBe(0);
       await p.locator('button', { hasText: /^Cancel$|^إلغاء$/ }).first().click().catch(() => undefined);

@@ -557,7 +557,7 @@ function ClientPage({ id }: { id: string }) {
         </form>
       </div>
 
-      <ChecklistEditor companyId={id} />
+      <ChecklistEditor companyId={id} modules={companyModules} />
       <DefaultsEditor companyId={id} currency={c.currency ?? 'SAR'} />
 
       {/* Firm staff for this client (a company that keeps its own books has no firm staff) */}
@@ -800,7 +800,7 @@ const emptyRole = (): RoleDraft => ({ name: '', nameAr: '', description: '', per
 
 
 /** What this job title may not see inside the modules it has: amounts, some documents, some reports, some deadlines. Anything not allowed is hidden from the person. */
-function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d: RoleDraft) => void }) {
+function RoleLimitsEditor({ draft, onChange, shown }: { draft: RoleDraft; onChange: (d: RoleDraft) => void; shown?: (m: string) => boolean }) {
   const { t } = useI18n();
   const l = draft.limits;
   const set = (patch: Partial<RoleLimits>) => onChange({ ...draft, limits: { ...l, ...patch } });
@@ -809,8 +809,8 @@ function RoleLimitsEditor({ draft, onChange }: { draft: RoleDraft; onChange: (d:
     if (on) cur.add(v); else cur.delete(v);
     set({ [key]: cur.size ? [...cur] : undefined } as Partial<RoleLimits>);
   };
-  const withAccess = ROLE_MODULES.filter((m) => (draft.permissions[m] ?? 'none') !== 'none');
-  const reports = moduleOf('Reports').subs.filter((x) => !x.quiet && x.key !== 'owner-summary');
+  const withAccess = ROLE_MODULES.filter((m) => (draft.permissions[m] ?? 'none') !== 'none' && (!shown || shown(m)));
+  const reports = moduleOf('Reports').subs.filter((x) => !x.quiet && x.key !== 'owner-summary' && (!x.needs || !shown || shown(x.needs)));
   const docLimited = Boolean(l.docTypes?.length);
   const onlyReports = l.onlyReports !== undefined;
   const docs = DOC_TYPES.map((d) => ({ type: d, page: pageForType(d) }));
@@ -988,7 +988,7 @@ function Roles() {
         <input type="checkbox" id="role-manage" checked={edit.canManageUsers} onChange={(e) => setEdit({ ...edit, canManageUsers: e.target.checked })} />
         <span>{t('roles.manageUsers')}<span className="small mut" style={{ display: 'block' }}>{t('roles.manageUsersHint')}</span></span>
       </label>}
-      <RoleLimitsEditor draft={edit} onChange={setEdit} />
+      <RoleLimitsEditor draft={edit} onChange={setEdit} shown={moduleShown} />
       <RightsEditor draft={edit} onChange={setEdit} />
       <div className="small mut" style={{ margin: '4px 0 10px' }}>{t('roles.levelsHint')}</div>
       <div className="actions">

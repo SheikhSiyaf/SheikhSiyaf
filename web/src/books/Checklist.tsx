@@ -11,6 +11,7 @@ import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { navigate } from '../router.ts';
 import { useGo } from '../sales/common.tsx';
 import { GO_MODULES, type Area, type Go, type Item, type SetupItem } from '../../../src/books/checklistRules.ts';
+import { OPTIONAL_MODULES } from '../../../src/books/modules.ts';
 
 interface Checklist { items: Item[]; progress: { done: number; total: number; open: number }; isAdmin: boolean; today: string; month: string }
 const AREAS: Area[] = ['setup', 'daily', 'month_end'];
@@ -96,7 +97,7 @@ export function ChecklistButton({ books }: { books: CompanyBooks }) {
             )}
             <div className="ckd-body">
               {list.error ? <ErrorNote error={list.error} onRetry={list.reload} /> : !list.data ? <Loading /> : editing
-                ? <ChecklistEditor companyId={id} onChanged={list.reload} bare />
+                ? <ChecklistEditor companyId={id} onChanged={list.reload} bare modules={books.company.modules} />
                 : <Groups companyId={id} data={list.data} reload={list.reload} onGo={() => setOpen(false)} />}
             </div>
             {list.data?.isAdmin && (
@@ -198,7 +199,7 @@ interface Draft { key?: string; area: Area; scope: 'company' | 'user'; title: st
 const blank: Draft = { area: 'setup', scope: 'company', title: '', titleAr: '', help: '', helpAr: '', goModule: '' };
 
 /** The company's Administrator: hide, reorder, reword and add items. Nothing here shows figures from the books. */
-export function ChecklistEditor({ companyId, onChanged, bare }: { companyId: string; onChanged?: () => void; bare?: boolean }) {
+export function ChecklistEditor({ companyId, onChanged, bare, modules }: { companyId: string; onChanged?: () => void; bare?: boolean; modules?: string[] }) {
   const { t, has } = useI18n();
   const text = useItemText();
   const s = useApi<Setup>(`/api/companies/${companyId}/checklist/setup`);
@@ -273,7 +274,7 @@ export function ChecklistEditor({ companyId, onChanged, bare }: { companyId: str
               <label className="f">{t('ck.ed.goModule')}
                 <select id="ck-ed-go" value={draft.goModule} onChange={(e) => setDraft({ ...draft, goModule: e.target.value })}>
                   <option value="">{t('ck.ed.noPage')}</option>
-                  {GO_MODULES.map((m) => <option key={m} value={m}>{has(`mod.${m}`) ? t(`mod.${m}` as Key) : m}</option>)}</select></label>
+                  {GO_MODULES.filter((m) => !modules || !(OPTIONAL_MODULES as readonly string[]).includes(m) || modules.includes(m) || m === draft.goModule).map((m) => <option key={m} value={m}>{has(`mod.${m}`) ? t(`mod.${m}` as Key) : m}</option>)}</select></label>
             </>
           )}
           <div className="actions">

@@ -79,10 +79,11 @@ export function registerTrialRoutes(app: FastifyInstance, { as, opts }: Ctx) {
     const more = await as(req, async (db) => ({
       modules: (await db.query('SELECT my_trial_modules() AS m')).rows[0].m as string[],
       intent: await myIntent(db),   // the modules they arrived with from the website, if any (migration 0092)
+      maintenanceUsers: (await db.query('SELECT my_maintenance_users() AS m')).rows[0].m as { quantity: number; amount: number | string; from: number; to: number } | null,   // the yearly maintenance step for the customer's people (0195)
       prices: (await db.query('SELECT public_site_data() AS d')).rows[0].d as { currency: string; lines: { key: string; name: string; nameAr: string; amount: number | string }[]; testimonials: { items: unknown[] } },
     }));
     // the customers' own words that the owner has added in Owner > Website (none until there are real ones): up to three
-    return { ...summary(a), modules: more.modules, intent: more.intent, prices: { currency: more.prices.currency, lines: more.prices.lines }, testimonials: more.prices.testimonials.items.slice(0, 3), support: SUPPORT,
+    return { ...summary(a), modules: more.modules, intent: more.intent, maintenanceUsers: more.maintenanceUsers, prices: { currency: more.prices.currency, lines: more.prices.lines }, testimonials: more.prices.testimonials.items.slice(0, 3), support: SUPPORT,
       buyUrl: `${SUPPORT.website}/order/` };
   });
 

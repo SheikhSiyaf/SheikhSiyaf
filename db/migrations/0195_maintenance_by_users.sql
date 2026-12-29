@@ -101,9 +101,11 @@ CREATE FUNCTION order_quote_for(p_firm uuid, p_modules text[], p_cleanup boolean
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE q jsonb := trial_order_quote(p_modules, p_cleanup); p plans; u int; tier jsonb; ex numeric;
 BEGIN
-  SELECT x.* INTO p FROM plans x WHERE x.id = coalesce((SELECT s.plan_id FROM subscriptions s WHERE s.firm_id = p_firm), (SELECT w.plan_id FROM website_settings w));
+  -- the order is priced from the website plan (trial_order_quote reads it), so its users step comes from that plan too
+  SELECT x.* INTO p FROM plans x WHERE x.id = (SELECT w.plan_id FROM website_settings w);
   IF NOT FOUND OR NOT p.annual OR jsonb_array_length(p.user_tiers) = 0 THEN RETURN q; END IF;
-  SELECT b.users INTO u FROM billing_usage(p_firm) b;
+  -- the same people billing_usage() counts, counted here directly: billing_usage() is for the billing views and refuses a customer's ordinary users
+  SELECT count(*)::int INTO u FROM users x WHERE x.firm_id = p_firm AND x.status = 'active' AND x.kind IN ('firm_staff', 'client');
   tier := maintenance_user_tier(u, p.user_tiers, p.extra_users_block, p.extra_users_block_price);
   ex := (tier->>'extra')::numeric;
   IF ex > 0 THEN
@@ -157,3 +159,14 @@ BEGIN
     payment_date = coalesce(payment_date, p_paid_on) WHERE id = o.id;
   RETURN o.id;
 END $$;
+
+-- What the buy screen shows before an order is placed: the users step for the caller's own customer (null when there is none).
+CREATE FUNCTION my_maintenance_users() RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE f uuid := app_firm_id();
+BEGIN
+  IF app_user_id() IS NULL OR app_is_owner() OR f IS NULL THEN RETURN NULL; END IF;
+  RETURN (SELECT l FROM jsonb_array_elements(order_quote_for(f, ARRAY[]::text[], false)->'lines') l WHERE l->>'key' = 'maintenanceUsers');
+END $$;
+REVOKE ALL ON FUNCTION my_maintenance_users() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION my_maintenance_users() TO nusuh_app;

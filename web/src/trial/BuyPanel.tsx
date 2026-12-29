@@ -42,7 +42,8 @@ export function BuyPanel({ trial }: { trial: TrialInfo }) {
     else setPick(m === 'Production' && !picked.includes('Inventory') ? [...picked, 'Inventory', m] : [...picked, m]);
   };
   const once = price('implementation') + (wantsCleanup ? price('cleanup') : 0) + price('perModule') * picked.length;   // each extra module is paid once
-  const yearly = price('annualCore');                                                                                 // the maintenance fee is what repeats each year
+  const usersExtra = trial.maintenanceUsers ? cents(trial.maintenanceUsers.amount) : 0;   // the maintenance grows with the people who use the software
+  const yearly = price('annualCore') + usersExtra;                                                                                 // the maintenance fee is what repeats each year
 
   const place = async () => {
     setBusy(true); setError(undefined);
@@ -67,6 +68,7 @@ export function BuyPanel({ trial }: { trial: TrialInfo }) {
           <tr><th scope="row">{t('buy.sum.year')}</th><td className="ltr" id="buy-year">{money(yearly)}</td></tr>
           <tr className="tot"><th scope="row">{t('buy.sum.sub')}</th><td className="ltr" id="buy-sub">{money(once + yearly)}</td></tr>
         </tbody></table>
+        {trial.maintenanceUsers && usersExtra > 0 && <p className="small mut" id="buy-users-note">{t('buy.usersNote', { n: trial.maintenanceUsers.quantity, from: trial.maintenanceUsers.from, to: trial.maintenanceUsers.to, price: money(usersExtra) })}</p>}
         <p className="small mut">{t('buy.sum.vat')}</p>
         {error && <div className="notice bad" role="alert" id="buy-error">{error}</div>}
         <div className="actions">

@@ -4,6 +4,7 @@
 //
 // These run against the server and database started in globalSetup.ts. They are the check that a change to a screen
 // cannot pass review just because the unit tests still pass.
+import { userBand } from '../src/books/maintenanceRules.js';
 import { hashPassword } from '../src/auth/password.js';
 import { encryptSecret } from '../src/auth/secretBox.js';
 import { base32Decode, totpCode } from '../src/auth/totp.js';
@@ -1714,14 +1715,18 @@ describe('The free trial on screen', () => {
     for (const m of ['Inventory', 'Restaurant', 'Rooms', 'Assets', 'Rentals', 'Projects', 'HRM', 'CRM']) { const box = c.locator(`#buy-mod-${m}`); if (await box.isChecked()) await box.uncheck(); }
     await c.locator('#buy-mod-HRM').check();
     await c.locator('#buy-mod-CRM').check();
-    expect(await text(c, '#buy-year')).toBe('SAR 1,500.00');   // the maintenance fee: what repeats every year
+    // the maintenance depends on how many people use the software (0195): 1,500 covers 3, each band above adds its step
+    const people = (await db.query(`SELECT count(*)::int AS n FROM users WHERE firm_id = $1 AND status = 'active' AND kind IN ('firm_staff', 'client')`, [firm])).rows[0].n as number;
+    const step = Number(userBand(people).extra), yearlyFee = 1500 + step, sar = (n: number) => `SAR ${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const sumNet = 15000 + yearlyFee, sumGross = Math.round(sumNet * 115) / 100;
+    expect(await text(c, '#buy-year')).toBe(sar(yearlyFee));   // the maintenance fee (and the users step): what repeats every year
     expect(await text(c, '#buy-once')).toBe('SAR 10,000.00');   // 6,000 basic + 2 x 2,000 for the two extra modules, paid once
-    expect(await text(c, '#buy-sub')).toBe('SAR 11,500.00');
+    expect(await text(c, '#buy-sub')).toBe(sar(10000 + yearlyFee));
     await c.locator('#buy-cleanup').check();
-    expect(await text(c, '#buy-sub')).toBe('SAR 16,500.00');
+    expect(await text(c, '#buy-sub')).toBe(sar(sumNet));
     await c.locator('#buy-place').click();
     await c.locator('#buy-waiting-title').waitFor({ timeout: 15000 });
-    expect(await text(c, '#buy-waiting-sum')).toContain('SAR 18,975.00');   // 16,500 + 15% VAT
+    expect(await text(c, '#buy-waiting-sum')).toContain(sar(sumGross));   // the subtotal + 15% VAT
     expect(await text(c, '#buy-bank-none')).toContain('hello@nusuhbooks.com');
     await screenshotTo(c, 'trial-buy-waiting');
     // the bank details the owner saves show up here
@@ -1737,7 +1742,7 @@ describe('The free trial on screen', () => {
     await c.locator('#buy-send').click();
     await c.locator('#buy-pay-error').waitFor({ timeout: 15000 });
     expect(await text(c, '#buy-pay-error')).toContain('amount');
-    await c.locator('#buy-amount').fill('18975');
+    await c.locator('#buy-amount').fill(String(sumGross));
     await c.locator('#buy-send').click();
     await c.locator('#buy-done-title').waitFor({ timeout: 15000 });
     expect(await text(c, '#buy-done-body')).toContain('BROWSER-TRF-1');
@@ -1760,7 +1765,8 @@ describe('The free trial on screen', () => {
     await o.locator('#tr-reason').fill('Browser check: money seen in the bank');
     await o.locator('#tr-go').click();
     await o.locator('#tr-msg').waitFor({ timeout: 30000 });
-    expect(await text(o, '#tr-msg')).toMatch(/Invoice NB-\d{4}-\d{4} \(SAR 18,975\.00\) is made and settled/);
+    expect(await text(o, '#tr-msg')).toContain(`(${sar(sumGross)}) is made and settled`);
+    expect(await text(o, '#tr-msg')).toMatch(/Invoice NB-\d{4}-\d{4} /);
     await screenshotTo(o, 'owner-trials');
     // the customer works again, with the same data
     await c.goto(`${BASE}/c/${company}/Home`, { waitUntil: 'networkidle' });
@@ -1977,7 +1983,8 @@ describe('The free trial on screen', () => {
     expect(await p.locator('#buy-mod-CRM').isChecked()).toBe(true);
     expect(await p.locator('#buy-mod-Inventory').isChecked()).toBe(false);
     expect(await p.locator('#buy-cleanup').isChecked()).toBe(true);
-    expect(await text(p, '#buy-sub')).toBe('SAR 16,500.00');                                                  // 15,000 once + 1,500 a year
+    const people = (await db.query(`SELECT count(*)::int AS n FROM users WHERE firm_id = $1 AND status = 'active' AND kind IN ('firm_staff', 'client')`, [firm])).rows[0].n as number;
+    expect(await text(p, '#buy-sub')).toBe(`SAR ${(16500 + Number(userBand(people).extra)).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);   // 15,000 once + 1,500 a year + the users step
   });
 
   it('/order offers both ways: the free trial and order-and-pay-now; pay now is remembered on the server and changes the sign-up heading', async () => {

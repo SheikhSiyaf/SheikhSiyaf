@@ -6879,6 +6879,46 @@ describe("A customer's salesman", () => {
   }, 240000);
 });
 
+// "Add salesman" on the customer (no HR module needed): a name is enough, the person is saved as staff and chosen at once.
+describe('Add salesman on the customer, without HRM', () => {
+  it('adds a salesman from the customer form, chooses him, and saves him as staff while the HR module is off', async () => {
+    const before = (await db.query('SELECT modules FROM companies WHERE id = $1', [company])).rows[0].modules as string[];
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'HRM') WHERE id = $1`, [company]);
+    try {
+      const cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, 'Add Salesman Browser Customer') RETURNING id`, [company])).rows[0].id as string;
+      await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await page.locator('#ct-salesman-add').waitFor({ timeout: 15000 });
+      await page.locator('#ct-salesman-add').click();
+      await page.locator('#ct-salesman-save').click();                                  // no name yet: it says so and adds nobody
+      await page.locator('#ct-salesman-error').waitFor({ timeout: 5000 });
+      expect(await page.locator('#ct-salesman-error').innerText()).toContain('name');
+      const name = `Browser Add ${Date.now() % 100000}`;
+      await page.locator('#ct-salesman-name').fill(name);
+      await page.locator('#ct-salesman-name-ar').fill('مندوب تجريبي');
+      await page.locator('#ct-salesman-phone').fill('0551234567');
+      await page.locator('#ct-salesman-save').click();
+      await page.waitForFunction((n) => [...document.querySelectorAll('#ct-salesman option')].some((o) => (o as HTMLOptionElement).selected && o.textContent === n), name, { timeout: 15000 });
+      expect(await page.locator('#ct-salesman-form').count()).toBe(0);                   // the little form closes
+      const row = (await db.query(`SELECT is_employee, job_title, phone FROM contacts WHERE company_id = $1 AND name = $2`, [company, name])).rows[0];
+      expect(row).toEqual({ is_employee: true, job_title: 'Salesman', phone: '0551234567' });
+      await page.locator('form button[type="submit"]').first().click();
+      await waitForText(page, 'Saved');
+      expect((await db.query('SELECT s.name FROM contacts c JOIN contacts s ON s.id = c.salesman_id WHERE c.id = $1', [cust])).rows[0].name).toBe(name);
+      // on a phone nothing scrolls sideways
+      const { page: ph } = await newPage(390, true);
+      await signIn(ph, accountant);
+      await ph.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await ph.locator('#ct-salesman-add').click();
+      await ph.locator('#ct-salesman-form').waitFor({ timeout: 10000 });
+      expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+      await screenshotTo(ph, 'customer-add-salesman');
+      await ph.close();
+    } finally {
+      await db.query('UPDATE companies SET modules = $2 WHERE id = $1', [company, before]);
+    }
+  }, 180000);
+});
+
 // Reverse several (the Journal tool): pick entries typed by hand, check, then reverse them all with one date and one reason.
 describe('Reverse several: pick, check, then reverse, in the Journal', () => {
   it('lists the entries typed by hand, checks the selection, reverses them all as new entries beside the originals, and never offers a document\'s entry; Arabic fits a phone', async () => {

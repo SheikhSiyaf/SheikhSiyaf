@@ -62,6 +62,9 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
       status: req.query.status, q: req.query.q, contactId: req.query.contactId ? uuidParam(req.query.contactId) : undefined, salesmanId: req.query.salesmanId })));
   // A customer's salesman (0176): the staff to choose from, and the record of changes on one customer. Internal: never on a document.
   app.get<{ Params: P }>('/api/companies/:id/salesmen', async (req) => inCompany(req, req.params.id, (db, c) => Salesmen.listSalesmen(db, c)));
+  // A salesman added by name, phone and nothing else, so a company without HR can still have salesmen (the customer form's "Add salesman").
+  app.post<{ Params: P; Body: { name?: unknown; nameAr?: unknown; phone?: unknown } }>('/api/companies/:id/salesmen', async (req) =>
+    inCompany(req, req.params.id, (db, c) => Salesmen.addSalesman(db, c, req.body ?? {})));
   app.get<{ Params: P }>('/api/contacts/:id/salesman-changes', async (req) => as(req, async (db) => {
     const c = await S.getContact(db, uuidParam(req.params.id));
     return Salesmen.salesmanChanges(db, c.companyId, c.id);

@@ -151,6 +151,19 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
   // A customer's salesman (0176): chosen from the company's staff, here and nowhere else. Internal: never on a document.
   const staff = useApi<Salesman[]>(side === 'sales' && !DEMO ? `/api/companies/${books.company.id}/salesmen` : null);
   const changes = useApi<SalesmanChange[]>(side === 'sales' && !DEMO && !isNew ? `/api/contacts/${id}/salesman-changes` : null);
+  // "Add salesman": a name, an Arabic name and a phone are enough, and it needs no HR module (the person is saved as staff).
+  const [addOpen, setAddOpen] = useState(false);
+  const [nu, setNu] = useState({ name: '', nameAr: '', phone: '' });
+  const [addErr, setAddErr] = useState<string>();
+  const [addBusy, setAddBusy] = useState(false);
+  const addSalesman = async () => {
+    if (!nu.name.trim()) { setAddErr(t('salesman.addName')); return; }
+    setAddBusy(true); setAddErr(undefined);
+    try {
+      const r = await api<{ id: string }>(`/api/companies/${books.company.id}/salesmen`, { body: nu });
+      staff.reload(); set('salesmanId', r.id); setNu({ name: '', nameAr: '', phone: '' }); setAddOpen(false);
+    } catch (err) { setAddErr(errorText(t, has, err)); } finally { setAddBusy(false); }
+  };
 
   if (!isNew && c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!isNew && !c.data) return <Loading />;
@@ -224,6 +237,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
             <label><input type="checkbox" checked={Boolean(form.isSupplier)} onChange={(e) => set('isSupplier', e.target.checked)} />{t('contact.supplier')}</label>
           </div>
           {side === 'sales' && !DEMO && Boolean(form.isCustomer) && (
+            <>
             <div className="row">
               <label className="f">{t('salesman.title')}
                 <select id="ct-salesman" value={v('salesmanId')} onChange={(e) => set('salesmanId', e.target.value)}>
@@ -235,7 +249,25 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                 {!isNew && v('salesmanId') !== String(c.data?.salesmanId ?? '') && <small className="notice small" id="ct-salesman-move">{t('salesman.willMove', { name: (staff.data ?? []).find((x) => x.id === v('salesmanId'))?.name ?? t('salesman.none') })}</small>}
               </label>
               {!isNew && !(staff.data ?? []).length && staff.data && <div className="mut small">{t('salesman.noStaff')}</div>}
+              {!readOnly && !addOpen && <button type="button" className="b small" id="ct-salesman-add" onClick={() => { setAddOpen(true); setAddErr(undefined); }}>{t('salesman.add')}</button>}
             </div>
+            {!readOnly && addOpen && (
+              <div className="card" id="ct-salesman-form" style={{ marginBottom: 10 }}>
+                <h4 style={{ margin: '0 0 6px' }}>{t('salesman.addTitle')}</h4>
+                <p className="mut small" style={{ margin: '0 0 8px' }}>{t('salesman.addHint')}</p>
+                <div className="row">
+                  <label className="f">{t('col.name')}<input id="ct-salesman-name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
+                  <label className="f">{t('ar.nameAr')}<input id="ct-salesman-name-ar" dir="rtl" value={nu.nameAr} onChange={(e) => setNu({ ...nu, nameAr: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
+                  <label className="f">{t('contact.phone')}<input id="ct-salesman-phone" type="tel" dir="ltr" value={nu.phone} onChange={(e) => setNu({ ...nu, phone: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
+                </div>
+                {addErr && <div className="notice bad" role="alert" id="ct-salesman-error">{addErr}</div>}
+                <div className="actions">
+                  <button type="button" className="b p" id="ct-salesman-save" disabled={addBusy} onClick={() => void addSalesman()}>{t('salesman.addSave')}</button>
+                  <button type="button" className="b" id="ct-salesman-cancel" disabled={addBusy} onClick={() => { setAddOpen(false); setAddErr(undefined); }}>{t('salesman.addCancel')}</button>
+                </div>
+              </div>
+            )}
+            </>
           )}
           <div className="row">
             <label className="f">{t('col.country')}

@@ -23,6 +23,25 @@ export async function listSalesmen(db: Db, companyId: string) {
   return rows as { id: string; name: string; nameAr: string | null; employeeNo: string | null; customers: number }[];
 }
 
+/** Add a salesman without the HR module: a member of staff with a name, an Arabic name and a phone, nothing else.
+ *  It is the same kind of contact the HR Employees page makes (is_employee), so if the company switches HRM on later the person simply appears
+ *  there, ready for an HR profile. A person who is already staff (same name) is never added twice. */
+export async function addSalesman(db: Db, companyId: string, x: { name?: unknown; nameAr?: unknown; phone?: unknown }) {
+  const name = String(x.name ?? '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 120) bad('Enter the salesman\'s name.', 'err.salesmanName');
+  const nameAr = String(x.nameAr ?? '').trim().replace(/\s+/g, ' ') || null;
+  if (nameAr && nameAr.length > 120) bad('The Arabic name is too long.', 'err.salesmanName');
+  const phone = String(x.phone ?? '').trim() || null;
+  if (phone && !/^[0-9+()\-\s]{5,25}$/.test(phone)) bad('Enter a phone number, digits only.', 'err.salesmanPhone');
+  const dup = await db.query(
+    `SELECT 1 FROM contacts WHERE company_id = $1 AND is_employee AND status = 'active' AND (lower(name) = lower($2) OR ($3::text IS NOT NULL AND name_ar = $3)) LIMIT 1`, [companyId, name, nameAr]);
+  if (dup.rowCount) bad('There is already a member of staff with this name.', 'err.salesmanExists');
+  const { rows } = await db.query(
+    `INSERT INTO contacts (company_id, is_customer, is_supplier, is_employee, name, name_ar, phone, job_title, status)
+     VALUES ($1, false, false, true, $2, $3, $4, 'Salesman', 'active') RETURNING id, name, name_ar AS "nameAr"`, [companyId, name, nameAr, phone]);
+  return rows[0] as { id: string; name: string; nameAr: string | null };
+}
+
 /** The salesman a new document of this customer goes under: the customer's own, and for a credit note the one of the invoice it credits. */
 async function salesmanFor(db: Db, type: string, contactId: string | null, originalId: string | null | undefined): Promise<string | null> {
   if (type === 'credit_note' && originalId) {

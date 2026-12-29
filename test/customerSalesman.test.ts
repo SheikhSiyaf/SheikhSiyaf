@@ -197,3 +197,32 @@ describe('Keeping companies apart', () => {
     await expect(owner.query('UPDATE document_salesmen SET salesman_id = $2 WHERE document_id = $1', [inv, outsider])).rejects.toThrow(/staff of this company/i);
   });
 });
+
+describe('Adding a salesman without the HR module', () => {
+  it('makes a member of staff from a name, an Arabic name and a phone, who can then be chosen on a customer', async () => {
+    const r = await as(f.partner, (db) => M.addSalesman(db, f.a.id, { name: '  Khalid   Al Harbi ', nameAr: 'خالد الحربي', phone: '+966 55 123 4567' }));
+    expect(r).toMatchObject({ name: 'Khalid Al Harbi', nameAr: 'خالد الحربي' });
+    const row = (await owner.query('SELECT is_employee, is_customer, is_supplier, job_title, status, phone FROM contacts WHERE id = $1', [r.id])).rows[0];
+    expect(row).toEqual({ is_employee: true, is_customer: false, is_supplier: false, job_title: 'Salesman', status: 'active', phone: '+966 55 123 4567' });
+    expect((await as(f.partner, (db) => M.listSalesmen(db, f.a.id))).map((x) => x.name)).toContain('Khalid Al Harbi');
+    const cust = await as(f.partner, (db) => S.saveContact(db, f.a.id, { isCustomer: true, name: 'Chosen By Khalid', salesmanId: r.id } as never));
+    expect((await as(f.partner, (db) => S.getContact(db, cust))).salesmanId).toBe(r.id);
+  });
+  it('works in a company that has not switched the HR module on, and leaves no HR record behind', async () => {
+    await owner.query(`UPDATE companies SET modules = array_remove(modules, 'HRM') WHERE id = $1`, [f.a.id]);
+    const r = await as(f.partner, (db) => M.addSalesman(db, f.a.id, { name: 'Sami No HR' }));
+    expect((await owner.query('SELECT count(*)::int AS n FROM employee_profiles WHERE contact_id = $1', [r.id])).rows[0].n).toBe(0);
+    expect((await as(f.partner, (db) => M.listSalesmen(db, f.a.id))).some((x) => x.id === r.id)).toBe(true);
+  });
+  it('asks for a name, a sensible phone, and refuses someone who is already staff', async () => {
+    await expect(as(f.partner, (db) => M.addSalesman(db, f.a.id, { name: '   ' }))).rejects.toThrow(/name/i);
+    await expect(as(f.partner, (db) => M.addSalesman(db, f.a.id, { name: 'Bad Phone', phone: 'call me' }))).rejects.toThrow(/phone/i);
+    await expect(as(f.partner, (db) => M.addSalesman(db, f.a.id, { name: 'ali salesman' }))).rejects.toThrow(/already/i);
+  });
+  it('adds to this company only: the same name in another company is a different person', async () => {
+    const r = await as(f.partner, (db) => M.addSalesman(db, f.b.id, { name: 'Ali Salesman' }));
+    expect((await owner.query('SELECT company_id FROM contacts WHERE id = $1', [r.id])).rows[0].company_id).toBe(f.b.id);
+    expect((await as(f.partner, (db) => M.listSalesmen(db, f.a.id))).filter((x) => x.name === 'Ali Salesman')).toHaveLength(1);
+  });
+});
+

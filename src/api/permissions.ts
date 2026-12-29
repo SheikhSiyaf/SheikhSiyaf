@@ -103,6 +103,8 @@ const RULES: Rule[] = [
     return { companyId: m[1]!, modules: b.isEmployee ? ['HRM', 'Expenses'] : [...(b.isCustomer ? ['Sales', 'Restaurant'] : []), ...(b.isSupplier ? ['Purchases', 'Expenses'] : [])],
       rights: b.isEmployee ? undefined : [...(b.isCustomer ? ['customer.create'] : []), ...(b.isSupplier ? ['supplier.create'] : [])] };
   }],
+  // A salesman is chosen on a customer, so adding one takes the right to change customers (no HR module needed).
+  ['POST', new RegExp(`^/api/companies/${UUID}/salesmen$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Sales', 'Restaurant'], rights: ['customer.edit'] })],
   // The built-in B2C customer is a customer, so it takes the same right as adding one.
   ['POST', new RegExp(`^/api/companies/${UUID}/contacts/walk-in$`), (_db, m): Need => ({ companyId: m[1]!, modules: ['Sales', 'Restaurant'], rights: ['customer.create'] })],
   // An opening balance is posted work (it goes through the books), so it needs the same right as the person's own side: Sales for a customer, Purchases for a supplier.

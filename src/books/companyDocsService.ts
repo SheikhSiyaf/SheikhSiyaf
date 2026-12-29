@@ -11,7 +11,7 @@ export async function requireAdmin(db: Db, companyId: string): Promise<void> {
   if (!(await db.query('SELECT (app_is_company_admin($1) OR app_company_admin($1)) AS ok', [companyId])).rows[0]?.ok) throw new HttpError(403, 'Only an administrator can change this.', 'err.roomAdminOnly');
 }
 import * as R from './companyDocsRules.js';
-import { ROLE_MODULES } from './modules.js';
+import { OPTIONAL_MODULES, ROLE_MODULES } from './modules.js';
 import { VAT_CODES } from './documents.js';
 
 const bad = (message: string, key?: string): never => { throw new HttpError(400, message, key); };
@@ -201,9 +201,13 @@ export async function getBrandingChecked(db: Db, companyId: string) {
 // ------------------------------------------------------------------ the company's menu: modules left out (db/migrations/0114)
 /** Modules the administrator can leave out of the menu: every module of a job title (Home and Settings are not among them). */
 export const HIDEABLE_MODULES: readonly string[] = ROLE_MODULES.filter((m) => m !== 'OwnerReports');
+/** What the menu card lists: the core modules always, and an optional module (Logistics, Rentals, Rooms...) only when this company has switched it on.
+ *  A module hidden earlier stays in `hiddenModules` untouched, so nothing is lost if the module is switched on again. */
 export async function getMenu(db: Db, companyId: string): Promise<{ hiddenModules: string[]; hideable: readonly string[] }> {
   const r = (await db.query('SELECT hidden_modules AS h FROM company_menu WHERE company_id = $1', [companyId])).rows[0];
-  return { hiddenModules: (r?.h as string[] | undefined) ?? [], hideable: HIDEABLE_MODULES };
+  const on = new Set<string>(((await db.query('SELECT modules FROM companies WHERE id = $1', [companyId])).rows[0]?.modules as string[] | undefined) ?? []);
+  const hideable = HIDEABLE_MODULES.filter((m) => !(OPTIONAL_MODULES as readonly string[]).includes(m) || on.has(m));
+  return { hiddenModules: (r?.h as string[] | undefined) ?? [], hideable };
 }
 export async function saveMenu(db: Db, companyId: string, x: { hiddenModules?: unknown }): Promise<void> {
   await requireAdmin(db, companyId);

@@ -3719,6 +3719,9 @@ describe('Company customisation: line defaults and the menu', () => {
     expect(await p.locator('.side-label', { hasText: 'Reports' }).count()).toBeGreaterThan(0);
     await p.goto(`${BASE}/admin/company`, { waitUntil: 'networkidle' });
     await p.locator('#cs-menu-Reports').waitFor({ timeout: 15000 });
+    // the menu card offers an optional module only when this company has it switched on
+    const soloModules = (await db.query('SELECT modules FROM companies WHERE id = $1', [solo.company])).rows[0].modules as string[];
+    for (const m of ['Logistics', 'Rentals', 'Rooms']) expect(await p.locator(`#cs-menu-${m}`).count()).toBe(soloModules.includes(m) ? 1 : 0);
     await p.locator('#cs-menu-Reports').uncheck();
     await p.locator('#cs-menu-save').click();
     await p.waitForTimeout(1500);

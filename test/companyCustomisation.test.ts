@@ -47,6 +47,27 @@ describe('the modules left out of the menu', () => {
     await admin((db) => D.saveMenu(db, f.a.id, { hiddenModules: [] }));
     expect((await admin((db) => D.getMenu(db, f.a.id))).hiddenModules).toEqual([]);
   });
+  it('lists the core modules always, and an optional module only when the company has switched it on; what was hidden stays hidden', async () => {
+    const was = (await owner.query('SELECT modules FROM companies WHERE id = $1', [f.a.id])).rows[0].modules as string[];
+    try {
+      await owner.query(`UPDATE companies SET modules = array_remove(array_remove(modules, 'Logistics'), 'Rentals') WHERE id = $1`, [f.a.id]);
+      let menu = await admin((db) => D.getMenu(db, f.a.id));
+      expect(menu.hideable).toContain('Sales');                                   // core: always
+      expect(menu.hideable).toContain('Reports');
+      expect(menu.hideable).not.toContain('Logistics');                           // not bought: not offered
+      expect(menu.hideable).not.toContain('Rentals');
+      await owner.query(`UPDATE companies SET modules = array_append(modules, 'Logistics') WHERE id = $1`, [f.a.id]);
+      menu = await admin((db) => D.getMenu(db, f.a.id));
+      expect(menu.hideable).toContain('Logistics');
+      expect(menu.hideable).not.toContain('Rentals');
+      // a module hidden earlier is kept in the stored list even while it is not offered
+      await admin((db) => D.saveMenu(db, f.a.id, { hiddenModules: ['Rentals'] }));
+      expect((await admin((db) => D.getMenu(db, f.a.id))).hiddenModules).toEqual(['Rentals']);
+      await admin((db) => D.saveMenu(db, f.a.id, { hiddenModules: [] }));
+    } finally {
+      await owner.query('UPDATE companies SET modules = $2 WHERE id = $1', [f.a.id, was]);
+    }
+  });
   it('Home and Settings can never be left out, and a made-up module is refused', async () => {
     await expect(admin((db) => D.saveMenu(db, f.a.id, { hiddenModules: ['Settings'] }))).rejects.toThrow(/Choose from the list/);
     await expect(admin((db) => D.saveMenu(db, f.a.id, { hiddenModules: ['Home'] }))).rejects.toThrow(/Choose from the list/);

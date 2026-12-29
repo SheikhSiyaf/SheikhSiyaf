@@ -14,7 +14,7 @@ interface Sub { id: string; planId: string; planName: string; cycle: 'monthly' |
   trialEnds: string | null; nextBillOn: string; discountPct: string; cancelAtPeriodEnd: boolean; notes: string | null; includedCompanies: number; includedUsers: number; price?: string;
   implementation?: boolean; setupBilled?: boolean }
 interface Customer { firmId: string; name: string; kind: 'firm' | 'company'; tenantStatus: string; companies: number; users: number; subscription: Sub | null; owed: string; overdue: string }
-interface Line { key: 'plan' | 'extraCompanies' | 'extraUsers' | 'software' | 'implementation' | 'membership' | 'extraModules'; name?: string; quantity: number; months?: number; unitPrice: number | string; amount: number | string }
+interface Line { key: 'plan' | 'extraCompanies' | 'extraUsers' | 'software' | 'implementation' | 'membership' | 'extraModules' | 'maintenanceUsers'; name?: string; from?: number; to?: number; quantity: number; months?: number; unitPrice: number | string; amount: number | string }
 export interface BillInvoice { id: string; firmId: string; customer: string; number: string; planName: string; cycle: string; periodStart: string; periodEnd: string;
   issuedOn: string; dueOn: string; currency: string; lines: Line[]; subtotal: string; discount: string; vatRate: string; vat: string; total: string;
   status: 'open' | 'overdue' | 'paid' | 'void'; paidOn: string | null; paidRef: string | null; voidReason: string | null;
@@ -43,6 +43,7 @@ export function lineText(t: (k: Key, v?: Record<string, string | number>) => str
   if (l.key === 'software') return t('bill.lineSoftware');
   if (l.key === 'implementation') return t('bill.lineImplementation');
   if (l.key === 'membership') return t('bill.lineMembership');
+  if (l.key === 'maintenanceUsers') return t('bill.lineMaintenanceUsers', { n: l.quantity, from: l.from ?? 0, to: l.to ?? 0 });
   if (l.key === 'extraModules') return t('bill.lineModules', { n: l.quantity, price: money(l.unitPrice) });
   if (l.key === 'plan') return t(cycle === 'yearly' ? 'bill.linePlanYear' : 'bill.linePlanMonth', { plan: l.name ?? '' });
   if (l.key === 'extraCompanies' || l.key === 'extraUsers') return t(l.key === 'extraCompanies' ? 'bill.lineExtraCompanies' : 'bill.lineExtraUsers', { n: l.quantity, months: l.months ?? 1 });

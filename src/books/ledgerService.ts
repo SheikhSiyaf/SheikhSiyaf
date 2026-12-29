@@ -76,7 +76,7 @@ export async function contactLedger(db: Db, companyId: string, contactId: string
      WHERE l.account_id = $1 AND ${sourceFilter} AND e.entry_date < $3`, [control.id, contactId, from])).rows[0].v;
   const { rows } = await db.query<Row>(
     `SELECT ${LINE_COLS},
-            coalesce((SELECT number FROM documents WHERE id = e.source_id), (SELECT number FROM payments WHERE id = e.source_id)) AS number
+            coalesce((SELECT number FROM documents WHERE id = e.source_id), (SELECT split_part(number, '~', 1) FROM payments WHERE id = e.source_id)) AS number
      FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
      LEFT JOIN cost_centres cc ON cc.id = l.cost_centre_id
      WHERE l.account_id = $1 AND ${sourceFilter} AND e.entry_date BETWEEN $3 AND $4 ORDER BY e.entry_date, e.created_at`,

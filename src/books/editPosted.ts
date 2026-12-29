@@ -156,6 +156,38 @@ export async function editNote(db: Db, id: string, input: I.NoteInput): Promise<
   return { id };
 }
 
+// ------------------------------------------------------------------ payments received and made (0193)
+/** Edits a posted payment in place: its entry is reversed (on the original day while that month is open, otherwise today), the old row is replaced, and the corrected payment is recorded again
+ *  under the same number with an entry that replaces the reversed one. One transaction: if anything is refused, nothing has changed. The row's id is new (a payment row is never changed); the
+ *  earlier version stays as History. Refunds, advance receipts, payments made together with a sale or under an approval, and claims are not edited this way. */
+export async function correctPayment(db: Db, id: string, input: S.PaymentInput): Promise<{ id: string }> {
+  const { rows } = await db.query(
+    `SELECT p.id, p.company_id, p.direction, p.number, p.is_refund, p.is_advance, p.journal_entry_id, p.payment_date::text AS date, p.voided_at, p.approval_request_id
+       FROM payments p WHERE p.id = $1 FOR UPDATE`, [id]);
+  const p = rows[0] ?? notFound();
+  if (p.voided_at) bad('This payment has been voided or replaced, so it is not edited.', 'err.editAlreadyReversed');
+  if (p.is_refund) bad('A refund is not edited this way. Void it and record it again.', 'err.paymentRefund');
+  if (p.is_advance) bad('An advance receipt is not edited this way.', 'err.paymentAdvance');
+  if (p.approval_request_id || (await db.query(
+    `SELECT 1 FROM restaurant_sales WHERE payment_id = $1 UNION ALL SELECT 1 FROM counter_links WHERE payment_id = $1
+     UNION ALL SELECT 1 FROM online_payments WHERE payment_id = $1 UNION ALL SELECT 1 FROM booking_deposits WHERE payment_id = $1`, [id])).rowCount) {
+    bad('This payment was made together with a sale or under an approval, so it is not edited on its own.', 'err.paymentLinked');
+  }
+  if ((await db.query(`SELECT 1 FROM payment_allocations a JOIN documents d ON d.id = a.document_id WHERE a.payment_id = $1 AND d.type = 'claim'`, [id])).rowCount) {
+    bad('A payment of a claim is not edited this way.', 'err.paymentLinked');
+  }
+  // A line of a bank statement matched to this payment's entry would be left pointing at a reversed entry: unmatch it first.
+  if ((await db.query(
+    `SELECT 1 FROM bank_statement_lines s JOIN journal_lines jl ON jl.id = s.journal_line_id WHERE jl.entry_id = $1 AND s.status = 'matched'`, [p.journal_entry_id])).rowCount) {
+    bad('This payment is matched to a line of a bank statement. Unmatch the line on the Bank screen first, then edit the payment.', 'err.paymentBankMatched');
+  }
+  const reversal = await reverseEntry(db, p.journal_entry_id, await reversalDay(db, p.company_id, p.date), `Edited ${p.number}`);
+  const number = (await db.query('SELECT begin_payment_edit($1, $2) AS number', [id, reversal])).rows[0].number as string;
+  const newId = await S.recordPayment(db, p.company_id, { ...input, direction: p.direction, refund: false, advance: false, approvalRequestId: undefined },
+    { number, replacesPaymentId: id, replacesEntryId: p.journal_entry_id });
+  return { id: newId };
+}
+
 // ------------------------------------------------------------------ bank bookings
 /** Changes how a statement line was booked from the Bank screen: the earlier booking is reversed (or its expense voided) and the line is booked again with the new details. */
 export async function rebookBankLine(db: Db, lineId: string, b: BookInput): Promise<string> {

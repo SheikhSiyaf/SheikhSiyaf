@@ -1,5 +1,5 @@
 // Payments received (from customers) and made (to suppliers): list, record, view and void.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, useApi, type CompanyBooks } from '../api.ts';
 import { mayDo } from '../may.ts';
 import { useI18n, useLocalName, type Key } from '../i18n.tsx';
@@ -12,6 +12,7 @@ import { CURRENCIES } from '../../../src/books/fx.ts';
 import { useApprovalRoute, useApprovalRules } from '../approvals/Approvals.tsx';
 import { StateBadge, bankAccounts, moduleOfSide, useGo, type Contact, type Direction, type PaymentRow } from './common.tsx';
 
+const DEMO = import.meta.env.VITE_DEMO === '1';
 const METHODS = ['bank_transfer', 'cash', 'card', 'cheque', 'other'] as const;
 const pageOf = (d: Direction) => (d === 'received' ? 'payments-received' : 'payments-made');
 const sideOfDir = (d: Direction): 'sales' | 'purchases' => (d === 'received' ? 'sales' : 'purchases');
@@ -64,8 +65,10 @@ interface OpenDoc {
 
 /** Records a payment. `direction` is the way the cash moves; `refund` means it moves against its side, so the money
  *  belongs to the other ledger: paid back to a customer ('made' + refund) or received back from a supplier. */
-export function PaymentForm({ books, direction, refund, presetContactId, presetDocId }: {
+export function PaymentForm({ books, direction, refund, presetContactId, presetDocId, editId }: {
   books: CompanyBooks; direction: Direction; refund?: boolean; presetContactId?: string; presetDocId?: string;
+  /** Editing a posted payment in place (0193): the form opens with what was posted, and saving corrects it under the same number. */
+  editId?: string;
 }) {
   const { t, has } = useI18n();
   const local = useLocalName();
@@ -83,8 +86,10 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   const open = useApi<OpenDoc[]>(contactId
     ? refund
       ? `/api/companies/${books.company.id}/refundable?contactId=${contactId}`
-      : `/api/companies/${books.company.id}/open-documents?contactId=${contactId}&direction=${direction}`
+      : `/api/companies/${books.company.id}/open-documents?contactId=${contactId}&direction=${direction}${editId ? `&excludePayment=${editId}` : ''}`
     : null);
+  // What is being edited: its fields and its allocations fill the form once.
+  const was = useApi<PaymentDetail>(editId ? `/api/payments/${editId}` : null);
   const [date, setDate] = useState(today());
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState(banks[0]?.id ?? '');
@@ -109,6 +114,21 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [tried, setTried] = useState(false);
+
+  const filled = useRef(false);
+  useEffect(() => {
+    const x = was.data;
+    if (!editId || !x || filled.current) return;
+    filled.current = true;
+    setContactId(x.contactId); setDate(x.date); setAccountId(x.accountId); setReference(x.reference ?? '');
+    setMethod((METHODS as readonly string[]).includes(x.method) ? (x.method as (typeof METHODS)[number]) : 'bank_transfer');
+    const cur0 = x.currency ?? '';
+    setCurrency(cur0); setFxRate(cur0 && x.fxRate ? rateTidyText(x.fxRate) : ''); setRateTouched(true);
+    setAmount(cur0 && x.fxAmount ? x.fxAmount : x.amount);
+    setAlloc(Object.fromEntries(x.allocations.map((a) => [a.documentId, cur0 && a.fxAmount ? a.fxAmount : a.amount])));
+    setManual(true);
+    if (x.bankCharge && toMinor(x.bankCharge) > 0n) { setBankCharge(x.bankCharge); if (x.bankChargeAccountId) setChargeAccountId(x.bankChargeAccountId); }
+  }, [was.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Coming from an invoice: pay exactly what is due on it.
   useEffect(() => {
@@ -177,7 +197,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   const chargeFields = chargeMinor > 0n ? { bankCharge: normalise(chargeText), bankChargeAccountId: chargeAccountId, bankChargeCostCentreId: chargeCc || null } : {};
 
   // Approval rules are written for supplier payments; a refund of the customer's own money is not one.
-  const needsApproval = direction === 'made' && !refund && amt !== null && approvalRules.needs('payment', amt);
+  const needsApproval = !editId && direction === 'made' && !refund && amt !== null && approvalRules.needs('payment', amt);
   const sendForApproval = async () => {
     setTried(true);
     if (problems.length) return;
@@ -196,6 +216,15 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
     if (problems.length) return;
     setBusy(true); setError(undefined);
     try {
+      if (editId) {
+        const r = await api<{ id: string }>(`/api/payments/${editId}/correct`, { body: {
+          contactId, date, amount: normalise(amount), accountId, method, reference, ...chargeFields,
+          currency: currency || null, fxRate: rateOk ? rateToString(rateOk) : null,
+          allocations: Object.entries(alloc).filter(([, v]) => isAmount(v) && toMinor(normalise(v)) > 0n).map(([documentId, v]) => ({ documentId, amount: normalise(v) })),
+        } });
+        go(m, pageOf(side === 'sales' ? 'received' : 'made'), r.id);
+        return;
+      }
       if (advance) {
         const a = await api<{ paymentId: string }>(`/api/companies/${books.company.id}/advances`, { body: { contactId, date, amount: normalise(amount), accountId, method, reference } });
         go(m, pageOf('received'), a.paymentId);
@@ -214,10 +243,12 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
   return (
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
-        <button className="b" onClick={() => go(m, pageOf(side === 'sales' ? 'received' : 'made'))}>{t(side === 'sales' ? 'pay.backReceived' : 'pay.backMade')}</button>
-        <h2 style={{ margin: 0 }}>{t(refund ? (side === 'sales' ? 'pay.refundCustomer' : 'pay.refundSupplier') : direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</h2>
+        <button className="b" onClick={() => go(m, pageOf(side === 'sales' ? 'received' : 'made'), editId)}>{t(editId ? 'pay.backToPayment' : side === 'sales' ? 'pay.backReceived' : 'pay.backMade')}</button>
+        <h2 style={{ margin: 0 }}>{t(editId ? (direction === 'received' ? 'pay.editReceipt' : 'pay.editPayment') : refund ? (side === 'sales' ? 'pay.refundCustomer' : 'pay.refundSupplier') : direction === 'received' ? 'ov.recordReceipt' : 'ov.recordPayment')}</h2>
       </div>
       {error && <div className="notice bad" role="alert">{error}</div>}
+      {editId && !was.data && !was.error && <Loading />}
+      {editId && was.data && <p id="pay-edit-hint" className="mut small" style={{ marginTop: 0 }}>{t('pay.editHint', { number: was.data.number })}</p>}
       {refund && <p className="mut small" style={{ marginTop: 0 }}>{t(side === 'sales' ? 'pay.refundCustomerHint' : 'pay.refundSupplierHint')}</p>}
       <div className="card">
         <div className="row">
@@ -235,7 +266,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
           </label>
           <label className="f">{t('doc.date')}<input id="pay-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
         </div>
-        {direction === 'received' && !refund && (
+        {direction === 'received' && !refund && !editId && (
           <div className="row">
             <label className="f" style={{ flex: '1 1 100%', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <input id="pay-advance" type="checkbox" checked={advance} onChange={(e) => { setAdvance(e.target.checked); setAlloc({}); setManual(false); if (e.target.checked) { setCurrency(''); setBankCharge(''); } }} />
@@ -344,7 +375,7 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
       <div className="actions">
         {needsApproval
           ? <button className="b p" id="pay-send-approval" disabled={busy || route.blocked || (tried && problems.length > 0)} onClick={() => void sendForApproval()}>{t('apr.send')}</button>
-          : <button className="b p" disabled={busy || (tried && problems.length > 0)} onClick={() => void save()}>{t('pay.save')}</button>}
+          : <button className="b p" id="pay-save" disabled={busy || (tried && problems.length > 0) || (Boolean(editId) && !was.data)} onClick={() => void save()}>{t(editId ? 'inv.saveCorrection' : 'pay.save')}</button>}
         {needsApproval && <span className="mut small">{t('apr.payNeedsHint', { amount: fmt(approvalRules.threshold('payment') ?? '0'), cur: books.company.currency })}{route.hint ? ` ${route.hint}` : ''}</span>}
       </div>
     </>
@@ -352,7 +383,10 @@ export function PaymentForm({ books, direction, refund, presetContactId, presetD
 }
 
 interface PaymentDetail extends PaymentRow {
-  allocations: { documentId: string; number: string; type: string; issueDate: string; grossTotal: string; amount: string }[];
+  allocations: { documentId: string; number: string; type: string; issueDate: string; grossTotal: string; amount: string; fxAmount?: string | null }[];
+  /** 0193: whether it can be edited in place, the payment that replaced this one (if it was replaced), and what each edit replaced. */
+  canEdit?: boolean; replacedBy?: { id: string; number: string } | null;
+  versions?: { versionNo: number; number: string; date: string; amount: string; accountName: string; accountNameAr: string | null; editedAt: string; editedBy: string | null; allocations: number }[];
 }
 
 export function PaymentView({ books, direction, id }: { books: CompanyBooks; direction: Direction; id: string }) {
@@ -377,6 +411,7 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, pageOf(direction))}>{t(direction === 'received' ? 'pay.backReceived' : 'pay.backMade')}</button>
         <span className="spacer" />
+        {books.canPost && mayDo(books, direction === 'received' ? 'payment.receive' : 'payment.make') && x.canEdit && !DEMO && <button id="pay-edit" className="b" disabled={busy || todayLocked} onClick={() => go(m, pageOf(direction), 'edit', id)}>{t('inv.editNote')}</button>}
         {books.canPost && mayDo(books, 'payment.void') && !x.voidedAt && <button className="b" disabled={busy || todayLocked} title={todayLocked ? t('journal.reverseLocked') : undefined} onClick={() => setConfirm(true)}>{t('pay.void')}</button>}
       </div>
       {error && <div className="notice bad" role="alert">{error}</div>}
@@ -416,8 +451,20 @@ export function PaymentView({ books, direction, id }: { books: CompanyBooks; dir
             </tbody></table>
           </>
         )}
-        {x.voidedAt && <p className="mut small">{t('pay.voidedNote')}</p>}
+        {x.voidedAt && !x.replacedBy && <p className="mut small">{t('pay.voidedNote')}</p>}
+        {x.replacedBy && <p className="mut small" id="pay-replaced">{t('pay.replacedNote')} <button className="link" onClick={() => go(m, pageOf(direction), x.replacedBy!.id)}>{x.replacedBy.number}</button></p>}
       </div>
+      {(x.versions?.length ?? 0) > 0 && (
+        <div className="card" id="pay-history">
+          <h2>{t('doc.history.title')}</h2>
+          <p className="mut small">{t('doc.history.note')}</p>
+          {x.versions!.map((v) => (
+            <div key={v.versionNo} className="small" style={{ marginBottom: 6 }}>
+              {t('doc.history.version', { n: v.versionNo })} · {v.date} · {fmt(v.amount)} {books.company.currency} · {local(v.accountName, v.accountNameAr)} · {t('doc.history.by', { name: v.editedBy ?? '—', when: v.editedAt.slice(0, 16).replace('T', ' ') })}
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

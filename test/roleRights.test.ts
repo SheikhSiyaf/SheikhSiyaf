@@ -220,7 +220,7 @@ describe('no write route on documents, payments, contacts or journals is left wi
     '/api/documents/:id/debit': 'note.make', '/api/documents/:id/credit': 'note.make',
     '/api/companies/:id/contacts': ['customer.create', 'supplier.create'], '/api/companies/:id/contacts/walk-in': 'customer.create',
     '/api/contacts/:id': ['customer.edit', 'supplier.edit'], '/api/contacts/:id/opening-balance': ['customer.edit', 'supplier.edit'],
-    '/api/companies/:id/payments': ['payment.receive', 'payment.make'], '/api/payments/:id/void': 'payment.void',
+    '/api/companies/:id/payments': ['payment.receive', 'payment.make'], '/api/payments/:id/void': 'payment.void', '/api/payments/:id/correct': ['payment.receive', 'payment.make'],
     '/api/companies/:id/entries': 'journal.post', '/api/entries/:id/reverse': 'journal.reverse', '/api/entries/:id/edit': ['journal.post', 'journal.reverse'], '/api/companies/:id/entries/reverse-many': 'journal.reverse',
   };
   it('lists the routes in the code and finds each one decided above', () => {

@@ -130,7 +130,7 @@ const RULES: Rule[] = [
     const r = (await db.query('SELECT company_id, direction, is_refund FROM payments WHERE id = $1', [m[1]])).rows[0];
     if (!r) return null;
     const sales = (r.direction === 'received') !== r.is_refund;
-    return { companyId: r.company_id, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'], invoicing: sales, rights: req.method === 'POST' && /\/void$/.test(routePath(req)) ? ['payment.void'] : undefined };
+    return { companyId: r.company_id, modules: sales ? ['Sales'] : ['Purchases', 'Expenses'], invoicing: sales, rights: req.method === 'POST' && /\/void$/.test(routePath(req)) ? ['payment.void'] : req.method === 'POST' && /\/correct$/.test(routePath(req)) ? [sales ? 'payment.receive' : 'payment.make'] : undefined };
   }],
   // advances from customers: taking one is sales work; taking one off a draft invoice follows the invoice (the documents rule)
   ['*', new RegExp(`^/api/companies/${UUID}/advances(/.*)?$`), (_db, m, req): Need => ({ companyId: m[1]!, modules: ['Sales'], invoicing: true, rights: req.method === 'POST' ? ['payment.receive'] : undefined })],

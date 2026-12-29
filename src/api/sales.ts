@@ -9,7 +9,7 @@ import { contactFigures } from './permissions.js';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import { DOC_TYPES, type DocType, type Direction } from '../books/documents.js';
 import * as S from '../books/documentsService.js';
-import { correctDocument } from '../books/editPosted.js';
+import { correctDocument, correctPayment } from '../books/editPosted.js';
 import * as Salesmen from '../books/salesmanService.js';
 
 async function member(db: Db, companyId: string) {
@@ -115,12 +115,16 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: S.PaymentInput }>('/api/companies/:id/payments', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await S.recordPayment(db, c, req.body ?? {}) })));
   app.get<{ Params: P }>('/api/payments/:id', async (req) => as(req, (db) => S.getPayment(db, uuidParam(req.params.id))));
+  // Edit a posted payment in place (0193): same number, earlier version kept as History; replies with the corrected payment's id.
+  app.post<{ Params: P; Body: S.PaymentInput }>('/api/payments/:id/correct', async (req) =>
+    as(req, (db) => correctPayment(db, uuidParam(req.params.id), req.body ?? {})));
   app.post<{ Params: P; Body: { date?: string } }>('/api/payments/:id/void', async (req) => as(req, async (db) => {
     await S.voidPayment(db, uuidParam(req.params.id), dateParam(req.body?.date, today()));
     return { ok: true };
   }));
-  app.get<{ Params: P; Querystring: { contactId?: string; direction?: string } }>('/api/companies/:id/open-documents', async (req) =>
-    inCompany(req, req.params.id, (db, c) => S.openDocuments(db, c, uuidParam(String(req.query.contactId ?? '')), direction(req.query.direction))));
+  app.get<{ Params: P; Querystring: { contactId?: string; direction?: string; excludePayment?: string } }>('/api/companies/:id/open-documents', async (req) =>
+    inCompany(req, req.params.id, (db, c) => S.openDocuments(db, c, uuidParam(String(req.query.contactId ?? '')), direction(req.query.direction),
+      req.query.excludePayment ? uuidParam(req.query.excludePayment) : null)));
   // What we are holding for a contact and can pay back (0055).
   app.get<{ Params: P; Querystring: { contactId?: string } }>('/api/companies/:id/refundable', async (req) =>
     inCompany(req, req.params.id, (db, c) => S.refundable(db, c, uuidParam(String(req.query.contactId ?? '')))));

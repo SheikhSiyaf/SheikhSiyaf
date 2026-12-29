@@ -361,6 +361,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
             refund presetContactId={extra} presetDocId={extra2} />;
         }
         if (item === 'new') return <PaymentForm key={`${extra}-${extra2}`} books={books} direction={dir} presetContactId={extra} presetDocId={extra2} />;
+        if (item === 'edit' && extra) return <PaymentForm key={`edit-${extra}`} books={books} direction={dir} editId={extra} />;
         return item ? <PaymentView key={item} books={books} direction={dir} id={item} /> : <PaymentList books={books} direction={dir} />;
       }
       const type = DOC_PAGES[sub];

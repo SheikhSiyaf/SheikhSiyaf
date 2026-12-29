@@ -595,7 +595,9 @@ export async function getDocument(db: Db, id: string) {
   const payments = await db.query(
     `SELECT p.id, p.number, p.payment_date::text AS date, a.amount::text, a.fx_amount::text AS "fxAmount", p.currency,
             p.method, p.voided_at AS "voidedAt"
-     FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.document_id = $1 ORDER BY p.payment_date`, [id]);
+     FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.document_id = $1
+       AND NOT EXISTS (SELECT 1 FROM payments r WHERE r.replaces_payment_id = p.id)   -- an edit's earlier version is History on the payment, not a second payment here
+     ORDER BY p.payment_date`, [id]);
   const related = await db.query(
     `SELECT d.id, d.type, d.status, d.number, d.issue_date::text AS "issueDate", d.gross_total::text AS "grossTotal"
      FROM documents d WHERE (d.original_id = $1 OR d.id = $2) AND d.id <> $1 ORDER BY d.created_at`, [id, d.originalId]);
@@ -691,7 +693,8 @@ export interface PaymentInput {
   advance?: boolean;
 }
 
-export async function recordPayment(db: Db, companyId: string, p: PaymentInput): Promise<string> {
+/** `again` is set only by an edit in place (editPosted.correctPayment): the corrected payment is recorded under the number the old one gave up and replaces its entry. */
+export async function recordPayment(db: Db, companyId: string, p: PaymentInput, again?: { number: string; replacesPaymentId: string; replacesEntryId: string }): Promise<string> {
   const direction = p.direction === 'made' ? 'made' : p.direction === 'received' ? 'received' : bad('Choose received or paid.', 'err.format');
   if (!p.contactId) bad('Choose the customer or supplier.', 'err.contact');
   if (!p.date || !DATE.test(p.date)) bad('Enter the date.', 'err.date');
@@ -791,18 +794,18 @@ export async function recordPayment(db: Db, companyId: string, p: PaymentInput):
   }
 
   const id = randomUUID();
-  const number = await nextNumber(db, companyId, direction === 'received' ? 'receipt' : 'payment', numberPrefix(direction === 'received' ? 'receipt' : 'payment', ''));
+  const number = again?.number ?? await nextNumber(db, companyId, direction === 'received' ? 'receipt' : 'payment', numberPrefix(direction === 'received' ? 'receipt' : 'payment', ''));
   const contact = await getContact(db, p.contactId!);
   const entryId = await postEntry(db, {
-    companyId, entryDate: p.date!, memo: `${number} · ${contact.name}`, sourceType: direction === 'received' ? 'payment_received' : 'payment_made', sourceId: id,
+    companyId, entryDate: p.date!, memo: `${number} · ${contact.name}`, sourceType: direction === 'received' ? 'payment_received' : 'payment_made', sourceId: id, replacesEntryId: again?.replacesEntryId ?? null,
     lines: withBankCharge(postingForPayment(direction, cash, p.accountId!, advanceAccount ? { ...sys, receivables: advanceAccount } : sys, !refund && Boolean(contact.isEmployee), side, fx),
       direction, p.accountId!, charge, chargeAccountId ?? '', p.bankChargeCostCentreId || null),
   });
   await db.query(
-    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount, bank_charge, bank_charge_account_id, is_advance)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16, $17, $18, $19)`,
+    `INSERT INTO payments (id, company_id, direction, number, contact_id, payment_date, amount, account_id, method, reference, journal_entry_id, created_by, approval_request_id, is_refund, currency, fx_rate, fx_amount, bank_charge, bank_charge_account_id, is_advance, replaces_payment_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, app_user_id(), $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
     [id, companyId, direction, number, p.contactId, p.date, fromMinor(cash), p.accountId, method, p.reference?.trim() || null, entryId, p.approvalRequestId || null, refund,
-     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount), fromMinor(charge), chargeAccountId, advance]);
+     currency, payRate ? rateToString(payRate) : null, fxAmount === null ? null : fromMinor(fxAmount), fromMinor(charge), chargeAccountId, advance, again?.replacesPaymentId ?? null]);
   for (const a of allocs) {
     const mine = settledOf.get(a.documentId);
     await db.query('INSERT INTO payment_allocations (payment_id, document_id, amount, fx_amount) VALUES ($1, $2, $3, $4)',
@@ -835,6 +838,7 @@ export async function listPayments(db: Db, companyId: string, direction: Directi
   const { rows } = await db.query(
     `SELECT ${PAY_COLS} FROM payments p JOIN contacts c ON c.id = p.contact_id JOIN accounts a ON a.id = p.account_id
      WHERE p.company_id = $1 AND ((p.direction = $2) <> p.is_refund)
+       AND NOT EXISTS (SELECT 1 FROM payments r WHERE r.replaces_payment_id = p.id)   -- an edit's earlier versions are History, not rows
        AND ($3 = '' OR c.name ILIKE '%' || $3 || '%' OR p.number ILIKE '%' || $3 || '%' OR coalesce(p.reference, '') ILIKE '%' || $3 || '%')
        AND ($4::uuid IS NULL OR p.contact_id = $4)
      ORDER BY p.payment_date DESC, p.created_at DESC LIMIT 500`, [companyId, direction, (f.q ?? '').trim(), f.contactId || null]);
@@ -849,19 +853,40 @@ export async function getPayment(db: Db, id: string) {
     `SELECT d.id AS "documentId", d.number, d.type, d.issue_date::text AS "issueDate", d.gross_total::text AS "grossTotal",
             d.currency, d.fx_gross_total::text AS "fxGrossTotal", x.amount::text, x.fx_amount::text AS "fxAmount"
      FROM payment_allocations x JOIN documents d ON d.id = x.document_id WHERE x.payment_id = $1 ORDER BY d.issue_date`, [id]);
-  return { ...p, allocations: allocations.rows };
+  // What an edit replaced (newest first), the row that replaced this one (if it was), and whether this one can be edited in place (0193).
+  const replacedBy = (await db.query('SELECT id, number FROM payments WHERE replaces_payment_id = $1', [id])).rows[0] ?? null;
+  const versions = (await db.query(
+    `WITH RECURSIVE chain AS (
+       SELECT o.*, 1 AS n FROM payments o WHERE o.id = (SELECT replaces_payment_id FROM payments WHERE id = $1)
+       UNION ALL SELECT o.*, c.n + 1 FROM payments o JOIN chain c ON o.id = c.replaces_payment_id)
+     SELECT c.n AS "versionNo", split_part(c.number, '~', 1) AS number, c.payment_date::text AS date, c.amount::text, a.name AS "accountName", a.name_ar AS "accountNameAr",
+            c.voided_at AS "editedAt", u.full_name AS "editedBy",
+            (SELECT count(*) FROM payment_allocations x WHERE x.payment_id = c.id)::int AS "allocations"
+       FROM chain c JOIN accounts a ON a.id = c.account_id
+       LEFT JOIN journal_entries ve ON ve.id = c.void_entry_id LEFT JOIN users u ON u.id = ve.created_by
+      ORDER BY c.n`, [id])).rows;
+  const linked = (await db.query(
+    `SELECT (EXISTS (SELECT 1 FROM restaurant_sales WHERE payment_id = $1) OR EXISTS (SELECT 1 FROM counter_links WHERE payment_id = $1)
+          OR EXISTS (SELECT 1 FROM online_payments WHERE payment_id = $1) OR EXISTS (SELECT 1 FROM booking_deposits WHERE payment_id = $1)
+          OR EXISTS (SELECT 1 FROM payments WHERE id = $1 AND approval_request_id IS NOT NULL)) AS linked`, [id])).rows[0].linked as boolean;
+  const claim = allocations.rows.some((a) => a.type === 'claim');
+  const canEdit = !p.voidedAt && !p.isAdvance && !p.isRefund && !linked && !claim;
+  return { ...p, allocations: allocations.rows, replacedBy, versions, canEdit };
 }
 
 /** Issued invoices (or bills) of a contact that still have something due, oldest due first. */
-export async function openDocuments(db: Db, companyId: string, contactId: string, direction: Direction) {
+export async function openDocuments(db: Db, companyId: string, contactId: string, direction: Direction, excludePaymentId: string | null = null) {
   const { rows } = await db.query(
     `SELECT d.id, d.number, d.issue_date::text AS "issueDate", d.due_date::text AS "dueDate", d.gross_total::text AS "grossTotal",
             d.currency, d.fx_rate::text AS "fxRate", d.fx_gross_total::text AS "fxGrossTotal",
-            document_fx_due(d.id)::numeric(18,2)::text AS "fxAmountDue",
-            document_amount_due(d.id)::numeric(18,2)::text AS "amountDue"
-     FROM documents d WHERE d.company_id = $1 AND d.contact_id = $2 AND d.type = $3 AND d.status = 'issued'
-       AND document_amount_due(d.id) > 0
-     ORDER BY coalesce(d.due_date, d.issue_date), d.issue_date`, [companyId, contactId, direction === 'received' ? 'invoice' : (await getContact(db, contactId)).isEmployee ? 'claim' : 'bill']);
+            (document_fx_due(d.id) + coalesce(x.fx, 0))::numeric(18,2)::text AS "fxAmountDue",
+            (document_amount_due(d.id) + coalesce(x.amt, 0))::numeric(18,2)::text AS "amountDue"
+     FROM documents d
+     LEFT JOIN LATERAL (SELECT sum(a.amount) AS amt, sum(a.fx_amount) AS fx FROM payment_allocations a WHERE a.payment_id = $4::uuid AND a.document_id = d.id) x ON true
+     WHERE d.company_id = $1 AND d.contact_id = $2 AND d.type = $3 AND d.status = 'issued'
+       AND document_amount_due(d.id) + coalesce(x.amt, 0) > 0
+     ORDER BY coalesce(d.due_date, d.issue_date), d.issue_date`,
+    [companyId, contactId, direction === 'received' ? 'invoice' : (await getContact(db, contactId)).isEmployee ? 'claim' : 'bill', excludePaymentId]);
   return rows;
 }
 

@@ -7847,3 +7847,48 @@ describe('VAT return: Pay VAT records the settlement', () => {
     expect(await page.locator('body').innerText()).toContain('agrees with the VAT accounts');
   }, 90000);
 });
+
+describe('Editing a posted supplier payment from the screen keeps its number', () => {
+  it('Edit opens the posted payment, saving changes it under the same number (bank and bill follow), History shows the earlier figures', async () => {
+    const stamp = String(Date.now()).slice(-8);
+    const sup = (await db.query(`INSERT INTO contacts (company_id, is_supplier, name) VALUES ($1, true, $2) RETURNING id`, [company, `Pay Edit Supplier ${stamp}`])).rows[0].id as string;
+    const expense = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const bank = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND is_bank ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+    const { page: q } = await newPage(1200);
+    await signIn(q, accountant);
+    const day = new Date().toISOString().slice(0, 10);
+    const bill = await call(q, `/api/companies/${company}/documents`, { type: 'bill', contactId: sup, issueDate: day, reference: `SB-${stamp}`,
+      lines: [{ description: 'Pay edit probe', quantity: '1', unitPrice: '200.00', accountId: expense, vatCode: 'standard' }] });
+    expect(bill.status, JSON.stringify(bill.json ?? bill.text)).toBe(200);
+    const billId = (bill.json as { id: string }).id;
+    expect((await call(q, `/api/documents/${billId}/issue`, {})).status).toBe(200);
+    const paid = await call(q, `/api/companies/${company}/payments`, { direction: 'made', contactId: sup, date: day, amount: '100.00', accountId: bank, method: 'bank_transfer', allocations: [{ documentId: billId, amount: '100.00' }] });
+    expect(paid.status, JSON.stringify(paid.json ?? paid.text)).toBe(200);
+    const payId = (paid.json as { id: string }).id;
+    const number = (await db.query(`SELECT number FROM payments WHERE id = $1`, [payId])).rows[0].number as string;
+    const due = async () => (await db.query(`SELECT document_amount_due($1)::numeric(18,2)::text AS d`, [billId])).rows[0].d as string;
+    expect(await due()).toBe('130.00');   // 230.00 with VAT less 100.00
+
+    await q.goto(`${BASE}/c/${company}/Purchases/payments-made/${payId}`, { waitUntil: 'networkidle' });
+    await q.locator('#pay-edit').click();
+    await q.locator('#pay-edit-hint').waitFor({ timeout: 15000 });
+    expect(await q.locator('#pay-edit-hint').innerText()).toContain(number);
+    await q.waitForFunction(() => (document.querySelector('#pay-amount') as HTMLInputElement | null)?.value === '100.00', undefined, { timeout: 15000 });
+    await q.locator('#pay-amount').fill('150.00');
+    await q.locator('input[aria-label*="Settle"]').first().fill('150.00');
+    await screenshotTo(q, 'payment-edit-same-number');
+    await q.locator('#pay-save').click();
+
+    await expect.poll(async () => await due(), { timeout: 15000 }).toBe('80.00');
+    expect((await db.query(`SELECT number, amount::text AS a FROM payments WHERE company_id = $1 AND contact_id = $2 AND voided_at IS NULL`, [company, sup])).rows)
+      .toEqual([{ number, a: '150.00' }]);
+    await q.locator('#pay-history').waitFor({ timeout: 15000 });
+    expect(await q.locator('#pay-history').innerText()).toContain('Before edit 1');
+    expect(await q.locator('body').innerText()).toContain(number);
+    await screenshotTo(q, 'payment-edit-same-number-history');
+    // the earlier version points to the current one and has no Edit button
+    await q.goto(`${BASE}/c/${company}/Purchases/payments-made/${payId}`, { waitUntil: 'networkidle' });
+    await q.locator('#pay-replaced').waitFor({ timeout: 15000 });
+    expect(await q.locator('#pay-edit').count()).toBe(0);
+  });
+});

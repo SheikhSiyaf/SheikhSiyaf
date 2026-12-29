@@ -4994,6 +4994,42 @@ describe('Logistics', () => {
   }, 120000);
 });
 
+// The roles screen lists only modules the tenant's companies have switched on (and the titles that need them): Logistics and Rentals stay out of sight until bought.
+describe('Roles: only the modules in use', () => {
+  it('hides the permission rows and role chips of a module no company of the tenant has, and shows them again once one has it', async () => {
+    const firm = (await db.query(`SELECT u.email, u.firm_id AS firm FROM users u JOIN firms f ON f.id = u.firm_id WHERE u.kind = 'admin' AND u.status = 'active' AND f.kind = 'firm' ORDER BY f.name LIMIT 1`)).rows[0] as { email: string; firm: string };
+    const saved = (await db.query('SELECT id, modules FROM companies WHERE firm_id = $1', [firm.firm])).rows as { id: string; modules: string[] }[];
+    const role = (await db.query(`SELECT id, permissions FROM client_roles WHERE firm_id = $1 AND status = 'active' ORDER BY created_at LIMIT 1`, [firm.firm])).rows[0] as { id: string; permissions: Record<string, string> };
+    const { page: p } = await newPage(1280);
+    try {
+      await db.query(`UPDATE companies SET modules = array_remove(array_remove(modules, 'Logistics'), 'Rentals') WHERE firm_id = $1`, [firm.firm]);
+      await db.query(`UPDATE client_roles SET permissions = permissions || '{"Logistics":"edit","Rentals":"view"}'::jsonb WHERE id = $1`, [role.id]);
+      await signIn(p, firm.email);
+      await p.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+      await p.locator('#role-new').click();
+      await p.locator('#role-form').waitFor({ timeout: 15000 });
+      expect(await p.locator('#perm-Sales-edit').count()).toBe(1);                       // a core module is always there
+      expect(await p.locator('#perm-Logistics-edit').count()).toBe(0);                   // not bought: no row
+      expect(await p.locator('#perm-Rentals-view').count()).toBe(0);
+      await p.locator('button', { hasText: /^Cancel$|^إلغاء$/ }).first().click().catch(() => undefined);
+      const table = await p.locator('table.roles').innerText();
+      expect(table).not.toMatch(/Logistics ·|Rentals ·/);                                // no chip for a module the company does not have
+      expect(await p.locator('#roles-hidden-note').count()).toBe(1);
+      // once a company of the tenant has Logistics it is back
+      await db.query(`UPDATE companies SET modules = array_append(modules, 'Logistics') WHERE id = $1 AND NOT 'Logistics' = ANY(modules)`, [saved[0]!.id]);
+      await p.goto(`${BASE}/admin/roles`, { waitUntil: 'networkidle' });
+      await p.locator('#role-new').click();
+      await p.locator('#role-form').waitFor({ timeout: 15000 });
+      expect(await p.locator('#perm-Logistics-edit').count()).toBe(1);
+      expect(await p.locator('#perm-Rentals-view').count()).toBe(0);
+    } finally {
+      for (const c of saved) await db.query('UPDATE companies SET modules = $2 WHERE id = $1', [c.id, c.modules]);
+      await db.query('UPDATE client_roles SET permissions = $2 WHERE id = $1', [role.id, JSON.stringify(role.permissions)]);
+      await p.close();
+    }
+  }, 150000);
+});
+
 // Roles, steps R1 and R2: named rights inside a title. The Administrator unticks actions on the title's screen; the summary says what is taken away; the person with that
 // title no longer sees the button, and the server refuses the action either way.
 describe('Roles: what a title may do', () => {

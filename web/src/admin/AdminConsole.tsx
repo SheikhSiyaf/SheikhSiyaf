@@ -783,9 +783,9 @@ function RoleOptions({ roles, current, modules }: { roles?: ClientRole[]; curren
   return <>{(roles ?? []).filter((r) => (r.status === 'active' || r.id === current) && fits(r)).map((r) => <option key={r.id} value={r.id}>{local(r.name, r.nameAr)}</option>)}</>;
 }
 
-function AccessSummary({ permissions, limits }: { permissions: Record<string, AccessLevel>; limits?: RoleLimits }) {
+function AccessSummary({ permissions, limits, show }: { permissions: Record<string, AccessLevel>; limits?: RoleLimits; show?: (m: string) => boolean }) {
   const { t } = useI18n();
-  const list = ROLE_MODULES.filter((m) => permissions[m] === 'view' || permissions[m] === 'edit');
+  const list = ROLE_MODULES.filter((m) => (permissions[m] === 'view' || permissions[m] === 'edit') && (!show || show(m)));
   if (!list.length) return <span className="mut small">{t('roles.noModules')}</span>;
   return (
     <span className="chips">
@@ -908,6 +908,10 @@ function Roles() {
   const { t, has, lang } = useI18n();
   const local = useLocalName();
   const list = useApi<ClientRole[]>('/api/admin/roles');
+  // Only the modules that at least one of this tenant's companies has switched on are shown (Logistics, Rentals and the rest stay out of sight until bought). Core modules always show.
+  const companies = useApi<{ modules?: string[] | null }[]>('/api/admin/companies');
+  const inUse = companies.data && companies.data.length ? new Set(companies.data.flatMap((c) => c.modules ?? [])) : null;
+  const moduleShown = (m: string) => !inUse || !(OPTIONAL_MODULES as readonly string[]).includes(m) || inUse.has(m);
   const [edit, setEdit] = useState<RoleDraft>();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
@@ -923,7 +927,9 @@ function Roles() {
       setEdit(undefined); setMsg({ ok }); list.reload();
     } catch (e) { setMsg({ bad: errorText(t, has, e) }); } finally { setBusy(false); }
   };
-  const setAll = (level: AccessLevel) => edit && setEdit({ ...edit, permissions: Object.fromEntries(ROLE_MODULES.map((m) => [m, level])) });
+  const shownRoles = list.data.filter((r) => !r.requiresModule || !inUse || inUse.has(r.requiresModule) || r.users > 0);
+  const hiddenCount = list.data.length - shownRoles.length + (inUse ? ROLE_MODULES.filter((m) => !moduleShown(m)).length : 0);
+  const setAll = (level: AccessLevel) => edit && setEdit({ ...edit, permissions: { ...edit.permissions, ...Object.fromEntries(ROLE_MODULES.filter(moduleShown).map((m) => [m, level])) } });
 
   const form = edit && (
     <form className="card inset" id="role-form" onSubmit={(e) => { e.preventDefault(); void save(edit, t('roles.saved', { role: edit.name })); }}>
@@ -945,7 +951,7 @@ function Roles() {
         <table className="perm">
           <thead><tr><th>{t('roles.module')}</th>{(['none', 'view', 'edit'] as const).map((l) => <th key={l} className="c">{t(`access.${l}`)}</th>)}</tr></thead>
           <tbody>
-            {ROLE_MODULES.map((m) => {
+            {ROLE_MODULES.filter(moduleShown).map((m) => {
               const cur = edit.permissions[m] ?? 'none';
               return (
                 <tr key={m}>
@@ -1003,11 +1009,11 @@ function Roles() {
           <table className="roles stack">
             <thead><tr><th>{t('roles.title')}</th><th>{t('roles.access')}</th><th>{t('roles.approves')}</th><th className="num">{t('roles.people')}</th><th /></tr></thead>
             <tbody>
-              {list.data.map((r) => (
+              {shownRoles.map((r) => (
                 <tr key={r.id} className={r.status === 'archived' ? 'mut' : ''}>
                   <td data-label={t('roles.title')}><b>{local(r.name, r.nameAr)}</b>{r.status === 'archived' && <> <span className="badge">{t('roles.archived')}</span></>}
                     {r.description && <div className="small mut">{roleDescription(lang, r.description)}</div>}</td>
-                  <td data-label={t('roles.access')}><AccessSummary permissions={r.permissions} limits={r.limits} /></td>
+                  <td data-label={t('roles.access')}><AccessSummary permissions={r.permissions} limits={r.limits} show={moduleShown} /></td>
                   <td data-label={t('roles.approves')}>{r.canApprove ? t('yes') : t('no')}{r.canSignOff ? <div className="small"><span className="badge good">{t('roles.signsOff')}</span></div> : r.canReview ? <div className="small"><span className="badge">{t('roles.reviews')}</span></div> : null}{r.posMode && <div className="small"><span className="badge">{t('roles.counter')}</span></div>}</td>
                   <td className="num" data-label={t('roles.people')}>{r.users}</td>
                   <td className="num">
@@ -1022,11 +1028,12 @@ function Roles() {
                   </td>
                 </tr>
               ))}
-              {list.data.length === 0 && <tr><td colSpan={5} className="mut">{t('roles.empty')}</td></tr>}
+              {shownRoles.length === 0 && <tr><td colSpan={5} className="mut">{t('roles.empty')}</td></tr>}
             </tbody>
           </table>
         </div>
       </div>
+      {hiddenCount > 0 && <p className="mut small" id="roles-hidden-note">{t('roles.hiddenNote')}</p>}
       {edit?.id && form}
     </>
   );

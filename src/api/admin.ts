@@ -131,7 +131,7 @@ export function registerAdminRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   app.get('/api/admin/companies', async (req) => admin(req, async (db) => (await db.query(
     `SELECT c.id, c.name, c.name_ar AS "nameAr", c.country, c.currency, c.cr_number AS "crNumber",
             c.vat_status AS "vatStatus", c.vat_number AS "vatNumber", c.vat_rate AS "vatRate", c.city, c.status, c.industry,
-            c.created_at AS "createdAt",
+            c.created_at AS "createdAt", c.modules,
             (SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id
                WHERE m.company_id = c.id AND u.kind = 'client' AND u.status = 'active')::int AS "clientUsers",
             (SELECT coalesce(json_agg(u.full_name ORDER BY u.full_name), '[]') FROM memberships m JOIN users u ON u.id = m.user_id

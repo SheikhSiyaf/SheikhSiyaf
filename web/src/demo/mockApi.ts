@@ -11,7 +11,7 @@ import { periodsFor, pct as rpct } from '../../../src/books/reportsService.ts';
 import { CHART_TEMPLATE, SYSTEM_ACCOUNTS } from '../../../src/books/chartTemplate.ts';
 import { manpowerRoutes, seedManpower } from './manpowerDemo.ts';
 import { logisticsRoutes, seedLogistics } from './logisticsDemo.ts';
-import { productionRoutes, seedProduction } from './productionDemo.ts';
+import { productionRoutes, seedProduction, seedGarnet } from './productionDemo.ts';
 import { DEMO_LINE, EXTRA_NOTES, TEAM_ROLES, TEAM_USERS } from './demoTeams.ts';
 import { DEMO_COMPANIES, DEMO_FIRM, DEMO_PASSWORD, DEMO_RESTAURANT, DEMO_ROLES, DEMO_SELF, DEMO_SELF_ROLES, DEMO_USERS } from '../../../src/db/demoData.ts';
 import { accessTo, cleanModules, DEFAULT_MODULES, isIndustry, ROLE_MODULES, type AccessLevel, type Industry } from '../../../src/books/modules.ts';
@@ -76,17 +76,22 @@ const FREIGHT = { key: 'gulffreight', name: 'Gulf Freight Co', nameAr: 'الخل
 // A food factory for the Production module (demo only): date spread, tahini and sesame bars made from formulas, with lots and expiry dates.
 const FACTORY = { key: 'najdfoods', name: 'Najd Foods Factory', nameAr: 'مصنع نجد للأغذية', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010334455', vatNumber: '310999000100003',
   legalForm: 'LLC', address: 'Second Industrial City, Riyadh', city: 'Riyadh', invoicePrefix: 'NF-', industry: 'manufacturing' as const };
+// A garnet abrasives plant for the Production module (demo only): raw and used garnet are washed, dried and screened into grades, with the cost shared by weight and the fines kept as reusable waste.
+const GARNET = { key: 'gulfgarnet', name: 'Gulf Garnet Abrasives', nameAr: 'الخليج لمواد الجلخ (الجارنت)', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010667788', vatNumber: '310222333300003',
+  legalForm: 'LLC', address: 'Second Industrial City, Dammam', city: 'Dammam', invoicePrefix: 'GG-', industry: 'manufacturing' as const };
 // A neighbourhood shop for the Retail module (demo only): groceries sold over the counter, with a till, a cashier and a shop manager.
 const SHOP = { key: 'alwaha', name: 'Al Waha Mini-Market', nameAr: 'بقالة الواحة', country: 'SA', currency: 'SAR', vatRate: '15.00', crNumber: '1010778899', vatNumber: '310555666700003',
   legalForm: 'LLC', address: 'Al Malqa District, Riyadh', city: 'Riyadh', invoicePrefix: 'AW-', industry: 'retail' as const };
-const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT, FACTORY, SHOP] as typeof DEMO_COMPANIES;
-const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight', 'najdfoods', 'alwaha'] } : u)),
+const ALL_COMPANIES = [...DEMO_COMPANIES, GULF, FREIGHT, FACTORY, GARNET, SHOP] as typeof DEMO_COMPANIES;
+const ALL_USERS = [...DEMO_USERS.map((u) => (u.email === 'omar@firm.example' ? { ...u, companies: [...u.companies, 'gulfstaff', 'gulffreight', 'najdfoods', 'gulfgarnet', 'alwaha'] } : u)),
   { name: 'Reem Al Anazi', email: 'reem@gulfstaff.example', kind: 'client', role: 'client_accountant', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Yara Al Mutairi', email: 'yara@gulfstaff.example', kind: 'client', role: 'client_viewer', companies: ['gulfstaff'], company: 'Gulf Staffing Services' },
   { name: 'Majed Al Shammari', email: 'majed@gulffreight.example', kind: 'client', role: 'client_accountant', companies: ['gulffreight'], company: 'Gulf Freight Co' },
   { name: 'Dalal Al Rashid', email: 'dalal@gulffreight.example', kind: 'client', role: 'client_viewer', companies: ['gulffreight'], company: 'Gulf Freight Co' },
   { name: 'Hind Al Subaie', email: 'hind@najdfoods.example', kind: 'client', role: 'client_accountant', companies: ['najdfoods'], company: 'Najd Foods Factory' },
   { name: 'Ziyad Al Khalidi', email: 'ziyad@najdfoods.example', kind: 'client', role: 'client_viewer', companies: ['najdfoods'], company: 'Najd Foods Factory' },
+  { name: 'Hamad Al Rashed', email: 'hamad@gulfgarnet.example', kind: 'client', role: 'client_accountant', companies: ['gulfgarnet'], company: 'Gulf Garnet Abrasives' },
+  { name: 'Sultan Al Ajmi', email: 'sultan@gulfgarnet.example', kind: 'client', role: 'client_viewer', companies: ['gulfgarnet'], company: 'Gulf Garnet Abrasives' },
   { name: 'Reema Al Fahad', email: 'reema@alwaha.example', kind: 'client', role: 'client_accountant', companies: ['alwaha'], company: 'Al Waha Mini-Market' },
   { name: 'Osama Al Jaber', email: 'osama@alwaha.example', kind: 'client', role: 'client_viewer', companies: ['alwaha'], company: 'Al Waha Mini-Market' },
   ...TEAM_USERS] as typeof DEMO_USERS;
@@ -5419,7 +5424,8 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
   const factory = db.companies.find((c) => c.name === FACTORY.name)!;
   if (!db.accounts.some((a) => a.companyId === factory.id && a.code === '5360'))
     db.accounts.push({ id: uid(), companyId: factory.id, code: '5360', name: 'Production wastage', nameAr: 'هدر الإنتاج', type: 'expense', costCentreRequired: false, isBank: false });
-  const factoryPoster = () => db.memberships.find((m) => m.companyId === factory.id && m.role === 'client_accountant')!.userId;
+  const garnet = db.companies.find((c) => c.name === GARNET.name)!;
+  const posterOf = (companyId: string) => db.memberships.find((m) => m.companyId === companyId && m.role === 'client_accountant')!.userId;
   const prH: Parameters<typeof seedProduction>[0] = {
     fail, inCo,
     can: (companyId, write) => { const r = clientRoleIn(companyId); if (!r) return;
@@ -5438,7 +5444,7 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
       const signed = seeding ? rvdb.signoffs.filter((x) => x.companyId === companyId && !x.withdrawnAt) : []; for (const x of signed) x.withdrawnAt = 'seeding';
       const closed = seeding ? yeDb.years.filter((y) => y.companyId === companyId && y.status === 'closed') : []; for (const y of closed) y.status = 'reopened';
       try {
-        return post(factoryPoster(), companyId, date, memo, lines.map((l) => { const a = l.accountId ? db.accounts.find((x) => x.id === l.accountId)! : acctBy(companyId, l.code!);
+        return post(posterOf(companyId), companyId, date, memo, lines.map((l) => { const a = l.accountId ? db.accounts.find((x) => x.id === l.accountId)! : acctBy(companyId, l.code!);
           return { accountId: a.id, costCentreId: a.costCentreRequired ? centre : null, debit: l.debit ?? 0n, credit: l.credit ?? 0n }; }));
       } finally { locked.forEach((x, i) => { x.lockedAt = was[i]!; }); for (const x of signed) x.withdrawnAt = null; for (const y of closed) y.status = 'closed'; }
     },
@@ -5447,7 +5453,10 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
     suppliers: (companyId) => sdb.contacts.filter((c) => c.companyId === companyId && c.isSupplier).map((c) => ({ id: c.id, name: c.name, nameAr: c.nameAr })),
     customer: (companyId, id) => { const c = sdb.contacts.find((x) => x.id === id && x.companyId === companyId && x.isCustomer); return c ? { name: c.name, nameAr: c.nameAr } : null; },
   };
+  if (!db.accounts.some((a) => a.companyId === garnet.id && a.code === '5360'))
+    db.accounts.push({ id: uid(), companyId: garnet.id, code: '5360', name: 'Production wastage', nameAr: 'هدر الإنتاج', type: 'expense', costCentreRequired: false, isBank: false });
   seedProduction(prH, factory.id);
+  seedGarnet(prH, garnet.id);
   routes.push(...productionRoutes(prH));
 }
 

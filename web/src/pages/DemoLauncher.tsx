@@ -30,6 +30,7 @@ const TOPICS: Topic[] = [
   { id: 'projects', icon: 'Projects', title: 'demo.t.projects', desc: 'demo.d.projects', emails: ['tariq@alnoor.example', 'sara@alnoor.example'], group: 'module' },
   { id: 'rentals', icon: 'Rentals', title: 'demo.t.rentals', desc: 'demo.d.rentals', emails: ['sara@alnoor.example'], group: 'module' },
   { id: 'production', icon: 'Production', title: 'demo.t.production', desc: 'demo.d.production', emails: ['mansour@najdfoods.example', 'fatima@najdfoods.example', 'badr@najdfoods.example', 'lina@najdfoods.example', 'yasir@najdfoods.example', 'hind@najdfoods.example', 'ziyad@najdfoods.example'], group: 'module' },
+  { id: 'processing', icon: 'Production', title: 'demo.t.processing', desc: 'demo.d.processing', emails: ['abdulaziz@gulfgarnet.example', 'saleh@gulfgarnet.example', 'noura@gulfgarnet.example', 'khalid@gulfgarnet.example', 'hamad@gulfgarnet.example', 'sultan@gulfgarnet.example'], group: 'module' },
 ];
 
 const initials = (n: string) => n.replace(/\(.*\)/, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('');

@@ -88,3 +88,58 @@ describe('Production demo', () => {
     expect(call('GET', `${P()}/orders`).status).toBe(403);
   });
 });
+
+describe('Garnet demo (Gulf Garnet Abrasives): one feed, several grades', () => {
+  let gid = '';
+  const G = () => `/api/companies/${gid}/production`;
+  beforeAll(() => { signIn('abdulaziz@gulfgarnet.example'); gid = (call('GET', '/api/me').data.companies as { id: string; name: string }[]).find((c) => c.name === 'Gulf Garnet Abrasives')!.id; });
+  it('has its own formulas, runs and warehouses, apart from the food factory', () => {
+    const boms = call('GET', `${G()}/boms`).data as { name: string; coCount: number; costSplit: string }[];
+    expect(boms.map((b) => b.name)).toEqual(expect.arrayContaining(['Raw garnet to grades 30/60, 30/100 and 80', 'Used garnet, re-screened to 30/60 and 30/100']));
+    expect(boms.every((b) => b.costSplit === 'weight' && b.coCount >= 1)).toBe(true);
+    expect(boms.some((b) => b.name.startsWith('Date spread'))).toBe(false);
+    const orders = call('GET', `${G()}/orders`).data as { status: string }[];
+    expect(orders.filter((o) => o.status === 'completed').length).toBe(2); expect(orders.filter((o) => o.status === 'draft').length).toBe(2);
+    const pick = call('GET', `${G()}/pick`).data as { warehouses: { name: string }[]; items: { name: string }[] };
+    expect(pick.warehouses.map((w) => w.name)).toEqual(['Raw material yard', 'Graded garnet store']);
+    expect(pick.items.map((i) => i.name)).toContain('Garnet 30/60 mesh');
+    expect(pick.items.some((i) => i.name.startsWith('Raw dates'))).toBe(false);
+  });
+  it('a completed run shares its cost across the grades by weight, writes off only the loss above the normal rate, and ties to the books', () => {
+    const done = (call('GET', `${G()}/orders`).data as { id: string; status: string; itemName: string }[]).find((o) => o.status === 'completed' && o.itemName === 'Garnet 30/60 mesh')!;
+    const o = call('GET', `/api/production-orders/${done.id}`).data;
+    expect(o.coProducts).toHaveLength(2);
+    expect(Number(o.goodQty)).toBe(9500); expect(Number(o.scrapQty)).toBe(1500);
+    expect(Number(o.lossValue)).toBeGreaterThan(0);                                    // 1,500 kg lost against a normal 1,200 kg
+    expect(Number(o.abnormalScrapValue)).toBeCloseTo(Number(o.lossValue), 2);
+    expect(Number(o.finishedValue) + Number(o.lossValue)).toBeCloseTo(Number(o.materialValue) + Number(o.conversionValue), 2);
+    const lots = o.lots as { lotNo: string; producedQty: string }[];
+    expect(lots).toHaveLength(3); expect(new Set(lots.map((l) => l.lotNo))).toEqual(new Set(['GG-B-0415']));
+    const grades = [{ q: Number(o.goodQty), v: Number(o.finishedValue) - (o.coProducts as { value: string }[]).reduce((t, k) => t + Number(k.value), 0) }, ...(o.coProducts as { quantity: string; value: string }[]).map((k) => ({ q: Number(k.quantity), v: Number(k.value) }))];
+    const perKg = grades.map((g) => g.v / g.q); expect(Math.max(...perKg) - Math.min(...perKg)).toBeLessThan(0.001);   // by weight: every grade costs the same per kg
+    const used = (call('GET', `${G()}/orders`).data as { status: string; itemName: string }[]).find((x) => x.status === 'completed' && x.itemName.startsWith('Re-screened'))!;
+    expect(Number((call('GET', `/api/production-orders/${(used as unknown as { id: string }).id}`).data).lossValue)).toBe(0);   // breakage inside the normal 15%
+  });
+  it('the fines and magnetite are reusable waste; disposing of some moves stock and the books, and the monthly summary ties to Inventory', () => {
+    const w = call('GET', `${G()}/waste`).data as { stock: { itemId: string; itemName: string; qty: string }[] };
+    expect(w.stock.map((x) => x.itemName)).toEqual(expect.arrayContaining(['Garnet fines, finer than 100 mesh (kept)', 'Magnetite and heavy sand (kept)']));
+    const fines = w.stock.find((x) => x.itemName.startsWith('Garnet fines'))!;
+    expect(call('POST', `${G()}/waste`, { itemId: fines.itemId, quantity: '200', action: 'dispose', date: new Date().toISOString().slice(0, 10) }).status).toBe(200);
+    expect((call('GET', `${G()}/waste`).data.stock as { itemId: string; qty: string }[]).find((x) => x.itemId === fines.itemId)!.qty).toBe('3000.000');
+    const s = call('GET', `${G()}/summary`).data;
+    expect(s.totals.orders).toBeGreaterThan(0); expect(s.inventory.agrees).toBe(true);
+    expect(s.made.map((m: { itemName: string }) => m.itemName)).toEqual(expect.arrayContaining(['Garnet 30/60 mesh', 'Garnet 30/100 mesh', 'Garnet 80 mesh (waterjet)']));
+    // the food factory's waste is its own: nothing of the garnet plant shows there
+    signIn('mansour@najdfoods.example'); const f = (call('GET', '/api/me').data.companies as { id: string; name: string }[]).find((c) => c.name === 'Najd Foods Factory')!.id;
+    expect((call('GET', `/api/companies/${f}/production/waste`).data.stock as { itemName: string }[]).some((x) => x.itemName.startsWith('Garnet'))).toBe(false);
+  });
+  it('the plan shows the shortage of used garnet, and the people see what their job allows', () => {
+    signIn('abdulaziz@gulfgarnet.example');
+    const r = call('GET', `${G()}/requirements`).data;
+    expect((r.lines as { itemName: string; short: string }[]).some((l) => l.itemName.startsWith('Used garnet') && Number(l.short) > 0)).toBe(true);
+    const perms = (email: string) => { signIn(email); return call('GET', `/api/companies/${gid}`).data.access.permissions as Record<string, string>; };
+    expect(perms('abdulaziz@gulfgarnet.example').Production).toBe('edit');
+    const keeper = perms('saleh@gulfgarnet.example'); expect(keeper.Inventory).toBe('edit'); expect(keeper.Production).toBe('view');
+    expect(perms('khalid@gulfgarnet.example').Production).toBeUndefined();
+  });
+});

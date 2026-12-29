@@ -30,7 +30,7 @@ export interface PH {
   customer: (companyId: string, id: string) => { name: string; nameAr: string | null } | null;
 }
 
-interface Wh { id: string; name: string; nameAr: string; isDefault: boolean }
+interface Wh { companyId: string; id: string; name: string; nameAr: string; isDefault: boolean }
 interface BomLine { id: string; itemId: string; quantity: string; wastagePct: string }
 interface Bom { id: string; companyId: string; name: string; itemId: string; batchQty: string; normalScrapPct: string; notes: string | null; status: 'active' | 'archived'; trackLots: boolean; shelfLifeDays: number | null; lines: BomLine[]; costSplit?: string; mainUnitPrice?: string | null; mainSharePct?: string | null; coProducts?: { itemId: string; unitPrice: string | null; sharePct: string | null }[] }
 interface OCo { id: string; itemId: string; unitPrice: string | null; sharePct: string | null; quantity: string; value: string | null }
@@ -56,7 +56,7 @@ const EXCLUDED = ['5000', '5070', '5230', '5360'];   // never moved into stock (
 
 export function seedProduction(h: PH, companyId: string) {
   const today = h.today();
-  const main: Wh = { id: h.uid(), name: 'Main factory store', nameAr: 'مخزن المصنع الرئيسي', isDefault: true }, fg: Wh = { id: h.uid(), name: 'Finished goods store', nameAr: 'مخزن المنتجات التامة', isDefault: false };
+  const main: Wh = { companyId, id: h.uid(), name: 'Main factory store', nameAr: 'مخزن المصنع الرئيسي', isDefault: true }, fg: Wh = { companyId, id: h.uid(), name: 'Finished goods store', nameAr: 'مخزن المنتجات التامة', isDefault: false };
   st.warehouses.push(main, fg);
   const item = (sku: string, name: string, nameAr: string, unit: string, price: string | null, qty: string, cost: string | null, reorder: string | null = null) =>
     h.addItem(companyId, { sku, name, nameAr, unit, salePrice: price, reorderLevel: reorder, q: toQ(qty), v: cost ? divRoundHalfUp(toMinor(cost) * toQ(qty), 1000n) : 0n });
@@ -124,6 +124,69 @@ export function seedProduction(h: PH, companyId: string) {
   order(bBar, '400', -1, 'draft', { plannedStart: addDays(today, 3), plannedEnd: addDays(today, 3) });
 }
 
+/** A garnet abrasives plant (Gulf Garnet Abrasives): raw garnet, and used garnet bought back, are washed, dried and screened into grades. One run makes several grades from one feed, the cost is shared
+ *  between them by weight, the fines and the magnetite are kept as reusable waste, and the loss above the normal rate is written off. The arithmetic is the same as the live module. */
+export function seedGarnet(h: PH, companyId: string) {
+  const today = h.today();
+  const yard: Wh = { companyId, id: h.uid(), name: 'Raw material yard', nameAr: 'ساحة المواد الخام', isDefault: true }, fg: Wh = { companyId, id: h.uid(), name: 'Graded garnet store', nameAr: 'مخزن الجارنت المصنّف', isDefault: false };
+  st.warehouses.push(yard, fg);
+  const item = (sku: string, name: string, nameAr: string, unit: string, price: string | null, qty: string, cost: string | null, reorder: string | null = null) =>
+    h.addItem(companyId, { sku, name, nameAr, unit, salePrice: price, reorderLevel: reorder, q: toQ(qty), v: cost ? divRoundHalfUp(toMinor(cost) * toQ(qty), 1000n) : 0n });
+  // What the plant buys: raw garnet as it arrives, and used garnet bought back from the blasting yards
+  const raw = item('GR-RAW', 'Raw garnet (as received)', 'جارنت خام (كما وصل)', 'kg', null, '60000', '0.85', '10000');
+  const used = item('GR-USED', 'Used garnet (bought back)', 'جارنت مستعمل (مُعاد شراؤه)', 'kg', null, '24000', '0.22', '4000');
+  const bag25 = item('PK-BAG25', 'Woven bag, 25 kg', 'كيس منسوج 25 كجم', 'pcs', null, '4000', '0.95', '800');
+  const jumbo = item('PK-JUMBO', 'Jumbo bag, 1 tonne', 'كيس كبير 1 طن', 'pcs', null, '120', '14.00', '30');
+  // What it sells: each grade is its own item, so each has its own stock, price and lot
+  const g3060 = item('GG-3060', 'Garnet 30/60 mesh', 'جارنت 30/60 مش', 'kg', '1.60', '0', null, '3000');
+  const g30100 = item('GG-30100', 'Garnet 30/100 mesh', 'جارنت 30/100 مش', 'kg', '1.45', '0', null, '3000');
+  const g80 = item('GG-80', 'Garnet 80 mesh (waterjet)', 'جارنت 80 مش (القطع بالماء)', 'kg', '1.75', '0', null, '2000');
+  const r3060 = item('RG-3060', 'Re-screened garnet 30/60 mesh', 'جارنت معاد غربلته 30/60 مش', 'kg', '0.95', '0', null, '2000');
+  const r30100 = item('RG-30100', 'Re-screened garnet 30/100 mesh', 'جارنت معاد غربلته 30/100 مش', 'kg', '0.85', '0', null, '2000');
+  // Reusable waste: what the screens kept back. It stays in stock for the next run until someone says it cannot be used (then it is disposed of, scrapped or sold)
+  const fines = item('WS-FINES', 'Garnet fines, finer than 100 mesh (kept)', 'ناعم الجارنت أدق من 100 مش (محفوظ)', 'kg', null, '3200', '0.12');
+  const heavy = item('WS-MAGNETITE', 'Magnetite and heavy sand (kept)', 'المغنتيت والرمل الثقيل (محفوظ)', 'kg', null, '1500', '0.05');
+
+  const opening = h.stock(companyId).reduce((a, i) => a + i.v, 0n);
+  if (opening > 0n) h.post(companyId, addDays(today, -40), 'Opening stock', [{ code: '1300', debit: opening }, { code: '3000', credit: opening }], true);
+  h.post(companyId, addDays(today, -12), 'Plant labour and washing and drying power', [{ code: '5200', debit: 520000n }, { code: '5300', debit: 410000n }, { code: '1000', credit: 930000n }], true);
+
+  const bom = (name: string, itemId: string, scrapPct: string, notes: string, feed: string, grades: string[]) => {
+    const b: Bom = { id: h.uid(), companyId, name, itemId, batchQty: '1000', normalScrapPct: scrapPct, notes, status: 'active', trackLots: true, shelfLifeDays: null,
+      lines: [{ id: h.uid(), itemId: feed, quantity: '1000', wastagePct: '0' }], costSplit: 'weight', mainUnitPrice: null, mainSharePct: null, coProducts: grades.map((g) => ({ itemId: g, unitPrice: null, sharePct: null })) };
+    st.boms.push(b); return b.id;
+  };
+  const fRaw = bom('Raw garnet to grades 30/60, 30/100 and 80', g3060, '6', 'Crush, wash, dry and screen. One feed makes three grades; the cost is shared by weight. Fines above 6% are written off.', raw, [g30100, g80]);
+  const fUsed = bom('Used garnet, re-screened to 30/60 and 30/100', r3060, '15', 'Used garnet from the blasting yards is dedusted, washed and re-screened. Breakage up to 15% is normal.', used, [r30100]);
+
+  let n = 0;
+  const order = (b: string, qty: string, daysAgoDate: number, extra: Partial<Order> = {}): Order => {
+    const bm = st.boms.find((x) => x.id === b)!;
+    const o: Order = { id: h.uid(), companyId, number: `PRD-${String(++n).padStart(4, '0')}`, bomId: b, itemId: bm.itemId, plannedQty: qty, batchQty: bm.batchQty, normalScrapPct: bm.normalScrapPct,
+      orderDate: addDays(today, daysAgoDate), warehouseId: yard.id, outputWarehouseId: fg.id, costCentreId: null, status: 'draft', notes: null, plannedStart: null, plannedEnd: null,
+      trackLots: bm.trackLots, shelfLifeDays: bm.shelfLifeDays, completedDate: null, goodQty: null, scrapQty: null, materialValue: null, finishedValue: null, lossValue: null, conversionValue: null,
+      excessValue: null, abnormalScrapValue: null, recoveredValue: null, journalEntryId: null, costs: [],
+      lines: bm.lines.map((l) => { const need = requiredQty(l.quantity, l.wastagePct, qty, bm.batchQty); return { id: h.uid(), itemId: l.itemId, plannedQty: need, actualQty: need, stdQty: l.quantity, wastagePct: l.wastagePct, value: null }; }),
+      costSplit: bm.costSplit ?? 'weight', mainUnitPrice: null, mainSharePct: null,
+      co: (bm.coProducts ?? []).map((g) => ({ id: h.uid(), itemId: g.itemId, unitPrice: null, sharePct: null, quantity: '0.000', value: null })), ...extra };
+    st.seq.set(companyId, n); st.orders.push(o); return o;
+  };
+  const labour = h.expenseAccounts(companyId).find((a) => a.code === '5200'), power = h.expenseAccounts(companyId).find((a) => a.code === '5300');
+  const costs = (l: string, p: string, note: string) => [
+    ...(labour ? [{ kind: 'labour', description: `Plant crew, ${note}`, accountId: labour.id, amount: l }] : []),
+    ...(power ? [{ kind: 'variable_overhead', description: `Washing and drying power, ${note}`, accountId: power.id, amount: p }] : [])];
+  // 20,000 kg of raw garnet: 9,500 + 6,200 + 2,800 kg of grades and 1,500 kg lost on the screens (the normal rate allows 1,200 kg, so 300 kg is written off)
+  const o1 = order(fRaw, '20000', -22);
+  completeOrder(h, o1, { date: addDays(today, -21), goodQty: '9500', scrapQty: '1500', coProducts: [{ id: o1.co![0]!.id, quantity: '6200' }, { id: o1.co![1]!.id, quantity: '2800' }], lotNo: 'GG-B-0415', costs: costs('2400.00', '1800.00', '3 days') }, true);
+  // 8,000 kg of used garnet: 4,100 + 2,750 kg of grades and 1,150 kg of breakage, inside the normal 15%
+  const o2 = order(fUsed, '8000', -14);
+  completeOrder(h, o2, { date: addDays(today, -13), goodQty: '4100', scrapQty: '1150', coProducts: [{ id: o2.co![0]!.id, quantity: '2750' }], lotNo: 'RG-B-0112', costs: costs('640.00', '520.00', '2 days') }, true);
+  st.waste.set(fines, o1.number); st.waste.set(heavy, o1.number);
+  order(fRaw, '15000', -2, { plannedStart: addDays(today, 2), plannedEnd: addDays(today, 4), notes: 'Waterjet customers have asked for 80 mesh: screen it finer.' });
+  order(fUsed, '20000', -1, { plannedStart: addDays(today, 3), plannedEnd: addDays(today, 6), notes: 'More than the yard holds: the used garnet from the second customer is still to arrive.' });
+  void [bag25, jumbo];
+}
+
 // ------------------------------------------------------------------ the routes
 export function productionRoutes(h: PH): Route[] {
   const fail = h.fail;
@@ -145,13 +208,13 @@ export function productionRoutes(h: PH): Route[] {
   const R = (re: string) => new RegExp(`${B}${re}$`);
 
   // ---- reusable waste (the same rules as src/books/productionService.ts: the stock goes out at average cost; disposed and scrapped go to 5360, sold goes to cost of sales)
-  const mainStore = () => st.warehouses.find((w) => w.isDefault) ?? st.warehouses[0]!;
+  const mainStore = (cid: string) => st.warehouses.find((w) => w.companyId === cid && w.isDefault) ?? st.warehouses.find((w) => w.companyId === cid)!;
   const wasteView = (id: string) => {
-    const stock = [...st.waste.entries()].map(([itemId, lastOrder]) => ({ it: itemOf(id, itemId), lastOrder })).filter(({ it }) => it.q > 0n).sort((a, b) => a.it.name.localeCompare(b.it.name))
-      .map(({ it, lastOrder }) => { const o = st.orders.find((x) => x.number === lastOrder); return { itemId: it.id, itemName: it.name, itemNameAr: it.nameAr, sku: it.sku, unit: it.unit, warehouseId: mainStore().id, warehouseName: mainStore().name,
-        warehouseNameAr: mainStore().nameAr, qty: milliToString(it.q), value: fromMinor(it.v), lastOrder, lastDate: o?.completedDate ?? null }; });
+    const stock = [...st.waste.entries()].filter(([itemId]) => item(id, itemId)).map(([itemId, lastOrder]) => ({ it: itemOf(id, itemId), lastOrder })).filter(({ it }) => it.q > 0n).sort((a, b) => a.it.name.localeCompare(b.it.name))
+      .map(({ it, lastOrder }) => { const o = st.orders.find((x) => x.number === lastOrder); return { itemId: it.id, itemName: it.name, itemNameAr: it.nameAr, sku: it.sku, unit: it.unit, warehouseId: mainStore(id).id, warehouseName: mainStore(id).name,
+        warehouseNameAr: mainStore(id).nameAr, qty: milliToString(it.q), value: fromMinor(it.v), lastOrder, lastDate: o?.completedDate ?? null }; });
     const history = st.wasteLog.filter((w) => w.companyId === id).slice().reverse().map((w) => { const it = itemOf(id, w.itemId), c = w.contactId ? h.customer(id, w.contactId) : null;
-      return { id: w.id, date: w.date, action: w.action, qty: w.qty, value: w.value, reason: w.reason, itemName: it.name, itemNameAr: it.nameAr, unit: it.unit, warehouseName: mainStore().name, warehouseNameAr: mainStore().nameAr,
+      return { id: w.id, date: w.date, action: w.action, qty: w.qty, value: w.value, reason: w.reason, itemName: it.name, itemNameAr: it.nameAr, unit: it.unit, warehouseName: mainStore(id).name, warehouseNameAr: mainStore(id).nameAr,
         contactName: c?.name ?? null, contactNameAr: c?.nameAr ?? null, noteNumber: w.number, noteId: w.id }; });
     return { stock, history, totalValue: fromMinor(stock.reduce((t, r) => t + toMinor(r.value), 0n)) };
   };
@@ -266,7 +329,7 @@ export function productionRoutes(h: PH): Route[] {
   return [
     ['GET', R('\\/pick'), (m) => { const id = co(m);
       return { items: h.stock(id).filter((i) => i.status === 'active').sort((a, b) => a.name.localeCompare(b.name)).map((i) => ({ id: i.id, sku: i.sku, name: i.name, nameAr: i.nameAr, unit: i.unit })),
-        warehouses: st.warehouses.map((w) => ({ id: w.id, name: w.name, nameAr: w.nameAr, isDefault: w.isDefault })), costCentres: h.costCentres(id),
+        warehouses: st.warehouses.filter((w) => w.companyId === id).map((w) => ({ id: w.id, name: w.name, nameAr: w.nameAr, isDefault: w.isDefault })), costCentres: h.costCentres(id),
         expenseAccounts: h.expenseAccounts(id).filter((a) => !EXCLUDED.includes(a.code)), suppliers: h.suppliers(id) }; }],
     ['GET', R('\\/boms'), (m) => { const id = co(m); return st.boms.filter((b) => b.companyId === id).sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || a.name.localeCompare(b.name)).map(bomRow); }],
     ['POST', R('\\/boms'), (m, b) => { const id = co(m); h.can(id, true); return { id: saveBom(id, b ?? {}) }; }],
@@ -379,7 +442,7 @@ export function productionRoutes(h: PH): Route[] {
     if (bm.status !== 'active') fail(400, 'This formula is archived. Choose another, or make it active again.', 'err.orderBomArchived');
     const planned = qty(i.plannedQty, 'err.orderQty', 'Enter how many units to make (more than 0, up to 3 decimals).');
     const date = i.orderDate && DATE.test(String(i.orderDate)) ? String(i.orderDate) : fail(400, 'Enter the date of the order.', 'err.orderDate');
-    const whId = typeof i.warehouseId === 'string' && i.warehouseId ? i.warehouseId : st.warehouses.find((w) => w.isDefault)!.id;
+    const whId = typeof i.warehouseId === 'string' && i.warehouseId ? i.warehouseId : mainStore(companyId).id;
     const outId = typeof i.outputWarehouseId === 'string' && i.outputWarehouseId ? i.outputWarehouseId : whId;
     if (!wh(whId) || !wh(outId)) nf();
     const day = (v: unknown): string | null => (v === undefined || v === null || v === '' ? null : typeof v === 'string' && DATE.test(v) && !Number.isNaN(Date.parse(v)) ? v : fail(400, 'Enter the planned dates as dates, the end not before the start.', 'err.orderPlanDates'));

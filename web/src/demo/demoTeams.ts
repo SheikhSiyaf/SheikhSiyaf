@@ -42,7 +42,7 @@ export interface TeamUser {
 const u = (name: string, email: string, company: string, key: string, clientRole: string, note: string, noteAr: string, tenant?: 'self'): TeamUser =>
   ({ name, email, kind: 'client', role: 'client_accountant', companies: [key], company, clientRole, note, noteAr, ...(tenant ? { tenant } : {}) });
 
-const NOOR = 'Al Noor Trading', FACTORY = 'Najd Foods Factory', SHOP = 'Al Waha Mini-Market', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
+const NOOR = 'Al Noor Trading', FACTORY = 'Najd Foods Factory', GARNET = 'Gulf Garnet Abrasives', SHOP = 'Al Waha Mini-Market', MARINA = 'Marina Café LLC', STAFF = 'Gulf Staffing Services', FREIGHT = 'Gulf Freight Co', ROSE = 'Desert Rose Trading';
 
 export const TEAM_USERS: TeamUser[] = [
   // Trading company: the sales, purchasing, stock and finance chain
@@ -67,6 +67,11 @@ export const TEAM_USERS: TeamUser[] = [
   u('Badr Al Ghamdi', 'badr@najdfoods.example', FACTORY, 'najdfoods', 'Operations manager', 'Stock, formulas and the production calendar. Sees purchases and reports.', 'المخزون والتركيبات وتقويم الإنتاج. يرى المشتريات والتقارير.'),
   u('Lina Al Harthi', 'lina@najdfoods.example', FACTORY, 'najdfoods', 'Finance controller', 'Costs of production, supplier bills and reports. Reviews and approves.', 'تكاليف الإنتاج وفواتير الموردين والتقارير. تراجع وتعتمد.'),
   u('Yasir Al Dossary', 'yasir@najdfoods.example', FACTORY, 'najdfoods', 'Sales representative', 'Invoices the shops that stock the jars. Cannot see costs or production.', 'يصدر فواتير المحلات التي تبيع المنتجات. لا يرى التكاليف ولا الإنتاج.'),
+  // Garnet abrasives: the plant that screens one feed into several grades
+  u('Abdulaziz Al Mutairi', 'abdulaziz@gulfgarnet.example', GARNET, 'gulfgarnet', 'Production manager', 'Plans the runs and completes them: one feed, several grades, the cost shared by weight. Sees stock and purchases, no sales and no bank.', 'يخطط الدفعات ويكملها: مادة واحدة وعدة درجات والتكلفة موزعة بالوزن. يرى المخزون والمشتريات ولا يرى المبيعات ولا البنك.'),
+  u('Saleh Bin Dahman', 'saleh@gulfgarnet.example', GARNET, 'gulfgarnet', 'Factory store keeper', 'Receives the raw and used garnet and counts the yard. Sees the plan, cannot complete a run.', 'يستلم الجارنت الخام والمستعمل ويجرد الساحة. يرى الخطة ولا يكمل أمر إنتاج.'),
+  u('Noura Al Sulaiman', 'noura@gulfgarnet.example', GARNET, 'gulfgarnet', 'Finance controller', 'Costs of the runs, the monthly production summary, supplier bills and reports. Reviews and approves.', 'تكاليف الدفعات وملخص الإنتاج الشهري وفواتير الموردين والتقارير. يراجع ويعتمد.'),
+  u('Khalid Al Shehri', 'khalid@gulfgarnet.example', GARNET, 'gulfgarnet', 'Sales representative', 'Invoices the blasting and waterjet customers. Cannot see costs or production.', 'يصدر فواتير عملاء السفع والقطع بالماء. لا يرى التكاليف ولا الإنتاج.'),
   // Retail
   u('Salma Al Harbi', 'salma@alwaha.example', SHOP, 'alwaha', 'Shop manager', 'Runs the shop: the till, counter sales and stock. Approves credit notes.', 'تدير المتجر: الكاشير ومبيعات المنصة والمخزون. تعتمد الإشعارات الدائنة.'),
   u('Aisha Al Mutairi', 'aisha@alwaha.example', SHOP, 'alwaha', 'Retail cashier', 'Works the till only: sells and prints the receipt. Sees no stock, no purchases and no reports.', 'تعمل على الكاشير فقط: تبيع وتطبع الإيصال. لا ترى المخزون ولا المشتريات ولا التقارير.'),

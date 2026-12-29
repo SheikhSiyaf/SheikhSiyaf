@@ -5445,6 +5445,7 @@ db.activity.push({ id: uid(), firmId: firms.find((f) => f.name === DEMO_FIRM)!.i
     costCentres: (companyId) => db.costCentres.filter((x) => x.companyId === companyId).map((x) => ({ id: x.id, name: x.name })),
     expenseAccounts: (companyId) => db.accounts.filter((a) => a.companyId === companyId && a.type === 'expense').sort((a, b) => a.code.localeCompare(b.code)).map((a) => ({ id: a.id, code: a.code, name: a.name, nameAr: a.nameAr })),
     suppliers: (companyId) => sdb.contacts.filter((c) => c.companyId === companyId && c.isSupplier).map((c) => ({ id: c.id, name: c.name, nameAr: c.nameAr })),
+    customer: (companyId, id) => { const c = sdb.contacts.find((x) => x.id === id && x.companyId === companyId && x.isCustomer); return c ? { name: c.name, nameAr: c.nameAr } : null; },
   };
   seedProduction(prH, factory.id);
   routes.push(...productionRoutes(prH));

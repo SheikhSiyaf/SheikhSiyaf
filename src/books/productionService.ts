@@ -9,6 +9,7 @@ import { HttpError } from '../api/errors.js';
 import { fromMinor, toMinor } from '../money.js';
 import { postEntry } from '../ledger/ledger.js';
 import { nextNumber } from './documentsService.js';
+import { quickNote } from './inventoryService.js';
 import { requiredQty, maxMakeable, unitCost, splitJointCost, COST_SPLITS, COST_KINDS, FIXED_KINDS, type CostKind, type CostSplit } from '../production/rules.js';
 
 const bad = (message: string, key: string): never => { throw new HttpError(400, message, key); };
@@ -653,5 +654,129 @@ export async function calendar(db: Db, companyId: string, i: { month?: string })
         orders: os.map((o) => ({ id: o.id, number: o.number, itemName: o.itemName, plannedQty: o.plannedQty, plannedStart: o.plannedStart, plannedEnd: o.plannedEnd, short: short.has(o.id) })),
       };
     }),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Reusable waste (0194). Scrap and by-products a run kept stay in stock, ready for a later run, while they are usable. When a quantity is not usable any more, it is
+// disposed of, scrapped or sold. Each is an ordinary goods-delivered note (stock out at the warehouse's average cost):
+//   disposed / scrapped -> charged to 5360 Production wastage; sold -> charged to cost of sales with the buyer on the note (the sale itself is an invoice, so VAT applies).
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+export const WASTE_ACTIONS = ['dispose', 'scrap', 'sell'] as const;
+export type WasteAction = (typeof WASTE_ACTIONS)[number];
+
+/** Items that production runs have kept, with what is still in stock, and what was done with waste lately. */
+export async function reusableWaste(db: Db, companyId: string) {
+  if (!(await moduleOn(db, companyId))) return { stock: [], history: [], totalValue: '0.00' };
+  const stock = (await db.query(
+    `SELECT i.id AS "itemId", i.name AS "itemName", i.name_ar AS "itemNameAr", i.sku, i.unit, w.id AS "warehouseId", w.name AS "warehouseName", w.name_ar AS "warehouseNameAr",
+            s.qty_on_hand::text AS qty, s.value_on_hand::text AS value,
+            (SELECT p.number FROM production_order_outputs o JOIN production_orders p ON p.id = o.order_id
+              WHERE o.item_id = i.id AND p.status = 'completed' ORDER BY p.completed_at DESC LIMIT 1) AS "lastOrder",
+            (SELECT p.completed_date::text FROM production_order_outputs o JOIN production_orders p ON p.id = o.order_id
+              WHERE o.item_id = i.id AND p.status = 'completed' ORDER BY p.completed_at DESC LIMIT 1) AS "lastDate"
+       FROM item_stock s JOIN items i ON i.id = s.item_id JOIN warehouses w ON w.id = s.warehouse_id
+      WHERE s.company_id = $1 AND s.qty_on_hand > 0
+        AND EXISTS (SELECT 1 FROM production_order_outputs o JOIN production_orders p ON p.id = o.order_id WHERE o.item_id = i.id AND p.company_id = $1 AND p.status = 'completed')
+      ORDER BY i.name, w.name`, [companyId])).rows;
+  const history = (await db.query(
+    `SELECT a.id, a.action_date::text AS date, a.action, a.quantity::text AS qty, a.value::text AS value, a.reason, i.name AS "itemName", i.name_ar AS "itemNameAr", i.unit,
+            w.name AS "warehouseName", w.name_ar AS "warehouseNameAr", c.name AS "contactName", c.name_ar AS "contactNameAr", n.number AS "noteNumber", n.id AS "noteId"
+       FROM production_waste_actions a JOIN items i ON i.id = a.item_id JOIN warehouses w ON w.id = a.warehouse_id JOIN stock_notes n ON n.id = a.stock_note_id
+       LEFT JOIN contacts c ON c.id = a.contact_id
+      WHERE a.company_id = $1 ORDER BY a.action_date DESC, a.created_at DESC LIMIT 100`, [companyId])).rows;
+  const total = stock.reduce((t, r) => t + toMinor(String(r.value)), 0n);
+  return { stock, history, totalValue: fromMinor(total) };
+}
+
+export interface WasteInput { itemId?: string; warehouseId?: string; quantity?: string | number; action?: string; date?: string; reason?: string | null; contactId?: string | null }
+
+/** Record that a quantity of kept waste is not usable any more and what became of it. Posts the goods-delivered note and remembers why. */
+export async function recordWaste(db: Db, companyId: string, w: WasteInput) {
+  await requireModule(db, companyId);
+  const action = (WASTE_ACTIONS as readonly string[]).includes(String(w.action)) ? (w.action as WasteAction) : bad('Choose what became of the waste: dispose, scrap or sell.', 'err.wasteAction');
+  if (!isId(w.itemId) || !isId(w.warehouseId)) notFound();
+  const date = w.date && DATE.test(String(w.date)) ? String(w.date) : bad('Enter the date.', 'err.wasteDate');
+  const q = qty(w.quantity, 'err.wasteQty', 'Enter the quantity as a number above 0 (up to 3 decimals).');
+  const reason = txt(w.reason, 200);
+  const kept = (await db.query(
+    `SELECT 1 FROM production_order_outputs o JOIN production_orders p ON p.id = o.order_id WHERE p.company_id = $1 AND p.status = 'completed' AND o.item_id = $2 LIMIT 1`, [companyId, w.itemId])).rows[0];
+  if (!kept) bad('This item is not reusable waste from a production run.', 'err.wasteNotKept');
+  const buyer = action === 'sell' ? (isId(w.contactId) ? w.contactId : bad('Choose the buyer.', 'err.wasteBuyer')) : null;
+  const have = (await db.query(`SELECT qty_on_hand::text AS q FROM item_stock WHERE company_id = $1 AND item_id = $2 AND warehouse_id = $3`, [companyId, w.itemId, w.warehouseId])).rows[0]?.q as string | undefined;
+  if (!have || toMilliQ(have) < toMilliQ(q)) bad(`There is only ${have ?? '0'} of this waste in the warehouse.`, 'err.wasteStock');
+  const other = action === 'sell' ? null : await accountByCode(db, companyId, '5360');
+  const label = action === 'dispose' ? 'disposed of' : action === 'scrap' ? 'scrapped' : 'sold';
+  const note = await quickNote(db, companyId, {
+    type: 'gdn', warehouseId: w.warehouseId, date, contactId: buyer, otherAccountId: other, notes: `Production waste ${label}${reason ? ` · ${reason}` : ''}`,
+    lines: [{ itemId: w.itemId, quantity: q }],
+  });
+  const id = (await db.query(
+    `INSERT INTO production_waste_actions (company_id, action_date, item_id, warehouse_id, quantity, action, reason, contact_id, stock_note_id, value)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`, [companyId, date, w.itemId, w.warehouseId, q, action, reason, buyer, note.id, note.totalValue])).rows[0].id as string;
+  return { id, noteId: note.id, number: note.number, value: note.totalValue };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// The monthly production summary: everything the runs completed in a month used, made, lost and kept, what was done with waste, and how it ties to Inventory (1300)
+// and to 5360 Production wastage. Materials and finished goods are both stock, so the ledger moves only for the conversion costs put into stock and the loss written off:
+//   stock out (materials) , stock in (finished goods + kept scrap); stock in - stock out = conversion costs - loss written off = the movement on 1300 from production entries.
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+export async function monthlySummary(db: Db, companyId: string, month?: string) {
+  await requireModule(db, companyId);
+  const m = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : (await db.query(`SELECT to_char(current_date, 'YYYY-MM') AS m`)).rows[0].m as string;
+  const range = (await db.query(`SELECT ($1 || '-01')::date::text AS f, ((($1 || '-01')::date + interval '1 month') - interval '1 day')::date::text AS t`, [m])).rows[0] as { f: string; t: string };
+  const inMonth = `o.company_id = $1 AND o.status = 'completed' AND o.completed_date BETWEEN $2::date AND $3::date`;
+  const a = [companyId, range.f, range.t];
+  const tot = (await db.query(
+    `SELECT count(*)::int AS orders, coalesce(sum(o.material_value), 0)::numeric(18,2)::text AS material, coalesce(sum(o.conversion_value), 0)::numeric(18,2)::text AS conversion, coalesce(sum(o.finished_value), 0)::numeric(18,2)::text AS finished,
+            coalesce(sum(o.loss_value), 0)::numeric(18,2)::text AS loss, coalesce(sum(o.excess_value), 0)::numeric(18,2)::text AS excess, coalesce(sum(o.abnormal_scrap_value), 0)::numeric(18,2)::text AS "abnormalScrap",
+            coalesce(sum(o.recovered_value), 0)::numeric(18,2)::text AS recovered, coalesce(sum(o.scrap_qty), 0)::numeric(18,3)::text AS "scrapQty",
+            coalesce(sum(o.good_qty + coalesce((SELECT sum(c.quantity) FROM production_order_co_products c WHERE c.order_id = o.id), 0)), 0)::numeric(18,3)::text AS "goodQty"
+       FROM production_orders o WHERE ${inMonth}`, a)).rows[0];
+  const made = (await db.query(
+    `SELECT i.id AS "itemId", i.name AS "itemName", i.name_ar AS "itemNameAr", i.sku, i.unit, sum(x.q)::text AS qty, sum(x.v)::text AS value, count(DISTINCT x.order_id)::int AS orders,
+            CASE WHEN sum(x.q) > 0 THEN round(sum(x.v) / sum(x.q), 2)::text END AS "unitCost"
+       FROM (SELECT o.id AS order_id, o.item_id, o.good_qty AS q, o.finished_value - coalesce((SELECT sum(c.value) FROM production_order_co_products c WHERE c.order_id = o.id AND c.quantity > 0), 0) AS v
+               FROM production_orders o WHERE ${inMonth}
+             UNION ALL
+             SELECT o.id, c.item_id, c.quantity, c.value FROM production_orders o JOIN production_order_co_products c ON c.order_id = o.id WHERE ${inMonth} AND c.quantity > 0) x
+       JOIN items i ON i.id = x.item_id WHERE x.q > 0 GROUP BY i.id ORDER BY i.name`, a)).rows;
+  const materials = (await db.query(
+    `SELECT i.id AS "itemId", i.name AS "itemName", i.name_ar AS "itemNameAr", i.sku, i.unit, sum(l.planned_qty)::text AS planned, sum(l.actual_qty)::text AS used, sum(l.value)::text AS value,
+            (sum(l.actual_qty) - sum(l.planned_qty))::text AS difference
+       FROM production_order_lines l JOIN production_orders o ON o.id = l.order_id JOIN items i ON i.id = l.item_id WHERE ${inMonth} GROUP BY i.id ORDER BY sum(l.value) DESC, i.name`, a)).rows;
+  const costs = (await db.query(
+    `SELECT k.kind, sum(k.amount)::text AS amount FROM production_order_costs k JOIN production_orders o ON o.id = k.order_id WHERE ${inMonth} GROUP BY k.kind ORDER BY k.kind`, a)).rows;
+  const kept = (await db.query(
+    `SELECT i.id AS "itemId", i.name AS "itemName", i.name_ar AS "itemNameAr", i.unit, sum(k.quantity)::text AS qty, coalesce(sum(k.value), 0)::text AS value
+       FROM production_order_outputs k JOIN production_orders o ON o.id = k.order_id JOIN items i ON i.id = k.item_id WHERE ${inMonth} GROUP BY i.id ORDER BY i.name`, a)).rows;
+  const waste = (await db.query(
+    `SELECT w.action, i.id AS "itemId", i.name AS "itemName", i.name_ar AS "itemNameAr", i.unit, sum(w.quantity)::text AS qty, sum(w.value)::text AS value
+       FROM production_waste_actions w JOIN items i ON i.id = w.item_id WHERE w.company_id = $1 AND w.action_date BETWEEN $2::date AND $3::date
+      GROUP BY w.action, i.id ORDER BY w.action, i.name`, a)).rows;
+  const byAction = (act: string) => waste.filter((r) => r.action === act).reduce((t, r) => t + toMinor(String(r.value)), 0n);
+  const stillKept = await reusableWaste(db, companyId);
+
+  const material = toMinor(tot.material), finished = toMinor(tot.finished), recovered = toMinor(tot.recovered), conversion = toMinor(tot.conversion), loss = toMinor(tot.loss);
+  const ledger = toMinor((await db.query(
+    `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts ac ON ac.id = l.account_id
+      WHERE ac.company_id = $1 AND ac.code = '1300' AND e.source_type = 'production' AND e.entry_date BETWEEN $2::date AND $3::date`, a)).rows[0].v);
+  const books5360 = toMinor((await db.query(
+    `SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id JOIN accounts ac ON ac.id = l.account_id
+      WHERE ac.company_id = $1 AND ac.code = '5360' AND e.entry_date BETWEEN $2::date AND $3::date`, a)).rows[0].v);
+  const disposedScrapped = byAction('dispose') + byAction('scrap');
+  const good = toMilliQ(tot.goodQty), scrap = toMilliQ(tot.scrapQty);
+  return {
+    month: m, from: range.f, to: range.t,
+    totals: { ...tot, yieldPct: good + scrap > 0n ? (Number((good * 10000n) / (good + scrap)) / 100).toFixed(2) : null },
+    made, materials, costs, kept, waste,
+    wasteTotals: { disposed: fromMinor(byAction('dispose')), scrapped: fromMinor(byAction('scrap')), sold: fromMinor(byAction('sell')) },
+    stillReusable: { value: stillKept.totalValue, items: stillKept.stock.length },
+    inventory: {
+      stockOut: fromMinor(material), stockIn: fromMinor(finished + recovered), change: fromMinor(finished + recovered - material),
+      ledgerMovement: fromMinor(ledger), conversion: fromMinor(conversion), lossWrittenOff: fromMinor(loss), agrees: finished + recovered - material === ledger,
+    },
+    wastage: { fromRuns: fromMinor(loss), disposedScrapped: fromMinor(disposedScrapped), books: fromMinor(books5360), other: fromMinor(books5360 - loss - disposedScrapped) },
   };
 }

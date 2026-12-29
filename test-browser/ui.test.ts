@@ -7914,3 +7914,66 @@ describe('Oman VAT return worksheet', () => {
     }
   });
 });
+
+describe('Production: reusable waste and the monthly summary', () => {
+  const post = (url: string, body: unknown) => page.evaluate(async ([u, b]) => {
+    const r = await fetch(u as string, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    return { status: r.status, json: await r.json().catch(() => ({})) } as { status: number; json: { id?: string } };
+  }, [url, body] as const);
+  const stamp = Date.now();
+  const today = new Date().toISOString().slice(0, 10);
+  let offcuts: string;
+  beforeAll(async () => {
+    await db.query(`UPDATE memberships m SET client_role_id = r.id FROM users u, client_roles r
+      WHERE u.id = m.user_id AND u.email = $1 AND m.company_id = $2 AND r.firm_id = u.firm_id AND r.name = 'Client accountant'`, [accountant, company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Inventory') WHERE id = $1 AND NOT ('Inventory' = ANY (modules))`, [company]);
+    await db.query(`UPDATE companies SET modules = array_append(modules, 'Production') WHERE id = $1 AND NOT ('Production' = ANY (modules))`, [company]);
+    await page.context().clearCookies();
+    await signIn(page, accountant);
+    await page.goto(`${BASE}/c/${company}/Production/pr-waste`, { waitUntil: 'networkidle' });
+    const item = async (sku: string, name: string, unit: string) => (await post(`/api/companies/${company}/items`, { sku: `${sku}-${stamp}`, name: `${name} ${stamp}`, unit, salePrice: '0' })).json.id!;
+    const grain = await item('WG', 'Waste grain', 'kg'), pack = await item('WP', 'Waste pack', 'bag');
+    offcuts = await item('WO', 'Waste offcuts', 'kg');
+    const other = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2050'`, [company])).rows[0]?.id;
+    const q = await post(`/api/companies/${company}/stock-notes/quick`, { type: 'grn', date: today, otherAccountId: other, lines: [{ itemId: grain, quantity: '100', unitCost: '2.00' }] });
+    expect(q.status, JSON.stringify(q.json)).toBe(200);
+    const bom = (await post(`/api/companies/${company}/production/boms`, { name: `Waste bag ${stamp}`, itemId: pack, batchQty: '10', lines: [{ itemId: grain, quantity: '10' }] })).json.id!;
+    const wh = (await db.query(`SELECT id FROM warehouses WHERE company_id = $1 AND is_default`, [company])).rows[0].id as string;
+    const order = (await post(`/api/companies/${company}/production/orders`, { bomId: bom, plannedQty: '20', orderDate: today, outputs: [{ itemId: offcuts, quantity: '5', unitValue: '1.20', warehouseId: wh }] })).json.id!;
+    const done = await post(`/api/production-orders/${order}/complete`, { date: today, goodQty: '16', scrapQty: '4' });   // 5 kg of offcuts kept at 6.00
+    expect(done.status, JSON.stringify(done.json)).toBe(200);
+  });
+
+  it('kept scrap is listed, and a quantity that cannot be used is disposed of from the screen: stock and the 5360 entry follow', async () => {
+    await page.goto(`${BASE}/c/${company}/Production/pr-waste`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-waste-stock').waitFor({ timeout: 15000 });
+    const row = page.locator('#pr-waste-stock tbody tr', { hasText: `Waste offcuts ${stamp}` });
+    expect(await row.innerText()).toContain('5.000');
+    await row.locator('.pr-waste-pick').click();
+    await page.locator('#pr-waste-form').waitFor({ timeout: 15000 });
+    await page.locator('#pr-waste-qty').fill('2');
+    await page.locator('#pr-waste-reason').fill('Damp');
+    expect(await page.locator('#pr-waste-entry').innerText()).toContain('Production wastage');
+    expect(await page.locator('#pr-waste-entry').innerText()).toContain('2.40');
+    await screenshotTo(page, 'production-waste-form');
+    await page.locator('#pr-waste-save').click();
+    await page.locator('#pr-waste-ok').waitFor({ timeout: 15000 });
+    const stock = (await db.query(`SELECT qty_on_hand::text AS q, value_on_hand::text AS v FROM items WHERE id = $1`, [offcuts])).rows[0];
+    expect(stock).toEqual({ q: '3.000', v: '3.60' });
+    const act = (await db.query(`SELECT action, quantity::text AS q, value::text AS v, reason FROM production_waste_actions WHERE item_id = $1`, [offcuts])).rows;
+    expect(act).toEqual([{ action: 'dispose', q: '2.000', v: '2.40', reason: 'Damp' }]);
+    await expect.poll(async () => page.locator('#pr-waste-history').innerText().catch(() => ''), { timeout: 15000 }).toContain('Disposed of');
+    await screenshotTo(page, 'production-waste');
+  });
+
+  it('the monthly summary shows the run, the materials, the waste and ties to Inventory', async () => {
+    await page.goto(`${BASE}/c/${company}/Production/pr-summary`, { waitUntil: 'networkidle' });
+    await page.locator('#pr-sum-made').waitFor({ timeout: 15000 });
+    expect(await page.locator('#pr-sum-made').innerText()).toContain(`Waste pack ${stamp}`);
+    expect(await page.locator('#pr-sum-materials').innerText()).toContain(`Waste grain ${stamp}`);
+    expect(await page.locator('#pr-sum-actions').innerText()).toContain('Disposed of');
+    expect(await page.locator('#pr-sum-agrees').innerText()).toContain('agree');
+    expect(await page.locator('#pr-sum-yield').innerText()).toMatch(/%$/);
+    await screenshotTo(page, 'production-summary');
+  });
+});

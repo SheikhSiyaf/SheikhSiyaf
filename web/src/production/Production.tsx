@@ -6,6 +6,7 @@ import { api, useApi, type CompanyBooks } from '../api.ts';
 import { useI18n, type Key } from '../i18n.tsx';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { fmt } from '../money.ts';
+import { MonthlySummary, ReusableWaste } from './ProductionWaste.tsx';
 
 interface Pick { items: { id: string; sku: string; name: string; nameAr: string | null; unit: string | null }[]; warehouses: { id: string; name: string; isDefault: boolean }[]; costCentres: { id: string; name: string }[];
   expenseAccounts: { id: string; code: string; name: string; nameAr: string | null }[]; suppliers: { id: string; name: string; nameAr: string | null }[] }
@@ -47,7 +48,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const dash = (v: string | null | undefined) => (v === null || v === undefined || v === '' ? '—' : v);   // a hidden amount shows as a dash
 
 export function Production({ books, sub }: { books: CompanyBooks; sub?: string }) {
-  return sub === 'pr-formulas' ? <Formulas books={books} /> : sub === 'pr-lots' ? <Lots books={books} /> : sub === 'pr-plan' ? <Plan books={books} /> : sub === 'pr-calendar' ? <Calendar books={books} /> : <Orders books={books} />;
+  return sub === 'pr-formulas' ? <Formulas books={books} /> : sub === 'pr-lots' ? <Lots books={books} /> : sub === 'pr-plan' ? <Plan books={books} /> : sub === 'pr-calendar' ? <Calendar books={books} /> : sub === 'pr-waste' ? <ReusableWaste books={books} /> : sub === 'pr-summary' ? <MonthlySummary books={books} /> : <Orders books={books} />;
 }
 
 // ------------------------------------------------------------------ production orders

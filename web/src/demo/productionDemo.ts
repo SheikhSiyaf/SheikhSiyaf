@@ -27,6 +27,7 @@ export interface PH {
   costCentres: (companyId: string) => { id: string; name: string }[];
   expenseAccounts: (companyId: string) => { id: string; code: string; name: string; nameAr: string | null }[];
   suppliers: (companyId: string) => { id: string; name: string; nameAr: string | null }[];
+  customer: (companyId: string, id: string) => { name: string; nameAr: string | null } | null;
 }
 
 interface Wh { id: string; name: string; nameAr: string; isDefault: boolean }
@@ -44,7 +45,8 @@ interface Order {
   costSplit?: string; mainUnitPrice?: string | null; mainSharePct?: string | null; co?: OCo[];
 }
 
-const st = { warehouses: [] as Wh[], boms: [] as Bom[], orders: [] as Order[], lots: [] as Lot[], seq: new Map<string, number>() };
+interface WasteLog { id: string; companyId: string; date: string; action: 'dispose' | 'scrap' | 'sell'; itemId: string; qty: string; value: string; reason: string | null; contactId: string | null; number: string }
+const st = { warehouses: [] as Wh[], boms: [] as Bom[], orders: [] as Order[], lots: [] as Lot[], seq: new Map<string, number>(), waste: new Map<string, string>(), wasteLog: [] as WasteLog[], wasteSeq: 0 };
 export const productionStore = st;
 
 const toQ = (q: string) => { const [w, f = ''] = q.split('.'); return BigInt(w!) * 1000n + BigInt(f.padEnd(3, '0').slice(0, 3)); };
@@ -72,6 +74,9 @@ export function seedProduction(h: PH, companyId: string) {
   const fgDate = item('FG-DATE500', 'Date spread 500 g', 'معجون التمر 500 جم', 'jar', '14.50', '0', null, '600');
   const fgTah = item('FG-TAH400', 'Tahini 400 g', 'طحينة 400 جم', 'jar', '12.00', '0', null, '600');
   const fgBar = item('FG-BAR24', 'Sesame and date bars, box of 24', 'ألواح السمسم والتمر، علبة 24', 'box', '28.00', '0', null, '100');
+  // Reusable waste: by-products the runs keep in stock, to be used again until someone says they cannot be (then they are disposed of, scrapped or sold)
+  const pits = item('WS-PITS', 'Date pits (kept by-product)', 'نوى التمر (منتج ثانوي محفوظ)', 'kg', null, '140', '0.35');
+  const hulls = item('WS-HULLS', 'Sesame hulls (kept by-product)', 'قشور السمسم (منتج ثانوي محفوظ)', 'kg', null, '95', '0.20');
 
   // The books agree with the store: the stock the plant holds was bought before the demo starts, and the labour and power of the packing run were paid in cash.
   const opening = h.stock(companyId).reduce((a, i) => a + i.v, 0n);
@@ -108,6 +113,7 @@ export function seedProduction(h: PH, companyId: string) {
   // Three completed runs (the real completion arithmetic runs on the stock above), one cancelled, three still to make
   const o1 = order(bDate, '1200', -26, 'draft'); completeOrder(h, o1, { date: addDays(today, -25), goodQty: '1170', scrapQty: '18' }, true);
   const o2 = order(bTah, '2400', -19, 'draft'); completeOrder(h, o2, { date: addDays(today, -18), goodQty: '2310', scrapQty: '90' }, true);   // 90 scrapped is more than the normal 2%
+  st.waste.set(pits, o1.number); st.waste.set(hulls, o2.number);
   const o3 = order(bBar, '500', -11, 'draft');
   completeOrder(h, o3, { date: addDays(today, -10), goodQty: '495', scrapQty: '5', costs: [
     ...(labour ? [{ kind: 'labour', description: 'Packing line, 10 days', accountId: labour.id, amount: '1800.00' }] : []),
@@ -137,6 +143,83 @@ export function productionRoutes(h: PH): Route[] {
   const co = (m: RegExpMatchArray) => { const id = h.inCo(m[1]!); on(id); return id; };
   const B = '^\\/api\\/companies\\/([\\w-]+)\\/production';
   const R = (re: string) => new RegExp(`${B}${re}$`);
+
+  // ---- reusable waste (the same rules as src/books/productionService.ts: the stock goes out at average cost; disposed and scrapped go to 5360, sold goes to cost of sales)
+  const mainStore = () => st.warehouses.find((w) => w.isDefault) ?? st.warehouses[0]!;
+  const wasteView = (id: string) => {
+    const stock = [...st.waste.entries()].map(([itemId, lastOrder]) => ({ it: itemOf(id, itemId), lastOrder })).filter(({ it }) => it.q > 0n).sort((a, b) => a.it.name.localeCompare(b.it.name))
+      .map(({ it, lastOrder }) => { const o = st.orders.find((x) => x.number === lastOrder); return { itemId: it.id, itemName: it.name, itemNameAr: it.nameAr, sku: it.sku, unit: it.unit, warehouseId: mainStore().id, warehouseName: mainStore().name,
+        warehouseNameAr: mainStore().nameAr, qty: milliToString(it.q), value: fromMinor(it.v), lastOrder, lastDate: o?.completedDate ?? null }; });
+    const history = st.wasteLog.filter((w) => w.companyId === id).slice().reverse().map((w) => { const it = itemOf(id, w.itemId), c = w.contactId ? h.customer(id, w.contactId) : null;
+      return { id: w.id, date: w.date, action: w.action, qty: w.qty, value: w.value, reason: w.reason, itemName: it.name, itemNameAr: it.nameAr, unit: it.unit, warehouseName: mainStore().name, warehouseNameAr: mainStore().nameAr,
+        contactName: c?.name ?? null, contactNameAr: c?.nameAr ?? null, noteNumber: w.number, noteId: w.id }; });
+    return { stock, history, totalValue: fromMinor(stock.reduce((t, r) => t + toMinor(r.value), 0n)) };
+  };
+  const recordWaste = (id: string, b: Record<string, unknown>) => {
+    const action = ['dispose', 'scrap', 'sell'].includes(String(b.action)) ? (b.action as 'dispose' | 'scrap' | 'sell') : fail(400, 'Choose what became of the waste: dispose, scrap or sell.', 'err.wasteAction');
+    const it = typeof b.itemId === 'string' && st.waste.has(b.itemId) ? itemOf(id, b.itemId) : nf();
+    const date = typeof b.date === 'string' && DATE.test(b.date) ? b.date : fail(400, 'Enter the date.', 'err.wasteDate');
+    const q = qty(b.quantity, 'err.wasteQty', 'Enter the quantity as a number above 0 (up to 3 decimals).');
+    const buyer = action === 'sell' ? (typeof b.contactId === 'string' && h.customer(id, b.contactId) ? b.contactId : fail(400, 'Choose the buyer.', 'err.wasteBuyer')) : null;
+    const want = toQ(q);
+    if (it.q < want) fail(400, `There is only ${milliToString(it.q)} of this waste in the warehouse.`, 'err.wasteStock');
+    const cost = want === it.q ? it.v : divRoundHalfUp(it.v * want, it.q);
+    const label = action === 'dispose' ? 'disposed of' : action === 'scrap' ? 'scrapped' : 'sold';
+    const number = `GDN-W${String(++st.wasteSeq).padStart(3, '0')}`;
+    if (cost > 0n) h.post(id, date, `${number} · production waste ${label}`, [{ code: action === 'sell' ? '5000' : '5360', debit: cost }, { code: '1300', credit: cost }], false);
+    it.q -= want; it.v -= cost;
+    const reason = text(b.reason);
+    const row: WasteLog = { id: h.uid(), companyId: id, date, action, itemId: it.id, qty: q, value: fromMinor(cost), reason, contactId: buyer, number };
+    st.wasteLog.push(row);
+    return { id: row.id, noteId: row.id, number, value: row.value };
+  };
+  // ---- the monthly summary, from the completed runs of the month (the same figures and the same tie-out as the live module)
+  const summary = (id: string, month: string | null) => {
+    const done = st.orders.filter((o) => o.companyId === id && o.status === 'completed' && o.completedDate);
+    const m = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : (done.map((o) => o.completedDate!).sort().pop() ?? h.today()).slice(0, 7);
+    const from = `${m}-01`, to = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    const os = done.filter((o) => o.completedDate! >= from && o.completedDate! <= to);
+    const sum = (f: (o: Order) => string | null) => os.reduce((t, o) => t + toMinor(f(o) ?? '0'), 0n);
+    const sumQ = (f: (o: Order) => string | null) => os.reduce((t, o) => t + toQ(f(o) ?? '0'), 0n);
+    const coQ = (o: Order) => (o.co ?? []).reduce((t, k) => t + toQ(k.quantity), 0n);
+    const good = os.reduce((t, o) => t + toQ(o.goodQty ?? '0') + coQ(o), 0n), scrap = sumQ((o) => o.scrapQty);
+    const material = sum((o) => o.materialValue), finished = sum((o) => o.finishedValue), recovered = sum((o) => o.recoveredValue), conversion = sum((o) => o.conversionValue), loss = sum((o) => o.lossValue);
+    const madeBy = new Map<string, { q: bigint; v: bigint; n: number }>();
+    for (const o of os) {
+      const coV = (o.co ?? []).reduce((t, k) => t + toMinor(k.value ?? '0'), 0n);
+      const add = (itemId: string, q: bigint, v: bigint) => { const c = madeBy.get(itemId) ?? { q: 0n, v: 0n, n: 0 }; madeBy.set(itemId, { q: c.q + q, v: c.v + v, n: c.n + 1 }); };
+      if (toQ(o.goodQty ?? '0') > 0n) add(o.itemId, toQ(o.goodQty ?? '0'), toMinor(o.finishedValue ?? '0') - coV);
+      for (const k of o.co ?? []) if (toQ(k.quantity) > 0n) add(k.itemId, toQ(k.quantity), toMinor(k.value ?? '0'));
+    }
+    const made = [...madeBy.entries()].map(([itemId, c]) => { const it = itemOf(id, itemId);
+      return { itemId, itemName: it.name, itemNameAr: it.nameAr, sku: it.sku, unit: it.unit, qty: milliToString(c.q), value: fromMinor(c.v), orders: c.n, unitCost: c.q > 0n ? fromMinor(divRoundHalfUp(c.v * 1000n, c.q)) : null }; })
+      .sort((a, b) => a.itemName.localeCompare(b.itemName));
+    const matBy = new Map<string, { p: bigint; u: bigint; v: bigint }>();
+    for (const o of os) for (const l of o.lines) { const c = matBy.get(l.itemId) ?? { p: 0n, u: 0n, v: 0n }; matBy.set(l.itemId, { p: c.p + toQ(l.plannedQty), u: c.u + toQ(l.actualQty), v: c.v + toMinor(l.value ?? '0') }); }
+    const materials = [...matBy.entries()].map(([itemId, c]) => { const it = itemOf(id, itemId);
+      return { itemId, itemName: it.name, itemNameAr: it.nameAr, sku: it.sku, unit: it.unit, planned: milliToString(c.p), used: milliToString(c.u), value: fromMinor(c.v), difference: milliToString(c.u - c.p) }; })
+      .sort((a, b) => toMinor(b.value) > toMinor(a.value) ? 1 : toMinor(b.value) < toMinor(a.value) ? -1 : a.itemName.localeCompare(b.itemName));
+    const kinds = new Map<string, bigint>();
+    for (const o of os) for (const k of o.costs) kinds.set(k.kind, (kinds.get(k.kind) ?? 0n) + toMinor(k.amount ?? '0'));
+    const costs = [...kinds.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([kind, v]) => ({ kind, amount: fromMinor(v) }));
+    const wl = st.wasteLog.filter((w) => w.companyId === id && w.date >= from && w.date <= to);
+    const waste = ['dispose', 'scrap', 'sell'].flatMap((action) => { const by = new Map<string, { q: bigint; v: bigint }>();
+      for (const w of wl.filter((x) => x.action === action)) { const c = by.get(w.itemId) ?? { q: 0n, v: 0n }; by.set(w.itemId, { q: c.q + toQ(w.qty), v: c.v + toMinor(w.value) }); }
+      return [...by.entries()].map(([itemId, c]) => { const it = itemOf(id, itemId); return { action, itemId, itemName: it.name, itemNameAr: it.nameAr, unit: it.unit, qty: milliToString(c.q), value: fromMinor(c.v) }; }); });
+    const tot = (act: string) => wl.filter((w) => w.action === act).reduce((t, w) => t + toMinor(w.value), 0n);
+    const still = wasteView(id);
+    const change = finished + recovered - material, ledger = conversion - loss;
+    return {
+      month: m, from, to,
+      totals: { orders: os.length, material: fromMinor(material), conversion: fromMinor(conversion), finished: fromMinor(finished), loss: fromMinor(loss), excess: fromMinor(sum((o) => o.excessValue)), abnormalScrap: fromMinor(sum((o) => o.abnormalScrapValue)),
+        recovered: fromMinor(recovered), scrapQty: milliToString(scrap), goodQty: milliToString(good), yieldPct: good + scrap > 0n ? (Number((good * 10000n) / (good + scrap)) / 100).toFixed(2) : null },
+      made, materials, costs, kept: [], waste,
+      wasteTotals: { disposed: fromMinor(tot('dispose')), scrapped: fromMinor(tot('scrap')), sold: fromMinor(tot('sell')) },
+      stillReusable: { value: still.totalValue, items: still.stock.length },
+      inventory: { stockOut: fromMinor(material), stockIn: fromMinor(finished + recovered), change: fromMinor(change), ledgerMovement: fromMinor(ledger), conversion: fromMinor(conversion), lossWrittenOff: fromMinor(loss), agrees: change === ledger },
+      wastage: { fromRuns: fromMinor(loss), disposedScrapped: fromMinor(tot('dispose') + tot('scrap')), books: fromMinor(loss + tot('dispose') + tot('scrap')), other: '0.00' },
+    };
+  };
 
   const bomRow = (b: Bom) => { const it = itemOf(b.companyId, b.itemId); return { id: b.id, name: b.name, itemId: b.itemId, itemName: it.name, itemSku: it.sku, unit: it.unit, batchQty: b.batchQty, normalScrapPct: b.normalScrapPct,
     notes: b.notes, status: b.status, trackLots: b.trackLots, shelfLifeDays: b.shelfLifeDays, lineCount: b.lines.length, coCount: (b.coProducts ?? []).length, costSplit: b.costSplit ?? 'weight', mainUnitPrice: b.mainUnitPrice ?? null, mainSharePct: b.mainSharePct ?? null }; };
@@ -224,6 +307,9 @@ export function productionRoutes(h: PH): Route[] {
           return { id: l.id, lotNo: l.lotNo, itemId: l.itemId, itemName: it.name, itemSku: it.sku, unit: it.unit, warehouseName: wh(l.warehouseId)?.name ?? '', orderNumber: o.number, orderId: o.id, producedQty: l.producedQty, usedQty: l.usedQty,
             left: milliToString(toQ(l.producedQty) - toQ(l.usedQty)), producedDate: l.producedDate, expiryDate: l.expiryDate,
             daysLeft: l.expiryDate ? Math.round((Date.parse(l.expiryDate) - Date.parse(asOf)) / 86_400_000) : null }; }); }],
+    ['GET', R('\/waste'), (m) => { const id = co(m); return wasteView(id); }],
+    ['POST', R('\/waste'), (m, b) => { const id = co(m); h.can(id, true); return recordWaste(id, b ?? {}); }],
+    ['GET', R('\/summary'), (m, _b, q) => { const id = co(m); return summary(id, q.get('month')); }],
     ['GET', R('\\/processor-bills'), (m) => { co(m); return []; }],
     ['GET', R('\\/orders'), (m, _b, q) => { const id = co(m); const t = (q.get('q') ?? '').trim().toLowerCase();
       return st.orders.filter((o) => o.companyId === id).map(orderRow).filter((r) => !t || r.number.toLowerCase().includes(t) || r.itemName.toLowerCase().includes(t) || r.bomName.toLowerCase().includes(t))

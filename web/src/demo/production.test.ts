@@ -62,6 +62,23 @@ describe('Production demo', () => {
     const after = call('GET', `/api/production-orders/${ord.data.id}`).data;
     expect(after.lots).toHaveLength(3); expect(after.coProducts.every((k: { value: string }) => Number(k.value) > 0)).toBe(true);
   });
+  it('reusable waste is listed; a quantity can be disposed of or sold, the stock and the books follow, and the monthly summary adds up and ties to Inventory', () => {
+    const w = call('GET', `${P()}/waste`).data as { stock: { itemId: string; itemName: string; qty: string; value: string }[]; totalValue: string };
+    expect(w.stock.map((x) => x.itemName)).toEqual(expect.arrayContaining(['Date pits (kept by-product)', 'Sesame hulls (kept by-product)']));
+    const pits = w.stock.find((x) => x.itemName.startsWith('Date pits'))!;
+    const d = call('POST', `${P()}/waste`, { itemId: pits.itemId, quantity: '40', action: 'dispose', date: new Date().toISOString().slice(0, 10), reason: 'Mouldy' });
+    expect(d.status).toBe(200); expect(d.data.value).toBe('14.00');                                    // 40 kg at 0.35
+    const after = call('GET', `${P()}/waste`).data as { stock: { itemId: string; qty: string }[]; history: { action: string; reason: string | null }[] };
+    expect(after.stock.find((x) => x.itemId === pits.itemId)!.qty).toBe('100.000');
+    expect(after.history[0]).toMatchObject({ action: 'dispose', reason: 'Mouldy' });
+    expect(call('POST', `${P()}/waste`, { itemId: pits.itemId, quantity: '1', action: 'sell', date: new Date().toISOString().slice(0, 10) }).status).toBe(400);    // a sale needs a buyer
+    expect(call('POST', `${P()}/waste`, { itemId: pits.itemId, quantity: '9999', action: 'scrap', date: new Date().toISOString().slice(0, 10) }).status).toBe(400);   // more than there is
+    expect(call('POST', `${P()}/waste`, { itemId: 'nope', quantity: '1', action: 'scrap', date: new Date().toISOString().slice(0, 10) }).status).toBeGreaterThanOrEqual(400);
+    const s = call('GET', `${P()}/summary`).data;
+    expect(s.totals.orders).toBeGreaterThan(0); expect(s.made.length).toBeGreaterThan(0); expect(s.materials.length).toBeGreaterThan(0);
+    expect(s.inventory.agrees).toBe(true);
+    expect(call('GET', `${P()}/summary?month=2020-01`).data.totals.orders).toBe(0);
+  });
   it('the people see what their job allows', () => {
     const perms = (email: string) => { signIn(email); return call('GET', `/api/companies/${fid}`).data.access.permissions as Record<string, string>; };
     expect(perms('mansour@najdfoods.example').Production).toBe('edit');

@@ -26,6 +26,10 @@ export function registerProductionRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: Id; Querystring: { processorId?: string; orderId?: string } }>('/api/companies/:id/production/processor-bills', async (req) =>
     as(req, (db) => P.processorBills(db, co(req), String(req.query.processorId ?? ''), req.query.orderId)));
 
+  app.get<{ Params: Id; Querystring: { month?: string } }>('/api/companies/:id/production/summary', async (req) => as(req, (db) => P.monthlySummary(db, co(req), req.query.month)));
+  app.get<{ Params: Id }>('/api/companies/:id/production/waste', async (req) => as(req, (db) => P.reusableWaste(db, co(req))));
+  app.post<{ Params: Id; Body: P.WasteInput }>('/api/companies/:id/production/waste', async (req) => as(req, (db) => P.recordWaste(db, co(req), req.body ?? {})));
+
   app.get<{ Params: Id; Querystring: { q?: string } }>('/api/companies/:id/production/orders', async (req) => as(req, (db) => P.listOrders(db, co(req), req.query.q)));
   app.post<{ Params: Id; Body: P.OrderInput }>('/api/companies/:id/production/orders', async (req) => as(req, async (db) => ({ id: await P.saveOrder(db, co(req), req.body ?? {}) })));
   app.get<{ Params: Id }>('/api/production-orders/:id', async (req) => as(req, (db) => P.getOrder(db, uuidParam(req.params.id))));

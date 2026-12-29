@@ -2,7 +2,7 @@
 import { EInvoiceStatus } from './EInvoicing.tsx';
 import { DocEmail } from './DocEmail.tsx';
 import { ApprovalPanel, useApprovalRoute, useApprovalRules, type ApprovalRequest } from '../approvals/Approvals.tsx';
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
 import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
 import { mayDo } from '../may.ts';
 import { docRight } from '../../../src/books/rights.ts';
@@ -159,6 +159,14 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
 // ------------------------------------------------------------------ editor
 /** The printed-document setting that holds a document type's starting values (db/migrations/0114). */
 const PRINT_TYPE: Partial<Record<DocType, string>> = { invoice: 'tax_invoice', quotation: 'quotation', credit_note: 'credit_note', debit_note: 'debit_note', purchase_order: 'purchase_order' };
+/** A text box that grows with what is typed (at least two lines), so a long description is read in full and never scrolls inside a one-line box. */
+function GrowArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { const el = ref.current; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } }, [props.value]);
+  return <textarea ref={ref} rows={2} {...props} />;
+}
+const oneLine = (v: string) => v.replace(/\s*\n\s*/g, ' ');   // the description is one paragraph: Enter does not start a new line
+
 interface EditLine { description: string; descriptionAr: string; unit: string; quantity: string; unitPrice: string; accountId: string; costCentreId: string; vatCode: VatCode; discount: string; spreadMonths: string; spreadFrom: string }
 /** What a person types in a discount box: "10%" is a percentage, "25" or "25.00" an amount, empty none (0125). */
 const parseDiscount = (s: string): { pct?: string; amount?: string } => { const v = s.trim().replace(/\s+/g, ''); if (!v) return {}; return v.endsWith('%') ? { pct: v.slice(0, -1) } : { amount: v }; };
@@ -502,13 +510,13 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
                 const acct = books.accounts.find((a) => a.id === l.accountId);
                 return (
                   <tr key={i}>
-                    <td className="dl-desc"><input value={l.description} onChange={(e) => setLine(i, { description: e.target.value, descriptionAr: followArabicText(l.description, e.target.value, l.descriptionAr) })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
-                      <input dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: e.target.value })} placeholder={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} aria-label={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} />
+                    <td className="dl-desc"><div className="dl-desc-pair"><GrowArea className="dl-text" value={l.description} onChange={(e) => setLine(i, { description: oneLine(e.target.value), descriptionAr: followArabicText(l.description, oneLine(e.target.value), l.descriptionAr) })} placeholder={t('doc.description')} aria-label={t('doc.description')} />
+                      <GrowArea dir="rtl" className="dl-ar" value={l.descriptionAr} maxLength={500} onChange={(e) => setLine(i, { descriptionAr: oneLine(e.target.value) })} placeholder={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} aria-label={t(arabicNeeded ? 'doc.descriptionArRequired' : 'doc.descriptionAr')} /></div>
                       <ArabicTextHint english={l.description} arabic={l.descriptionAr} /></td>
                     <td className="dl-qty"><input inputMode="decimal" className="num ltr" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-label={t('doc.qty')} placeholder={t('doc.qty')} />
                       <input className="dl-unit" value={l.unit} maxLength={20} onChange={(e) => setLine(i, { unit: e.target.value })} placeholder={t('doc.unit')} aria-label={t('doc.unit')} /></td>
                     <td className="dl-price"><input inputMode="decimal" className="num ltr" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} aria-label={t('doc.price')} placeholder={t('doc.price')} /></td>
-                    {discountOk && <td className="dl-disc"><input inputMode="decimal" className="num ltr" disabled={!mayDiscount} value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
+                    {discountOk && <td className="dl-disc" data-label={t('doc.discount')}><input inputMode="decimal" className="num ltr" disabled={!mayDiscount} value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} aria-label={t('doc.discount')} placeholder={t('doc.discountHint')} /></td>}
                     <td className="dl-vat">
                       <select value={l.vatCode} onChange={(e) => setLine(i, { vatCode: e.target.value as VatCode })} aria-label={t('doc.vat')}>
                         {(['standard', 'zero', 'exempt', 'out_of_scope'] as const).map((c) => (

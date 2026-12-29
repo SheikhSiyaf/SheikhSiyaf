@@ -2093,3 +2093,25 @@ table.doclines td.dl-spread-cell:empty { display: none; }
 .rv-desc { font-weight: 600; overflow-wrap: anywhere; }
 .rv-amt { font-size: 18px; font-weight: 700; white-space: nowrap; }
 @media (max-width: 700px) { .rv-match .bl-sugg { padding-inline-start: 0; } }
+/* Where a line is laid out in a grid (laptop and phone) the column header is hidden, so the line discount box, which only shows "10% or 25.00", carries its own small label. */
+@media (max-width: 1439px) {
+  table.doclines:not(.notelines) td.dl-disc[data-label]::before { content: attr(data-label); display: block; font-size: 11px; line-height: 1.2; color: var(--mut); margin-bottom: 3px; }
+}
+/* Description box: a text area that wraps and grows, English and Arabic side by side, on a row of its own above the rest of the line. */
+table.doclines textarea { display: block; width: 100%; min-height: 64px; resize: none; line-height: 1.45; overflow: hidden; }
+table.doclines .dl-desc-pair { display: grid; gap: 6px; }
+table.doclines textarea.dl-ar { margin-top: 0; font-size: .95em; }
+table.doclines td.dl-desc { min-width: 300px; }
+@media (min-width: 761px) and (max-width: 1439px) {
+  table.doclines:not(.notelines):not(.spreadable) tr { align-items: start; grid-template-areas: "desc desc desc desc x" "vat qty price amt ." "acct cc disc . ."; }
+  table.doclines:not(.notelines):not(.spreadable) td.dl-x { align-self: center; }
+  table.doclines:not(.notelines) .dl-desc-pair { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 761px) and (max-width: 1899px) {
+  table.doclines.spreadable:not(.notelines) tr { grid-template-areas: "desc desc desc desc desc x" "vat qty price amt amt ." "acct cc disc sp sp ."; }
+  table.doclines.spreadable:not(.notelines) .dl-desc-pair { grid-template-columns: 1fr 1fr; }
+  table.doclines.spreadable:not(.notelines) td.dl-disc[data-label]::before { content: attr(data-label); display: block; font-size: 11px; line-height: 1.2; color: var(--mut); margin-bottom: 3px; }
+}
+@media (max-width: 760px) { table.doclines td.dl-desc { min-width: 0; } }
+td.dl-disc { min-width: 124px; width: 124px; }
+td.dl-disc input { min-width: 112px; }

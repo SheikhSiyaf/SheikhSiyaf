@@ -22,6 +22,37 @@ const DEMO = import.meta.env.VITE_DEMO === '1';
 type Salesman = { id: string; name: string; nameAr: string | null };
 type SalesmanChange = { id: string; fromName: string | null; fromNameAr: string | null; toName: string | null; toNameAr: string | null; movedCount: number; changedByName: string | null; changedAt: string };
 
+/** "Add salesman": a name is enough (Arabic name and phone are optional). The person is saved as a member of staff, so no HR module is needed. Used on the customer form and on the Customers list. */
+function AddSalesman({ companyId, onAdded, onCancel }: { companyId: string; onAdded: (id: string, name: string) => void; onCancel: () => void }) {
+  const { t, has } = useI18n();
+  const [nu, setNu] = useState({ name: '', nameAr: '', phone: '' });
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!nu.name.trim()) { setErr(t('salesman.addName')); return; }
+    setBusy(true); setErr(undefined);
+    try { const r = await api<{ id: string; name: string }>(`/api/companies/${companyId}/salesmen`, { body: nu }); onAdded(r.id, r.name); }
+    catch (e) { setErr(errorText(t, has, e)); } finally { setBusy(false); }
+  };
+  const enter = (e: { key: string; preventDefault: () => void }) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } };
+  return (
+    <div className="card" id="ct-salesman-form" style={{ marginBottom: 10 }}>
+      <h4 style={{ margin: '0 0 6px' }}>{t('salesman.addTitle')}</h4>
+      <p className="mut small" style={{ margin: '0 0 8px' }}>{t('salesman.addHint')}</p>
+      <div className="row">
+        <label className="f">{t('col.name')}<input id="ct-salesman-name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} onKeyDown={enter} /></label>
+        <label className="f">{t('ar.nameAr')}<input id="ct-salesman-name-ar" dir="rtl" value={nu.nameAr} onChange={(e) => setNu({ ...nu, nameAr: e.target.value })} onKeyDown={enter} /></label>
+        <label className="f">{t('contact.phone')}<input id="ct-salesman-phone" type="tel" dir="ltr" value={nu.phone} onChange={(e) => setNu({ ...nu, phone: e.target.value })} onKeyDown={enter} /></label>
+      </div>
+      {err && <div className="notice bad" role="alert" id="ct-salesman-error">{err}</div>}
+      <div className="actions">
+        <button type="button" className="b p" id="ct-salesman-save" disabled={busy} onClick={() => void save()}>{t('salesman.addSave')}</button>
+        <button type="button" className="b" id="ct-salesman-cancel" disabled={busy} onClick={onCancel}>{t('salesman.addCancel')}</button>
+      </div>
+    </div>
+  );
+}
+
 export function ContactList({ books, side }: { books: CompanyBooks; side: Side }) {
   const { t } = useI18n();
   const local = useLocalName();
@@ -30,6 +61,8 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
   const [country, setCountry] = useState('');
   const [salesman, setSalesman] = useState('');
   const countryName = useCountryName();
+  const [addingSalesman, setAddingSalesman] = useState(false);
+  const [salesmanNote, setSalesmanNote] = useState<string>();
   const role = side === 'sales' ? 'customer' : 'supplier';
   const all = useApi<Contact[]>(`/api/companies/${books.company.id}/contacts?role=${role}&q=${encodeURIComponent(q)}`);
   // The country filter and column appear only when the people on this list are from more than one country.
@@ -58,9 +91,12 @@ export function ContactList({ books, side }: { books: CompanyBooks; side: Side }
             <option value="none">{t('salesman.none')}</option>
           </select>
         )}
+        {side === 'sales' && !DEMO && books.canPost && mayDo(books, 'customer.edit') && !addingSalesman && <button className="b" id="ct-list-salesman-add" onClick={() => { setAddingSalesman(true); setSalesmanNote(undefined); }}>{t('salesman.add')}</button>}
         {books.canPost && <button className="b" id="import-contacts" onClick={() => go(m, pageOf(side), 'import')}>{t('imp.fromExcel')}</button>}
         {books.canPost && mayDo(books, side === 'sales' ? 'customer.create' : 'supplier.create') && <BannerAction><button className="b p" onClick={() => go(m, pageOf(side), 'new')}>{t(side === 'sales' ? 'contact.newCustomer' : 'contact.newSupplier')}</button></BannerAction>}
       </div>
+      {addingSalesman && <AddSalesman companyId={books.company.id} onCancel={() => setAddingSalesman(false)} onAdded={(_id, name) => { setAddingSalesman(false); setSalesmanNote(name); }} />}
+      {salesmanNote && <div className="notice ok" id="ct-list-salesman-added" role="status">{t('salesman.added', { name: salesmanNote })}</div>}
       <div className="card">
         {list.error && <ErrorNote error={list.error} onRetry={list.reload} />}
         {!list.data ? <Loading /> : list.data.length === 0 ? (
@@ -151,19 +187,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
   // A customer's salesman (0176): chosen from the company's staff, here and nowhere else. Internal: never on a document.
   const staff = useApi<Salesman[]>(side === 'sales' && !DEMO ? `/api/companies/${books.company.id}/salesmen` : null);
   const changes = useApi<SalesmanChange[]>(side === 'sales' && !DEMO && !isNew ? `/api/contacts/${id}/salesman-changes` : null);
-  // "Add salesman": a name, an Arabic name and a phone are enough, and it needs no HR module (the person is saved as staff).
   const [addOpen, setAddOpen] = useState(false);
-  const [nu, setNu] = useState({ name: '', nameAr: '', phone: '' });
-  const [addErr, setAddErr] = useState<string>();
-  const [addBusy, setAddBusy] = useState(false);
-  const addSalesman = async () => {
-    if (!nu.name.trim()) { setAddErr(t('salesman.addName')); return; }
-    setAddBusy(true); setAddErr(undefined);
-    try {
-      const r = await api<{ id: string }>(`/api/companies/${books.company.id}/salesmen`, { body: nu });
-      staff.reload(); set('salesmanId', r.id); setNu({ name: '', nameAr: '', phone: '' }); setAddOpen(false);
-    } catch (err) { setAddErr(errorText(t, has, err)); } finally { setAddBusy(false); }
-  };
 
   if (!isNew && c.error) return <ErrorNote error={c.error} onRetry={c.reload} />;
   if (!isNew && !c.data) return <Loading />;
@@ -249,24 +273,9 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                 {!isNew && v('salesmanId') !== String(c.data?.salesmanId ?? '') && <small className="notice small" id="ct-salesman-move">{t('salesman.willMove', { name: (staff.data ?? []).find((x) => x.id === v('salesmanId'))?.name ?? t('salesman.none') })}</small>}
               </label>
               {!isNew && !(staff.data ?? []).length && staff.data && <div className="mut small">{t('salesman.noStaff')}</div>}
-              {!readOnly && !addOpen && <button type="button" className="b small" id="ct-salesman-add" onClick={() => { setAddOpen(true); setAddErr(undefined); }}>{t('salesman.add')}</button>}
+              {!readOnly && !addOpen && <button type="button" className="b small" id="ct-salesman-add" onClick={() => setAddOpen(true)}>{t('salesman.add')}</button>}
             </div>
-            {!readOnly && addOpen && (
-              <div className="card" id="ct-salesman-form" style={{ marginBottom: 10 }}>
-                <h4 style={{ margin: '0 0 6px' }}>{t('salesman.addTitle')}</h4>
-                <p className="mut small" style={{ margin: '0 0 8px' }}>{t('salesman.addHint')}</p>
-                <div className="row">
-                  <label className="f">{t('col.name')}<input id="ct-salesman-name" value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
-                  <label className="f">{t('ar.nameAr')}<input id="ct-salesman-name-ar" dir="rtl" value={nu.nameAr} onChange={(e) => setNu({ ...nu, nameAr: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
-                  <label className="f">{t('contact.phone')}<input id="ct-salesman-phone" type="tel" dir="ltr" value={nu.phone} onChange={(e) => setNu({ ...nu, phone: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addSalesman(); } }} /></label>
-                </div>
-                {addErr && <div className="notice bad" role="alert" id="ct-salesman-error">{addErr}</div>}
-                <div className="actions">
-                  <button type="button" className="b p" id="ct-salesman-save" disabled={addBusy} onClick={() => void addSalesman()}>{t('salesman.addSave')}</button>
-                  <button type="button" className="b" id="ct-salesman-cancel" disabled={addBusy} onClick={() => { setAddOpen(false); setAddErr(undefined); }}>{t('salesman.addCancel')}</button>
-                </div>
-              </div>
-            )}
+            {!readOnly && addOpen && <AddSalesman companyId={books.company.id} onCancel={() => setAddOpen(false)} onAdded={(id) => { staff.reload(); set('salesmanId', id); setAddOpen(false); }} />}
             </>
           )}
           <div className="row">

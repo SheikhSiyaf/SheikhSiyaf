@@ -78,7 +78,7 @@ const newestDoc = async (type: string) => (await db.query(
 
 /** Types a one-line document into the editor. Returns once the totals have caught up. */
 async function fillLine(p: Page, description: string, qty: string, price: string) {
-  await p.locator('.dl-desc input').first().fill(description);
+  await p.locator('.dl-desc textarea.dl-text').first().fill(description);
   await p.locator('.dl-qty input').first().fill(qty);
   await p.locator('.dl-price input').first().fill(price);
   await p.locator('.dl-acct select').first().selectOption(sales);
@@ -3384,7 +3384,7 @@ describe('Date rules on a tax invoice (master prompt phase 1)', () => {
       // The Arabic comes by itself: a known phrase is translated as it is typed, nothing is typed or blocked, and what is saved carries Arabic.
       await fillLine(page, 'Delivery charge', '1', '10.00');
       await page.waitForTimeout(300);
-      expect(await page.locator('input.dl-ar').first().inputValue()).toMatch(/[\u0600-\u06FF]/);
+      expect(await page.locator('textarea.dl-ar').first().inputValue()).toMatch(/[\u0600-\u06FF]/);
       await page.getByRole('button', { name: /^Save/i }).first().click();
       let ar: string | undefined;
       for (let i = 0; i < 40 && !ar; i++) {
@@ -6919,6 +6919,54 @@ describe('Add salesman on the customer, without HRM', () => {
   }, 180000);
 });
 
+// Quotations: the line discount box carries its own label where the column header is hidden, and a line discount plus a whole-document discount reach the quotation's totals.
+describe('A quotation with a discount', () => {
+  it('labels the line discount box, and prices a quotation with a line discount and a whole-document discount', async () => {
+    const cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, 'Quote Discount Customer') RETURNING id`, [company])).rows[0].id as string;
+    await page.goto(`${BASE}/c/${company}/Sales/quotations/new`, { waitUntil: 'networkidle' });
+    await page.locator('#doc-contact').selectOption(cust);
+    await fillLine(page, 'Discounted quotation line', '1', '200.00');
+    const cell = page.locator('td.dl-disc').first();
+    expect(await cell.evaluate((el) => getComputedStyle(el, '::before').content)).toContain('Discount');   // the small label above the box
+    await cell.locator('input').fill('10%');
+    await page.locator('#doc-discount').fill('20');
+    await page.locator('#doc-discount-total').waitFor({ timeout: 5000 });
+    expect(await page.locator('#doc-discount-total').innerText()).toContain('40.00');                      // 20.00 off the line + 20.00 off the document
+    await page.getByRole('button', { name: /save draft/i }).first().click();
+    let q: { net: string; vat: string; gross: string } | undefined;
+    for (let n = 0; n < 30 && !q; n++) {
+      q = (await db.query(`SELECT net_total::text AS net, vat_total::text AS vat, gross_total::text AS gross FROM documents WHERE company_id = $1 AND contact_id = $2 AND type = 'quotation' ORDER BY created_at DESC LIMIT 1`, [company, cust])).rows[0];
+      if (!q) await page.waitForTimeout(500);
+    }
+    expect(q).toEqual({ net: '160.00', vat: '24.00', gross: '184.00' });
+  }, 120000);
+});
+
+// Customers list: "Add salesman" before any customer is opened.
+describe('Add salesman from the Customers list', () => {
+  it('adds a salesman from the list without HRM, and says so; the customer form then offers him', async () => {
+    const before = (await db.query('SELECT modules FROM companies WHERE id = $1', [company])).rows[0].modules as string[];
+    await db.query(`UPDATE companies SET modules = array_remove(modules, 'HRM') WHERE id = $1`, [company]);
+    try {
+      await page.goto(`${BASE}/c/${company}/Sales/customers`, { waitUntil: 'networkidle' });
+      await page.locator('#ct-list-salesman-add').click();
+      const name = `List Add ${Date.now() % 100000}`;
+      await page.locator('#ct-salesman-name').fill(name);
+      await page.locator('#ct-salesman-save').click();
+      await page.locator('#ct-list-salesman-added').waitFor({ timeout: 15000 });
+      expect(await page.locator('#ct-list-salesman-added').innerText()).toContain(name);
+      expect(await page.locator('#ct-salesman-form').count()).toBe(0);
+      expect((await db.query(`SELECT is_employee FROM contacts WHERE company_id = $1 AND name = $2`, [company, name])).rows[0].is_employee).toBe(true);
+      const cust = (await db.query(`INSERT INTO contacts (company_id, is_customer, name) VALUES ($1, true, 'List Salesman Customer') RETURNING id`, [company])).rows[0].id as string;
+      await page.goto(`${BASE}/c/${company}/Sales/customers/${cust}`, { waitUntil: 'networkidle' });
+      await page.locator('#ct-salesman').waitFor({ timeout: 15000 });
+      expect(await page.locator('#ct-salesman option').allInnerTexts()).toContain(name);
+    } finally {
+      await db.query('UPDATE companies SET modules = $2 WHERE id = $1', [company, before]);
+    }
+  }, 120000);
+});
+
 // Reverse several (the Journal tool): pick entries typed by hand, check, then reverse them all with one date and one reason.
 describe('Reverse several: pick, check, then reverse, in the Journal', () => {
   it('lists the entries typed by hand, checks the selection, reverses them all as new entries beside the originals, and never offers a document\'s entry; Arabic fits a phone', async () => {
@@ -7001,13 +7049,13 @@ describe('Spreading a bill over months', () => {
 
     // only a cost can be spread: an invoice line has no such choice
     await page.goto(`${BASE}/c/${company}/Sales/invoices/new`, { waitUntil: 'networkidle' });
-    await page.locator('.dl-desc input').first().waitFor({ timeout: 15000 });
+    await page.locator('.dl-desc textarea.dl-text').first().waitFor({ timeout: 15000 });
     expect(await page.locator('#doc-spread-0').count()).toBe(0);
 
     await page.goto(`${BASE}/c/${company}/Purchases/bills/new`, { waitUntil: 'networkidle' });
     await page.locator('#doc-contact').selectOption(supplier);
     await page.locator('#doc-date').fill(`${ym(1)}-10`);
-    await page.locator('.dl-desc input').first().fill('Quarterly office rent');
+    await page.locator('.dl-desc textarea.dl-text').first().fill('Quarterly office rent');
     await page.locator('.dl-qty input').first().fill('1');
     await page.locator('.dl-price input').first().fill('3000.00');
     await page.locator('.dl-acct select').first().selectOption(expense);

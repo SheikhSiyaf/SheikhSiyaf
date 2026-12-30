@@ -277,6 +277,7 @@ export function Statements({ books, side = 'sales', id }: { books: CompanyBooks;
           <div className="grid" style={{ marginTop: 10 }}>{s.data.agingKeys.map((k) => <div key={k} className="card fig"><small>{t(`st.age.${k}` as Key)}</small><b className="ltr">{fmt(s.data!.aging[k] ?? '0.00')}</b></div>)}</div>
           <div className="actions" style={{ marginTop: 10 }}>
             <a className="b" id="st-pdf" href={`/api/companies/${books.company.id}/statement/pdf?contact=${contactId}&from=${from}&to=${to}&aging=${view}`} target="_blank" rel="noopener">{t('st.pdf')}</a>
+            {sales && s.data.open.some((o) => o.daysOverdue > 0) && <a className="b" id="st-reminder" href={`/api/companies/${books.company.id}/statement/reminder-pdf?contact=${contactId}&asOf=${to}`} target="_blank" rel="noopener">{t('st.reminderPdf')}</a>}
           </div>
           {books.canPost && <div className="actions" style={{ marginTop: 10 }}>
             <input type="email" dir="ltr" placeholder={s.data.customer.email ?? t('mail.toHint')} value={email} onChange={(e) => setEmail(e.target.value)} aria-label={t('mail.to')} />

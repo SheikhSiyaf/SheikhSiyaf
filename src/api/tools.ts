@@ -8,7 +8,7 @@ import * as Mail from '../books/emailService.js';
 import { issueDocument } from '../books/documentsService.js';
 import * as A from '../books/approvalsService.js';
 import { sendAfterIssue } from './einvoice.js';
-import { statementPdf } from '../books/documentPdf.js';
+import { statementPdf, reminderLetterPdf } from '../books/documentPdf.js';
 
 type P = { id: string };
 type Q = { Params: P; Querystring: Record<string, string | undefined> };
@@ -51,6 +51,12 @@ export function registerToolRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   app.get<Q>('/api/companies/:id/statement', async (req) => inCompany(req, req.params.id, (db, c) =>
     T.statement(db, c, uuidParam(String(req.query.contact ?? '')), dateParam(req.query.from, `${today().slice(0, 4)}-01-01`), dateParam(req.query.to, today()), T.agingView(req.query.aging))));
   // the statement as a PDF made on the server (PDF phase D)
+  // a payment reminder letter to a customer, as a PDF (the invoices past their due date as at ?asOf=)
+  app.get<Q>('/api/companies/:id/statement/reminder-pdf', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, (db, c) => reminderLetterPdf(db, c, uuidParam(String(req.query.contact ?? '')), dateParam(req.query.asOf, today())));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.get<Q>('/api/companies/:id/statement/pdf', async (req, reply) => {
     const f = await inCompany(req, req.params.id, (db, c) => statementPdf(db, c, uuidParam(String(req.query.contact ?? '')), dateParam(req.query.from, `${today().slice(0, 4)}-01-01`), dateParam(req.query.to, today()), T.agingView(req.query.aging)));
     return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')

@@ -16,6 +16,8 @@ import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
 import { renderMonthlySummary, type Act } from '../pdf/monthlySummary.js';
 import { renderPurchaseDocument, renderStockNote, renderGatePass, renderPayslips } from '../pdf/workDocuments.js';
 import { getRun, employees } from './hrmService.js';
+import { renderReminderLetter } from '../pdf/letters.js';
+import { renderVatReturn } from '../pdf/vatReturn.js';
 import { getDocument } from './documentsService.js';
 import { getNote } from './inventoryService.js';
 import { getVisit } from './gateService.js';
@@ -270,4 +272,33 @@ export async function payslipsPdf(db: Db, runId: string, lineId?: string | null)
       absence: l.absence, sick: l.sick, insuranceEmployee: l.insuranceEmployee, loan: l.loan, advance: l.advance ?? '0.00', advanceBalance: l.advanceBalance ?? '0.00', otherDeductions: l.otherDeductions, net: l.net,
       unpaidDays: l.unpaidDays ?? 0, absentDays: l.absentDays ?? 0, vacationDays: l.vacationDays ?? 0, note: l.note ?? null }; }) });
   return { fileName: `payslips-${run.periodEnd.slice(0, 7)}${lineId ? `-${PDF_NAME(String(picked[0].name))}` : ''}.pdf`, bytes };
+}
+
+/** A payment reminder to a customer: the invoices past their due date as at `asOf`, the total overdue and how to pay. Nothing overdue: no letter. */
+export async function reminderLetterPdf(db: Db, companyId: string, contactId: string, asOf: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const st = await statement(db, companyId, contactId, `${asOf.slice(0, 4)}-01-01`, asOf);
+  if (st.party !== 'customer') bad('A payment reminder is for a customer.', 'err.reminderCustomer');
+  const items = st.open.filter((o) => o.daysOverdue > 0).sort((a, b) => b.daysOverdue - a.daysOverdue);
+  if (!items.length) bad('Nothing is overdue for this customer.', 'err.noOverdue');
+  const { brand: b, currency } = await brand(db, companyId, 'statement');
+  const bank = await D.getBank(db, companyId);
+  const total = fromCents(items.reduce((t, o) => t + toCents(o.amountDue), 0n));
+  const bytes = await renderReminderLetter({ ...b, currency, asOf, printedOn: new Date().toISOString().slice(0, 10),
+    customer: { name: st.customer.name, nameAr: st.customer.nameAr ?? null, vatNumber: st.customer.vatNumber ?? null },
+    items: items.map((o) => ({ number: o.number, dueDate: o.dueDate ?? null, daysOverdue: o.daysOverdue, amountDue: o.amountDue })), total,
+    bank: bank.showOnDocuments ? { bankName: bank.bankName, accountName: bank.accountName, iban: bank.iban, swift: bank.swift } : null });
+  const archived = await toPdfA3(bytes, { title: `Payment reminder ${st.customer.name}`, author: b.sellerName, subject: 'Payment reminder', lang: 'en', created: new Date() });
+  return { fileName: `payment-reminder-${PDF_NAME(st.customer.name)}-${asOf}.pdf`, bytes: archived };
+}
+
+/** The VAT return worksheet for a period as a PDF. */
+export async function vatReturnPdf(db: Db, companyId: string, from: string, to: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) bad('Choose the dates.', 'err.date');
+  const v = await RP.vatReturn(db, companyId, from, to) as any;
+  const { brand: b, currency } = await brand(db, companyId, 'statement');
+  const bytes = await renderVatReturn({ ...b, currency, from, to, printedOn: new Date().toISOString().slice(0, 10), sales: v.sales, purchases: v.purchases,
+    outputVat: v.outputVat, inputVat: v.inputVat, netVat: v.netVat, books: v.books, agrees: Boolean(v.agreesWithBooks),
+    unplaced: (v.unplaced as any[]).map((u) => ({ date: u.date, memo: u.memo, account: u.account, vat: u.vat })) });
+  const archived = await toPdfA3(bytes, { title: `VAT return worksheet ${from} to ${to}`, author: b.sellerName, subject: 'VAT return worksheet', lang: 'en', created: new Date() });
+  return { fileName: `vat-return-${from}-to-${to}.pdf`, bytes: archived };
 }

@@ -395,6 +395,7 @@ export function VatReturnSheet({ books }: { books: CompanyBooks }) {
         <h2 style={{ margin: 0 }}>{t('rep.vatReturnSA')}</h2><span className="spacer" />
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        <a className="b small" id="vat-pdf" href={`/api/companies/${books.company.id}/reports/vat-return.pdf?from=${from}&to=${to}`} target="_blank" rel="noopener">{t('rep.vatPdf')}</a>
       </div>
       {!d ? <Loading /> : <>
         <div className="wrap"><table>
@@ -450,6 +451,7 @@ export function OmanVatReturn({ books }: { books: CompanyBooks }) {
         <h2 style={{ margin: 0 }}>{t('om.vat.title')}</h2><span className="spacer" />
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        <a className="b small" id="vat-pdf" href={`/api/companies/${books.company.id}/reports/vat-return.pdf?from=${from}&to=${to}`} target="_blank" rel="noopener">{t('rep.vatPdf')}</a>
       </div>
       {!d ? <Loading /> : <>
         <div className="wrap"><table>
@@ -502,6 +504,7 @@ export function TaxSummary({ books }: { books: CompanyBooks }) {
         <h2 style={{ margin: 0 }}>{t('tax.title', { tax })}</h2><span className="spacer" />
         <label className="f">{t('from')}<input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></label>
         <label className="f">{t('to')}<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
+        <a className="b small" id="vat-pdf" href={`/api/companies/${books.company.id}/reports/vat-return.pdf?from=${from}&to=${to}`} target="_blank" rel="noopener">{t('rep.vatPdf')}</a>
       </div>
       {!d ? <Loading /> : <>
         <div className="wrap"><table>

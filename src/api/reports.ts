@@ -5,7 +5,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { dateParam, today, uuidParam, type Ctx } from './context.js';
 import * as R from '../books/reportsService.js';
-import { monthlySummaryPdf } from '../books/documentPdf.js';
+import { monthlySummaryPdf, vatReturnPdf } from '../books/documentPdf.js';
 
 type P = { id: string };
 type Q = Record<string, string | undefined>;
@@ -35,6 +35,12 @@ export function registerReportRoutes(app: FastifyInstance, { as }: Ctx) {
   // the monthly summary as a PDF made on the server (so it downloads on a phone): ?month=YYYY-MM, this month when absent
   app.get<{ Params: P; Querystring: Q }>('/api/companies/:id/reports/monthly-summary.pdf', async (req, reply) => {
     const f = await inCompany(req, req.params.id, (db, c) => monthlySummaryPdf(db, c, String(req.query.month ?? today().slice(0, 7))));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
+  // the VAT return worksheet as a PDF made on the server
+  app.get<{ Params: P; Querystring: Q }>('/api/companies/:id/reports/vat-return.pdf', async (req, reply) => {
+    const f = await inCompany(req, req.params.id, (db, c) => { const { from, to } = range(req.query); return vatReturnPdf(db, c, from, to); });
     return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
       .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
   });

@@ -613,11 +613,12 @@ export function EndOfService({ books }: { books: CompanyBooks }) {
         <div className="card">
           <h2>{t('hr.settlements')}</h2>
           <div className="wrap"><table className="stack">
-            <thead><tr><th>{t('hr.employee')}</th><th>{t('hr.leavingDate')}</th><th>{t('hr.leavingReason')}</th><th className="num">{t('hr.eosAmount')}</th><th className="num">{t('hr.leavePay')}</th><th className="num">{t('hr.totalDue')}</th></tr></thead>
+            <thead><tr><th>{t('hr.employee')}</th><th>{t('hr.leavingDate')}</th><th>{t('hr.leavingReason')}</th><th className="num">{t('hr.eosAmount')}</th><th className="num">{t('hr.leavePay')}</th><th className="num">{t('hr.totalDue')}</th><th /></tr></thead>
             <tbody>{s.data.settlements.map((x) => (
               <tr key={x.id}><td>{local(x.name, x.nameAr)}</td><td className="ltr" data-label={t('hr.leavingDate')}>{x.leavingDate}</td><td data-label={t('hr.leavingReason')}>{t(`hr.reason.${x.reason}` as Key)}</td>
                 <td className="num ltr" data-label={t('hr.eosAmount')}>{fmt(x.eosAmount)}</td><td className="num ltr" data-label={t('hr.leavePay')}>{fmt(x.leavePay)}</td>
-                <td className="num ltr" data-label={t('hr.totalDue')}><button className="link" onClick={() => go('Journal', 'entries', x.entryId)}>{fmt(x.totalDue)}</button></td></tr>
+                <td className="num ltr" data-label={t('hr.totalDue')}><button className="link" onClick={() => go('Journal', 'entries', x.entryId)}>{fmt(x.totalDue)}</button></td>
+                <td><a className="b small" href={`/api/employees/${x.contactId}/settlement-statement.pdf`} target="_blank" rel="noopener">{t('hr.settlementPdf')}</a></td></tr>
             ))}</tbody>
           </table></div>
         </div>

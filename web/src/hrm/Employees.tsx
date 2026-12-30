@@ -93,6 +93,7 @@ export function EmployeePage({ books, id, extra }: { books: CompanyBooks; id: st
         <span className="spacer" />
         {!isNew && books.canPost && <button className="b" onClick={() => go('Expenses', 'claims', 'new', id)}>{t('claim.new')}</button>}
         {!isNew && <button className="b" onClick={() => go('Ledger', 'employee-ledger', id)}>{t('emp.ledger')}</button>}
+        {!isNew && <a className="b" id="em-cert" href={`/api/employees/${id}/salary-certificate.pdf`} target="_blank" rel="noopener">{t('emp.salaryCert')}</a>}
         {!isNew && books.canPost && (books.company.country === 'SA' || books.company.country === 'OM') && extra !== 'settlement' && <button className="b" id="em-settle" onClick={() => go('HRM', 'employees', id, 'settlement')}>{t('hr.finalSettlement')}</button>}
       </div>
       {msg.ok && <div className="notice">{msg.ok}</div>}

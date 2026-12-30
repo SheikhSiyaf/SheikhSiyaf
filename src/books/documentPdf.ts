@@ -15,12 +15,13 @@ import { renderTripSheet } from '../pdf/tripSheet.js';
 import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
 import { renderMonthlySummary, type Act } from '../pdf/monthlySummary.js';
 import { renderPurchaseDocument, renderStockNote, renderGatePass, renderPayslips } from '../pdf/workDocuments.js';
-import { getRun, employees } from './hrmService.js';
+import { getRun, employees, employee } from './hrmService.js';
 import { renderReminderLetter } from '../pdf/letters.js';
 import { renderVatReturn } from '../pdf/vatReturn.js';
 import { renderBankReconciliation } from '../pdf/bankReconciliation.js';
 import { reconciliation } from './bankService.js';
 import { renderStockCount } from '../pdf/stockCount.js';
+import { renderSalaryCertificate, renderSettlementStatement } from '../pdf/hrLetters.js';
 import { getCount } from './stockDepthService.js';
 import { getDocument } from './documentsService.js';
 import { getNote } from './inventoryService.js';
@@ -330,4 +331,31 @@ export async function stockCountPdf(db: Db, countId: string, opts: { blank?: boo
     lines: c.lines.map((l: any) => ({ sku: l.sku, name: l.name, nameAr: l.nameAr ?? null, unit: l.unit ?? '', systemQty: l.systemQty, countedQty: l.countedQty, difference: l.difference, estimate: l.estimate ?? null })) });
   const archived = await toPdfA3(bytes, { title: `Stock count ${c.number ?? c.date} ${c.warehouseName}`, author: b.sellerName, subject: 'Stock count sheet', lang: 'en', created: new Date() });
   return { fileName: `stock-count-${blank ? 'sheet-' : ''}${c.number ?? c.date}.pdf`, bytes: archived };
+}
+
+/** A salary certificate for one employee: their details and monthly pay from the HR record. `to` names who it is addressed to (a bank, an embassy). */
+export async function salaryCertificatePdf(db: Db, contactId: string, to?: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const e = await employee(db, contactId);
+  const joinDate = (e.hasProfile ? e.joinDate : null) ?? bad("Enter this person's HR details first.", 'err.noProfile');
+  const { brand: b, currency } = await brand(db, e.companyId, 'statement');
+  const total = fromCents(toCents(e.basic) + toCents(e.housing) + toCents(e.transport) + toCents(e.otherAllowance));
+  const addressedTo = String(to ?? '').trim().slice(0, 80) || null;
+  const bytes = await renderSalaryCertificate({ ...b, currency, issuedOn: new Date().toISOString().slice(0, 10), addressedTo,
+    employee: { name: e.name, nameAr: e.nameAr ?? null, employeeNo: e.employeeNo ?? null, nationality: e.nationality ?? null, idNumber: e.idNumber ?? null, jobTitle: e.jobTitle ?? null, joinDate, leavingDate: e.leavingDate ?? null },
+    pay: { basic: e.basic, housing: e.housing, transport: e.transport, other: e.otherAllowance, total } });
+  const archived = await toPdfA3(bytes, { title: `Salary certificate ${e.name}`, author: b.sellerName, subject: 'Salary certificate', lang: 'en', created: new Date() });
+  return { fileName: `salary-certificate-${PDF_NAME(e.name)}.pdf`, bytes: archived };
+}
+
+/** The final settlement of an employee who has left, as posted: leaving date, end-of-service benefit, leave pay, recoveries and the amount due. */
+export async function settlementStatementPdf(db: Db, contactId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const e = await employee(db, contactId);
+  const s = (await db.query(`SELECT leaving_date::text AS "leavingDate", reason, service_days AS "serviceDays", eos_amount::text AS "eosAmount", leave_days::text AS "leaveDays", leave_pay::text AS "leavePay",
+      loan_recovered::text AS "loanRecovered", advance_recovered::text AS "advanceRecovered", total_due::text AS "totalDue" FROM eos_settlements WHERE contact_id = $1 ORDER BY created_at DESC LIMIT 1`, [contactId])).rows[0];
+  if (!s) bad("This person's final settlement has not been made yet.", 'err.notSettled');
+  const { brand: b, currency } = await brand(db, e.companyId, 'statement');
+  const bytes = await renderSettlementStatement({ ...b, currency, printedOn: new Date().toISOString().slice(0, 10),
+    employee: { name: e.name, nameAr: e.nameAr ?? null, employeeNo: e.employeeNo ?? null, jobTitle: e.jobTitle ?? null, joinDate: e.joinDate ?? s.leavingDate }, ...s });
+  const archived = await toPdfA3(bytes, { title: `End of service settlement ${e.name}`, author: b.sellerName, subject: 'End of service settlement', lang: 'en', created: new Date() });
+  return { fileName: `end-of-service-settlement-${PDF_NAME(e.name)}.pdf`, bytes: archived };
 }

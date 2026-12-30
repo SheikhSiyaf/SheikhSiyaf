@@ -1,5 +1,5 @@
 // HRM routes: HR details, attendance, leave, loans, payroll, end of service, HR documents.
-import { payslipsPdf } from '../books/documentPdf.js';
+import { payslipsPdf, salaryCertificatePdf, settlementStatementPdf } from '../books/documentPdf.js';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
@@ -108,6 +108,13 @@ export function registerHrmRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   app.post<{ Params: P }>('/api/payroll/:id/post', async (req) => as(req, async (db) => ({ entryId: await H.postRun(db, uuidParam(req.params.id)) })));
   app.post<{ Params: P; Body: { bankAccountId?: string; date?: string } }>('/api/payroll/:id/pay', async (req) => as(req, async (db) => ({ entryId: await H.payRun(db, uuidParam(req.params.id), req.body ?? {}) })));
   app.post<{ Params: P }>('/api/payroll/:id/delete', async (req) => as(req, async (db) => { await H.deleteDraft(db, uuidParam(req.params.id)); return ok; }));
+  // employee documents made on the server: the salary certificate (?to= names who it is for) and the final settlement statement
+  for (const [path, make] of [['salary-certificate', (db: Db, id: string, req: { query: { to?: string } }) => salaryCertificatePdf(db, id, req.query.to)], ['settlement-statement', (db: Db, id: string) => settlementStatementPdf(db, id)]] as const)
+    app.get<{ Params: P; Querystring: { to?: string } }>(`/api/employees/:id/${path}.pdf`, async (req, reply) => {
+      const f = await as(req, (db) => make(db, uuidParam(req.params.id), req));
+      return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+        .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+    });
   app.get<Q>('/api/payroll/:id/salary-file', async (req) => as(req, (db) => H.wpsFile(db, uuidParam(req.params.id))));
   // the payslips as a PDF made on the server, one page per person (?line= limits it to one person)
   app.get<Q & { Querystring: { line?: string } }>('/api/payroll/:id/payslips.pdf', async (req, reply) => {

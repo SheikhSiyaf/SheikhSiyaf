@@ -204,7 +204,7 @@ const RULES: Rule[] = [
   ['GET', new RegExp(`^/api/companies/${UUID}/hr/vacation-requests$`), c([])],
   // HRM (salaries and personal details: HRM only)
   ['*', new RegExp(`^/api/companies/${UUID}/(hr|payroll)(/.*)?$`), c(['HRM'])],
-  ['*', new RegExp(`^/api/employees/${UUID}/(hr|settlement|settlement-preview|link|link/revoke)$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['HRM'])],
+  ['*', new RegExp(`^/api/employees/${UUID}/(hr|settlement|settlement-preview|salary-certificate\\.pdf|settlement-statement\\.pdf|link|link/revoke)$`), (db, m) => companyOf(db, 'contacts', m[1]!, ['HRM'])],
   ['POST', new RegExp(`^/api/leave/${UUID}/status$`), async (db, m, req) => {
     const n = await companyOf(db, 'leave_requests', m[1]!, ['HRM']);
     return n && { ...n, approve: body(req).status === 'approved' || body(req).status === 'rejected' };

@@ -36,7 +36,8 @@ describe('payslips', () => {
     expect(r.fileName).toBe('payslips-2026-10.pdf');
     expect((await PDFDocument.load(r.bytes)).getPageCount()).toBe(2);
     const pages = await texts(r.bytes);
-    expect(pages[0] + pages[1]).toContain('Faisal Al Harbi'); expect(pages[0] + pages[1]).toContain('Ahmed Mostafa');
+    const both = pages.join(' ');
+    expect(both).toContain('Faisal Al Harbi'); expect(both).toContain('Ahmed Mostafa');
     const t = pages.join(' ');
     expect(t).toContain('Payslip'); expect(t).toMatch(/[\u0600-\u06FF]{3,}/); expect(t).toContain('October 2026');
     expect(t).toContain('Basic salary'); expect(t).toContain('10,000.00'); expect(t).toContain('6,000.00'); expect(t).toContain('1012345678'); expect(t).toContain('Net pay'); expect(t).toContain('Total deductions');

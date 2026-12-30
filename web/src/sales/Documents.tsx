@@ -677,6 +677,9 @@ export function DocView({ books, id }: { books: CompanyBooks; id: string }) {
   const blockedEdit = editKind === 'posted' && (x.payments.some((p) => !p.voidedAt) || x.related.some((r) => r.status === 'issued'));
   return (
     <>
+      {x.isOpening && x.status === 'issued' && (x.type === 'invoice' || x.type === 'bill') && books.canPost && mayDo(books, docRight(x.type, 'issue')) && import.meta.env.VITE_DEMO !== '1' && (
+        <OpeningToSales books={books} side={x.type === 'invoice' ? 'sales' : 'purchases'} only={x.id} onDone={d.reload} />
+      )}
       {['invoice', 'quotation', 'credit_note', 'debit_note', 'purchase_order'].includes(x.type) && <DocFieldsView id={x.id} />}
       <div className="actions" style={{ marginBottom: 10 }}>
         <button className="b" onClick={() => go(m, pageForType(x.type))}>{t(`doc.back.${x.type}` as Key)}</button>

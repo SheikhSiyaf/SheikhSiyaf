@@ -8230,5 +8230,25 @@ describe('Opening invoices posted as sales', () => {
     expect(lines.some((l) => l.code === '3000')).toBe(false);
     expect(lines.reduce((s, l) => s + Number(l.c) - Number(l.d), 0)).toBeCloseTo(0, 2);
     expect(await p.locator('#opening-open').count()).toBe(0);   // nothing left to post
+
+    // the same choice on the invoice's own page
+    const c2 = await db.connect();
+    let one: string;
+    try {
+      await c2.query('BEGIN');
+      await c2.query(`SELECT set_config('app.user_id', $1, true)`, [partnerId]);
+      one = await addOpeningDocument(c2, company, { type: 'invoice', contactId: cust, number: 'OPEN-BT-2', issueDate: new Date().toISOString().slice(0, 10), dueDate: undefined, amount: '230.00' } as never);
+      await c2.query('COMMIT');
+    } catch (e) { await c2.query('ROLLBACK'); throw e; } finally { c2.release(); }
+    await p.goto(`${BASE}/c/${company}/Sales/invoices/${one}`, { waitUntil: 'networkidle' });
+    await p.locator('#opening-to-sales').waitFor({ timeout: 15000 });
+    expect(await p.locator('#opening-to-sales').innerText()).toContain('This invoice is held as a balance only');
+    await p.locator('#opening-open').click();
+    await p.locator('#opening-account').selectOption(incomeId);
+    await screenshotTo(p, 'opening-to-sales-one').catch(() => undefined);
+    await p.locator('#opening-run').click();
+    await p.locator('#opening-to-sales').waitFor({ state: 'detached', timeout: 15000 });
+    const r2 = (await db.query(`SELECT is_opening, net_total::text AS net, vat_total::text AS vat, gross_total::text AS gross FROM documents WHERE id = $1`, [one])).rows[0];
+    expect(r2).toMatchObject({ is_opening: false, net: '200.00', vat: '30.00', gross: '230.00' });
   }, 120000);
 });

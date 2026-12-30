@@ -42,6 +42,8 @@ export interface DocDetail extends DocRow {
   /** Edited in place (0186): what this record said before each edit, read-only. */
   versions?: { versionNo: number; number: string; editedAt: string; editedBy: string | null; issueDate: string; payee: string | null; reference: string | null; netTotal: string; vatTotal: string; grossTotal: string; lines: { description: string; quantity: string; unitPrice: string; net: string; vat: string }[] }[];
   lines: DocLine[];
+  /** Brought in as an opening balance (posted to 3000, no sales and no VAT): it can be posted as a sale or purchase (0197). */
+  isOpening?: boolean;
   /** The time of issue on the company's clock (HH:MM:SS); null on a draft. ZATCA stamps it beside the date. */
   issuedTime?: string | null;
   /** An advance-payment invoice (ZATCA 386), and the advances deducted on a final invoice (0046). */

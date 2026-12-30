@@ -9,7 +9,8 @@ import { errorText } from '../ui.tsx';
 interface Row { id: string; number: string; issueDate: string; contactName: string; gross: string; amountDue: string; canConvert: boolean; reason: string | null }
 interface Result { converted: number; skipped: { number: string; reason: string }[] }
 
-export function OpeningToSales({ books, side, onDone }: { books: CompanyBooks; side: 'sales' | 'purchases'; onDone: () => void }) {
+/** `only` shows the one document: on its own page the same choice is offered for just that invoice or bill. */
+export function OpeningToSales({ books, side, onDone, only }: { books: CompanyBooks; side: 'sales' | 'purchases'; onDone: () => void; only?: string }) {
   const { t, has } = useI18n();
   const local = useLocalName();
   const sales = side === 'sales';
@@ -20,7 +21,7 @@ export function OpeningToSales({ books, side, onDone }: { books: CompanyBooks; s
   const [vatCode, setVatCode] = useState<'standard' | 'zero' | 'exempt' | 'out_of_scope'>('standard');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok?: string; bad?: string }>({});
-  const rows = list.data ?? [];
+  const rows = (list.data ?? []).filter((r) => !only || r.id === only);
   if (rows.length === 0 && !msg.ok && !msg.bad) return null;
   const ready = rows.filter((r) => r.canConvert);
   const chosen = picked ?? ready.map((r) => r.id);
@@ -38,8 +39,8 @@ export function OpeningToSales({ books, side, onDone }: { books: CompanyBooks; s
       {rows.length > 0 && (
         <div className="top" style={{ alignItems: 'center', gap: 12 }}>
           <div style={{ flex: '1 1 260px' }}>
-            <b>{t(sales ? 'opn.titleSales' : 'opn.titlePurchases', { n: rows.length })}</b>
-            <p className="mut small" style={{ margin: '2px 0 0' }}>{t(sales ? 'opn.noteSales' : 'opn.notePurchases')}</p>
+            <b>{only ? t(sales ? 'opn.titleOneSales' : 'opn.titleOnePurchases') : t(sales ? 'opn.titleSales' : 'opn.titlePurchases', { n: rows.length })}</b>
+            <p className="mut small" style={{ margin: '2px 0 0' }}>{t(only ? (sales ? 'opn.noteOneSales' : 'opn.noteOnePurchases') : sales ? 'opn.noteSales' : 'opn.notePurchases')}</p>
           </div>
           {books.canPost && <button className="b p" id="opening-open" aria-expanded={openPanel} onClick={() => setOpenPanel(!openPanel)}>{t(sales ? 'opn.postSales' : 'opn.postPurchases')}</button>}
         </div>
@@ -65,7 +66,7 @@ export function OpeningToSales({ books, side, onDone }: { books: CompanyBooks; s
             </label>
           </div>
           <p className="mut small">{t(vatCode === 'standard' ? 'opn.vatHintStandard' : 'opn.vatHintOther')}</p>
-          <div className="wrap">
+          {!only && <div className="wrap">
             <table className="stack">
               <thead><tr>
                 <th className="pick"><input type="checkbox" aria-label={t('bulk.all')} checked={chosen.length === ready.length && ready.length > 0}
@@ -86,10 +87,11 @@ export function OpeningToSales({ books, side, onDone }: { books: CompanyBooks; s
                 ))}
               </tbody>
             </table>
-          </div>
+          </div>}
+          {only && rows[0] && !rows[0].canConvert && <p className="notice warn" role="alert" id="opening-blocked">{rows[0].reason}</p>}
           <div className="actions" style={{ marginTop: 10 }}>
-            <button className="b p" id="opening-run" disabled={busy || !accountId || chosen.length === 0} onClick={() => void run()}>
-              {t(sales ? 'opn.runSales' : 'opn.runPurchases', { n: chosen.length })}
+            <button className="b p" id="opening-run" disabled={busy || !accountId || chosen.length === 0 || (only !== undefined && !rows[0]?.canConvert)} onClick={() => void run()}>
+              {only ? t(sales ? 'opn.postOneSales' : 'opn.postOnePurchases') : t(sales ? 'opn.runSales' : 'opn.runPurchases', { n: chosen.length })}
             </button>
           </div>
         </div>

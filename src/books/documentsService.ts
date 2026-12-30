@@ -636,7 +636,8 @@ export async function getDocument(db: Db, id: string) {
     ...(d.status === 'draft' && isZatcaType(d.type) ? { late: lateIssue(now.date, d) } : {}) };
   // The moment of issue, on the company's own clock (what the printed copy shows beside the date; the ZATCA XML and QR carry the same moment).
   const issuedTime = d.issuedAt ? localNow(sellerRow?.country ?? 'SA', new Date(d.issuedAt), sellerRow?.timezone).time : null;
-  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, replaces, replacedBy, versions, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
+  const isOpening = (await db.query('SELECT is_opening FROM documents WHERE id = $1', [id])).rows[0]?.is_opening === true;   // brought in as a balance (0056): the page offers to post it as a sale or purchase
+  return { ...shownDates(d, sellerRow?.country ?? 'SA', sellerRow?.timezone), isOpening, issuedTime, state: stateOf(d, today()), lines: lines.rows, payments: payments.rows, related: related.rows, replaces, replacedBy, versions, contact, seller: sellerRow, counter, advances, advanceReceipts, dateRules };
 }
 
 // ------------------------------------------------------------------ employee claims

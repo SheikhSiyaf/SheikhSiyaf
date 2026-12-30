@@ -187,9 +187,6 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
             : t('wh.billDrafted')}</span>}
           {done.doc && !books.access?.posMode && <button className="b small" id="wh-open-doc" onClick={() => go(done.way === 'out' ? 'Sales' : 'Purchases', done.way === 'out' ? 'invoices' : 'bills', done.doc!.id)}>
             {t(done.way === 'out' ? 'wh.openInvoice' : 'wh.openBill')}</button>}
-          <button className="b small" id="wh-print-note" disabled={printing} onClick={() => { setPrinting(true); printNote(books, done.id, mod === 'Restaurant').catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t(done.way === 'in' ? 'wh.printGrn' : 'wh.printGdn')}</button>
-          {done.gateVisitId && <button className="b small" id="wh-print-gate" disabled={printing} onClick={() => { setPrinting(true); printGatePass(books, done.gateVisitId!).catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t('wh.printGate')}</button>}
-          {done.way === 'in' && <button className="b small" id="wh-labels" onClick={() => printLabels(done.labels)}>{t('wh.printLabels')}</button>}
           {!books.access?.posMode && <button className="b small" onClick={() => go(mod, mod === 'Restaurant' ? (done.way === 'in' ? 'materials-in' : 'wastage') : done.way === 'in' ? 'grn' : 'gdn', done.id)}>{t('wh.openNote')}</button>}
         </div>
       )}
@@ -324,6 +321,16 @@ export function WarehouseDesk({ books, mod = 'Inventory' }: { books: CompanyBook
           </div>
           {books.canPost && <button id="wh-post" className="b p wide" disabled={!canPost} onClick={() => void post()}>{t(linked ? (way === 'in' ? 'wh.postInBill' : 'wh.postOutInvoice') : way === 'in' ? 'wh.postIn' : wasteMode ? 'wh.postWaste' : 'wh.postOut', { n: rows.length })}</button>}
           <p className="small mut">{linked ? t(way === 'in' ? 'wh.linkNoteIn' : 'wh.linkNoteOut') : word('note')}</p>
+          {books.canPost && (
+            <div className="wh-print" id="wh-print-bar" role="group" aria-label={t('wh.printBar')}>
+              <div className="small mut" id="wh-print-state">{done ? t('wh.printReady', { number: done.number }) : t('wh.printWaiting')}</div>
+              <div className="actions">
+                <button className="b small" id="wh-print-note" disabled={!done || printing} onClick={() => { if (!done) return; setPrinting(true); printNote(books, done.id, mod === 'Restaurant').catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t(way === 'in' ? 'wh.printGrn' : 'wh.printGdn')}</button>
+                {(done ? Boolean(done.gateVisitId) : Boolean(showTruck && truck.gateVisitId)) && <button className="b small" id="wh-print-gate" disabled={!done || printing} onClick={() => { if (!done?.gateVisitId) return; setPrinting(true); printGatePass(books, done.gateVisitId).catch((e) => setMsg({ bad: errorText(t, has, e) })).finally(() => setPrinting(false)); }}>{t('wh.printGate')}</button>}
+                {way === 'in' && <button className="b small" id="wh-labels" disabled={!done} onClick={() => { if (done) printLabels(done.labels); }}>{t('wh.printLabels')}</button>}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </>

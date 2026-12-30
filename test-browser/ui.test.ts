@@ -6528,7 +6528,11 @@ describe('Warehouse desk: goods in and out with the vehicle and driver, and both
     expect(await p.locator('#wh-post').isDisabled()).toBe(true);
     await p.locator('#wh-driver-id').fill('2412345678');
     expect(await p.locator('#wh-post').isDisabled()).toBe(false);
+    // the print buttons sit below the Post button and cannot be pressed until the note is issued
+    expect(await p.locator('#wh-print-note').isDisabled()).toBe(true);
+    expect(((await p.locator('#wh-print-note').boundingBox())?.y ?? 0) > ((await p.locator('#wh-post').boundingBox())?.y ?? 1e9)).toBe(true);
     await post(p);
+    expect(await p.locator('#wh-print-note').isEnabled()).toBe(true);
     const grn = (await db.query(`SELECT id, number, vehicle_number, driver_name, driver_id_number, status FROM stock_notes WHERE company_id = $1 AND type = 'grn' ORDER BY created_at DESC LIMIT 1`, [company])).rows[0];
     expect(grn).toMatchObject({ vehicle_number: `TRK-${stamp}`, driver_name: 'Imran Khan', driver_id_number: '2412345678', status: 'posted' });
     expect(await p.locator('#wh-vehicle-no').inputValue()).toBe('');              // the next note starts clean

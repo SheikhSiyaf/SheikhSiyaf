@@ -13,6 +13,8 @@ import type { StampImage } from '../pdf/design.js';
 import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
 import { renderTripSheet } from '../pdf/tripSheet.js';
 import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
+import { renderMonthlySummary, type Act } from '../pdf/monthlySummary.js';
+import * as RP from './reportsService.js';
 import { kitchenTicketData } from './restaurantService.js';
 import { toPdfA3 } from '../pdf/pdfa.js';
 import { getPayment } from './documentsService.js';
@@ -167,4 +169,35 @@ export async function tripSheetPdf(db: Db, jobId: string): Promise<{ fileName: s
     driver: j.driverName ? { name: j.driverName, idNumber: j.driverId, licenceNo: j.driverLicence, phone: j.driverPhone } : null, notes: j.notes });
   const archived = await toPdfA3(bytes, { title: `Trip sheet ${j.number}`, author: b.sellerName, subject: 'Trip sheet', lang: 'en', created: new Date() });
   return { fileName: `trip-sheet-${String(j.number).replace(/[^\w.-]/g, '_')}.pdf`, bytes: archived };
+}
+
+/** The monthly summary of a company: the month's results against last month's, the documents issued, VAT, cash and the position at month end. */
+export async function monthlySummaryPdf(db: Db, companyId: string, month: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) bad('Choose the month.', 'err.invalid');
+  const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7));
+  const day = (yy: number, mm: number, dd: number) => new Date(Date.UTC(yy, mm - 1, dd)).toISOString().slice(0, 10);
+  const from = `${month}-01`, to = day(y, m + 1, 0), lastFrom = day(y, m - 1, 1), lastTo = day(y, m, 0);
+  const [now, before, own, vat, cash] = await Promise.all([
+    RP.profitAndLoss(db, companyId, from, to), RP.profitAndLoss(db, companyId, lastFrom, lastTo), RP.ownerSummary(db, companyId, to),
+    RP.vatReturn(db, companyId, from, to), RP.cashFlow(db, companyId, from, to)]);
+  const rows = (await db.query(
+    `SELECT type, count(*)::int AS n, coalesce(sum(net_total), 0)::numeric(18,2)::text AS net, coalesce(sum(vat_total), 0)::numeric(18,2)::text AS vat
+     FROM documents WHERE company_id = $1 AND status IN ('issued', 'invoiced') AND issue_date BETWEEN $2 AND $3
+       AND type IN ('invoice', 'credit_note', 'bill', 'supplier_credit', 'expense', 'claim') GROUP BY type`, [companyId, from, to])).rows as { type: string; n: number; net: string; vat: string }[];
+  const act = (...types: string[]): Act => {
+    const hit = rows.filter((r) => types.includes(r.type));
+    return { count: hit.reduce((t, r) => t + r.n, 0), net: fromCents(hit.reduce((t, r) => t + toCents(r.net), 0n)), vat: fromCents(hit.reduce((t, r) => t + toCents(r.vat), 0n)) };
+  };
+  const { brand: b, currency } = await brand(db, companyId, 'statement');
+  const label = (locale: string) => new Date(`${from}T00:00:00Z`).toLocaleString(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const amounts = (p: typeof now) => ({ revenue: p.revenue, costOfSales: p.costOfSales, grossProfit: p.grossProfit, indirect: p.indirectExpenses, otherIncome: p.otherIncome, netProfit: p.netProfit });
+  const out = vat.outputVat, inn = vat.inputVat;   // the worksheet's own totals: the VAT of the month's documents and Journal entries
+  const bytes = await renderMonthlySummary({ taxName: b.taxName, sellerName: b.sellerName, sellerNameAr: b.sellerNameAr, vatNumber: b.vatNumber, accent: b.accent, logo: b.logo, showMadeWith: b.showMadeWith,
+    currency, month, monthLabel: [label('en-GB'), label('ar-SA-u-ca-gregory-nu-latn')], from, to, printedOn: new Date().toISOString().slice(0, 10), results: amounts(now), last: amounts(before),
+    activity: { invoices: act('invoice'), credits: act('credit_note'), bills: act('bill'), supplierCredits: act('supplier_credit'), expenses: act('expense', 'claim') },
+    vat: { output: out, input: inn, net: fromCents(toCents(out) - toCents(inn)) },
+    cash: { opening: cash.opening, operating: cash.totals.operating, investing: cash.totals.investing, financing: cash.totals.financing, closing: cash.closing },
+    position: own.position, topExpenses: own.topExpenses.map((e) => ({ name: e.name, nameAr: e.nameAr, amount: e.amount })), topCustomers: own.topCustomers.map((c) => ({ name: c.name, nameAr: c.nameAr, amount: c.amount })) });
+  const archived = await toPdfA3(bytes, { title: `Monthly summary ${month}`, author: b.sellerName, subject: 'Monthly summary', lang: 'en', created: new Date() });
+  return { fileName: `monthly-summary-${month}.pdf`, bytes: archived };
 }

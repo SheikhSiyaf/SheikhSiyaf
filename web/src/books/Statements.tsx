@@ -10,6 +10,7 @@ import { fmt, toMinor, fromMinor } from '../money.ts';
 import { today, queryDate } from '../router.ts';
 import { ErrorNote, Loading, errorText } from '../ui.tsx';
 import { useGo } from '../sales/common.tsx';
+import { downloadServerPdf } from '../print/Print.tsx';
 
 interface Line { accountId: string; code?: string; name: string; nameAr: string | null; amount: string; group?: string }
 const monthEnd = (d: string) => new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 0)).toISOString().slice(0, 10);
@@ -65,11 +66,13 @@ interface Summary {
 }
 
 export function OwnerSummary({ books }: { books: CompanyBooks }) {
-  const { t, lang } = useI18n();
+  const { t, lang, has } = useI18n();
   const local = useLocalName();
   const go = useGo(books.company.id);
   const [asOf, setAsOf] = useState(today());
   const s = useApi<Summary>(`/api/companies/${books.company.id}/reports/owner-summary?asOf=${asOf}`);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfErr, setPdfErr] = useState<string>();
   const monthName = (d: string) => new Date(`${d.slice(0, 7)}-01T00:00:00Z`).toLocaleString(lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   if (s.error) return <ErrorNote error={s.error} onRetry={s.reload} />;
   const d = s.data;
@@ -83,9 +86,15 @@ export function OwnerSummary({ books }: { books: CompanyBooks }) {
     <>
       <div className="actions" style={{ marginBottom: 10 }}>
         <label className="f">{t('asOf')}<input type="date" value={asOf} onChange={(e) => e.target.value && setAsOf(e.target.value)} /></label>
+        <button className="b small" id="rep-monthly-pdf" disabled={pdfBusy} title={t('rep.monthlyPdfHint')} onClick={() => {
+          setPdfBusy(true); setPdfErr(undefined);
+          void downloadServerPdf(`/api/companies/${books.company.id}/reports/monthly-summary.pdf?month=${asOf.slice(0, 7)}`, 'monthly-summary.pdf')
+            .then((ok) => { if (!ok) setPdfErr(t('rep.monthlyPdfFailed')); }).catch((e) => setPdfErr(errorText(t, has, e))).finally(() => setPdfBusy(false));
+        }}>{t('rep.monthlyPdf')}</button>
         <span className="spacer" />
         {reviewed && <span className="badge good" style={{ whiteSpace: 'normal' }}>✓ {t('rv.reviewedUpTo', { month: monthName(reviewed.periodEnd), name: reviewed.signedBy })}</span>}
       </div>
+      {pdfErr && <div className="notice bad small" role="alert">{pdfErr}</div>}
       {!d ? <Loading /> : <>
         <div className="grid">
           <button className="card fig" onClick={() => go('Bank', 'accounts')}><small>{t('rep.cash')}</small><b className="ltr">{fmt(d.position.cash)}</b><small>{books.company.currency}</small></button>

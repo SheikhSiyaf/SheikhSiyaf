@@ -1,6 +1,7 @@
 // Quotations, invoices, credit notes, bills and supplier credits: list, editor (drafts) and view.
 import { EInvoiceStatus } from './EInvoicing.tsx';
 import { DocEmail } from './DocEmail.tsx';
+import { OpeningToSales } from './OpeningToSales.tsx';
 import { ApprovalPanel, useApprovalRoute, useApprovalRules, type ApprovalRequest } from '../approvals/Approvals.tsx';
 import { useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes } from 'react';
 import { api, useApi, type CompanyBooks, type Me } from '../api.ts';
@@ -85,6 +86,7 @@ export function DocList({ books, type, filter }: { books: CompanyBooks; type: Do
         {type === 'invoice' && <button className="b" id="commissions-link" onClick={() => go('Sales', 'commissions')}>{t('sub.commissions')}</button>}
         {type === 'invoice' && !import.meta.env.VITE_DEMO && <button className="b" id="write-offs-link" onClick={() => go('Sales', 'write-offs')}>{t('sub.write-offs')}</button>}
       </div>
+      {(type === 'invoice' || type === 'bill') && <OpeningToSales books={books} side={type === 'invoice' ? 'sales' : 'purchases'} onDone={list.reload} />}
       {type === 'expense' && <p className="small mut" id="exp-bills-note">{t('exp.billsNote')} <button className="link" id="exp-bills-link" onClick={() => go('Purchases', 'bills')}>{t('exp.billsLink')}</button></p>}
       <div className="chips" role="tablist" style={{ marginBottom: 10 }}>
         {FILTERS[type]!.map((s) => (

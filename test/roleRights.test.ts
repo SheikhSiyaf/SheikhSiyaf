@@ -215,7 +215,7 @@ describe('the explanation the screen shows agrees with the server', () => {
 describe('no write route on documents, payments, contacts or journals is left without a decision', () => {
   /** Every POST route in these areas and the right it needs, or null when the module alone is enough. A new route fails this test until someone decides. */
   const DECIDED: Record<string, string | string[] | null> = {
-    '/api/companies/:id/documents': 'make', '/api/documents/:id': 'make', '/api/documents/:id/delete': 'make', '/api/documents/:id/issue': 'issue', '/api/documents/:id/correct': 'issue',
+    '/api/companies/:id/documents': 'make', '/api/documents/:id': 'make', '/api/documents/:id/delete': 'make', '/api/documents/:id/issue': 'issue', '/api/documents/:id/correct': 'issue', '/api/documents/:id/convert-opening': 'issue',
     '/api/documents/:id/quotation-status': 'issue when the status is sent, otherwise make', '/api/documents/:id/convert': 'invoice.make', '/api/documents/:id/convert-po': 'purchase.make',
     '/api/documents/:id/debit': 'note.make', '/api/documents/:id/credit': 'note.make',
     '/api/companies/:id/contacts': ['customer.create', 'supplier.create'], '/api/companies/:id/contacts/walk-in': 'customer.create',

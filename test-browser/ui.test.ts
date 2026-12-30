@@ -8197,3 +8197,38 @@ describe('Petty cash', () => {
     await ph.context().close();
   }, 240000);
 });
+
+// Imported unpaid invoices sit on 3000 with no sales and no VAT; the Invoices page offers to post them as sales with VAT (db/migrations/0197).
+describe('Opening invoices posted as sales', () => {
+  it('shows the card on Invoices, posts them to a sales account with VAT, and keeps the amount owed', async () => {
+    const { addOpeningDocument } = await import('../src/books/documentsService.js');
+    const partnerId = (await db.query(`SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.company_id = $1 AND m.role = 'partner' AND u.status = 'active' ORDER BY u.email LIMIT 1`, [company])).rows[0].id as string;
+    const cust = (await db.query(`SELECT id FROM contacts WHERE company_id = $1 AND is_customer ORDER BY name LIMIT 1`, [company])).rows[0].id as string;
+    const incomeId = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' AND code = (SELECT min(code) FROM accounts WHERE company_id = $1 AND type = 'income') LIMIT 1`, [company])).rows[0].id as string;
+    const c = await db.connect();
+    let docId: string;
+    try {
+      await c.query('BEGIN');
+      await c.query(`SELECT set_config('app.user_id', $1, true)`, [partnerId]);
+      docId = await addOpeningDocument(c, company, { type: 'invoice', contactId: cust, number: 'OPEN-BT-1', issueDate: new Date().toISOString().slice(0, 10), dueDate: undefined, amount: '115.00' } as never);
+      await c.query('COMMIT');
+    } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+
+    const p = await adminPage();
+    await p.goto(`${BASE}/c/${company}/Sales/invoices`, { waitUntil: 'networkidle' });
+    await p.locator('#opening-to-sales').waitFor({ timeout: 15000 });
+    expect(await p.locator('#opening-to-sales').innerText()).toContain('held as balances only');
+    await p.locator('#opening-open').click();
+    await p.locator('#opening-account').selectOption(incomeId);
+    await screenshotTo(p, 'opening-to-sales').catch(() => undefined);
+    await p.locator('#opening-run').click();
+    await p.locator('#opening-msg').waitFor({ timeout: 15000 });
+    expect(await p.locator('#opening-msg').innerText()).toContain('posted as sales');
+    const r = (await db.query(`SELECT is_opening, is_history, net_total::text AS net, vat_total::text AS vat, gross_total::text AS gross, document_amount_due(id)::text AS due FROM documents WHERE id = $1`, [docId])).rows[0];
+    expect(r).toMatchObject({ is_opening: false, is_history: true, net: '100.00', vat: '15.00', gross: '115.00', due: '115.00' });
+    const lines = (await db.query(`SELECT a.code, l.debit::text AS d, l.credit::text AS c FROM documents x JOIN journal_lines l ON l.entry_id = x.journal_entry_id JOIN accounts a ON a.id = l.account_id WHERE x.id = $1 ORDER BY a.code`, [docId])).rows;
+    expect(lines.some((l) => l.code === '3000')).toBe(false);
+    expect(lines.reduce((s, l) => s + Number(l.c) - Number(l.d), 0)).toBeCloseTo(0, 2);
+    expect(await p.locator('#opening-open').count()).toBe(0);   // nothing left to post
+  }, 120000);
+});

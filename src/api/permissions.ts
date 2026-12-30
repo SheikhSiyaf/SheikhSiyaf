@@ -44,6 +44,7 @@ function docActionRight(path: string, type: string | undefined, method: string, 
   if (/^\/api\/documents\/[0-9a-f-]{36}\/quotation-status$/.test(path)) { const r = docRight(type, status === 'sent' ? 'issue' : 'make'); return r ? [r] : undefined; }
   if (/^\/api\/documents\/[0-9a-f-]{36}\/issue$/.test(path)) { const r = docRight(type, 'issue'); return r ? [r] : undefined; }
   if (/^\/api\/documents\/[0-9a-f-]{36}\/correct$/.test(path)) { const r = docRight(type, 'issue'); return r ? [r] : undefined; }   // editing a recorded document needs the right to record it
+  if (/^\/api\/documents\/[0-9a-f-]{36}\/convert-opening$/.test(path)) { const r = docRight(type, 'issue'); return r ? [r] : undefined; }   // posting an imported balance as a sale or purchase needs the right to record it
   if (/^\/api\/documents\/[0-9a-f-]{36}\/(credit|debit)$/.test(path)) return ['note.make'];
   if (/^\/api\/documents\/[0-9a-f-]{36}\/convert$/.test(path)) return ['invoice.make'];
   if (/^\/api\/documents\/[0-9a-f-]{36}\/convert-po$/.test(path)) return ['purchase.make'];
@@ -84,6 +85,13 @@ const RULES: Rule[] = [
     const type = req.method === 'GET' ? query(req).type : body(req).type;
     const r = req.method === 'POST' ? docRight(typeof type === 'string' ? type : undefined, 'make') : null;
     return { companyId: m[1]!, modules: docModules(String(type)), docType: typeof type === 'string' ? type : undefined, rights: withDiscount(r ? [r] : undefined, req) };
+  }],
+  // Opening invoices and bills posted as sales and purchases (0197): by the side named, with the right to record that kind of document.
+  ['GET', new RegExp(`^/api/companies/${UUID}/opening-documents$`), (_db, m, req) => ({ companyId: m[1]!, modules: query(req).side === 'purchases' ? ['Purchases'] : ['Sales'] })],
+  ['POST', new RegExp(`^/api/companies/${UUID}/convert-opening$`), (_db, m, req) => {
+    const purchases = body(req).side === 'purchases';
+    const r = docRight(purchases ? 'bill' : 'invoice', 'issue');
+    return { companyId: m[1]!, modules: purchases ? ['Purchases'] : ['Sales'], docType: purchases ? 'bill' : 'invoice', rights: r ? [r] : undefined };
   }],
   ['POST', new RegExp(`^/api/documents/${UUID}/(approve|reject)$`), async (db, m) => { const n = await docOwner(db, m[1]!); return n && { ...n, approve: true }; }],
   ['*', new RegExp(`^/api/documents/${UUID}(/.*)?$`), async (db, m, req) => {

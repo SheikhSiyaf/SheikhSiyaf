@@ -98,6 +98,17 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
   }));
   // Edit a recorded expense or supplier bill: the original is voided (reversed) and the corrected one recorded in its place (src/books/editPosted.ts).
   app.post<{ Params: P; Body: S.DocumentInput }>('/api/documents/:id/correct', async (req) => as(req, (db) => correctDocument(db, uuidParam(req.params.id), req.body ?? {})));
+  // Opening invoices and bills (brought in as balances, posted to 3000) turned into real sales and purchases: one at a time or all at once (migration 0197).
+  app.get<{ Params: P; Querystring: { side?: string } }>('/api/companies/:id/opening-documents', async (req) => as(req, async (db) => {
+    const companyId = uuidParam(req.params.id); await member(db, companyId);
+    return S.listOpeningDocuments(db, companyId, req.query.side === 'purchases' ? 'purchases' : 'sales');
+  }));
+  app.post<{ Params: P; Body: S.ConvertOpeningInput }>('/api/documents/:id/convert-opening', async (req) => as(req, (db) => S.convertOpeningDocument(db, uuidParam(req.params.id), req.body ?? {} as S.ConvertOpeningInput)));
+  app.post<{ Params: P; Body: S.ConvertOpeningInput & { side?: string; ids?: string[] } }>('/api/companies/:id/convert-opening', async (req) => as(req, async (db) => {
+    const companyId = uuidParam(req.params.id); await member(db, companyId);
+    const b = req.body ?? {} as S.ConvertOpeningInput & { side?: string; ids?: string[] };
+    return S.convertOpeningDocuments(db, companyId, b.side === 'purchases' ? 'purchases' : 'sales', b, Array.isArray(b.ids) ? b.ids.map((x) => uuidParam(String(x))) : undefined);
+  }));
   app.post<{ Params: P }>('/api/documents/:id/delete', async (req) => as(req, async (db) => { await S.deleteDraft(db, uuidParam(req.params.id)); return { ok: true }; }));
   app.post<{ Params: P }>('/api/documents/:id/issue', async (req) => {
     const id = uuidParam(req.params.id);

@@ -1046,6 +1046,111 @@ export async function addHistoryDocument(db: Db, companyId: string, o: HistoryDo
   return id;
 }
 
+// ------------------------------------------------------------------ opening invoices and bills posted as real sales and purchases (0197)
+export interface ConvertOpeningInput { accountId: string; vatCode: VatCode; costCentreId?: string | null }
+
+export interface OpeningDocRow {
+  id: string; number: string; type: 'invoice' | 'bill'; issueDate: string; dueDate: string | null; contactId: string; contactName: string;
+  gross: string; amountDue: string; canConvert: boolean; reason: string | null; reasonKey: string | null;
+}
+
+/** Why an opening invoice or bill cannot be posted as a sale or purchase yet (null when it can). */
+async function openingBlocker(db: Db, d: { id: string; company_id: string; issue_date: string }): Promise<{ message: string; key: string } | null> {
+  if ((await db.query(`SELECT 1 FROM payment_allocations a JOIN payments p ON p.id = a.payment_id WHERE a.document_id = $1 AND p.voided_at IS NULL`, [d.id])).rowCount) {
+    return { message: 'This one has a payment recorded against it. Void the payment first, then post it as a sale or purchase.', key: 'err.convertHasPayment' };
+  }
+  if ((await db.query(`SELECT 1 FROM documents x WHERE x.original_id = $1 AND x.status = 'issued'`, [d.id])).rowCount) {
+    return { message: 'This one has a credit or debit note. Void it first, then post it as a sale or purchase.', key: 'err.convertHasNotes' };
+  }
+  if ((await db.query(`SELECT 1 FROM periods WHERE company_id = $1 AND $2::date BETWEEN start_date AND end_date AND locked_at IS NOT NULL`, [d.company_id, d.issue_date])).rowCount) {
+    return { message: 'The month of this document is closed, so its sale or purchase cannot be posted. Ask the Firm partner to reopen the month.', key: 'err.convertClosed' };
+  }
+  return null;
+}
+
+/** The invoices (side 'sales') or bills (side 'purchases') that were brought in as opening balances: posted against 3000 with no sales or purchase and no VAT. */
+export async function listOpeningDocuments(db: Db, companyId: string, side: 'sales' | 'purchases'): Promise<OpeningDocRow[]> {
+  const { rows } = await db.query(
+    `SELECT d.id, d.company_id, d.number, d.type, d.issue_date::text AS issue_date, d.due_date::text AS due_date, d.contact_id, c.name AS contact_name,
+            d.gross_total::text AS gross, document_amount_due(d.id)::numeric(18,2)::text AS due
+       FROM documents d JOIN contacts c ON c.id = d.contact_id
+      WHERE d.company_id = $1 AND d.is_opening AND d.status = 'issued' AND d.type = $2
+      ORDER BY d.issue_date, d.number`, [companyId, side === 'sales' ? 'invoice' : 'bill']);
+  const out: OpeningDocRow[] = [];
+  for (const r of rows) {
+    const stop = await openingBlocker(db, r);
+    out.push({ id: r.id, number: r.number, type: r.type, issueDate: r.issue_date, dueDate: r.due_date, contactId: r.contact_id, contactName: r.contact_name,
+      gross: r.gross, amountDue: r.due, canConvert: !stop, reason: stop?.message ?? null, reasonKey: stop?.key ?? null });
+  }
+  return out;
+}
+
+/** Turns an invoice or bill that was brought in as an opening balance into a real sale or purchase. The amount owed does not change (so payments and ageing stay as they are);
+ *  what changes is where it sits in the books: the old entry (Receivables against 3000 Opening balances) is reversed and the document is posted again, on its own date, to the
+ *  chosen income (or expense) account with its VAT. The document keeps its id and its number. It becomes a history document: never sent to e-invoicing, because it belongs to the
+ *  old books. One transaction: if anything is refused (a closed month, a payment on it), nothing has changed. */
+export async function convertOpeningDocument(db: Db, id: string, o: ConvertOpeningInput): Promise<{ id: string }> {
+  const { rows } = await db.query(
+    `SELECT d.id, d.company_id, d.type, d.status, d.number, d.is_opening, d.contact_id, d.issue_date::text AS issue_date, d.gross_total::text AS gross, d.journal_entry_id
+       FROM documents d WHERE d.id = $1 FOR UPDATE OF d`, [id]);
+  const d = rows[0] ?? notFound();
+  if (!d.is_opening || d.status !== 'issued' || (d.type !== 'invoice' && d.type !== 'bill')) {
+    bad('Only an invoice or bill that was brought in as an opening balance is posted this way.', 'err.convertNotOpening');
+  }
+  if (!VAT_CODES.includes(o.vatCode)) bad('Choose the VAT treatment.', 'err.vatCode');
+  const stop = await openingBlocker(db, d);
+  if (stop) throw new HttpError(400, stop.message, stop.key);
+  const acc = (await db.query(`SELECT type, code FROM accounts WHERE id = $1 AND company_id = $2`, [o.accountId, d.company_id])).rows[0];
+  if (!acc) bad(d.type === 'invoice' ? 'Choose the sales account.' : 'Choose the purchase or expense account.', 'err.convertAccount');
+  if (d.type === 'invoice' ? acc.type !== 'income' : !['expense', 'asset'].includes(acc.type)) {
+    bad(d.type === 'invoice' ? 'A sale is posted to an income account.' : 'A purchase is posted to an expense or asset account.', 'err.convertAccount');
+  }
+  if (o.costCentreId && !(await db.query(`SELECT 1 FROM cost_centres WHERE id = $1 AND company_id = $2`, [o.costCentreId, d.company_id])).rowCount) bad('Choose a cost centre of this company.', 'err.format');
+  const company = await companyInfo(db, d.company_id);
+  const gross = toMinor(d.gross);
+  const bps = o.vatCode === 'standard' ? BigInt(Math.round(Number(company.vatRate) * 100)) : 0n;
+  const net = bps === 0n ? gross : (gross * 10000n + (10000n + bps) / 2n) / (10000n + bps);
+  const vat = gross - net;
+  const number = d.number as string;
+  const who = (await getContact(db, d.contact_id)).name;
+  const rev = await reverseEntry(db, d.journal_entry_id, d.issue_date, `Posted ${number} as a ${d.type === 'invoice' ? 'sale' : 'purchase'}`);
+  await db.query('SELECT begin_opening_conversion($1, $2)', [id, rev]);
+  await db.query('DELETE FROM document_lines WHERE document_id = $1', [id]);
+  const description = `Brought in from previous system · ${number}`;
+  const rate = o.vatCode === 'standard' ? company.vatRate : '0';
+  await db.query(
+    `INSERT INTO document_lines (document_id, line_no, description, quantity, unit_price, account_id, cost_centre_id, vat_code, vat_rate, net_amount, vat_amount)
+     VALUES ($1, 1, $2, '1', $3, $4, $8, $5, $6, $3, $7)`,
+    [id, description, fromMinor(net), o.accountId, o.vatCode, rate, fromMinor(vat), o.costCentreId || null]);
+  await db.query(`UPDATE documents SET net_total = $2, vat_total = $3, gross_total = $4 WHERE id = $1`, [id, fromMinor(net), fromMinor(vat), fromMinor(gross)]);
+  const priced: PricedLine = { description, quantity: '1.000', unitPrice: fromMinor(net), accountId: o.accountId, costCentreId: o.costCentreId || undefined, vatCode: o.vatCode, vatRate: rate, net, vat, gross: net, lineDiscount: 0n, docDiscount: 0n };
+  const entryId = await postEntry(db, {
+    companyId: d.company_id, entryDate: d.issue_date, memo: `${number} · ${who}`, sourceType: d.type, sourceId: id, replacesEntryId: d.journal_entry_id,
+    lines: postingFor(d.type, [priced], await systemAccounts(db, d.company_id), undefined),
+  });
+  await db.query(`UPDATE documents SET status = 'issued', number = $2, journal_entry_id = $3 WHERE id = $1`, [id, number, entryId]);
+  return { id };
+}
+
+/** Posts several opening invoices (or bills) as sales (or purchases) in one go. Each is its own all-or-nothing step: one that is refused is reported and the rest still go through. */
+export async function convertOpeningDocuments(db: Db, companyId: string, side: 'sales' | 'purchases', o: ConvertOpeningInput, ids?: string[]) {
+  const list = (await listOpeningDocuments(db, companyId, side)).filter((r) => !ids || ids.includes(r.id));
+  const done: string[] = []; const skipped: { id: string; number: string; reason: string; reasonKey: string | null }[] = [];
+  let n = 0;
+  for (const r of list) {
+    if (!r.canConvert) { skipped.push({ id: r.id, number: r.number, reason: r.reason ?? '', reasonKey: r.reasonKey }); continue; }
+    const sp = `conv_${n++}`;
+    await db.query(`SAVEPOINT ${sp}`);
+    try { await convertOpeningDocument(db, r.id, o); await db.query(`RELEASE SAVEPOINT ${sp}`); done.push(r.id); }
+    catch (e) {
+      await db.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+      if (!(e instanceof HttpError)) throw e;
+      skipped.push({ id: r.id, number: r.number, reason: e.message, reasonKey: e.key ?? null });
+    }
+  }
+  return { converted: done.length, skipped };
+}
+
 /** Documents of a contact where WE are holding money that belongs to them, so it can be paid back (0055). A credit
  *  note on an invoice already paid leaves a negative amount due; `amountDue` here is that amount as a positive
  *  figure, which is the most that may be refunded against it. */

@@ -4,6 +4,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { uuidParam, type Ctx } from './context.js';
 import * as B from '../books/bankService.js';
+import { bankReconciliationPdf } from '../books/documentPdf.js';
 import { rebookBankLine } from '../books/editPosted.js';
 import * as BF from '../books/bankFeedService.js';
 
@@ -45,6 +46,12 @@ export function registerBankRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P; Querystring: { status?: string; from?: string; to?: string } }>('/api/bank-accounts/:id/lines', async (req) =>
     as(req, (db) => B.statementLines(db, uuidParam(req.params.id), req.query)));
   app.get<{ Params: P }>('/api/bank-accounts/:id/reconciliation', async (req) => as(req, (db) => B.reconciliation(db, uuidParam(req.params.id))));
+  // the bank reconciliation statement as a PDF made on the server
+  app.get<{ Params: P }>('/api/bank-accounts/:id/reconciliation.pdf', async (req, reply) => {
+    const f = await as(req, (db) => bankReconciliationPdf(db, uuidParam(req.params.id)));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.get<{ Params: P }>('/api/bank-accounts/:id/review', async (req) => as(req, (db) => B.reviewStatement(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: B.AcceptInput }>('/api/bank-accounts/:id/accept-suggestions', async (req) => as(req, (db) => B.acceptSuggestions(db, uuidParam(req.params.id), req.body ?? {})));
   app.post<{ Params: P }>('/api/bank-accounts/:id/apply-rules', async (req) => as(req, async (db) => ({ booked: await B.applyRules(db, uuidParam(req.params.id)) })));

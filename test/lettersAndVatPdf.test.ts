@@ -3,7 +3,8 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { as, owner, seed, type Fixture } from './helpers.js';
 import * as S from '../src/books/documentsService.js';
-import { reminderLetterPdf, vatReturnPdf } from '../src/books/documentPdf.js';
+import * as B from '../src/books/bankService.js';
+import { reminderLetterPdf, vatReturnPdf, bankReconciliationPdf } from '../src/books/documentPdf.js';
 
 async function texts(bytes: Uint8Array): Promise<string[]> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -60,5 +61,25 @@ describe('VAT return worksheet', () => {
   });
   it('refuses dates that are not a period', async () => {
     await expect(as(f.staff, (db) => vatReturnPdf(db, f.a.id, '2026-12-31', '2026-01-01'))).rejects.toThrow(/Choose the dates/);
+  });
+});
+
+describe('bank reconciliation statement', () => {
+  it('sets the books against the statement, listing what is on only one side', async () => {
+    await owner.query(`UPDATE accounts SET is_bank = true WHERE id = $1`, [f.a.cash]);
+    const bank = (await owner.query(`SELECT id FROM bank_accounts WHERE account_id = $1`, [f.a.cash])).rows[0].id as string;
+    await as(f.staff, (db) => B.importStatement(db, bank, { fileName: 'dec.csv', lines: [
+      { date: '2026-12-10', description: 'Transfer from Najd Facilities', reference: null, amount: '1150.00', balance: '1150.00' },
+      { date: '2026-12-12', description: 'Bank charges', reference: null, amount: '-25.00', balance: '1125.00' }] }));
+    const r = await as(f.staff, (db) => bankReconciliationPdf(db, bank));
+    expect(r.fileName).toBe('bank-reconciliation-' + r.fileName.split('bank-reconciliation-')[1]);
+    expect(r.fileName).toContain('2026-12-12');
+    const t = (await texts(r.bytes)).join(' ');
+    expect(t).toContain('Bank Reconciliation Statement'); expect(t).toMatch(/[\u0600-\u06FF]{3,}/); expect(t).toContain('Balance per bank statement');
+    expect(t).toContain('1,125.00'); expect(t).toContain('Bank charges'); expect(t).toContain('Transfer from Najd Facilities'); expect(t).toContain('Difference');
+  });
+  it('an account with no statement has no reconciliation', async () => {
+    const other = await as(f.staff, (db) => B.saveBankAccount(db, f.a.id, { kind: 'bank', name: 'Savings', bankName: 'Test Bank' }));
+    await expect(as(f.staff, (db) => bankReconciliationPdf(db, other))).rejects.toThrow(/Import a bank statement first/);
   });
 });

@@ -18,6 +18,8 @@ import { renderPurchaseDocument, renderStockNote, renderGatePass, renderPayslips
 import { getRun, employees } from './hrmService.js';
 import { renderReminderLetter } from '../pdf/letters.js';
 import { renderVatReturn } from '../pdf/vatReturn.js';
+import { renderBankReconciliation } from '../pdf/bankReconciliation.js';
+import { reconciliation } from './bankService.js';
 import { getDocument } from './documentsService.js';
 import { getNote } from './inventoryService.js';
 import { getVisit } from './gateService.js';
@@ -301,4 +303,18 @@ export async function vatReturnPdf(db: Db, companyId: string, from: string, to: 
     unplaced: (v.unplaced as any[]).map((u) => ({ date: u.date, memo: u.memo, account: u.account, vat: u.vat })) });
   const archived = await toPdfA3(bytes, { title: `VAT return worksheet ${from} to ${to}`, author: b.sellerName, subject: 'VAT return worksheet', lang: 'en', created: new Date() });
   return { fileName: `vat-return-${from}-to-${to}.pdf`, bytes: archived };
+}
+
+/** The bank reconciliation statement of a bank account, as at the date of its last imported statement line. */
+export async function bankReconciliationPdf(db: Db, bankAccountId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const r = await reconciliation(db, bankAccountId);
+  const statementDate = r.statementDate ?? bad('Import a bank statement first.', 'err.noStatement');
+  const { brand: b, currency } = await brand(db, r.account.companyId, 'statement');
+  const bytes = await renderBankReconciliation({ ...b, currency, printedOn: new Date().toISOString().slice(0, 10),
+    account: { name: r.account.name, nameAr: r.account.nameAr ?? null, bankName: r.account.bankName ?? null, iban: r.account.iban ?? null, code: r.account.code },
+    statementDate, statementBalance: r.statementBalance, booksBalance: r.booksBalance ?? '0.00', adjustedBooks: r.adjustedBooks ?? null, difference: r.difference,
+    inBooksOnly: r.inBooksOnly.map((x) => ({ date: x.date, memo: x.memo ?? null, amount: x.amount })),
+    onStatementOnly: r.onStatementOnly.map((x: any) => ({ date: x.date, description: x.description ?? '', amount: x.amount })) });
+  const archived = await toPdfA3(bytes, { title: `Bank reconciliation ${r.account.name} ${statementDate}`, author: b.sellerName, subject: 'Bank reconciliation statement', lang: 'en', created: new Date() });
+  return { fileName: `bank-reconciliation-${PDF_NAME(r.account.name)}-${statementDate}.pdf`, bytes: archived };
 }

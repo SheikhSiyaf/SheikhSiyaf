@@ -628,6 +628,7 @@ export function Reconcile({ books, bankId }: { books: CompanyBooks; bankId?: str
                 <tr><td>{t('bank.statementBalance')}</td><td className="num ltr">{r.data.statementBalance ? fmt(r.data.statementBalance) : '—'}</td></tr>
                 <tr className="total"><td>{t('bank.difference')}</td><td className={`num ltr ${r.data.difference && toMinor(r.data.difference) !== 0n ? 'bad' : 'good'}`}>{r.data.difference ? fmt(r.data.difference) : '—'}</td></tr>
               </tbody></table>
+              <div className="actions" style={{ margin: '10px 0' }}><a className="b" id="rc-pdf" href={`/api/bank-accounts/${id}/reconciliation.pdf`} target="_blank" rel="noopener">{t('bank.reconPdf')}</a></div>
               {r.data.difference === null ? <p className="small mut">{t('bank.noBalanceColumn')}</p>
                 : toMinor(r.data.difference) === 0n ? <div className="notice">{r.data.onStatementOnly.length ? t('bank.reconciledOpen') : t('bank.reconciled')}</div>
                 : <div className="notice warn">{t('bank.notReconciled')}</div>}

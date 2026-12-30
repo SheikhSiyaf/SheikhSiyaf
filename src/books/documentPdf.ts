@@ -14,7 +14,8 @@ import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
 import { renderTripSheet } from '../pdf/tripSheet.js';
 import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
 import { renderMonthlySummary, type Act } from '../pdf/monthlySummary.js';
-import { renderPurchaseDocument, renderStockNote, renderGatePass } from '../pdf/workDocuments.js';
+import { renderPurchaseDocument, renderStockNote, renderGatePass, renderPayslips } from '../pdf/workDocuments.js';
+import { getRun, employees } from './hrmService.js';
 import { getDocument } from './documentsService.js';
 import { getNote } from './inventoryService.js';
 import { getVisit } from './gateService.js';
@@ -252,4 +253,21 @@ export async function gatePassPdf(db: Db, visitId: string): Promise<{ fileName: 
     releaseReason: v.releaseReason ?? null, cancelReason: v.cancelReason ?? null, noteList: (v.noteList as any[]).map((x) => ({ number: x.number, status: x.status, type: x.type })) });
   const archived = await toPdfA3(bytes, { title: `Gate pass ${v.number}`, author: b.sellerName, subject: 'Gate pass', lang: 'en', created: new Date() });
   return { fileName: `gate-pass-${PDF_NAME(String(v.number))}.pdf`, bytes: archived };
+}
+
+/** The payslips of a payroll run, one page per person; `lineId` limits it to one person. */
+export async function payslipsPdf(db: Db, runId: string, lineId?: string | null): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const run = await getRun(db, runId) as any;
+  const staff = await employees(db, run.companyId);
+  const picked = (run.lines as any[]).filter((l) => !lineId || l.id === lineId);
+  if (!picked.length) throw new HttpError(404, 'Not found.', 'err.notFound');
+  const { brand: b, currency } = await brand(db, run.companyId, 'statement');
+  const month = new Date(`${run.periodEnd}T00:00:00Z`);
+  const lab = (loc: string) => month.toLocaleString(loc, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const bytes = await renderPayslips({ ...b, currency, periodEnd: run.periodEnd, monthLabel: [lab('en-GB'), lab('ar-SA-u-ca-gregory-nu-latn')], paidOn: run.paidOn ?? null,
+    lines: picked.map((l) => { const e = staff.find((x) => x.id === l.contactId); return { name: l.name, nameAr: l.nameAr ?? null, employeeNo: l.employeeNo ?? null, jobTitle: l.jobTitle ?? null, idNumber: e?.idNumber ?? null, iban: e?.iban ?? null,
+      basic: l.basic, housing: l.housing, transport: l.transport, otherAllowance: l.otherAllowance, overtime: l.overtime, overtimeHours: l.overtimeHours ?? '0', bonus: l.bonus, gross: l.gross,
+      absence: l.absence, sick: l.sick, insuranceEmployee: l.insuranceEmployee, loan: l.loan, advance: l.advance ?? '0.00', advanceBalance: l.advanceBalance ?? '0.00', otherDeductions: l.otherDeductions, net: l.net,
+      unpaidDays: l.unpaidDays ?? 0, absentDays: l.absentDays ?? 0, vacationDays: l.vacationDays ?? 0, note: l.note ?? null }; }) });
+  return { fileName: `payslips-${run.periodEnd.slice(0, 7)}${lineId ? `-${PDF_NAME(String(picked[0].name))}` : ''}.pdf`, bytes };
 }

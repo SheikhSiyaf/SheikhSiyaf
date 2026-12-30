@@ -7,7 +7,7 @@ import { fmt, toMinor, fromMinor } from '../money.ts';
 import { today } from '../router.ts';
 import { BannerAction, ConfirmBar, ErrorNote, Loading, errorText } from '../ui.tsx';
 import { bankAccounts, useGo } from '../sales/common.tsx';
-import { download, printPdf } from '../print/Print.tsx';
+import { download, downloadServerPdf, isPhone, printPdf } from '../print/Print.tsx';
 import { PayslipPdf, type PayslipLine, type Seller } from '../print/Pdf.tsx';
 import { AttachmentsCard } from '../print/Attachments.tsx';
 import { ClockImport, ClockMonth, CorrectionForm } from './AttendanceClock.tsx';
@@ -403,6 +403,8 @@ function PayrollRun({ books, id }: { books: CompanyBooks; id: string }) {
   const banks = bankAccounts(books);
   const deductions = (l: PayLineRow) => sumOf([l.absence, l.sick, l.insuranceEmployee, l.loan, l.advance ?? '0.00', l.otherDeductions]);
   const payslips = (only?: PayLineRow) => run(async () => {
+    // On a phone the print window cannot save a PDF: download the one the server makes.
+    if (isPhone() && await downloadServerPdf(`/api/payroll/${id}/payslips.pdf${only ? `?line=${only.id}` : ''}`, 'payslips.pdf')) return;
     const [seller, staff] = await Promise.all([api<{ seller: Seller }>(`/api/companies/${books.company.id}/print-header`), api<HrEmp[]>(`/api/companies/${books.company.id}/hr/employees`)]);
     const lines = (only ? [only] : d.lines).map((l) => { const e = staff.find((x) => x.id === l.contactId); return { ...l, idNumber: e?.idNumber ?? null, iban: e?.iban ?? null }; });
     await printPdf(`${t('pdf.payslip')} ${d.periodEnd.slice(0, 7)}${only ? ` ${only.name}` : ''}`, () => <PayslipPdf seller={seller.seller} periodEnd={d.periodEnd} paidOn={d.paidOn} lines={lines} />);

@@ -1,4 +1,5 @@
 // HRM routes: HR details, attendance, leave, loans, payroll, end of service, HR documents.
+import { payslipsPdf } from '../books/documentPdf.js';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
@@ -108,6 +109,12 @@ export function registerHrmRoutes(app: FastifyInstance, { as, opts }: Ctx) {
   app.post<{ Params: P; Body: { bankAccountId?: string; date?: string } }>('/api/payroll/:id/pay', async (req) => as(req, async (db) => ({ entryId: await H.payRun(db, uuidParam(req.params.id), req.body ?? {}) })));
   app.post<{ Params: P }>('/api/payroll/:id/delete', async (req) => as(req, async (db) => { await H.deleteDraft(db, uuidParam(req.params.id)); return ok; }));
   app.get<Q>('/api/payroll/:id/salary-file', async (req) => as(req, (db) => H.wpsFile(db, uuidParam(req.params.id))));
+  // the payslips as a PDF made on the server, one page per person (?line= limits it to one person)
+  app.get<Q & { Querystring: { line?: string } }>('/api/payroll/:id/payslips.pdf', async (req, reply) => {
+    const f = await as(req, (db) => payslipsPdf(db, uuidParam(req.params.id), req.query.line ? uuidParam(req.query.line) : null));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.post<{ Params: P; Body: { bonus?: string; otherDeductions?: string; note?: string } }>('/api/payroll-lines/:id', async (req) => as(req, async (db) => { await H.updateLine(db, uuidParam(req.params.id), req.body ?? {}); return ok; }));
 
   // end of service

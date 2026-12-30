@@ -198,4 +198,80 @@ export async function renderGatePass(i: GatePassInput): Promise<Uint8Array> {
   return doc.save();
 }
 
+// ------------------------------------------------------------------ payslips
+export interface PayslipInput extends WorkBrand {
+  currency: string; periodEnd: string; monthLabel: Pair; paidOn: string | null;
+  lines: { name: string; nameAr: string | null; employeeNo: string | null; jobTitle: string | null; idNumber: string | null; iban: string | null;
+    basic: string; housing: string; transport: string; otherAllowance: string; overtime: string; overtimeHours: string; bonus: string; gross: string;
+    absence: string; sick: string; insuranceEmployee: string; loan: string; advance: string; advanceBalance: string; otherDeductions: string; net: string;
+    unpaidDays: number; absentDays: number; vacationDays: number; note: string | null }[];
+}
+const PS = {
+  title: ['Payslip', 'قسيمة راتب'] as Pair, period: ['Pay period', 'فترة الراتب'] as Pair, paidOn: ['Paid on', 'تاريخ الدفع'] as Pair, daysOff: ['Unpaid days', 'أيام غير مدفوعة'] as Pair,
+  otHours: ['Overtime hours', 'ساعات العمل الإضافي'] as Pair, advBal: ['Advance still owed', 'المتبقي من سلفة الراتب'] as Pair, empNo: ['Employee no.', 'الرقم الوظيفي'] as Pair,
+  job: ['Job title', 'المسمى الوظيفي'] as Pair, idNo: ['ID / Iqama', 'الهوية / الإقامة'] as Pair, iban: ['IBAN', 'الآيبان'] as Pair, employee: ['Employee', 'الموظف'] as Pair,
+  earnings: ['Earnings', 'الاستحقاقات'] as Pair, deductions: ['Deductions', 'الاستقطاعات'] as Pair, amount: ['Amount', 'المبلغ'] as Pair,
+  basic: ['Basic salary', 'الراتب الأساسي'] as Pair, housing: ['Housing allowance', 'بدل السكن'] as Pair, transport: ['Transport allowance', 'بدل النقل'] as Pair, other: ['Other allowances', 'بدلات أخرى'] as Pair,
+  overtime: ['Overtime', 'العمل الإضافي'] as Pair, bonus: ['Bonus', 'مكافأة'] as Pair, totEarn: ['Total earnings', 'إجمالي الاستحقاقات'] as Pair,
+  absence: ['Unpaid leave and absence', 'إجازة بدون راتب وغياب'] as Pair, sick: ['Sick leave (part paid)', 'إجازة مرضية (مدفوعة جزئياً)'] as Pair, insurance: ['Social insurance', 'التأمينات الاجتماعية'] as Pair,
+  loan: ['Loan repayment', 'قسط السلفة'] as Pair, advance: ['Salary advance recovery', 'استقطاع سلفة الراتب'] as Pair, otherDed: ['Other deductions', 'خصومات أخرى'] as Pair, totDed: ['Total deductions', 'إجمالي الاستقطاعات'] as Pair,
+  net: ['Net pay', 'صافي الراتب'] as Pair, vacation: ['Days on vacation this month (vacation pay paid separately)', 'أيام الإجازة هذا الشهر (أجر الإجازة يُدفع بشكل منفصل)'] as Pair,
+  empSign: ['Employee', 'الموظف'] as Pair,
+};
+
+/** One A4 page per person: earnings, deductions and net pay, English and Arabic. */
+export async function renderPayslips(i: PayslipInput): Promise<Uint8Array> {
+  const doc = await PdfDoc.create({ title: `${PS.title[0]} ${i.periodEnd.slice(0, 7)}`, author: i.sellerName, subject: PS.title[0], lang: 'en' });
+  await doc.preload();
+  const X = doc.margin.left, W = doc.contentW;
+  doc.onNewPage = (d) => { d.y = d.margin.top; };
+  const nz = (v: string | null | undefined) => !!v && toCents(v) !== 0n;
+  const cents = (c: bigint) => `${c < 0n ? '-' : ''}${(c < 0n ? -c : c) / 100n}.${String((c < 0n ? -c : c) % 100n).padStart(2, '0')}`;
+  for (let n = 0; n < i.lines.length; n++) {
+    const l = i.lines[n]!;
+    if (n > 0) doc.newPage(false);
+    doc.y = doc.margin.top;
+    await header(doc, { nameEn: i.sellerName, nameAr: i.sellerNameAr, logo: i.logo, accent: i.accent });
+    banner(doc, { accent: i.accent, title: PS.title, sub: [i.monthLabel[0], i.monthLabel[1]] });
+    const facts: { label: Pair; value: string }[] = [{ label: PS.period, value: `${i.monthLabel[0]}` }, { label: WL.currency, value: i.currency }];
+    if (i.paidOn) facts.push({ label: PS.paidOn, value: i.paidOn });
+    if (l.unpaidDays + l.absentDays) facts.push({ label: PS.daysOff, value: String(l.unpaidDays + l.absentDays) });
+    if (nz(l.overtimeHours)) facts.push({ label: PS.otHours, value: l.overtimeHours });
+    if (nz(l.advanceBalance)) facts.push({ label: PS.advBal, value: money(l.advanceBalance) });
+    factsGrid(doc, facts);
+    const ids: PartyBox['ids'] = [];
+    if (l.employeeNo) ids.push({ label: PS.empNo, value: l.employeeNo });
+    if (l.jobTitle) ids.push({ label: PS.job, value: clean(l.jobTitle) });
+    if (l.idNumber) ids.push({ label: PS.idNo, value: l.idNumber });
+    if (l.iban) ids.push({ label: PS.iban, value: l.iban });
+    partyRow(doc, { title: PS.employee, name: l.name, nameAr: l.nameAr, address: null, ids },
+      { title: ['Employer', 'صاحب العمل'], name: i.sellerName, nameAr: i.sellerNameAr, address: null, ids: i.vatNumber ? [{ label: withTaxName(WL.vat, i.taxName), value: i.vatNumber }] : [] }, i.accent);
+    const earn: [Pair, string][] = [[PS.basic, l.basic], [PS.housing, l.housing], [PS.transport, l.transport], [PS.other, l.otherAllowance], [PS.overtime, l.overtime], [PS.bonus, l.bonus]];
+    const ded: [Pair, string][] = [[PS.absence, l.absence], [PS.sick, l.sick], [PS.insurance, l.insuranceEmployee], [PS.loan, l.loan], [PS.advance, l.advance], [PS.otherDed, l.otherDeductions]];
+    const dedTotal = cents(ded.reduce((t, [, v]) => t + toCents(v), 0n));
+    const half = (W - 14) / 2, y0 = doc.y;
+    const table = (x: number, head: Pair, rows: [Pair, string][], total: [Pair, string]) => {
+      doc.y = y0;
+      doc.table({ x, w: half, dir: 'ltr', size: 8.5, headFill: shade(i.accent, 0.75), headColor: '#ffffff', zebra: '#f7f8fa',
+        cols: [{ frac: 3, head: hd(head) }, { frac: 1.5, head: hd(PS.amount), align: 'end' }],
+        rows: [...rows.filter(([, v]) => nz(v)).map(([lab, v]) => [`${lab[0]}\n${lab[1]}`, money(v)]), [`${total[0][0]}\n${total[0][1]}`, money(total[1])]],
+        rowWeight: (_r, k) => (k === rows.filter(([, v]) => nz(v)).length ? 700 : 400) });
+      return doc.y;
+    };
+    const yL = table(X, PS.earnings, earn, [PS.totEarn, l.gross]);
+    const yR = table(X + half + 14, PS.deductions, ded, [PS.totDed, dedTotal]);
+    doc.y = Math.max(yL, yR) + 12;
+    doc.ensure(60);
+    totalBar(doc, X + W - 250, 250, i.accent, PS.net, i.currency, money(l.net));
+    if (l.vacationDays) doc.y += doc.text(`${PS.vacation[0]}: ${l.vacationDays}`, { x: X, y: doc.y, w: W, size: 8.5, color: GREY }) + 6;
+    if (l.note) cardRow(doc, [{ title: WL.notes, en: clean(l.note) }], i.accent);
+    doc.y += 6;
+    signatureBoxes(doc, [WL.preparedBy, WL.approvedBy, PS.empSign], i.accent);
+  }
+  // the strip and the footer draw on every page, so once, after the last page exists
+  topStrip(doc, i.accent);
+  footer(doc, { left: `${i.sellerName} · ${PS.title[0]} ${i.periodEnd.slice(0, 7)}`, madeWith: i.showMadeWith ? WL.madeWith : null });
+  return doc.save();
+}
+
 void RTL; void RULE;

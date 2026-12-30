@@ -33,6 +33,7 @@ import { registerGateRoutes } from './gate.js';
 import { registerStockRoutes } from './stock.js';
 import { registerStockDepthRoutes } from './stockDepth.js';
 import { registerHrmRoutes } from './hrm.js';
+import { registerPettyCashRoutes } from './pettyCash.js';
 import { registerCrmRoutes } from './crm.js';
 import { registerReviewRoutes } from './review.js';
 import { registerMonthCloseRoutes } from './monthClose.js';
@@ -370,6 +371,7 @@ export function buildServer(opts: ServerOptions): FastifyInstance {
   registerStockRoutes(app, ctx);
   registerStockDepthRoutes(app, ctx);
   registerHrmRoutes(app, ctx);
+  registerPettyCashRoutes(app, ctx);
   registerMonthCloseRoutes(app, ctx);
   registerPrepaidRoutes(app, ctx);
   registerFinancingRoutes(app, ctx);

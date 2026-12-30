@@ -8121,3 +8121,79 @@ describe('Production: reusable waste and the monthly summary', () => {
     await screenshotTo(page, 'production-summary');
   });
 });
+
+// Petty cash (db/migrations/0196): the Administrator opens a fund, the custodian spends from it on a voucher (the ordinary expense form, paid from the fund's cash account),
+// the fund is replenished back to its float and counted. Arabic, right to left, phone width.
+describe('Petty cash', () => {
+  it('is opened by the Administrator, spent from on a voucher, replenished, counted, printed, and reads in Arabic on a phone', async () => {
+    const p = await adminPage();
+    const partnerId = (await db.query(`SELECT u.id FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.company_id = $1 AND m.role = 'partner' AND u.status = 'active' ORDER BY u.email LIMIT 1`, [company])).rows[0].id as string;
+    const source = (await db.query(`SELECT account_id AS id FROM bank_accounts WHERE company_id = $1 AND status = 'active' AND kind <> 'cash' ORDER BY created_at LIMIT 1`, [company])).rows[0].id as string;
+    const expense = (await db.query(`SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND NOT cost_centre_required ORDER BY code LIMIT 1`, [company])).rows[0].id as string;
+
+    await p.goto(`${BASE}/c/${company}/Expenses/petty-cash`, { waitUntil: 'networkidle' });
+    await p.locator('#pc-new').click();
+    await p.locator('#pc-name').fill('Petty cash – browser test');
+    await p.locator('#pc-custodian').selectOption(partnerId);
+    await p.locator('#pc-float').fill('1000');
+    await p.locator('#pc-limit').fill('300');
+    await p.locator('#pc-receipt').fill('100');
+    await p.locator('#pc-from').selectOption(source);
+    await p.getByRole('button', { name: 'Create fund' }).click();
+    await p.locator('#pc-balance').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pc-balance').innerText()).toBe('1,000.00');
+    const fund = (await db.query(`SELECT f.id, ba.account_id AS acct FROM petty_cash_funds f JOIN bank_accounts ba ON ba.id = f.bank_account_id WHERE f.company_id = $1 ORDER BY f.created_at DESC LIMIT 1`, [company])).rows[0] as { id: string; acct: string };
+    await screenshotTo(p, 'petty-cash-fund').catch(() => undefined);
+
+    // New voucher opens the expense form with the fund's cash account already chosen
+    await p.locator('#pc-voucher').click();
+    await p.locator('#doc-paid-from').waitFor({ timeout: 15000 });
+    expect(await p.locator('#doc-paid-from').inputValue()).toBe(fund.acct);
+
+    // spend 80.00 on a voucher
+    const made = await call(p, `/api/companies/${company}/documents`, { type: 'expense', payee: 'Taxi', issueDate: new Date().toISOString().slice(0, 10), paidFromAccountId: fund.acct,
+      lines: [{ description: 'Local transport', quantity: '1', unitPrice: '80.00', accountId: expense, vatCode: 'out_of_scope' }] });
+    expect(made.status, JSON.stringify(made.json ?? made.text)).toBe(200);
+    const issued = await call(p, `/api/documents/${(made.json as { id: string }).id}/issue`, {});
+    expect(issued.status, JSON.stringify(issued.json ?? issued.text)).toBe(200);
+    await p.goto(`${BASE}/c/${company}/Expenses/petty-cash/${fund.id}`, { waitUntil: 'networkidle' });
+    await p.locator('#pc-balance').waitFor({ timeout: 15000 });
+    expect(await p.locator('#pc-balance').innerText()).toBe('920.00');
+    expect(await p.locator('#pc-due').innerText()).toBe('80.00');
+    expect(await p.locator('#pc-book').innerText()).toContain('Taxi');
+
+    // replenish: pays in the 80.00 and the balance is back to the float
+    await p.locator('#pc-replenish').click();
+    await p.locator('#pc-mv-from').selectOption(source);
+    await p.locator('#pc-move').getByRole('button', { name: 'Replenish' }).click();
+    await p.getByText('The fund has been replenished.').waitFor({ timeout: 15000 });
+    await p.waitForFunction(() => document.querySelector('#pc-balance')?.textContent === '1,000.00', null, { timeout: 15000 });
+    expect(await p.locator('#pc-replenish').count()).toBe(0);                 // nothing left to replenish
+
+    // count: 4.50 short is posted to Cash over and short
+    await p.locator('#pc-count').click();
+    await p.locator('#pc-c-total').fill('995.50');
+    await p.getByRole('button', { name: 'Save the count' }).click();
+    await p.getByText(/short by 4\.50/).waitFor({ timeout: 15000 });
+    await p.waitForFunction(() => document.querySelector('#pc-balance')?.textContent === '995.50', null, { timeout: 15000 });
+    expect((await db.query(`SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE a.company_id = $1 AND a.code = '5075'`, [company])).rows[0].v).toBe('4.50');
+
+    // the petty cash book as a PDF
+    const href = (await p.locator('#pc-pdf').getAttribute('href'))!;
+    const pdf = await p.request.get(`${BASE}${href}`);
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()['content-type']).toContain('application/pdf');
+
+    // Arabic, right to left, phone width, no sideways scrolling
+    const { page: ph } = await newPage(390, true);
+    await signIn(ph, partner);
+    await ph.evaluate(() => localStorage.setItem('nb.lang', 'ar'));
+    await ph.goto(`${BASE}/c/${company}/Expenses/petty-cash/${fund.id}`, { waitUntil: 'networkidle' });
+    await ph.locator('#pc-balance').waitFor({ timeout: 15000 });
+    expect(await ph.evaluate(() => document.documentElement.dir)).toBe('rtl');
+    expect(await ph.locator('body').innerText()).toContain('النقد في العهدة');
+    expect(await ph.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
+    await screenshotTo(ph, 'petty-cash-ar-phone').catch(() => undefined);
+    await ph.context().close();
+  }, 240000);
+});

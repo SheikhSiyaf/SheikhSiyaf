@@ -175,6 +175,9 @@ const RULES: Rule[] = [
   ['GET', new RegExp(`^/api/companies/${UUID}/bank-accounts$`), c(['Bank', 'Restaurant'])],
   ['*', new RegExp(`^/api/companies/${UUID}/(bank-accounts|bank-rules)(/.*)?$`), c(['Bank'])],
   ['*', new RegExp(`^/api/bank-accounts/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_accounts', m[1]!, ['Bank']), (p) => (/\/(import|apply-rules|accept-suggestions)$/.test(p) ? ['bank.reconcile'] : undefined))],
+  // Petty cash (0196): the funds of a company and one fund. Money paid in from a bank account also needs the Bank module.
+  ['*', new RegExp(`^/api/companies/${UUID}/petty-cash$`), c(['Expenses'])],
+  ['*', new RegExp(`^/api/petty-cash/${UUID}(/.*)?$`), async (db, m, req): Promise<Need | null> => { const n = await companyOf(db, 'petty_cash_funds', m[1]!, ['Expenses']); return n && req.method === 'POST' && /\/top-up$/.test(routePath(req)) ? { ...n, also: ['Bank'] } : n; }],
   ['*', new RegExp(`^/api/bank-lines/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_statement_lines', m[1]!, ['Bank']), () => ['bank.reconcile'])],
   ['*', new RegExp(`^/api/bank-imports/${UUID}(/.*)?$`), withRights((db, m) => companyOf(db, 'bank_imports', m[1]!, ['Bank']), () => ['bank.reconcile'])],
   ['*', new RegExp(`^/api/bank-rules/${UUID}(/.*)?$`), (db, m) => companyOf(db, 'bank_rules', m[1]!, ['Bank'])],

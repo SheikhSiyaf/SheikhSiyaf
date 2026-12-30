@@ -33,6 +33,7 @@ import { PaymentForm, PaymentList, PaymentView } from '../sales/Payments.tsx';
 import { ExpensesOverview } from '../expenses/Overview.tsx';
 import { RecurringForm, RecurringList } from '../expenses/Recurring.tsx';
 import { Categories } from '../expenses/Categories.tsx';
+import { PettyCashList, PettyCashFund } from '../expenses/PettyCash.tsx';
 import { ExpensesByCategory, ExpensesByPayee } from '../expenses/Reports.tsx';
 import { Approvals } from '../expenses/Approvals.tsx';
 import { ContactLedgers, CostCentreLedger, GeneralLedger } from '../ledger/Ledger.tsx';
@@ -326,6 +327,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
     case 'Expenses':
       if (sub === 'overview') return <ExpensesOverview books={books} />;
       if (sub === 'recurring') return item ? <RecurringForm key={item} books={books} id={item} /> : <RecurringList books={books} />;
+      if (sub === 'petty-cash') return item ? <PettyCashFund key={item} books={books} id={item} /> : <PettyCashList books={books} onChanged={reloadBooks} />;
       if (sub === 'categories') return <Categories books={books} onAdded={reloadBooks} />;
       if (sub === 'approvals') return <Approvals books={books} />;
       if (sub === 'claims') {
@@ -334,7 +336,7 @@ function Page({ books, module, sub, built, item, extra, extra2, reloadBooks, goM
         return <><SentClaims books={books} /><DocList key={`claim-${extra ?? ''}`} books={books} type="claim" filter={extra} /></>;
       }
       if (sub === 'expenses') {
-        if (item === 'new') return <DocEditor key="new-expense" books={books} type="expense" presetContactId={extra} />;
+        if (item === 'new') return <DocEditor key={`new-expense-${extra ?? ''}`} books={books} type="expense" presetContactId={extra?.startsWith('acct:') ? undefined : extra} presetPaidFromId={extra?.startsWith('acct:') ? extra.slice(5) : undefined} />;
         if (item) return <DocView key={item} books={books} id={item} />;
         return <DocList key={`expense-${extra ?? ''}`} books={books} type="expense" filter={extra} />;
       }

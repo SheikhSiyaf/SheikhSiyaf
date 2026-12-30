@@ -176,7 +176,7 @@ const showDiscount = (pct: string | null | undefined, amount: string | null | un
 /** Documents that post to the books when recorded (an edit reverses and re-posts) as against a quotation or purchase order, which post nothing. */
 const isPostedKind = (type: DocType): boolean => type === 'expense' || type === 'bill' || type === 'supplier_credit';
 /** `correctOf`: the id of an issued expense, bill or supplier credit, or a sent quotation or purchase order, to edit. The form opens with its values; saving posts the corrected record in its place (db/migrations/0184). */
-export function DocEditor({ books, type, id, presetContactId, onChanged, correctOf, onCancel, onCorrected }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void; onCorrected?: () => void }) {
+export function DocEditor({ books, type, id, presetContactId, presetPaidFromId, onChanged, correctOf, onCancel, onCorrected }: { books: CompanyBooks; type: DocType; id?: string; presetContactId?: string; presetPaidFromId?: string; onChanged?: () => void; correctOf?: string; onCancel?: () => void; onCorrected?: () => void }) {
   const { t, has } = useI18n();
   const local = useLocalName();
   const go = useGo(books.company.id);
@@ -246,7 +246,7 @@ export function DocEditor({ books, type, id, presetContactId, onChanged, correct
       lines: d.lines.map((l) => ({ description: l.description, descriptionAr: l.descriptionAr ?? '', unit: l.unit ?? '', quantity: l.quantity.replace(/\.?0+$/, ''), unitPrice: d.currency ? l.fxUnitPrice ?? l.unitPrice : l.unitPrice, accountId: l.accountId, costCentreId: l.costCentreId ?? '', vatCode: l.vatCode as VatCode, discount: showDiscount(l.discountPct, l.discountAmount), spreadMonths: l.spreadMonths ?? '', spreadFrom: (l.spreadFrom ?? '').slice(0, 7) })),
     } : {
       contactId, issueDate: todayIn(books.company.timezone), supplyDate: todayIn(books.company.timezone), supplyFrom: '', supplyTo: '', dueDate: hasDue ? addDays(todayIn(books.company.timezone), contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30) : '',
-      dueTouched: false, ...termsFromDays(contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30), reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: banks[0]?.id ?? '',
+      dueTouched: false, ...termsFromDays(contactId ? termsFor(contactId) : books.company.paymentTermsDays ?? 30), reference: '', notes: '', docDiscount: '', lines: [blankLine()], payee: '', paidFrom: (presetPaidFromId && banks.some((b) => b.id === presetPaidFromId) ? presetPaidFromId : banks[0]?.id) ?? '',
       currency: '', fxRate: '', rateTouched: false,
     });
   }

@@ -11,6 +11,7 @@ import { postEntry, reverseEntry } from '../ledger/ledger.js';
 import { fromMinor, toMinor } from '../money.js';
 import { HttpError, listOf } from '../api/errors.js';
 import { SYSTEM_ACCOUNTS } from './chartTemplate.js';
+import { guardVoucher } from './pettyCashGuard.js';
 import { earnOnIssue } from './commissionService.js';
 import { applySalesmanChange, recordDocumentSalesman, salesmanFilter } from './salesmanService.js';
 import { normaliseSpread, planDocument, recordSchedule } from './prepaidService.js';
@@ -433,6 +434,7 @@ export async function issueDocument(db: Db, id: string, keep?: { number: string;
   if (isZatcaType(d.type) && company0.country === 'SA' && !d.is_opening) lines = await fillArabic(db, id, lines);
   if (d.type === 'expense' && !d.paid_from_account_id) bad('Choose the bank or cash account the expense was paid from.', 'err.bankAccount');
   if (d.type === 'expense' && !d.contact_id && !String(d.payee ?? '').trim()) bad('Enter who was paid (a supplier or a payee name).', 'err.payee');
+  if (d.type === 'expense') await guardVoucher(db, d);   // an expense paid from a petty cash fund follows that fund's rules (0196); any other expense passes
   const company = company0;
   // The system sets the issue date of a tax document at this moment (the time is stamped by the database); the due date keeps its days of credit.
   if (isZatcaType(d.type) && !d.is_opening && !historicalDatesAllowed()) {

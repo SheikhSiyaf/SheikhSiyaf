@@ -85,6 +85,7 @@ export const CHART_TEMPLATE: TemplateAccount[] = [
   { code: '5000', name: 'Cost of sales', nameAr: 'تكلفة المبيعات', type: 'expense' },
   { code: '5050', name: 'Depreciation', nameAr: 'مصروف الإهلاك', type: 'expense' },
   { code: '5070', name: 'Stock adjustments', nameAr: 'تسويات المخزون', type: 'expense' },   // gains and losses found when stock is counted
+  { code: '5075', name: 'Cash over and short', nameAr: 'عجز وزيادة الصندوق', type: 'expense' },   // differences found when petty cash is counted (0196)
   { code: '5100', name: 'Rent', nameAr: 'الإيجار', type: 'expense', costCentreRequired: true },
   { code: '5200', name: 'Salaries', nameAr: 'الرواتب', type: 'expense', costCentreRequired: true },
   { code: '5210', name: 'Social insurance', nameAr: 'التأمينات الاجتماعية', type: 'expense' },

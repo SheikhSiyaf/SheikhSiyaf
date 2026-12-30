@@ -19,6 +19,8 @@ import { getRun, employees, employee } from './hrmService.js';
 import { renderReminderLetter } from '../pdf/letters.js';
 import { renderVatReturn } from '../pdf/vatReturn.js';
 import { renderBankReconciliation } from '../pdf/bankReconciliation.js';
+import { renderPettyCashBook } from '../pdf/pettyCash.js';
+import { book as pettyCashBook } from './pettyCashService.js';
 import { reconciliation } from './bankService.js';
 import { renderStockCount } from '../pdf/stockCount.js';
 import { renderSalaryCertificate, renderSettlementStatement } from '../pdf/hrLetters.js';
@@ -358,4 +360,17 @@ export async function settlementStatementPdf(db: Db, contactId: string): Promise
     employee: { name: e.name, nameAr: e.nameAr ?? null, employeeNo: e.employeeNo ?? null, jobTitle: e.jobTitle ?? null, joinDate: e.joinDate ?? s.leavingDate }, ...s });
   const archived = await toPdfA3(bytes, { title: `End of service settlement ${e.name}`, author: b.sellerName, subject: 'End of service settlement', lang: 'en', created: new Date() });
   return { fileName: `end-of-service-settlement-${PDF_NAME(e.name)}.pdf`, bytes: archived };
+}
+
+/** The petty cash book of one fund for a period: opening balance, what was paid in, each voucher, closing balance. */
+export async function pettyCashBookPdf(db: Db, fundId: string, from: string, to: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const r = await pettyCashBook(db, fundId, from, to);
+  const f = r.fund as unknown as { companyId: string; name: string; nameAr: string | null; custodianName: string; floatAmount: string; voucherLimit: string };
+  const { brand: b, currency } = await brand(db, f.companyId, 'statement');
+  const bytes = await renderPettyCashBook({ ...b, currency, from, to,
+    fund: { name: f.name, nameAr: f.nameAr, custodian: f.custodianName, floatAmount: f.floatAmount, voucherLimit: f.voucherLimit },
+    opening: r.opening, receipts: r.receipts, payments: r.payments, closing: r.closing,
+    lines: r.lines.map((l: any) => ({ date: l.date, ref: l.number ?? '', text: l.memo || l.payee || '', debit: l.debit, credit: l.credit, balance: l.balance })) });
+  const archived = await toPdfA3(bytes, { title: `Petty cash book ${f.name} ${from} ${to}`, author: b.sellerName, subject: 'Petty cash book', lang: 'en', created: new Date() });
+  return { fileName: `petty-cash-book-${PDF_NAME(f.name)}-${from}-${to}.pdf`, bytes: archived };
 }

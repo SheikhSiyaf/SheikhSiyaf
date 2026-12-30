@@ -273,7 +273,7 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                 {!isNew && v('salesmanId') !== String(c.data?.salesmanId ?? '') && <small className="notice small" id="ct-salesman-move">{t('salesman.willMove', { name: (staff.data ?? []).find((x) => x.id === v('salesmanId'))?.name ?? t('salesman.none') })}</small>}
               </label>
               {!isNew && !(staff.data ?? []).length && staff.data && <div className="mut small">{t('salesman.noStaff')}</div>}
-              {!readOnly && !addOpen && <button type="button" className="b small" id="ct-salesman-add" onClick={() => setAddOpen(true)}>{t('salesman.add')}</button>}
+              {!readOnly && !addOpen && <button type="button" className="b small" id="ct-salesman-add" style={{ flex: '0 0 auto', alignSelf: 'flex-end', marginBottom: 2 }} onClick={() => setAddOpen(true)}>{t('salesman.add')}</button>}
             </div>
             {!readOnly && addOpen && <AddSalesman companyId={books.company.id} onCancel={() => setAddOpen(false)} onAdded={(id) => { staff.reload(); set('salesmanId', id); setAddOpen(false); }} />}
             </>

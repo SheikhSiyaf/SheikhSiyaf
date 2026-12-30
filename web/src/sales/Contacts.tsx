@@ -269,7 +269,6 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                   {(staff.data ?? []).map((x) => <option key={x.id} value={x.id}>{local(x.name, x.nameAr)}</option>)}
                   {v('salesmanId') && !(staff.data ?? []).some((x) => x.id === v('salesmanId')) && <option value={v('salesmanId')}>{v('salesmanName') || '…'}</option>}
                 </select>
-                <small className="mut">{t(isNew ? 'salesman.hintNew' : 'salesman.hint')}</small>
                 {!isNew && v('salesmanId') !== String(c.data?.salesmanId ?? '') && <small className="notice small" id="ct-salesman-move">{t('salesman.willMove', { name: (staff.data ?? []).find((x) => x.id === v('salesmanId'))?.name ?? t('salesman.none') })}</small>}
               </label>
               {!isNew && !(staff.data ?? []).length && staff.data && <div className="mut small">{t('salesman.noStaff')}</div>}
@@ -297,7 +296,6 @@ export function ContactPage({ books, side, id }: { books: CompanyBooks; side: Si
                 <option value="">{t('contact.currencyCompany', { cur: books.company.currency })}</option>
                 {CURRENCIES.filter((x) => x.code !== books.company.currency).map((x) => <option key={x.code} value={x.code}>{x.code} · {local(x.en, x.ar)}</option>)}
               </select>
-              <small className="mut">{t('contact.currencyHint')}</small>
             </label>
           </div>
           <div className="row">

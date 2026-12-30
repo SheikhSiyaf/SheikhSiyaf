@@ -1,7 +1,6 @@
 // Fills Arabic names in automatically from the English name, without overwriting what a person typed.
 import { suggestArabicName } from '../../src/books/arabicName.ts';
 import { suggestArabicText } from '../../src/books/arabicText.ts';
-import { useI18n } from './i18n.tsx';
 
 /** New Arabic name after the English name changes: follow the suggestion unless the person edited it. */
 export function followArabic(oldEnglish: string, newEnglish: string, currentArabic: string): string {
@@ -15,14 +14,11 @@ export function followArabicText(oldEnglish: string, newEnglish: string, current
   return untouched ? suggestArabicText(newEnglish) : currentArabic;
 }
 
-export function ArabicTextHint({ english, arabic }: { english: string; arabic: string }) {
-  const { t } = useI18n();
-  if (!arabic || arabic !== suggestArabicText(english)) return null;
-  return <span className="small mut" id="dl-ar-suggested">{t('ar.suggestedText')}</span>;
+// The fields still fill themselves in. They no longer print a grey "filled in from the English name" line under the field.
+export function ArabicTextHint(_p: { english: string; arabic: string }) {
+  return null;
 }
 
-export function ArabicHint({ english, arabic }: { english: string; arabic: string }) {
-  const { t } = useI18n();
-  if (!arabic || arabic !== suggestArabicName(english)) return null;
-  return <span className="small mut">{t('ar.suggested')}</span>;
+export function ArabicHint(_p: { english: string; arabic: string }) {
+  return null;
 }

@@ -1,6 +1,6 @@
 // Sales and purchases routes: customers, suppliers, quotations, invoices, credit notes, bills,
 // supplier credits and payments. Row-level security decides what each person can see and do.
-import { taxDocumentPdf, paymentReceiptPdf } from '../books/documentPdf.js';
+import { taxDocumentPdf, paymentReceiptPdf, purchaseDocumentPdf } from '../books/documentPdf.js';
 import { sendAfterIssue } from './einvoice.js';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db/session.js';
@@ -77,7 +77,12 @@ export function registerSalesRoutes(app: FastifyInstance, { as }: Ctx) {
     }));
   // the tax document as a PDF made on the server (PDF phase C): ?paper=80mm for the receipt layout of a simplified invoice
   app.get<{ Params: P; Querystring: { paper?: string } }>('/api/documents/:id/pdf', async (req, reply) => {
-    const f = await as(req, (db) => taxDocumentPdf(db, uuidParam(req.params.id), { paper: req.query.paper }));
+    const f = await as(req, async (db) => {
+      const id = uuidParam(req.params.id);
+      // a supplier's bill, supplier credit, expense voucher or claim has its own layout (a purchase order is a tax document and keeps the one above)
+      const type = (await db.query('SELECT type FROM documents WHERE id = $1', [id])).rows[0]?.type as string | undefined;
+      return type && ['bill', 'supplier_credit', 'expense', 'claim'].includes(type) ? purchaseDocumentPdf(db, id) : taxDocumentPdf(db, id, { paper: req.query.paper });
+    });
     return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
       .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
   });

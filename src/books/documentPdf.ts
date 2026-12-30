@@ -14,6 +14,10 @@ import { renderReceipt, renderStatement } from '../pdf/accountDocuments.js';
 import { renderTripSheet } from '../pdf/tripSheet.js';
 import { renderKitchenTicket } from '../pdf/kitchenTicket.js';
 import { renderMonthlySummary, type Act } from '../pdf/monthlySummary.js';
+import { renderPurchaseDocument, renderStockNote, renderGatePass } from '../pdf/workDocuments.js';
+import { getDocument } from './documentsService.js';
+import { getNote } from './inventoryService.js';
+import { getVisit } from './gateService.js';
 import * as RP from './reportsService.js';
 import { kitchenTicketData } from './restaurantService.js';
 import { toPdfA3 } from '../pdf/pdfa.js';
@@ -200,4 +204,52 @@ export async function monthlySummaryPdf(db: Db, companyId: string, month: string
     position: own.position, topExpenses: own.topExpenses.map((e) => ({ name: e.name, nameAr: e.nameAr, amount: e.amount })), topCustomers: own.topCustomers.map((c) => ({ name: c.name, nameAr: c.nameAr, amount: c.amount })) });
   const archived = await toPdfA3(bytes, { title: `Monthly summary ${month}`, author: b.sellerName, subject: 'Monthly summary', lang: 'en', created: new Date() });
   return { fileName: `monthly-summary-${month}.pdf`, bytes: archived };
+}
+
+const PURCHASE_TYPES = ['bill', 'supplier_credit', 'expense', 'claim'] as const;
+const PDF_NAME = (s: string) => s.replace(/[^\w.-]/g, '_');
+const addC = (a: string, b: string) => fromCents(toCents(a) + toCents(b));
+
+/** A supplier's bill, supplier credit, expense voucher or expense claim as a PDF (a draft prints with a DRAFT badge). */
+export async function purchaseDocumentPdf(db: Db, documentId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const d = await getDocument(db, documentId) as any;
+  if (!(PURCHASE_TYPES as readonly string[]).includes(d.type)) bad('This kind of document has its own PDF.', 'err.pdfType');
+  const { brand: b, currency } = await brand(db, d.companyId, 'statement');
+  const c = d.contact as { name: string; nameAr?: string | null; vatNumber?: string | null; crNumber?: string | null; address?: string | null; city?: string | null } | null;
+  const s = d.seller as { name: string; nameAr: string | null; vatNumber: string | null; crNumber: string | null; address: string | null; city: string | null };
+  const addr = (a?: string | null, city?: string | null) => [a, city].filter(Boolean).join(', ') || null;
+  const bytes = await renderPurchaseDocument({ ...b, type: d.type, status: d.status, number: d.number, reference: d.reference ?? null, issueDate: d.issueDate, dueDate: d.dueDate ?? null, currency: s ? currency : currency,
+    paidFromName: d.paidFromName ?? null,
+    party: { name: c?.name ?? d.payee ?? d.contactName ?? '—', nameAr: c?.nameAr ?? null, vatNumber: c?.vatNumber ?? null, crNumber: c?.crNumber ?? null, address: addr(c?.address, c?.city) },
+    seller: { name: s.name, nameAr: s.nameAr, vatNumber: s.vatNumber, crNumber: s.crNumber, address: addr(s.address, s.city) },
+    lines: (d.lines as any[]).map((l) => { const disc = addC(l.discountAmount || '0.00', l.docDiscount || '0.00'); return { no: l.lineNo, description: l.description, account: `${l.accountCode} ${l.accountName}`, quantity: l.quantity, unitPrice: l.unitPrice,
+      discount: disc, net: l.net, vat: l.vat, total: addC(l.net, l.vat) }; }),
+    netTotal: d.netTotal, vatTotal: d.vatTotal, grossTotal: d.grossTotal, amountDue: d.amountDue ?? null, notes: d.notes ?? null,
+    submittedBy: d.submittedByName ?? null, decidedBy: d.decidedByName ?? null, posted: Boolean(d.journalEntryId) });
+  const archived = await toPdfA3(bytes, { title: `${d.type} ${d.number ?? 'draft'}`, author: b.sellerName, subject: d.type, lang: 'en', created: new Date() });
+  return { fileName: `${PDF_NAME(`${d.type}-${d.number ?? 'draft'}`)}.pdf`, bytes: archived };
+}
+
+/** A goods received or goods delivered note as a PDF. `restaurant` names a restaurant's receipt "Materials Received" and a customer-less delivery "Waste Note". */
+export async function stockNotePdf(db: Db, noteId: string, opts: { restaurant?: boolean } = {}): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const n = await getNote(db, noteId) as any;
+  const { brand: b, currency } = await brand(db, n.companyId, 'statement');
+  const bytes = await renderStockNote({ ...b, type: n.type, status: n.status, number: n.number, date: n.date, reference: n.reference ?? null, notes: n.notes ?? null, currency, restaurant: Boolean(opts.restaurant),
+    party: n.contactName ? { name: n.contactName, nameAr: n.contactNameAr ?? null } : null, account: `${n.otherAccountCode} ${n.otherAccountName}`, warehouse: n.warehouseName ?? null, wasteReason: n.wasteReason ?? null,
+    vehicleNumber: n.vehicleNumber ?? null, driverName: n.driverName ?? n.gateDriver ?? null, driverIdNumber: n.driverIdNumber ?? null, gateNumber: n.gateNumber ?? null, totalValue: n.totalValue,
+    lines: (n.lines as any[]).map((l) => ({ sku: l.sku, name: l.name, nameAr: l.nameAr ?? null, unit: l.unit, quantity: l.quantity, unitCost: l.unitCost ?? null, value: l.value, costCentre: l.costCentre ?? null })) });
+  const archived = await toPdfA3(bytes, { title: `Goods note ${n.number ?? 'draft'}`, author: b.sellerName, subject: 'Goods note', lang: 'en', created: new Date() });
+  return { fileName: `${PDF_NAME(`${n.type}-${n.number ?? 'draft'}`)}.pdf`, bytes: archived };
+}
+
+/** The gate pass of one truck visit. */
+export async function gatePassPdf(db: Db, visitId: string): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const v = await getVisit(db, visitId) as any;
+  const { brand: b } = await brand(db, v.companyId, 'statement');
+  const at = (x: unknown) => (x ? new Date(x as string).toISOString().slice(0, 16).replace('T', ' ') : null);
+  const bytes = await renderGatePass({ ...b, number: v.number, truckNumber: v.truckNumber, truckType: v.truckType ?? null, driverName: v.driverName, driverIdNumber: v.driverIdNumber, driverPhone: v.driverPhone ?? null,
+    transporter: v.transporter ?? null, notes: v.notes ?? null, status: v.status, enteredAt: at(v.enteredAt) ?? '', leftAt: at(v.leftAt), enteredByName: v.enteredByName ?? null, releasedByName: v.releasedByName ?? null,
+    releaseReason: v.releaseReason ?? null, cancelReason: v.cancelReason ?? null, noteList: (v.noteList as any[]).map((x) => ({ number: x.number, status: x.status, type: x.type })) });
+  const archived = await toPdfA3(bytes, { title: `Gate pass ${v.number}`, author: b.sellerName, subject: 'Gate pass', lang: 'en', created: new Date() });
+  return { fileName: `gate-pass-${PDF_NAME(String(v.number))}.pdf`, bytes: archived };
 }

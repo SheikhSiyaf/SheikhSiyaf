@@ -96,6 +96,8 @@ export async function printDocument(books: CompanyBooks, id: string) {
 }
 
 export async function printNote(books: CompanyBooks, id: string, restaurant: boolean) {
+  // On a phone the print window cannot save a PDF: download the one the server makes.
+  if (isPhone() && await downloadServerPdf(`/api/stock-notes/${id}/pdf${restaurant ? '?restaurant=1' : ''}`, 'goods-note.pdf')) return;
   const [n, attachments, seller] = await Promise.all([
     api<NotePrint>(`/api/stock-notes/${id}`), api<Attachment[]>(`/api/stock-notes/${id}/attachments`), api<{ seller: SaleDoc['seller'] }>(`/api/companies/${books.company.id}/print-header`)]);
   return printPdf(`${n.number ?? 'Draft'} ${n.contactName ?? ''}`.trim(), () => <NotePdf n={n} seller={seller.seller} attachments={attachments} restaurant={restaurant} />);
@@ -103,6 +105,7 @@ export async function printNote(books: CompanyBooks, id: string, restaurant: boo
 
 /** The gate pass of one truck visit: who and what came in, the goods notes on it, when it left and who let it. */
 export async function printGatePass(books: CompanyBooks, id: string) {
+  if (isPhone() && await downloadServerPdf(`/api/gate-visits/${id}/pdf`, 'gate-pass.pdf')) return;
   const [v, seller] = await Promise.all([api<GatePassPrint>(`/api/gate-visits/${id}`), api<{ seller: SaleDoc['seller'] }>(`/api/companies/${books.company.id}/print-header`)]);
   return printPdf(`${v.number} ${v.truckNumber}`, () => <GatePassPdf v={v} seller={seller.seller} />);
 }

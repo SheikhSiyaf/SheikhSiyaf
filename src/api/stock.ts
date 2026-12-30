@@ -10,7 +10,7 @@ import * as F from '../books/assetsService.js';
 import * as R from '../books/restaurantService.js';
 import * as PI from '../books/posImportService.js';
 import * as K from '../books/counterService.js';
-import { taxDocumentPdf, kitchenTicketPdf } from '../books/documentPdf.js';
+import { taxDocumentPdf, kitchenTicketPdf, stockNotePdf } from '../books/documentPdf.js';
 import { today } from './context.js';
 
 async function member(db: Db, companyId: string) {
@@ -45,6 +45,12 @@ export function registerStockRoutes(app: FastifyInstance, { as }: Ctx) {
   app.post<{ Params: P; Body: I.NoteInput }>('/api/companies/:id/stock-notes', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await I.saveNoteDraft(db, c, req.body ?? {}) })));
   app.get<{ Params: P }>('/api/stock-notes/:id', async (req) => as(req, (db) => I.getNote(db, uuidParam(req.params.id))));
+  // the goods note as a PDF made on the server (so a phone can save it); ?restaurant=1 names a restaurant's notes "Materials Received" and "Waste Note"
+  app.get<{ Params: P; Querystring: { restaurant?: string } }>('/api/stock-notes/:id/pdf', async (req, reply) => {
+    const f = await as(req, (db) => stockNotePdf(db, uuidParam(req.params.id), { restaurant: req.query.restaurant === '1' }));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.post<{ Params: P; Body: I.NoteInput }>('/api/stock-notes/:id', async (req) =>
     as(req, async (db) => ({ id: await I.saveNoteDraft(db, await companyOf(db, 'stock_notes', req.params.id), req.body ?? {}, req.params.id) })));
   // warehouse counter: find an item by scanned code; record and post goods in or out in one step

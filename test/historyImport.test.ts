@@ -237,3 +237,17 @@ describe('The PDF of an old-books document', () => {
     expect(pdf.bytes.length).toBeGreaterThan(1000);
   });
 });
+
+describe('Open documents brought in as balances', () => {
+  const OPEN = ['Customer', 'Number', 'Issue date', 'Amount'];
+  it('a document dated before go-live is a balance; one dated on or after go-live is a new sale and is refused with the reason', async () => {
+    const p = await preview('open-invoices', [OPEN,
+      ['Gulf Steel', 'OB-OLD', '2026-01-31', '115.00'],
+      ['Gulf Steel', 'OB-NEW', '2026-02-01', '115.00']]);
+    expect(p.rows[0]!.problems).not.toContain('imp.p.openAfterGoLive');
+    expect(p.rows[1]!.problems).toContain('imp.p.openAfterGoLive');
+    expect(p.rows[1]!.status).toBe('error');
+    const bills = await preview('open-bills', [['Supplier', 'Number', 'Issue date', 'Amount'], ['Najd Wholesale', 'OB-B', '2026-03-15', '50.00']]);
+    expect(bills.rows[0]!.problems).toContain('imp.p.openAfterGoLive');
+  });
+});

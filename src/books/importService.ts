@@ -67,6 +67,8 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
   const accounts = kind === 'opening' ? new Map((await db.query(
     `SELECT code, id, name, cost_centre_required AS ccr FROM accounts WHERE company_id = $1`, [companyId])).rows.map((r) => [r.code as string, r])) : new Map();
   const contacts = isOpenDocs(kind) ? await contactsByName(db, companyId, kind) : new Map<string, string>();
+  // An already-open document brought in as a balance carries no sales and no VAT, so it must come from before go-live. From go-live on it is a new sale or purchase and is entered in Sales or Purchases.
+  const openGoLive: string | null = isOpenDocs(kind) ? ((await db.query(`SELECT go_live_date::text AS d FROM go_live WHERE company_id = $1`, [companyId])).rows[0]?.d ?? null) : null;
   const hist = isHistory(kind) ? await historyContext(db, companyId, kind) : null;
   const ccs = await costCentres(db, companyId);
   const runCc = runCostCentre(ccs, o);
@@ -95,6 +97,7 @@ export async function preview(db: Db, companyId: string, kind: ImportKind, rows:
     }
     // The customer or supplier must already be in the books: import them first, so nothing is created by guesswork.
     if (isOpenDocs(kind) && r.values.contact && !contacts.has(r.values.contact.trim().toLowerCase())) problems.push('imp.p.noContact');
+    if (openGoLive && /^\d{4}-\d{2}-\d{2}$/.test((r.values.issueDate ?? '').trim()) && (r.values.issueDate ?? '').trim() >= openGoLive) problems.push('imp.p.openAfterGoLive');
     if (hist) problems.push(...historyProblems(hist, kind, r.values));
     if (kind === 'history-journals') {
       const g = groups.get((r.values.number ?? '').trim().toLowerCase());

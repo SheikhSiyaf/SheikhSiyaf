@@ -182,6 +182,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
           )}
           {d.notes && <div className="pdf-box"><div className="pdf-party-label"><Bi k="pdf.notes" /></div><div className="pdf-small pre">{d.notes}</div></div>}
         </div>
+        <div className="pdf-tot-stack">
         <Totals currency={docCur} rows={[
           ...discountRows(disc, d.currency ? d.fxNetTotal ?? d.netTotal : d.netTotal),
           ['pdf.totalVat', d.currency ? d.fxVatTotal ?? d.vatTotal : d.vatTotal],
@@ -192,6 +193,7 @@ export function SalePdf({ d, qr }: { d: SaleDoc; qr?: string | null }) {
         {/* The VAT is accounted for in the company's own currency, so a foreign-currency invoice states it there as
             well (ZATCA R-KSA-12 and BR-53: the VAT accounting currency and the VAT total in it). */}
         {d.currency && <Totals currency={d.seller.currency} rows={[['pdf.totalVatInBase', d.vatTotal, true]]} />}
+        </div>
       </div>
       <Footer number={d.number} />
     </div>

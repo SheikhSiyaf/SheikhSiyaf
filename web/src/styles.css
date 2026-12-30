@@ -411,6 +411,12 @@ label.chip.on { border-color: var(--teal); background: var(--tealbg); color: var
 .pdf-foot-line { display: flex; justify-content: space-between; border-top: 1px solid var(--pb); padding-top: 5px; font-size: 7.5pt; color: var(--pm); }
 .pdf-watermark { position: absolute; inset: 30% 0 auto; text-align: center; font-size: 64pt; font-weight: 800; color: rgba(15, 118, 110, 0.08); transform: rotate(-18deg); pointer-events: none; }
 .pdf-watermark .bi { align-items: center; }
+/* The stamp is faint in both languages (".pdf .bi .ar" would otherwise turn the Arabic half dark grey and cover the figures under it). */
+.pdf .pdf-watermark .bi .ar, .pdf .pdf-watermark .bi span { color: rgba(15, 118, 110, 0.08); }
+/* The totals sit in one column against the right edge, the same width whether there is one box or two, so the page edge does not step in and out. */
+.pdf-row.bottom > .pdf-totals, .pdf-row.bottom > .pdf-tot-stack { flex: 0 0 300px; width: 300px !important; margin-inline-start: auto; }
+.pdf-tot-stack { display: flex; flex-direction: column; gap: 8px; }
+.pdf-tot-stack .pdf-totals { width: 100% !important; min-width: 0; }
 .pdf-appendix { break-before: page; page-break-before: always; }
 .pdf-appendix-title { font-weight: 700; color: var(--pc); margin-bottom: 8px; }
 .pdf-appendix img { max-width: 100%; max-height: 245mm; object-fit: contain; display: block; margin: 0 auto; border: 1px solid var(--pb); }

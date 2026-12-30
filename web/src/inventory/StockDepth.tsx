@@ -350,6 +350,7 @@ export function CountEditor({ books, id }: { books: CompanyBooks; id?: string })
     const notes = d.adjustmentNotes;
     return (<>{back}<div className="card">
       <h2>{d.number} <span className="badge good">{t('inv.posted')}</span></h2>
+      <div className="actions" style={{ marginBottom: 8 }}><a className="b small" id="ct-pdf" href={`/api/stock-counts/${d.id}/pdf`} target="_blank" rel="noopener">{t('sd.ctPdf')}</a></div>
       <p>{local(d.warehouseName, d.warehouseNameAr)} · <span className="ltr">{d.date}</span> · {t('sd.ctAccount')}: <span className="ltr">{d.adjustmentAccountCode}</span></p>
       <div className="wrap"><table className="stack">
         <thead><tr><th>{t('inv.item')}</th><th className="num">{t('sd.ctSystem')}</th><th className="num">{t('sd.ctCounted')}</th><th className="num">{t('sd.ctDiff')}</th></tr></thead>
@@ -408,6 +409,7 @@ export function CountEditor({ books, id }: { books: CompanyBooks; id?: string })
       <div className="card">
         <div className="actions" style={{ marginBottom: 8 }}>
           <button id="ct-all" className="b" disabled={!stock.data} onClick={addAll}>{t('sd.ctAddAll')}</button>
+          {id && <a className="b" id="ct-sheet" href={`/api/stock-counts/${id}/pdf?blank=1`} target="_blank" rel="noopener">{t('sd.ctSheet')}</a>}
           <button className="b" onClick={() => setF({ ...f, lines: [...f.lines, { itemId: '', counted: '', gainCost: '' }] })}>{t('journal.addLine')}</button>
         </div>
         {f.lines.length === 0 ? <p className="mut">{t('sd.ctEmpty')}</p> : (

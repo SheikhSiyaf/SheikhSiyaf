@@ -4,6 +4,7 @@ import type { Db } from '../db/session.js';
 import { HttpError } from './errors.js';
 import { uuidParam, type Ctx } from './context.js';
 import * as D from '../books/stockDepthService.js';
+import { stockCountPdf } from '../books/documentPdf.js';
 import * as I from '../books/inventoryService.js';
 
 type P = { id: string };
@@ -49,6 +50,12 @@ export function registerStockDepthRoutes(app: FastifyInstance, { as }: Ctx) {
   app.get<{ Params: P; Querystring: { q?: string } }>('/api/companies/:id/stock-counts', async (req) => inCompany(req, req.params.id, (db, c) => D.listCounts(db, c, req.query.q ?? '')));
   app.post<{ Params: P; Body: D.CountInput }>('/api/companies/:id/stock-counts', async (req) =>
     inCompany(req, req.params.id, async (db, c) => ({ id: await D.saveCountDraft(db, c, req.body ?? {}) })));
+  // the count sheet as a PDF made on the server: ?blank=1 prints it empty, to take to the shelves
+  app.get<{ Params: P; Querystring: { blank?: string } }>('/api/stock-counts/:id/pdf', async (req, reply) => {
+    const f = await as(req, (db) => stockCountPdf(db, uuidParam(req.params.id), { blank: req.query.blank === '1' }));
+    return reply.header('content-type', 'application/pdf').header('content-disposition', `inline; filename="${f.fileName}"`).header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store').send(Buffer.from(f.bytes));
+  });
   app.get<{ Params: P }>('/api/stock-counts/:id', async (req) => as(req, (db) => D.getCount(db, uuidParam(req.params.id))));
   app.post<{ Params: P; Body: D.CountInput }>('/api/stock-counts/:id', async (req) =>
     as(req, async (db) => ({ id: await D.saveCountDraft(db, await companyOf(db, 'stock_counts', req.params.id), req.body ?? {}, req.params.id) })));

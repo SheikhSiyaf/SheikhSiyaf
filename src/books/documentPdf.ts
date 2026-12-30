@@ -20,6 +20,8 @@ import { renderReminderLetter } from '../pdf/letters.js';
 import { renderVatReturn } from '../pdf/vatReturn.js';
 import { renderBankReconciliation } from '../pdf/bankReconciliation.js';
 import { reconciliation } from './bankService.js';
+import { renderStockCount } from '../pdf/stockCount.js';
+import { getCount } from './stockDepthService.js';
 import { getDocument } from './documentsService.js';
 import { getNote } from './inventoryService.js';
 import { getVisit } from './gateService.js';
@@ -317,4 +319,15 @@ export async function bankReconciliationPdf(db: Db, bankAccountId: string): Prom
     onStatementOnly: r.onStatementOnly.map((x: any) => ({ date: x.date, description: x.description ?? '', amount: x.amount })) });
   const archived = await toPdfA3(bytes, { title: `Bank reconciliation ${r.account.name} ${statementDate}`, author: b.sellerName, subject: 'Bank reconciliation statement', lang: 'en', created: new Date() });
   return { fileName: `bank-reconciliation-${PDF_NAME(r.account.name)}-${statementDate}.pdf`, bytes: archived };
+}
+
+/** A stock count as a PDF: `blank` prints the sheet to take to the shelves (no system quantities), otherwise the count with its differences. */
+export async function stockCountPdf(db: Db, countId: string, opts: { blank?: boolean } = {}): Promise<{ fileName: string; bytes: Uint8Array }> {
+  const c = await getCount(db, countId);
+  const { brand: b, currency } = await brand(db, c.companyId, 'statement');
+  const blank = Boolean(opts.blank);
+  const bytes = await renderStockCount({ ...b, currency, number: c.number ?? null, date: c.date, status: c.status === 'posted' ? 'posted' : 'draft', warehouse: c.warehouseName, blank,
+    lines: c.lines.map((l: any) => ({ sku: l.sku, name: l.name, nameAr: l.nameAr ?? null, unit: l.unit ?? '', systemQty: l.systemQty, countedQty: l.countedQty, difference: l.difference, estimate: l.estimate ?? null })) });
+  const archived = await toPdfA3(bytes, { title: `Stock count ${c.number ?? c.date} ${c.warehouseName}`, author: b.sellerName, subject: 'Stock count sheet', lang: 'en', created: new Date() });
+  return { fileName: `stock-count-${blank ? 'sheet-' : ''}${c.number ?? c.date}.pdf`, bytes: archived };
 }
